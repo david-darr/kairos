@@ -68,8 +68,26 @@ def integrations_file() -> str:
     return INTEGRATIONS_FILE or accounts.path("integrations.json")
 
 
+# How a connector is kept that an older Kairos must leave alone: 2.3.5 knows no question with the price, so in Auto or for a bot at
+# Full it would spend the account's credits unasked. It passes over a kind that it does not know, and its files keep the record as it is.
+SINCE_2_4 = "mcp_server_2_4"
+SERVER_KINDS = ("mcp_server", SINCE_2_4)
+
+
 def _load() -> dict:
-    return read_json(integrations_file(), {})
+    data = read_json(integrations_file(), {})
+    for item in data.values():
+        if isinstance(item, dict) and item.get("kind") == SINCE_2_4:
+            item["kind"] = "mcp_server"
+    return data
+
+
+def _save(data: dict) -> None:
+    """The one way these records are written. Higgsfield is kept as SINCE_2_4, unless the person had added it before by its address."""
+    ours = {key for key, item in data.items() if item.get("kind") == "mcp_server" and (item.get("url") or "").rstrip("/") == HIGGSFIELD["url"]}
+    known = read_json(integrations_file(), {}) if ours else {}
+    write_json_atomic(integrations_file(), {key: {**item, "kind": SINCE_2_4} if key in ours and (
+        item.get("carried_in") or (known.get(key) or {}).get("kind") != "mcp_server") else item for key, item in data.items()})
 
 
 def _masked(item: dict, items=None) -> dict:
@@ -231,8 +249,13 @@ def follow_moved(item_id: str) -> Optional[dict]:
     for key in ("oauth", "status") + (() if same_host else ("api_key_encrypted", "headers_encrypted")):
         item.pop(key, None)
     item["moved_from_catalog"] = True   # the card says it was signed out because the address moved
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return item
+
+
+# Not of the Hermes list: offered on Settings > Connectors while host feature `higgsfield_connector` is on (core/creative_move.py).
+HIGGSFIELD = {"id": "higgsfield", "name": "Higgsfield", "description": "Make pictures, video and sound with your Higgsfield account.",
+              "transport": "http", "url": "https://mcp.higgsfield.ai/mcp", "auth": "oauth", "docs": "https://higgsfield.ai/mcp"}
 
 
 def mcp_catalog(include_hidden: bool = False) -> list[dict]:
@@ -252,11 +275,23 @@ def mcp_catalog(include_hidden: bool = False) -> list[dict]:
                     "Inspect applications, websites, JavaScript, binaries and runtime behavior with evidence.",
                     "transport": "stdio", "auth": "none", "package": REA_PACKAGE,
                     "docs": "https://github.com/morluto/rea"})
+    from core import creative_move
+    if creative_move.moved():
+        servers.append(dict(HIGGSFIELD))
     if not accounts.has_machine_access():  # a local command is not on offer to an account that may not run one
         servers = [s for s in servers if s.get("transport") != "stdio"]
     added = {(i.get("url") or "").rstrip("/") for i in _load().values() if i.get("kind") == "mcp_server"}
     return [{**s, "added": bool(existing()) if s["id"] == "rea" else
              (s.get("url") or "").rstrip("/") in added} for s in servers]
+
+
+def withdrawn(item: dict) -> bool:
+    """A connector that Kairos made of an add-on (core/creative_move.py) while that is switched off: it is offered nowhere, also before
+    the next start brings its sign-in back."""
+    if not item.get("carried_in"):
+        return False
+    from core import creative_move
+    return not creative_move.moved()
 
 
 def chosen_only(item: dict) -> bool:
@@ -278,6 +313,8 @@ def list_mcp_servers_runtime(only_ids: Optional[list[str]] = None) -> dict[str, 
     from core.rea_integration import is_rea
     for item in _load().values():
         if item["kind"] != "mcp_server" or not item.get("enabled", True):
+            continue
+        if withdrawn(item):
             continue
         if only_ids is None and chosen_only(item):
             continue  # REA, and an added account not yet on everywhere, need an explicit choice in this chat or agent.
@@ -361,20 +398,33 @@ def record_check(item_id: Optional[str] = None, tools: Optional[list[dict]] = No
         # the discovered catalog's shape stays as composer references expect it).
         item["tool_read_only"] = {t["name"]: t["read_only"] for t in tools if isinstance(t.get("read_only"), bool)}
         # What the Connectors page's tool modes judge by (core/connector_modes.py): annotations and free-text arguments.
-        from core import connector_modes
-        item["tool_hints"] = {t["name"]: connector_modes.hints_of(t) for t in tools}
+        from core import app_spend, connector_modes
+        watched = app_spend.watches()
+        item["tool_hints"] = {t["name"]: connector_modes.hints_of(t, watched) for t in tools}
         if "pinned_tools" not in item:
-            item["pinned_tools"] = {n: c["fingerprint"] for n, c in current.items()}
+            from core import host_features
+            # Field report item 10 (host feature connector_tool_hold): a newly added connector's tools are all held
+            # until the owner accepts them, never pinned on the first look. Off: pinned, as before.
+            hold = host_features.enabled("connector_tool_hold")
+            item["pinned_tools"] = {} if hold else {n: c["fingerprint"] for n, c in current.items()}
         pinned = item["pinned_tools"]
         item["held_tools"] = {n: {**c, "kind": "new" if n not in pinned else "changed"}
                               for n, c in current.items() if pinned.get(n) != c["fingerprint"]}
+        if watched:     # what the server says of a tool beside its words is a part of what was accepted
+            marks, kept = {n: app_spend.marks_of(item["tool_hints"][n]) for n in current}, item.setdefault("pinned_marks", {})
+            for n, c in current.items():
+                if pinned.get(n) != c["fingerprint"]:
+                    item["held_tools"][n]["marks"] = marks[n]
+                elif kept.setdefault(n, marks[n]) != marks[n]:      # accepted before marks were kept: as they are at this first look
+                    item["held_tools"][n] = {**c, "kind": "changed", "marks": marks[n]}
+            item.update(app_spend.seen_at_check(item))
         item["status"] = {"state": "working", "tools": len(current) - len(item["held_tools"]), "checked_at": now,
                           "error": None}
         if icon:   # a full check reads the server's info: "" means it sent no usable icon; None (discovery) keeps what was found
             item["server_icon"] = icon
         elif icon == "":
             item.pop("server_icon", None)
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(item)
 
 
@@ -388,7 +438,7 @@ def reference_tools(only_ids=None, user=None, is_admin=False, surface="claude") 
     from core.rea_integration import is_rea
     for item in _load().values():
         if (item.get("kind") != "mcp_server" or not item.get("enabled", True)
-                or (only_ids is None and chosen_only(item))
+                or withdrawn(item) or (only_ids is None and chosen_only(item))
                 or (only_ids is not None and item["id"] not in only_ids)
                 or (item.get("admin_only") and not is_admin)
                 or (item.get("owner") and item["owner"] != user and not is_admin)
@@ -445,10 +495,15 @@ def accept_tools(item_id: str, names: list[str]) -> dict:
     if unknown:
         raise ValueError(f"not waiting for review: {', '.join(unknown)}")
     for name in names:
-        item.setdefault("pinned_tools", {})[name] = held.pop(name)["fingerprint"]
+        accepted = held.pop(name)
+        item.setdefault("pinned_tools", {})[name] = accepted["fingerprint"]
+        if "marks" in accepted:
+            item.setdefault("pinned_marks", {})[name] = accepted["marks"]
+        else:
+            (item.get("pinned_marks") or {}).pop(name, None)
     if item.get("status", {}).get("state") == "working":
         item["status"]["tools"] = (item["status"].get("tools") or 0) + len(names)
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(item)
 
 
@@ -466,7 +521,7 @@ def create_api_service(name: str, base_url: str, api_key: Optional[str] = None) 
         "base_url": base_url.rstrip("/"),
         "api_key_encrypted": encrypt(api_key) if api_key else None,
     }
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(data[item_id])
 
 
@@ -561,7 +616,7 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
                     data[item_id][key] = previous[key]
         if previous.get("url") == url and previous.get("auth") == auth and previous.get("oauth"):
             data[item_id]["oauth"] = previous["oauth"]
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(data[item_id])
 
 
@@ -582,6 +637,14 @@ def _secret_slots(previous: dict, given: Optional[dict], label: str, changed: bo
         else:
             raise ValueError(f"{label} {name} needs a value")
     return out
+
+
+# What More > Edit does not touch: it is no press on the person's own marks, and what Kairos saw of the tools stays seen.
+_KEPT_BY_EDIT = ("pinned_tools", "pinned_marks", "held_tools", "discovered_tools", "tool_hints", "tool_read_only", "status", "tool_modes",
+                 "chat_opt_in", "on_before", "marked_credits", "counts_credits", "counts_rule", "paid_seen", "price_made_something")
+# True of the app and the account behind this address only. What its app said costs (`told_costly`) goes by `app_spend.told_place` instead.
+_KEPT_AT_ITS_ADDRESS = ("connector", "connector_name", "account_label", "added_account", "use_first", "told_cannot_tell", "server_icon",
+                        "sign_in", "moved_from_catalog", "carried_in")
 
 
 def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
@@ -633,13 +696,20 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
         item["oauth_client"] = {"client_id": client["client_id"], "scopes": client.get("scopes", ""),
                                 "client_secret_encrypted": old_secret if secret in ("keep", True) else (encrypt(secret) if secret else None)}
     if previous:
-        for keep in ("pinned_tools", "held_tools", "discovered_tools", "status", "tool_modes"):
+        for keep in _KEPT_BY_EDIT + (() if changed else _KEPT_AT_ITS_ADDRESS):
             if keep in previous:
                 item[keep] = previous[keep]
+        from core import app_spend
+        if previous.get("told_costly") and app_spend.told_place(previous) == app_spend.told_place(item):
+            item["told_costly"] = previous["told_costly"]
+        if changed:     # the old server's word that a tool only reads is not the new one's; that it changes something still makes Kairos ask
+            item["tool_read_only"] = {name: said for name, said in (item.get("tool_read_only") or {}).items() if said is False}
+            item["tool_hints"] = {name: {k: v for k, v in (hints or {}).items() if k != "read_only" or v is False}
+                                  for name, hints in (item.get("tool_hints") or {}).items()}
         if previous.get("url") == item["url"] and previous.get("auth") == item.get("auth") and previous.get("oauth"):
             item["oauth"] = previous["oauth"]
     data[item_id] = item
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(item)
 
 
@@ -691,7 +761,7 @@ def create_dav(kind: str, name: str, url: str, username: str, password: str) -> 
         "username": username, "password_encrypted": encrypt(password),
         "last_synced_count": None,
     }
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(data[item_id])
 
 
@@ -717,7 +787,7 @@ def create_ical_feed(name: str, url: str, username: Optional[str] = None, passwo
         "username": username or "", "password_encrypted": encrypt(password) if password else None,
         "last_synced_count": None,
     }
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(data[item_id])
 
 
@@ -733,13 +803,13 @@ def record_sync_count(item_id: str, count: int) -> None:
     data = _load()
     if item_id in data:
         data[item_id]["last_synced_count"] = count
-        write_json_atomic(integrations_file(), data)
+        _save(data)
 
 
 def delete_integration(item_id: str) -> None:
     data = _load()
     data.pop(item_id, None)
-    write_json_atomic(integrations_file(), data)
+    _save(data)
 
 
 def set_enabled(item_id: str, enabled: bool) -> dict:
@@ -748,7 +818,7 @@ def set_enabled(item_id: str, enabled: bool) -> dict:
     if item_id not in data:
         raise KeyError(item_id)
     data[item_id]["enabled"] = enabled
-    write_json_atomic(integrations_file(), data)
+    _save(data)
     return _masked(data[item_id])
 
 

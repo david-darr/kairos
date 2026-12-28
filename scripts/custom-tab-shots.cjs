@@ -58,6 +58,8 @@ const server = http.createServer(async (req, res) => {
     else if (p === '/api/videos') value = [studioProject];
     else if (/^\/api\/tab-studio\/videos\/[^/]+\/resources$/.test(p)) value = { assets: [], renders: [], jobs: [], thumbnail: null };
     else if (p === '/api/designs') value = [];
+    else if (p === '/api/tab-studio/features') value = { studio_drafts: false, studio_storyboard: false, studio_compare: false, delivery_digest: false };
+    else if (p === '/api/style-packs') value = { packs: [], built_in: [] };
     else if (p.startsWith('/api/tab-studio/tokens/')) value = { variables: {}, font_css: '' };
     else if (p.startsWith('/api/addons/roblox/files/')) {
       const file = path.join(root, 'addon_packages', 'roblox', p.slice('/api/addons/roblox/files/'.length));

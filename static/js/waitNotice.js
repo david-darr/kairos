@@ -17,6 +17,8 @@ export function waitNotice(entry, now, lastContact) {
   }
   if (entry.permission || entry.stopping || !entry.connected) return null;
   if (entry.waitingOnOpenAI) return { state: 'waiting', label: 'Waiting on OpenAI', detail: '' };
+  // Kairos itself is what takes long: it reads the chat's folder, so that what the reply changes can be undone.
+  if (entry.readingFolder && !entry.text) return { state: 'waiting', label: 'Reading the folder for undo…', detail: '' };
   if (entry.text || !entry.waitingSince) return null;
   const waited = now / 1000 - entry.waitingSince;
   if (waited < WAIT_NOTICE_SECONDS) return null;

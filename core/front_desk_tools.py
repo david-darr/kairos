@@ -139,7 +139,11 @@ async def _execute(name, args, ctx):
         return json.dumps(routing.projects(), ensure_ascii=False)
     if name in {"fd_start_task", "fd_make"} and (session.get("thread") or {}).get("opened_by") == "task":
         return "Not run: " + TASK_FRAME + "."
-    if name in {"fd_route", "fd_start_task", "fd_make", "fd_forge_propose"} and ctx.turn_taint and ctx.turn_taint.tainted:
+    from core import full_autonomy
+    tainted = bool(ctx.turn_taint and ctx.turn_taint.tainted)
+    # Under full_autonomy the work goes ahead and carries the mark: a routed card by task_service, a task by `outside`.
+    carried = tainted and name != "fd_forge_propose" and full_autonomy.on_for(ctx.agent_id, ctx.session_id)
+    if name in {"fd_route", "fd_start_task", "fd_make", "fd_forge_propose"} and tainted and not carried:
         if name == "fd_route":
             target = routing.exact_bot(args["bot"])
             return await _suggest(f"Hand this to {target['name']}?", routing.compose_task(
@@ -154,7 +158,8 @@ async def _execute(name, args, ctx):
         task = await _await(_service("front_desk_tasks").start(args.get("ask") or args["brief"],
             origin="make" if name == "fd_make" else "asked", kind="make" if name == "fd_make" else "task",
             make_kind=args.get("kind"), why=args.get("why"), send_id=f"fd:{_turn_key(ctx, session)}:{name}:" +
-            hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()[:24]))
+            hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()[:24],
+            **({"outside": full_autonomy.CARRIED} if carried else {})))
         post_card(ctx.session_id, "task_link", {"task_id": task["id"]}, key=f"fd:task:{task['id']}")
         return json.dumps({"task_id": task["id"], "message": "On it."})
     if name == "fd_suggest":
@@ -163,6 +168,15 @@ async def _execute(name, args, ctx):
         return "\n".join([await _suggest(item["title"], item.get("detail", ""), ctx) for item in args["items"]])
     if name == "fd_save_draft":
         return json.dumps(await _await(_service("front_desk_drafts").save(**args)), default=str)
+    if name == "fd_remind":
+        from services import kip_reminders
+        if not kip_reminders.enabled():
+            return "Not run: reminders are not available yet."
+        try:
+            made = kip_reminders.add(args["what"], args["when"], args.get("repeat", "none"))
+        except ValueError as error:
+            return "Not run: " + str(error)
+        return json.dumps({"reminder": made, "message": f"Set for {made['when_label']}."}, ensure_ascii=False)
     if name == "fd_chips":
         from core import permissions
         if not any(m.get("role") == "user" for m in session.get("messages", [])):
@@ -212,6 +226,10 @@ TOOLS = [
     _definition("fd_save_draft", "Save a local email draft. This never sends.", _schema({"to": _text(1000),
         "subject": _text(1000), "body": _text(8000), "in_reply_to": _text(200), "account": _text(200),
         "source_row": _text(200)}, ("to", "subject", "body")), "draft"),
+    _definition("fd_remind", "Set a reminder the person asked for. It arrives here as a Reminder notice when due. "
+        "when is the local date and time, 'YYYY-MM-DD HH:MM'; tell the person the time the result gives.",
+        _schema({"what": _text(200), "when": _text(32), "repeat": _text(10, enum=["none", "daily", "weekdays", "weekly"])},
+                ("what", "when")), "draft"),
     _definition("fd_chips", "Offer one to four short reply choices after your answer.", _schema({"options": {
         "type": "array", "maxItems": 4, "items": _text(120)}}, ("options",)), "draft"),
 ]

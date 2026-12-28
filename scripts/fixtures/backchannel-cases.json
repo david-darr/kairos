@@ -25,5 +25,13 @@
   {"text": "go", "asked": false, "expect": false},
   {"text": "good fine cool nice sure", "asked": false, "expect": false},
   {"text": "that sounds like a great idea, do it", "asked": false, "expect": false},
-  {"text": "", "asked": false, "expect": false}
+  {"text": "", "asked": false, "expect": false},
+  {"text": "Kip", "asked": false, "expect": false},
+  {"text": "Maya", "asked": false, "expect": false},
+  {"text": "yeah Kip", "asked": false, "expect": false},
+  {"text": "okay send it", "asked": false, "expect": false},
+  {"text": "right, East Hall", "asked": false, "expect": false},
+  {"text": "ok go ahead", "asked": false, "expect": false},
+  {"text": "yeah the third one", "asked": false, "expect": false},
+  {"text": "no no", "asked": false, "expect": false}
 ]

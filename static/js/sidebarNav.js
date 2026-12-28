@@ -319,7 +319,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
     pending++;
     let actions;
     try {
-      const { chatRowActions } = await import('./chatRowActions.js');
+      const [{ chatRowActions }] = await Promise.all([import('./chatRowActions.js'), import('./chatArchive.js').then(m => m.archiveOn())]);
       actions = chatRowActions({ session, row: button, reload: load,
         projects: async () => (projects ||= await api('/api/projects').catch(() => null)) || [] });
     } finally { pending--; }
@@ -439,6 +439,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   });
   const onChats = () => { clearTimeout(timer); timer = setTimeout(load, 200); };
   document.addEventListener('kairos:chat-session', onChats);
+  document.addEventListener('kairos:chat-archive', onChats);   // chats archived or brought back (chatArchive.js)
   document.addEventListener('kairos:chat-trash', onChats);   // chats deleted or restored (chatTrash.js)
   const offFold = onFoldChange(() => paint());
   load();
@@ -493,7 +494,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   cleanup = () => {
     disposed = true; clearTimeout(timer); clearTimeout(retry); clearTimeout(midnight); clearTimeout(hideTimer); unsubscribe(); kip.dispose();
     watchPrimary.disconnect(); watchPage.disconnect(); watchRail.disconnect();
-    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-trash', onChats); document.removeEventListener('kairos:chat-session', syncFresh); offFold();
+    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-archive', onChats); document.removeEventListener('kairos:chat-trash', onChats); document.removeEventListener('kairos:chat-session', syncFresh); offFold();
     document.removeEventListener('kairos:chat-history', onHistory);
     document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey);
     removeEventListener('resize', place); removeEventListener('focus', onWake); document.removeEventListener('visibilitychange', onWake);

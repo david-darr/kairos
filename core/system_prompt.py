@@ -71,6 +71,17 @@ DESIGN_CANVAS_LINE = ("\n\n" + _DESIGN_CANVAS_START + " "
                       "with no generator and no exact photo, draw one bold flat illustration in code rather than use a poor stock photo; "
                       "logos, icons, diagrams and flat illustration are drawn as inline SVG, with care. "
                       "To make a video, pick a look with creative_direction, then video_create with a beat sheet, video_preview, and video_render.")
+_FILM_LINE = "To make a video, pick a look with creative_direction, then video_create with a beat sheet, video_preview, and video_render."
+_OWN_FILM_LINE = ("To make a video: video_create, video_preview, video_render. Its direction comes from its subject, not from a look or an earlier film, unless the person "
+                  "named a style; creative_direction is for designs, and for a video only when they did.")
+
+
+def _films(prompt: str) -> str:
+    """The line on making a video, with films directed from their subject (host feature studio_free_direction)."""
+    from core import video_direction
+    return prompt.replace(_FILM_LINE, _OWN_FILM_LINE) if video_direction.on() else prompt
+
+
 # 2026-10-28: the index of how-to skills for extending Kairos (skill_templates/kairos-developer).
 DEVELOPER_LINE = ("\n\nTo build or automate something with Kairos itself (a tab, skill, integration, routine, agent "
                   "or code project), read_skill kairos-developer first.")
@@ -96,10 +107,58 @@ DETAILED_REPLY_STYLE = (
 )
 
 
+# 2.4.0 Chat §1: answer directly instead of narrating the work, behind host feature direct_answers.
+# evals/direct_answers holds the 30 paired prompts these rules are measured against.
+DIRECT_ANSWER_RULES = (
+    "Answer directly: the first sentence gives the answer, the result, or what blocked it. "
+    "Do not open with \"I'll\", \"Let me\", \"Great question\" or a restatement of the request, and do not narrate the "
+    "steps you took (\"First I checked…, then I ran…\"). "
+    "When a check, test or command failed, say which one and what it said; never say it works, is fixed or passes "
+    "unless the results show it. "
+    "End with the outcome, the link to what you made, or a real limitation, not a summary of what you did. "
+    "Give a plan only when asked for one or when a choice needs the person's decision. "
+    "When the person asks for a detailed report or a set format, give all of it: directness never drops requested detail."
+)
+
+
+# 2.4.0 Token §4 (host feature short_routine_outcomes): a routine turn ends in a short outcome. The steps are already
+# drawn for the person from the tool events (static/js/chatWorkStrip.js), so words that repeat them are wasted output.
+ROUTINE_OUTCOME_RULES = (
+    "For routine work (reading, searching, a small edit, a check) call the tools you need one after another without "
+    "stopping to describe each result, then write once at the end: the outcome in one to three sentences. The steps "
+    "are already shown to the person, so do not repeat them. Depth, code, media, documents and any format the person "
+    "asked for are never shortened."
+)
+
+
+# One drawing for every model (host feature reply_shapes): without this each model has its own habit, a flow drawn with
+# dashes and arrows, a warning as an emoji in bold (evals/side_by_side holds the eight prompts it is measured against).
+# A shape is named only while Kairos draws it (chat_maths, chat_note_boxes).
+def reply_shapes() -> str:
+    from core import host_features
+    if not host_features.enabled("reply_shapes"):
+        return ""
+    lines = ["Kairos draws these; use them when the content calls for one, never for decoration.",
+             "A flow, sequence, states or a structure: a ```mermaid code block, never a drawing made of characters.",
+             "A comparison of several things: a table with short cells. Steps in order: a numbered list."]
+    if host_features.enabled("chat_note_boxes"):
+        lines.append("A warning or note the reader must not miss: a quote whose first line is exactly [!WARNING] or [!NOTE] "
+                     "(also [!TIP], [!IMPORTANT], [!CAUTION]), then the text on the next quoted line, with no emoji.")
+    if host_features.enabled("chat_maths"):
+        lines.append("A formula: LaTeX in $...$ inside a sentence or $$...$$ on its own line. An amount of money is plain text: $5.")
+    return "\n\nHow a reply is drawn: " + " ".join(lines)
+
+
 def reply_guidance(direct: bool | None) -> str:
     if direct is None:
         return ""
-    return "\n\n" + (REPLY_STYLE if direct else DETAILED_REPLY_STYLE)
+    guidance = "\n\n" + (REPLY_STYLE if direct else DETAILED_REPLY_STYLE)
+    from core import host_features
+    if host_features.enabled("direct_answers"):
+        guidance += " " + DIRECT_ANSWER_RULES
+    if direct and host_features.enabled("short_routine_outcomes"):
+        guidance += " " + ROUTINE_OUTCOME_RULES
+    return guidance + reply_shapes()
 
 
 def direct_replies() -> bool:
@@ -123,7 +182,11 @@ def _computer_addendum(is_admin: bool, available: bool = True) -> str:
             "Look narrowly (read with query, or since=\"latest\" after acting), batch routine input with steps, and "
             "use verify at checkpoints, not after every action. A met verify is evidence only: a step left for the "
             "person is never done until they do it.")
-    from core import settings
+    from core import host_features, settings
+    if host_features.enabled("computer_named_controls"):
+        guidance += (" In steps, click and type also take control {role, name} (the exact name) in place of a ref, for a control "
+                     "that only appears later; it must match exactly one. wait with a control waits until it appears, or with "
+                     "until: enabled or gone, for at most seconds.")
     if is_admin and (settings.get_setting("computer_use") or {}).get("desktop"):
         guidance += (" The computer also has a desktop with a file manager, text editor, PDF viewer, image viewer "
                      "and LibreOffice Writer, Calc and Impress (launch them with launch); files stay in its Documents folder. "
@@ -185,14 +248,14 @@ You also have file-tool access to user-built tab source through custom-tabs/<slu
 
 
 _SHELL_ADDENDUM = """
-You also have shell access (Bash) in Kairos's own source repo — admin-only, David's ask 2026-09-02, no restriction beyond that (no command blocklist). Use it to actually run/verify code you or another session wrote, e.g. a compile check or a test, not just read it."""
+You also have shell access (Bash) in Kairos's own source repo — admin-only, no restriction beyond that (no command blocklist). Use it to actually run/verify code you or another session wrote, e.g. a compile check or a test, not just read it."""
 
 _EXTERNAL_SHELL_ADDENDUM = """
-You also have a run_shell tool — admin-only (David's ask 2026-09-02), no restriction beyond that. Use it to actually run/verify code you wrote (a compile check, a test), not just read it."""
+You also have a run_shell tool — admin-only, no restriction beyond that. Use it to actually run/verify code you wrote (a compile check, a test), not just read it."""
 
 
 def for_claude(is_admin: bool = False, computer_available: bool = True, reply_style: bool | None = None) -> str:
-    return (_SHARED_CORE + _claude_addendum() + DEVELOPER_LINE + (_SHELL_ADDENDUM if is_admin else "") + _computer_addendum(is_admin, computer_available)
+    return (_films(_SHARED_CORE) + _claude_addendum() + DEVELOPER_LINE + (_SHELL_ADDENDUM if is_admin else "") + _computer_addendum(is_admin, computer_available)
             + reply_guidance(reply_style))
 
 
@@ -222,7 +285,7 @@ ASK_USER_GUIDANCE = "When you need the person to choose or clarify before contin
 def for_external(is_admin: bool = False, allow_user_tab_source: bool = False, computer_available: bool = True,
                  reply_style: bool | None = None) -> str:
     tab_access = _EXTERNAL_CUSTOM_TABS_ADDENDUM if allow_user_tab_source else ""
-    return (_SHARED_CORE + _EXTERNAL_ADDENDUM + DEVELOPER_LINE + "\n\n" + ASK_USER_GUIDANCE + tab_access + (_EXTERNAL_SHELL_ADDENDUM if is_admin else "")
+    return (_films(_SHARED_CORE) + _EXTERNAL_ADDENDUM + DEVELOPER_LINE + "\n\n" + ASK_USER_GUIDANCE + tab_access + (_EXTERNAL_SHELL_ADDENDUM if is_admin else "")
             + _computer_addendum(is_admin, computer_available) + reply_guidance(reply_style))
 
 

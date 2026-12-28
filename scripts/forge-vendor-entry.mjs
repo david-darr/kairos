@@ -1,5 +1,5 @@
 export { basicSetup } from 'codemirror';
-export { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
+export { Decoration, EditorView, GutterMarker, WidgetType, gutter, gutterLineClass, gutterWidgetClass, keymap, lineNumbers } from '@codemirror/view';
 export { EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 export { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 export { tags } from '@lezer/highlight';

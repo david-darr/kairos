@@ -53,8 +53,13 @@ function write(key, { replace = false, state = null } = {}) {
   } catch { /* An address that cannot be written leaves the page as it is. */ }
 }
 
+// A window tab was pressed and its page is awaited (app.js tabFade): what the page still standing there writes now would take the
+// address, and the open tab with it, back from the page the person chose last.
+let leaving = false;
+export function pageLeaving(on) { leaving = on; }
 // The page on screen moved to (tab, options). `replace` for a redirect or refinement; `title` names its window tab.
 export function noteRoute(tab, options = {}, { replace = false, title = '' } = {}) {
+  if (leaving) return null;
   let key = formatRoute(tab, options);
   if (!key) return null;
   if (chatWindow) {
@@ -176,8 +181,10 @@ export function initRouter(appHooks, { singleChatWindow = false } = {}) {
   installDesktopKeys();
 }
 
-// The address this window was opened on, read once at start-up.
+// The address this window was opened on, read once at start-up. Served from a folder (the website's demo, at /demo/), the
+// folder names no page: only what follows it counts, so the demo opens on Home without "That page does not exist".
 export function startRoute() {
+  if (!routingOn) return parseRoute('http://kairos/' + location.search + location.hash, 'http://kairos');
   return parseRoute(location.href, location.origin);
 }
 export const currentPageRoute = () => pageKey;

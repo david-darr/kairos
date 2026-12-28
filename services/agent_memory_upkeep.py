@@ -34,11 +34,8 @@ def _checked_path(agent_id):
 
 
 def _read_checked(agent_id):
-    try:
-        data = json.loads(_checked_path(agent_id).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (FileNotFoundError, ValueError, OSError):
-        return {}
+    data = store.read_state_file(_checked_path(agent_id))
+    return data if isinstance(data, dict) else {}
 
 
 def _save_checked(agent_id, checked):

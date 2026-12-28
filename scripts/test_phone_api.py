@@ -41,7 +41,7 @@ import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app as kairos  # noqa: E402
-from core import accounts, middleware, mobile_activity, phone_devices, phone_push  # noqa: E402
+from core import accounts, host_features, middleware, mobile_activity, phone_devices, phone_push  # noqa: E402
 from core import settings as settings_store  # noqa: E402
 from core.auth import SESSION_COOKIE_NAME, auth_manager  # noqa: E402
 from routes import auth_routes  # noqa: E402
@@ -1293,10 +1293,104 @@ class Push(Base):
             r = BROWSERS["ana"].put("/api/phone/push/relay", json={"url": bad})
             self.assertEqual(r.status_code, 400, bad)
         self.assertEqual(phone_push.relay_url(), self.relay.url, "a refused address changes nothing")
-        self.assertEqual(BROWSERS["ana"].put("/api/phone/push/relay", json={"url": " https://relay.example/ "}).json(), {"url": "https://relay.example"})
-        self.assertEqual(BROWSERS["ana"].get("/api/phone/push/relay").json(), {"url": "https://relay.example"})
+        for on, more in ((True, {"mode": "own", "default_available": False}), (False, {})):   # off: an older page's answer
+            with self.subTest(on), patch.dict(host_features.FEATURES, {"phone_push_default": on}):
+                self.assertEqual(BROWSERS["ana"].put("/api/phone/push/relay", json={"url": " https://relay.example/ "}).json(), {"url": "https://relay.example", **more})
+                self.assertEqual(BROWSERS["ana"].get("/api/phone/push/relay").json(), {"url": "https://relay.example", **more})
         self.use_relay("")
         self.assertIsNone(phone_push.relay_url())
+
+    # -- the relay every install starts with (host feature phone_push_default) --------------------------------------
+    def with_default(self, address=None):
+        """The feature on, with the pretend relay standing in for the live one. Nothing here can reach the live one."""
+        for change in (patch.dict(host_features.FEATURES, {"phone_push_default": True}),
+                       patch.dict(os.environ, {phone_push.DEFAULT_RELAY_ENV: self.relay.url if address is None else address})):
+            change.start()
+            self.addCleanup(change.stop)
+        settings_store.update_settings(**{phone_push.RELAY_SETTING: None})
+
+    def relay_page(self, **body):
+        r = BROWSERS["ana"].put("/api/phone/push/relay", json=body) if body else BROWSERS["ana"].get("/api/phone/push/relay")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def notice(self, client=None):
+        return {d["id"]: d.get("notifications") for d in (client or BROWSERS["ana"]).get("/api/phone/devices").json()["devices"]}[self.device]
+
+    def test_a_new_install_sends_phone_pushes_with_nothing_set_up(self):
+        self.with_default()
+        self.assertEqual(self.relay_page(), {"url": "", "mode": "default", "default_available": True})
+        self.assertEqual(self.notice(), "not_allowed", "paired, but it has not sent its push token")
+        self.register()
+        self.assertEqual(self.notice(), "on")
+        run_id, _ = self.run_for(self.ana, "ana")
+        mobile_activity.publish(run_id, {}, "completed")
+        mobile_activity.enqueue(run_id, "completed")
+        self.deliver()
+        self.assertEqual(len(self.relay.pushes), 1)
+        self.assertNotIn("THE-PRIVATE-REPLY-TEXT", repr(self.relay.seen))
+
+    def test_off_and_an_admins_own_relay_are_kept_and_never_replaced_by_the_default(self):
+        self.with_default(address="https://default-relay.example")
+        own = self.relay_page(mode="own", url=self.relay.url)
+        self.assertEqual((own["mode"], own["url"], phone_push.relay_url()), ("own", self.relay.url, self.relay.url))
+        self.assertEqual(self.relay_page(mode="off")["mode"], "off")
+        self.assertIsNone(phone_push.relay_url())
+        self.register()
+        self.assertEqual(self.notice(), "off")
+        run_id, _ = self.run_for(self.ana, "ana")
+        mobile_activity.publish(run_id, {}, "completed")
+        mobile_activity.enqueue(run_id, "completed")
+        self.assertEqual(self.outbox(), [], "off queues nothing")
+        # An older page sends only an address: empty meant "no notifications", and still does.
+        self.assertEqual(self.relay_page(mode="default")["mode"], "default")
+        self.assertEqual(phone_push.relay_url(), "https://default-relay.example")
+        self.assertEqual(self.relay_page(url="")["mode"], "off")
+        # What was saved by hand and is not a relay address is off, not somebody else's relay.
+        for broken in ("http://relay.example", "https://relay.example/path", 5, ""):
+            settings_store.update_settings(**{phone_push.RELAY_SETTING: broken})
+            self.assertEqual(phone_push.relay_choice(), ("off", None), broken)
+        self.assertEqual(BROWSERS["ana"].put("/api/phone/push/relay", json={"mode": "own", "url": ""}).status_code, 400)
+        self.assertEqual(BROWSERS["ana"].put("/api/phone/push/relay", json={"mode": "surprise"}).status_code, 422)
+        for mode in ("default", "off", "own"):
+            self.assertEqual(BROWSERS["ben"].put("/api/phone/push/relay", json={"mode": mode, "url": "https://x.example"}).status_code, 403)
+
+    def test_an_empty_address_saved_while_the_feature_is_off_stays_off_when_it_comes_on(self):
+        with patch.dict(host_features.FEATURES, {"phone_push_default": False}):
+            self.use_relay("")
+            self.assertEqual(BROWSERS["ana"].get("/api/phone/push/relay").json(), {"url": ""}, "the old page's answer is unchanged")
+            self.assertNotIn("notifications", BROWSERS["ana"].get("/api/phone/devices").json()["devices"][0])
+        with patch.dict(host_features.FEATURES, {"phone_push_default": True}), \
+                patch.dict(os.environ, {phone_push.DEFAULT_RELAY_ENV: self.relay.url}):
+            self.assertEqual(phone_push.relay_choice(), ("off", None))
+
+    def test_the_feature_off_or_the_default_taken_out_means_no_relay(self):
+        settings_store.update_settings(**{phone_push.RELAY_SETTING: None})
+        with patch.dict(os.environ, {phone_push.DEFAULT_RELAY_ENV: self.relay.url}):
+            self.assertEqual(phone_push.relay_choice(), ("default", self.relay.url), "on by default since 2.4.0")
+            with patch.dict(host_features.FEATURES, {"phone_push_default": False}):
+                self.assertIsNone(phone_push.relay_url(), "no relay with the feature off")
+        for none in ("off", "", "not an address"):
+            with self.subTest(none):
+                self.with_default(address=none)
+                self.assertEqual(self.relay_page(), {"url": "", "mode": "off", "default_available": False})
+                self.assertEqual(BROWSERS["ana"].put("/api/phone/push/relay", json={"mode": "default"}).status_code, 400)
+
+    def test_the_page_says_when_the_relay_did_not_take_a_phone(self):
+        self.with_default()
+        self.register()
+        mobile_activity.phone_set_relay(self.device, {"url": self.relay.url, "refused": True})
+        self.assertEqual(self.notice(), "refused")
+        self.register(apns_token=APNS2)
+        self.assertEqual(self.notice(), "on", "a new token is tried again")
+
+    def test_the_shipped_default_is_a_plain_https_address_and_no_suite_can_reach_it(self):
+        self.assertEqual(phone_push.check_relay_url(phone_push.DEFAULT_RELAY), phone_push.DEFAULT_RELAY)
+        self.assertTrue(phone_push.DEFAULT_RELAY.startswith("https://"))
+        self.assertEqual(os.environ.get(phone_push.DEFAULT_RELAY_ENV), "off")
+        with patch.dict(host_features.FEATURES, {"phone_push_default": True}):
+            settings_store.update_settings(**{phone_push.RELAY_SETTING: None})
+            self.assertIsNone(phone_push.relay_url())
 
     def test_with_no_relay_address_nothing_is_queued_or_sent_and_nothing_breaks(self):
         self.use_relay("")
@@ -1612,6 +1706,10 @@ class Push(Base):
         self.assertEqual(phone_push.native_alert("bot_results", {"agent_id": "b1"}),
                          {"notice": "workDone", "link": "kairos-agents://bot/b1", "thread_id": "bot-b1"})
         self.assertEqual(phone_push.native_alert("bot_needs_you", {"agent_id": "b1"})["notice"], "question")
+        # A bot's failure with no chat run behind it: "Couldn't finish", opens the bot, and no run to try again.
+        self.assertEqual(phone_push.message_for("failed", {"agent_id": "b1", "who": "Scout", "collapse_id": "kairos-bot-b1"}, {}),
+                         {"kind": "alert", "what": "needs_you", "who": "Scout", "collapse_id": "kairos-bot-b1", "notice": "workFailed",
+                          "link": "kairos-agents://bot/b1", "thread_id": "bot-b1"})
         # The relay takes the kind, who, the chat title, the link and the ids (relay/README.md); never message text.
         payload = {"session_id": "s1", "run_id": "t1", "request_id": "p1", "agent_id": "b1", "who": "Scout", "collapse_id": "kairos-t1",
                    "title": "Plan the launch", "text": "SECRET", "body": "SECRET"}
@@ -2002,6 +2100,151 @@ class StandingApprovals(Base):
         r = BROWSERS["ana"].post(f"/api/permissions/{request_id}/answer", json={"choice": "session"})
         self.assertEqual((r.status_code, r.json()), (200, {"status": "answered"}))
 
+
+class BotCall(Base):
+    """The iPhone app's call (kairos-ios CallSession.setUp, CallAPI.swift), request by request, with the phone's
+    token: what it reads to pick its defaults, the call record, a turn as an event stream, the interruption, the
+    end. The app has a call only in a bot's conversation; a Chats session has none to give it yet."""
+    EVENT_STREAM = {"Accept": "text/event-stream, application/x-ndjson;q=0.9"}   # CallStreams.accept
+
+    class Reply:
+        async def stream(self, messages, **_options):
+            for word in ("Hello ", "there."):
+                yield word
+
+        async def prepare(self):
+            pass
+
+        async def close(self):
+            pass
+
+    def setUp(self):
+        super().setUp()
+        from services import agent_calls
+        swap = patch.object(agent_calls, "Conversation", lambda endpoint, model: self.Reply())
+        swap.start()
+        self.addCleanup(swap.stop)
+        self.addCleanup(agent_calls._conversations.clear)
+        made = BROWSERS["ana"].post("/api/models", json={"name": "Call model", "base_url": "http://127.0.0.1:9/v1", "model": "m1", "kind": "local"})
+        self.assertEqual(made.status_code, 200, made.text)
+        self.endpoint = made.json()["id"]
+        self.addCleanup(lambda: BROWSERS["ana"].delete(f"/api/models/{self.endpoint}"))
+        bot = BROWSERS["ana"].post("/api/agents", json={"name": "Scout " + uuid.uuid4().hex[:6], "endpoint_id": self.endpoint})
+        self.assertEqual(bot.status_code, 200, bot.text)
+        self.bot = bot.json()["id"]
+        token, device = pair("ana")
+        self.addCleanup(phone_devices.revoke, "ana", device)
+        self.phone = phone(token)
+
+    def test_a_paired_phone_calls_a_bot_from_its_conversation(self):
+        ok = lambda r: (self.assertEqual(r.status_code, 200, r.text), r.json())[1]   # noqa: E731
+        speech = ok(self.phone.get("/api/speech/status"))
+        self.assertIsInstance(speech["engine_available"], bool)
+        self.assertTrue(all(isinstance(m["name"], str) and isinstance(m["downloaded"], bool) for m in speech["models"]))
+        self.assertIsInstance(speech["call_model"], str)
+        choice = next(c for c in ok(self.phone.get("/api/agent-calls/choices")) if c["id"] == self.endpoint)
+        self.assertEqual((choice["model"], choice["kind"], choice["slower"]), ("m1", "local", False))
+        self.assertIsInstance(ok(self.phone.get("/api/agent-calls/voices")).get("voices"), list)
+        self.assertIsInstance(ok(self.phone.get("/api/bot-voice/live-settings"))["idle_minutes"], int)
+        row = next(a for a in ok(self.phone.get("/api/agents")) if a["id"] == self.bot)
+        self.assertEqual(row["endpoint_id"], self.endpoint)
+        threads = ok(self.phone.get(f"/api/agents/{self.bot}/threads"))
+        self.assertEqual((threads["main_id"], threads["threads"]), (None, []))
+        parent = ok(self.phone.post(f"/api/agents/{self.bot}/threads", json={}))["id"]
+
+        call = ok(self.phone.post("/api/agent-calls", json={"parent_id": parent, "agent_id": self.bot, "endpoint_id": self.endpoint, "model": "m1"}))
+        self.assertEqual((call["parent_id"], call["agent_id"], call["ended"], call["jobs"]), (parent, self.bot, False, []))
+        ident = call["id"]
+        self.assertIn("prepare_ms", ok(self.phone.post(f"/api/agent-calls/{ident}/prepare")))
+        self.assertFalse(ok(self.phone.get(f"/api/agent-calls/{ident}"))["ended"])
+
+        turn = self.phone.post(f"/api/agent-calls/{ident}/turn", headers=self.EVENT_STREAM,
+                               json={"text": "Hi there", "request_id": str(uuid.uuid4()).upper()})
+        self.assertEqual(turn.status_code, 200, turn.text)
+        self.assertTrue(turn.headers["content-type"].startswith("text/event-stream"))
+        events = [json.loads(block[6:]) for block in turn.text.split("\n\n") if block.startswith("data: ")]
+        self.assertEqual("".join(e["delta"] for e in events if e["type"] == "text"), "Hello there.")
+        self.assertEqual(events[-1]["type"], "done")
+
+        self.assertEqual(ok(self.phone.post(f"/api/agent-calls/{ident}/interrupt", json={"spoken": True, "heard": ["Hello there."]})), {"ok": True})
+        self.assertTrue(ok(self.phone.post(f"/api/agent-calls/{ident}/end"))["ended"])
+        self.assertTrue(ok(self.phone.post(f"/api/agent-calls/{ident}/end"))["ended"], "ending twice is harmless")
+
+    def test_a_chats_session_takes_a_call_as_kairos_and_never_as_a_bot(self):
+        """2.4.0 step D: a Chats session with no bot takes a call as Kairos (host feature chat_calls). Naming a bot there is
+        still refused, and with the feature off a call record needs a bot's conversation, as before."""
+        chat = self.phone.post("/api/sessions", json={})
+        self.assertEqual(chat.status_code, 200, chat.text)
+        begin = lambda agent: self.phone.post("/api/agent-calls", json={"parent_id": chat.json()["id"], "agent_id": agent,   # noqa: E731
+                                                                        "endpoint_id": self.endpoint, "model": "m1"})
+        refused = (404, {"detail": "Agent conversation not found"})
+        r = begin(self.bot)
+        self.assertEqual((r.status_code, r.json()), refused, "a bot is not called in a chat that is not its own")
+        with patch.object(host_features, "_overrides", return_value={"chat_calls": False}):
+            for agent in (self.bot, ""):
+                r = begin(agent)
+                self.assertEqual((r.status_code, r.json()), refused)
+        r = begin("")
+        self.assertEqual((r.status_code, r.json()["agent_id"], r.json()["transcript"]["chat_lines"]), (200, "", True), r.text)
+        self.assertTrue(self.phone.post(f"/api/agent-calls/{r.json()['id']}/end").json()["ended"])
+
+    def test_a_paired_phone_runs_a_whole_chats_call_and_it_is_saved_in_the_chat(self):
+        """Call B (iPhone redesign): a call in a Chats session from the phone, on the call engine (host features
+        chat_calls, voice_transcript_control, call_recap). Spoken and typed turns are written into the saved chat as
+        call lines, Call settings reach the call, the end leaves one Call ended card, and no other account reaches it."""
+        from core import host_features
+        from core.session_manager import session_manager
+        from services import agent_calls
+        on = {"chat_calls", "voice_transcript_control", "call_recap"}
+        swaps = [patch.object(host_features, "enabled", side_effect=lambda name: name in on),
+                 patch.object(agent_calls, "schedule_summary", lambda call: None)]
+        for swap in swaps:
+            swap.start()
+            self.addCleanup(swap.stop)
+        ok = lambda r: (self.assertEqual(r.status_code, 200, r.text), r.json())[1]   # noqa: E731
+        chat = ok(self.phone.post("/api/sessions", json={}))["id"]
+
+        call = ok(self.phone.post("/api/agent-calls", json={"parent_id": chat, "agent_id": "", "endpoint_id": self.endpoint, "model": "m1"}))
+        ident = call["id"]
+        self.assertEqual((call["parent_id"], call["agent_id"], call["ended"]), (chat, "", False))
+        self.assertTrue(call["transcript"]["chat_lines"], "a Chats call writes its lines into the chat")
+        info = ok(self.phone.post(f"/api/agent-calls/{ident}/transcript", json={"keep": True, "keep_days": 30}))
+        self.assertTrue(info["keep"], info)
+
+        def turn(text, **extra):
+            r = self.phone.post(f"/api/agent-calls/{ident}/turn", headers=self.EVENT_STREAM,
+                                json={"text": text, "request_id": str(uuid.uuid4()).upper(), **extra})
+            self.assertEqual(r.status_code, 200, r.text)
+            events = [json.loads(block[6:]) for block in r.text.split("\n\n") if block.startswith("data: ")]
+            self.assertEqual("".join(e["delta"] for e in events if e["type"] == "text"), "Hello there.")
+        turn("Is the bike shop open?")
+        turn("And on Sunday?", typed=True)   # Call B's "Type to Kairos"
+
+        lines = [m for m in session_manager.get_session(chat)["messages"] if m.get("call_id") == ident and m.get("call_line")]
+        self.assertEqual([(m["role"], m["content"], bool(m.get("typed"))) for m in lines], [
+            ("user", "Is the bike shop open?", False), ("assistant", "Hello there.", False),
+            ("user", "And on Sunday?", True), ("assistant", "Hello there.", False)])
+
+        ben_token, ben_device = pair("ben")
+        self.addCleanup(phone_devices.revoke, "ben", ben_device)
+        ben = phone(ben_token)
+        self.assertEqual(ben.get(f"/api/agent-calls/{ident}").status_code, 404)
+        self.assertEqual(ben.post(f"/api/agent-calls/{ident}/end").status_code, 404)
+
+        self.assertTrue(ok(self.phone.post(f"/api/agent-calls/{ident}/end"))["ended"])
+        late = self.phone.post(f"/api/agent-calls/{ident}/turn", headers=self.EVENT_STREAM, json={"text": "Still there?", "request_id": "late"})
+        late_events = [json.loads(block[6:]) for block in late.text.split("\n\n") if block.startswith("data: ")]
+        self.assertNotIn("text", [e["type"] for e in late_events], "an ended call answers nothing")
+        self.assertFalse(any(m.get("content") == "Still there?" for m in session_manager.get_session(chat)["messages"]))
+
+        async def summary(*_args, **_kwargs):
+            yield "We checked the bike shop. It is open on Sunday."
+        with patch.object(agent_calls, "_summary_stream", summary):
+            asyncio.run(agent_calls.finalize(agent_calls.require(ident, "ana")))
+        cards = [m for m in session_manager.get_session(chat)["messages"] if m.get("call_summary_id") == ident]
+        self.assertEqual(len(cards), 1)
+        self.assertIn("**Kairos:**", cards[0]["call_details"]["transcript"])
+        self.assertIsNotNone(cards[0]["call_details"]["seconds"])
 
 class WrongPasswordsSlowDown(Base):
     def test_the_delay_grows_with_wrong_tries_and_is_capped(self):

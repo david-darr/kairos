@@ -21,7 +21,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, navigate,
   const openPopup = async () => {
     await js('document.body.click(); true');
     await js("document.querySelector('#overflow-plus-btn').click(); true");
-    await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.textContent.trim() === 'Connectors').click(); true");
+    await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => ['Manage connectors', 'Connectors'].includes(b.querySelector(':scope > span')?.textContent.trim()) && b.getClientRects().length).click(); true");
     await waitFor("!!document.querySelector('.connectors-popover .connectors-row')");
     await delay(350);
   };

@@ -1,6 +1,7 @@
 import { api, el, toast } from '../api.js';
 import { group, row, note, pill, toggle, empty } from '../settingsKit.js';
 import { SAFETY_CHANGED } from '../safetyBanner.js';
+import { renderSendSafety } from './settingsSendSafety.js';
 
 // Settings > General > Safety (field-report list, item 41, 2026-12-02; core/safety_controls.py): the kill switch and the
 // blocked-recipient list for this account, and for an admin the same two for every account on this Kairos.
@@ -74,7 +75,7 @@ export async function renderSafetyPanel(content) {
 
   function draw() {
     const allOn = !!state.all_accounts?.on;
-    root.replaceChildren(
+    root.replaceChildren(...[
       note('Two hard limits Kairos checks in code for every model, chat, bot and task. They never depend on a model following instructions.'),
       group({ title: 'Kill switch', description: 'One switch to stop and hold all automated work.' }, [
         switchRow('account'),
@@ -86,7 +87,10 @@ export async function renderSafetyPanel(content) {
         blockedEditor(state.blocked_all || [], 'all', saveList))
         : (state.blocked_all || []).length ? group({ title: 'Blocked for every account' }, [note(`Your admin also blocks: ${state.blocked_all.join(', ')}`)]) : null,
       status,
-    );
+      sendHost,
+    ].filter(Boolean));
   }
+  const sendHost = el('div', { class: 'safety-send' });
   draw();
+  renderSendSafety(sendHost).catch(() => {});
 }

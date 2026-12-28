@@ -234,7 +234,7 @@ def restore(upload_id, password, confirm, *, owner_user=None):
         _decrypt(source, password, plain)
         if server_busy():
             raise ValueError("Wait for running work and computers to stop before restoring")
-        manifest = backup.stage_restore(str(plain), disable_automations=True)
+        manifest = backup.stage_restore(str(plain))
         source.unlink(); source.with_suffix(".json").unlink()
         return {"restart_required": True, "manifest": manifest, "disable_automations": True}
     finally:

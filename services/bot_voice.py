@@ -104,12 +104,36 @@ async def selection(voice_id=None):
     return catalog["models"][0], voice
 
 
-async def audio_events(text, voice_id=None):
+async def audio_events(text, voice_id=None, pace=None):
     if not text.strip() or len(text) > 1600 or private_text(text):
         raise VoiceError("This speech block cannot be read aloud.")
     model, voice = await selection(voice_id)
-    async for item in call_voices.pcm(text, model, voice):
+    async for item in call_voices.pcm(text, model, voice, **({"pace": pace} if pace else {})):
         yield item
+
+
+SAMPLE = "Hello. This is how I sound."
+
+
+async def sample(voice_id=None) -> bytes:
+    """A short WAV of the voice a bot with this `voice_id` speaks with now, through the engine it speaks through (none
+    chosen, or one of an engine that is gone: the default voice, as in its notes and calls)."""
+    pcm, rate = bytearray(), None
+    async with asyncio.timeout(60):
+        async for item in audio_events(SAMPLE, voice_id):
+            rate = item.get("sample_rate", rate)
+            pcm.extend(item.get("audio", b""))
+            if len(pcm) > 10_000_000:
+                raise ValueError("Audio limit")
+    if type(rate) is not int or not 8000 <= rate <= 96000 or not pcm or len(pcm) % 2:
+        raise VoiceError("The voice engine returned incomplete audio.", 502)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(rate)
+        output.writeframes(pcm)
+    return buf.getvalue()
 
 
 async def note(bot_id, text, owner):

@@ -70,6 +70,38 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // A narrated beat lasts as long as its spoken line (the server measures it into `seconds`); others last their bars.
 export const beatSeconds = (b, p) => Number.isFinite(b.seconds) && b.seconds > 0 ? b.seconds : Number(b.bars) * 240 / (p.bpm || 120);
+// An undo or redo step as the next save of the video on the screen. A step was copied before later saves, so it still
+// names an older version, and the server refuses a save made from one (another device's change must never be replaced).
+export const asNextSave = (step, current) => ({ ...step, version: current.version, updated: current.updated });
+// The undo and redo steps after the editor takes `next` from the server in place of its own video. A step may only be
+// carried over versions this page made itself: `own` says this page's own action saved `next`, and exactly one version
+// higher says nothing else was saved between. Otherwise both lists end, or Undo would replace another device's change.
+export function stepsAfter({ p, undo, redo }, next, own = false) {
+  if (p && next.version === p.version) return { undo, redo };
+  if (p && own && next.version === p.version + 1) return { undo: [...undo, structuredClone(p)].slice(-30), redo: [] };
+  return { undo: [], redo: [] };
+}
+// Whether `next` is `p` with lines spoken and nothing else changed. Narrate saves nothing when every line is spoken, and
+// then answers with whatever is newest, which can be another device's change.
+export function onlyNarrated(p, next) {
+  const plain = value => Array.isArray(value) ? value.map(plain) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, plain(value[key])])) : value;
+  const rest = ({ version, updated, ...video }) => JSON.stringify(plain({ ...video, beats: video.beats.map(({ spoken, seconds, ...beat }) => beat) }));
+  return rest(p) === rest(next);
+}
+// The words a person typed in `mine` since `base`, for an edit that was refused: none that `latest` has, and no choice (a camera, a look).
+const TYPED = new Set(['title', 'text', 'sub', 'number', 'items', 'treatment', 'say', 'name', 'direction', 'idea']);
+function wordsIn(value, key = '') {
+  if (Array.isArray(value)) return value.flatMap(item => wordsIn(item, key));
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([name, inner]) => wordsIn(inner, name));
+  const words = TYPED.has(key) && ['string', 'number'].includes(typeof value) ? String(value).trim() : '';
+  return words && !(key === 'name' && /^(Overlay|Sound) \d+$/.test(words)) ? [words] : [];      // a new track names itself
+}
+export function typedWords(base, mine, latest) {
+  if (!base) return [];
+  const known = new Set([...wordsIn(base), ...wordsIn(latest)]);
+  return [...new Set(wordsIn(mine))].filter(words => !known.has(words));
+}
 export const totalSeconds = p => p.beats.reduce((s, b) => s + beatSeconds(b, p), 0);
 export const isNarrated = b => typeof b.say === 'string' && b.say.length > 0;
 
@@ -91,9 +123,16 @@ export function beatLabel(b) {
   if (b.kind === 'voxel') return b.voxel?.world ? `Blocky ${b.voxel.world.replace('-', ' ')}, ${b.voxel.time || 'day'}, ${b.voxel.shot || 'medium'} shot` : 'Blocky world';
   if (b.kind === 'world') return `${(b.world?.set || 'street')} world, ${b.world?.time || 'day'}`;
   if (b.kind === 'shot') return `Film shot, ${(b.shot?.environment || 'mist')}${b.shot?.subject?.kind && b.shot.subject.kind !== 'none' ? ' with a ' + b.shot.subject.kind : ''}`;
+  if (b.kind === 'screen') return b.screen?.source?.kind === 'demo' ? 'Kairos, recorded' : 'An app, recorded';
+  if (b.kind === 'drawn') return filmedWords(b) || 'Drawn by Kairos';
   if (b.kind === 'story') return b.say ? `${b.flashback ? 'Flashback: ' : ''}${b.say}` : `Story shot, ${b.story?.place || 'meadow'}`;
   return 'No text';
 }
+// A shot an AI camera filmed says so, and with which model (core/video_filmed.py).
+export const filmedWords = b => { const f = b?.drawn?.filmed; return !f ? '' : f.by ? `Filmed by AI (${f.by.service}, ${f.by.model})` : 'Waits to be filmed by AI'; };
+const waitsForFilm = b => b?.kind === 'drawn' && !!b.drawn?.filmed && !b.drawn.filmed.clip;
+/** Of the shots without pictures (`ids`), are there any that Kairos draws itself? The others wait for the AI camera. */
+export const drawsItself = (beats, ids) => ids.some(id => !waitsForFilm(beats.find(b => b.id === id)));
 // Chapters (long-form) as markers at the start of their beat.
 export function chapterMarks(p, list = clips(p)) {
   const at = new Map(list.map(c => [c.id, c.start]));
@@ -336,6 +375,28 @@ export const TRACK_KINDS = ['overlay', 'audio'];
 export const CLIP_KINDS = { overlay: ['text', 'image', 'shape', 'video'], audio: ['sound'] };
 export const CLIP_COLORS = ['text', 'dim', 'accent', 'accent-2', 'bg', 'surface', 'white', 'black'];
 export const CLIP_SHAPES = ['rect', 'ellipse', 'line', 'arrow'];
+// What the new editor's "More timeline tools" menu offers (tabs/studio/view.js): the work area, the tracks and the
+// shortcuts list, each also a key or a control of the old tool bar. A track's own row opens trackMenu.
+export function timelineMenu({ inPoint, outPoint, total = 0, tracks = [], showTracks = true } = {}) {
+  const has = Number.isFinite(inPoint) || Number.isFinite(outPoint), full = tracks.length >= MAX_TRACKS;
+  return [
+    { heading: has ? `Work area ${timecode(Number.isFinite(inPoint) ? inPoint : 0)} to ${timecode(Number.isFinite(outPoint) ? outPoint : total)}` : 'Work area' },
+    { value: 'mark-in', name: 'Start it at the playhead (I)' }, { value: 'mark-out', name: 'End it at the playhead (O)' },
+    { value: 'clear-work-area', name: 'Clear it (Alt + X)', disabled: !has },
+    ...(showTracks ? [{ heading: 'Tracks' },
+      { value: 'add-overlay', name: 'Add an overlay track', note: full ? `A video holds at most ${MAX_TRACKS} tracks` : 'Text, images and shapes', disabled: full },
+      { value: 'add-audio', name: 'Add a sound track', disabled: full },
+      ...tracks.map(t => ({ value: 'track', track: t.id, name: t.name, note: trackState(t) || (t.kind === 'audio' ? 'Mute, lock, rename or remove' : 'Hide, lock, rename or remove') }))] : []),
+    { heading: 'Help' }, { value: 'shortcuts', name: 'Keyboard shortcuts (?)' }];
+}
+const trackState = t => [t.hidden && (t.kind === 'audio' ? 'Muted' : 'Hidden'), t.locked && 'Locked'].filter(Boolean).join(', ');
+export function trackMenu(track) {
+  const audio = track.kind === 'audio';
+  return [{ heading: track.name }, { value: 'hidden', name: track.hidden ? (audio ? 'Unmute' : 'Show') : (audio ? 'Mute' : 'Hide') },
+    { value: 'locked', name: track.locked ? 'Unlock' : 'Lock' }, { value: 'rename', name: 'Rename', disabled: !!track.locked },
+    { value: 'remove', name: 'Remove', disabled: !!track.locked }];
+}
+
 export const MAX_TRACKS = 8, MAX_TRACK_CLIPS = 60, MAX_CLIPS = 200;
 const FRAME = 1 / FPS;
 const r4 = v => Math.round(v * 10000) / 10000;
@@ -438,6 +499,10 @@ export const timelineTime = (clip, own) => r4(clip.start + own - (clip.in || 0))
 export const animatedProps = clip => KEY_PROPS.filter(prop => clip.keys?.[prop]?.length);
 const plain = (clip, prop) => prop === 'x' ? clip.box.x : prop === 'y' ? clip.box.y : prop === 'scale' ? (clip.scale ?? 1) : prop === 'rotation' ? (clip.rotation ?? 0) : (clip.opacity ?? 1);
 // Every keyable value of a visual clip at timeline time t, as the engine draws it.
+// What the player is told of the video files (core/video_media.py player_media gives the render page the same), by hash.
+export function playerMedia(media) {
+  return Object.fromEntries(Object.entries(media).map(([name, info]) => [name.slice(6), Object.fromEntries(['frames', 'width', 'height', 'fps'].filter(k => k in info).map(k => [k, info[k]]))]));
+}
 export function clipValues(clip, t) {
   const own = ownTime(clip, t), out = {};
   for (const prop of KEY_PROPS) {
@@ -583,4 +648,190 @@ export function angleOf(cx, cy, px, py, step = 0) {
 export function videoClip(p, at, media, info) {
   return { id: uniqueId(p, 'k'), kind: 'video', start: r4(Math.max(0, at)), in: 0, out: r4(Math.min(info?.seconds || 3, 30)), fade_in: 0, fade_out: 0,
     opacity: 1, video: media, box: { x: .55, y: .1, w: .4, h: .4 }, fit: 'cover' };
+}
+
+// -- 2.4.0 audit gaps (Studio editor): the plain logic behind the scope pick, the shared clock, the job drawer, the sound
+// clip's extras, the delivery status labels and the model switch note. studioGaps.js draws them; every one is shown only
+// when its host feature is on (GET /api/tab-studio/features).
+
+// Row 29: what an Ask may touch. The words are the pick's; `scope` is what POST agent/ask takes (null: as before).
+export const SCOPES = [['shot', 'This shot'], ['range', 'Selected range'], ['film', 'Whole film']];
+export function scopeChoices({ hasRange = false, hasShot = true } = {}) {
+  return SCOPES.map(([id, name]) => ({ id, name, disabled: id === 'range' ? !hasRange : id === 'shot' ? !hasShot : false,
+    why: id === 'range' && !hasRange ? 'Set In and Out on the timeline first' : id === 'shot' && !hasShot ? 'Choose a shot first' : '' }));
+}
+// The pick that holds now: a pick that cannot be used falls back to the first that can.
+export function scopeNow(pick, options) {
+  const ok = options.filter(o => !o.disabled).map(o => o.id);
+  return ok.includes(pick) ? pick : ok.includes('shot') ? 'shot' : ok[0] || 'film';
+}
+export function scopeWords(id) { return SCOPES.find(s => s[0] === id)?.[1] || 'Whole film'; }
+// Row 15: the id an Ask takes before it answers, so Cancel can name it (core/video_agent.py: r and ten hex digits).
+export function newRunId(random = Math.random) { let out = 'r'; for (let i = 0; i < 10; i++) out += Math.floor(random() * 16).toString(16); return out; }
+
+// Row 31: one clock (GET /api/videos/{id}/clock). Frames are half-open: a shot owns [first_frame, end_frame).
+export function frameOfTime(clock, t) {
+  if (!clock?.frames) return 0;
+  return Math.max(0, Math.min(clock.frames - 1, Math.floor(Math.max(0, t) * clock.fps + 1e-7)));
+}
+export function shotAtFrame(clock, frame) { return (clock?.beats || []).findIndex(b => frame >= b.first_frame && frame < b.end_frame); }
+export function shotRangeWords(beat) { return beat ? `Frames ${beat.first_frame} to ${beat.end_frame - 1} (${beat.frames} ${beat.frames === 1 ? 'frame' : 'frames'})` : ''; }
+// The transport's second line: the frame under the playhead and the shot that owns it.
+export function cursorWords(clock, t, index) {
+  if (!clock?.frames) return '';
+  const frame = frameOfTime(clock, t), owner = shotAtFrame(clock, frame);
+  return `Frame ${frame}${owner >= 0 ? `, shot ${owner + 1}` : ''}${owner >= 0 && index >= 0 && owner !== index ? ` (shot ${index + 1} chosen)` : ''}`;
+}
+// A reorder that keeps every id and every selection: the chosen shot stays chosen (by id) and the playhead stays on the
+// same moment of the same shot, wherever that shot goes.
+export function reorderShots(p, from, to, selectedId, time = 0) {
+  const n = p.beats.length;
+  if (from === to || from < 0 || to < 0 || from >= n || to >= n) return { beats: p.beats.slice(), selected: Math.max(0, p.beats.findIndex(b => b.id === selectedId)), time };
+  const before = clips(p), at = before.find(c => time >= c.start && time < c.end) || before[before.length - 1], offset = at ? time - at.start : 0;
+  const beats = p.beats.slice(), [moved] = beats.splice(from, 1); beats.splice(to, 0, moved);
+  const after = clips({ ...p, beats }), target = at && after.find(c => c.id === at.id);
+  return { beats, selected: Math.max(0, beats.findIndex(b => b.id === selectedId)), time: target ? Math.round((target.start + Math.min(offset, target.end - target.start - 1 / FPS)) * 1000) / 1000 : time };
+}
+// Row 31: the loupe over a trimmed edge: the edge's time and frame, the new length and how much it changed.
+export function loupeWords({ edge, time, start, length, was }, fps = FPS) {
+  const frame = Math.round(time * fps), delta = Math.round((length - was) * fps);
+  return { frame, line: `${edge === 'left' ? 'Start' : 'End'} at frame ${frame}`, length: `${length.toFixed(2)} s`,
+    change: delta === 0 ? 'No change' : `${delta > 0 ? '+' : '-'}${Math.abs(delta)} ${Math.abs(delta) === 1 ? 'frame' : 'frames'}` };
+}
+
+// A time as the frames and the clock lines show it: "00:01.50" (frame accurate), and the short "1:05".
+export function frameWords(t) { return Number.isFinite(t) ? timecode(t) : ''; }
+export function shortClock(s) { const n = Math.max(0, Math.round(Number(s) || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; }
+
+// Row 41: the one label a person reads first on a finished file, and its tone.
+export const STATUS_LABELS = ['Ready to preview', 'Master checked', 'Review incomplete', 'Posting blocked'];
+export function statusTone(label) { return label === 'Posting blocked' ? 'problem' : label === 'Review incomplete' ? 'note' : label === 'Master checked' ? 'ok' : 'quiet'; }
+export function statusLine(report) {
+  if (!report?.status_label) return null;
+  return { label: report.status_label, tone: statusTone(report.status_label), reasons: (report.status_reasons || []).filter(r => typeof r === 'string') };
+}
+
+// The editor's list of renders (`list()` gives it), told by three kinds of answers that can overtake each other: a start, a stop
+// and the poll every few seconds. An answer that was asked for before a stop or a start says what was, so it is not taken.
+export const renderOver = job => ['ready', 'paused', 'interrupted', 'failed'].includes(job.status) || String(job.status).startsWith('failed:');
+/** What the server says about the renders that are not over; `read(id)` asks for one. One it no longer knows (Kairos was
+ *  restarted) was interrupted; one that could not be asked is left out, so it stays as it was. */
+export const askJobs = async (jobs, read) => (await Promise.all(jobs.filter(j => !renderOver(j)).map(j =>
+  read(j.id).catch(error => /^404:/.test(error.message) ? { ...j, status: 'interrupted' } : null)))).filter(Boolean);
+export function jobBook(list) {
+  const turns = new Map(), turn = id => turns.set(id, (turns.get(id) || 0) + 1), at = id => list().findIndex(j => j.id === id);
+  return {
+    now: () => new Map(turns),          // keep this when asking; take() needs it with the answer
+    take(said, asOf) {                  // the poll's answer about one job: was anything new taken?
+      const i = at(said.id);
+      if (i < 0 || asOf.get(said.id) !== turns.get(said.id) || JSON.stringify(list()[i]) === JSON.stringify(said)) return false;
+      list()[i] = said; return true;
+    },
+    started(job) { turn(job.id); const i = at(job.id); if (i < 0) list().push(job); else list()[i] = job; },
+    async stop(id, ask) {
+      turn(id);
+      try { const said = await ask(), i = at(id); if (i >= 0 && !renderOver(list()[i])) list()[i] = { ...list()[i], ...said }; }
+      finally { turn(id); }
+    },
+  };
+}
+
+// Row 42 and 43: the job drawer. A job's machine is the host's name; the ETA is a measured range or nothing.
+const JOB_STATES = { queued: 'Waiting', preparing: 'Getting ready', planning: 'Planning', needs_input: 'Needs you', proposed: 'Needs you', applying: 'Applying', drawing: 'Drawing the shots', asking: 'Needs you', filming: 'Filming the shots',
+  workprint: 'Making the workprint', checking: 'Checking', ready: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Stopped' };
+export const JOB_LIVE = ['queued', 'preparing', 'planning', 'applying', 'drawing', 'asking', 'filming', 'workprint', 'checking'];
+export const JOB_ENDED = ['ready', 'failed', 'cancelled', 'interrupted'];
+export function elapsedWords(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+}
+export function etaWords(eta) {
+  if (!eta || !Number.isFinite(eta.low) || !Number.isFinite(eta.high)) return 'No estimate yet';
+  const w = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
+  return w(eta.low) === w(eta.high) ? `About ${w(eta.low)}` : `${w(eta.low)} to ${w(eta.high)}`;
+}
+// A film's drawn shots: which one a model is at, and beforehand how long all of them take (core/studio_jobs.py draw_time).
+export const drawingWords = job => ['draw', 'film'].includes(job?.kind) && job.progress && JOB_LIVE.includes(job.state) ? `Shot ${job.progress.shot} of ${job.progress.of}` : '';
+// What stands under the preview once drawing ended: shots nobody has written yet wait, others say why they could not be drawn.
+export function undrawnWords(beats, answer) {
+  const number = id => beats.findIndex(b => b.id === id) + 1, all = (answer.waits || []).map(number).filter(Boolean).sort((a, b) => a - b);
+  const waits = all.filter(n => !waitsForFilm(beats[n - 1])), films = all.filter(n => waitsForFilm(beats[n - 1]));
+  const named = (list, still = '') => list.length > 1 ? `Shots ${list.slice(0, -1).join(', ')} and ${list.at(-1)} ${still}wait` : `Shot ${list[0]} ${still}waits`;
+  return [...(waits.length ? [`${named(waits, 'still ')} to be drawn. Ask Kairos for ${waits.length > 1 ? 'them' : 'it'}; a drawing that was stopped goes on with Retry under Render.`] : []),
+    ...(films.length ? [`${named(films)} to be filmed by AI. Under Render you see how far that is; filming that was stopped goes on with Retry there.`] : []),
+    ...Object.entries(answer.failed || {}).map(([id, why]) => `Shot ${number(id)} could not be drawn: ${why}`)].join(' ');
+}
+const minutesWords = time => etaWords(time).replace(/^(\d+) min to (\d+ min)$/, '$1 to $2').replace(/^About /, '');
+export function drawTimeWords(time) {
+  if (!time?.shots) return null;
+  return { time: `About ${minutesWords(time)} for ${time.shots === 1 ? 'one shot' : `${time.shots} shots`}`,
+    from: time.from ? `Measured on ${time.from} shots drawn here with this model` : 'Measured with Claude, not yet on this computer' };
+}
+export function jobRow(job, host = '') {
+  const live = JOB_LIVE.includes(job.state), waiting = job.state === 'needs_input' || job.state === 'proposed';
+  const kind = job.kind === 'create' ? 'Create' : job.kind === 'draw' ? 'Drawn shots' : job.kind === 'film' ? 'Filmed shots' : job.mode === 'master' ? 'Master' : job.mode === 'workprint' ? 'Workprint' : 'Render';
+  return { id: job.id, title: `${kind}${job.aspect ? ' · ' + job.aspect : ''}`, state: JOB_STATES[job.state] || job.state, tone: job.state === 'failed' ? 'problem' : job.state === 'ready' ? 'ok' : live || waiting ? 'live' : 'quiet',
+    machine: host ? `On ${host}` : '', elapsed: elapsedWords(job.elapsed), eta: !live ? '' : job.kind === 'draw' && job.eta ? `${minutesWords(job.eta)} left` : etaWords(job.eta),
+    last: job.kind === 'film' && job.state === 'asking' ? 'Answer the question in the chat or in the Inbox.' : job.error?.message || job.error?.detail || (typeof job.error === 'string' && job.error) || drawingWords(job) || (job.last_verified ? `Last step done: ${JOB_STATES[job.last_verified] || job.last_verified}` : `Now: ${JOB_STATES[job.step] || job.step || JOB_STATES[job.state] || ''}`),
+    cancel: live || waiting, retry: ['failed', 'cancelled', 'interrupted'].includes(job.state), live };
+}
+/** A filmed shot that got no answer and that Retry did not find either: {title, state, tone, lines, text, look, answers, undo}. Only the
+ *  person's own press says what became of it (core/video_filmed.py `answer`); it sends nothing. */
+export function filmAsk(row, asked) {
+  const service = row.service || 'the service', undo = !!row.answer;
+  const facts = [`${row.seconds} seconds${row.aspect ? `, ${row.aspect}` : ''}`, row.model, asked].filter(Boolean).join(' · ');
+  const state = row.answer === 'went' ? ['Went through', 'quiet'] : row.answer === 'not' ? ['Not made', 'quiet'] : ['No answer', 'live'];
+  const text = row.answer === 'went' ? `You said that it went through. ${row.looked === 'cannot' ? `The clip is in ${service}, not in this film.` : `Retry looks for it in ${service} and brings it in.`} It is not sent or paid for again.`
+    : row.answer === 'not' ? 'You said that it didn’t go through. Retry asks for it again, with the price.'
+      : `${row.looked === 'cannot' ? 'Kairos can’t look in the account it was sent with.' : `${service} doesn’t show it either.`} Did it go through?`;
+  return { title: row.shot, state: state[0], tone: state[1], text, lines: [row.words, facts].filter(Boolean), look: !undo && row.url ? { label: `Look in ${service}`, url: row.url } : null,
+    answers: undo ? [] : [{ went: false, label: 'It didn’t go through' }, { went: true, label: 'It went through' }], undo };
+}
+// A retry that spends a provider call says so before it is made; the server says it again after (costs_provider_call).
+export function retryWords(job) { return job.kind === 'film' ? 'What is already paid for is brought in and not paid again. For shots that were never sent Kairos asks you first, with the price.' : job.kind === 'draw' ? 'The shots that are there stay. For the others Kairos asks the model again, so it uses your model connection once more.' : job.kind === 'create' && [null, undefined, 'queued', 'preparing', 'planning'].includes(job.last_verified) ? 'This asks the model again, so it uses your model connection once more.' : 'This renders again on this computer. No model is asked.'; }
+// Row 43: the host's state for this video.
+export function syncWords(sync, seen) {
+  if (!sync) return null;
+  const name = sync.host?.name || 'this computer', running = (sync.rendering || []).length;
+  const behind = Number.isFinite(seen) ? seen !== sync.version : !!sync.behind;
+  return { host: name, rendering: running ? `Rendering on ${name}` : '', behind, behindWords: behind ? `This copy is behind. ${name} has cut ${sync.version}.` : '' };
+}
+
+// Row 36: the sound clip's extras. A link is a fade anchored to a shot's edge (core/studio_audio_edit.py check_link).
+export function linkBody(to, edge, fade, offset = 0) { return { to, edge, fade, ...(offset ? { offset: Math.round(offset * 100) / 100 } : {}) }; }
+export function linkWords(link, shots) {
+  if (!link) return 'Not linked';
+  const i = shots.findIndex(b => b.id === link.to);
+  return i < 0 ? 'Linked to a shot that is gone: the fade stays as it was' : `Fade ${link.fade} ${link.edge === 'start' ? 'from the start of' : 'at the end of'} shot ${i + 1}`;
+}
+export function snapWords(snap) {
+  if (!snap) return '';
+  return snap.snapped ? `Snapped to ${snap.to.kind === 'word' ? `the ${snap.to.edge} of a word` : 'a cut'} at ${snap.t.toFixed(2)} s` : 'No word or cut within a quarter second';
+}
+export function shortWords(state) {
+  if (!state?.short) return '';
+  return state.message;
+}
+export const SHORT_NAMES = { replace: 'Use a longer sound', shorten: 'End it early', silence: 'Leave silence', loop: 'Repeat on purpose' };
+
+// Row 17: what a model switch sends and never sends.
+export function switchWords(preview) {
+  if (!preview) return null;
+  return { title: `Switching to ${preview.connection || 'this model'}`, sends: preview.sends || [], never: preview.never_sends || [],
+    dropped: (preview.resume?.dropped || []).map(n => `${n} from the other model is not reused`) };
+}
+
+// Camera checks (GET camera-checks: {joins:[{join, findings:[{severity}]}], major, noticeable, measured}) and the reviewer
+// packet (GET reviewer-packet: covered and omitted are lists of {from, to}), one line each for the Render tab.
+export function cameraWords(result) {
+  const joins = result?.joins || [], bad = joins.filter(j => (j.findings || []).some(f => f.severity === 'major' || f.severity === 'noticeable'));
+  const line = !joins.length ? 'One shot: no joins to check' : bad.length ? `${bad.length} of ${joins.length} ${joins.length === 1 ? 'join' : 'joins'} to look at` : `${joins.length} ${joins.length === 1 ? 'join' : 'joins'} checked`;
+  return { count: joins.length, bad: bad.length, line: line + (result && result.measured === false && joins.length ? ' (from the numbers: no frames measured)' : '') };
+}
+const span = list => (list || []).reduce((sum, x) => sum + Math.max(0, (x.to ?? 0) - (x.from ?? 0)), 0);
+export function packetWords(packet) {
+  if (!packet) return '';
+  const covered = span(packet.covered), omitted = span(packet.omitted);
+  const bits = [covered ? `${Math.round(covered)} s shown to the reviewer` : 'Nothing shown to the reviewer', omitted ? `${Math.round(omitted)} s left out` : ''].filter(Boolean);
+  return `${bits.join(', ')}. ${packet.inspected_all === false || packet.statement ? 'Not every frame was inspected.' : ''}`.trim();
 }

@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from core import accounts, comment_file, design_formats, design_html, design_systems
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import put_in_place, read_json, write_json_atomic
 from core.constants import DATA_DIR
 
 DESIGNS_DIR = None  # test override; normally the current account's designs folder
@@ -427,7 +427,7 @@ def change(design_id: str, edit: Callable[[dict, dict], tuple], *, by: str, tool
             (version_files / f"{slug}.html").write_text(new, encoding="utf-8")
             tmp = path.with_suffix(".tmp")
             tmp.write_text(new, encoding="utf-8")
-            os.replace(tmp, path)
+            put_in_place(tmp, path)
             stored[slug] = True
         entry = {"n": n, "at": draft["updated"], "by": by, "tool": tool, "summary": (text or tool)[:300],
                  "boards_changed": changed_boards, "changed_ids": changed_ids, "files": sorted(stored),

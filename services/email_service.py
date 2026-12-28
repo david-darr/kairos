@@ -494,9 +494,55 @@ class EmailService:
             recipients = [a.strip() for a in f"{to},{cc or ''}".split(",") if a.strip()]
             if before_send:
                 before_send()
-            smtp.sendmail(account["email"], recipients, msg.as_string())
+            hand_over(smtp, lambda: smtp.sendmail(account["email"], recipients, msg.as_string()))
         finally:
-            smtp.quit()
+            try:        # the message is taken or refused by now: a server that hangs up here changes nothing about it
+                smtp.quit()
+            except OSError:
+                pass
+
+
+# After the whole message a server scans it before it answers; the mail standard asks for patience there.
+ANSWER_SECONDS = 120
+
+
+def hand_over(smtp, send) -> None:
+    """`send()` is the smtp's own sendmail or send_message, with a longer wait once the message itself goes out. An answer that
+    refuses it raises as always; no answer once all of it is out raises Unconfirmed, because the server may have taken it. Also the
+    email connector's (core/connectors/platforms/email_imap.py)."""
+    from core.email_send import Unconfirmed
+    going = []
+    plain_data, plain_send = getattr(smtp, "data", None), getattr(smtp, "send", None)
+
+    def data(message):
+        said = []
+
+        def send(piece):        # first the word DATA, then, when the server says go on, the message
+            if not said:
+                said.append(True)
+                return plain_send(piece)
+            smtp.sock.settimeout(ANSWER_SECONDS)
+            for start in range(0, len(piece), 65536):       # Windows takes any length at once, and a drop would go unseen
+                plain_send(piece[start:start + 65536])
+            going.append(True)      # its end is out; a line that drops before that leaves the server nothing it could mail
+        smtp.send = send
+        try:
+            return plain_data(message)
+        finally:
+            smtp.send = plain_send
+            if smtp.sock is not None:
+                smtp.sock.settimeout(10)
+    if plain_data and plain_send:
+        smtp.data = data
+    try:
+        send()
+    except smtplib.SMTPResponseException:       # the server's own answer: refused
+        raise
+    except OSError as problem:                  # a time-out, a dropped line (smtplib's own errors are OSErrors too)
+        if going:
+            raise Unconfirmed("The mail server did not answer after it was given the whole email, so it could not be confirmed. It may "
+                              "have been sent: do not send it again before the person has checked.") from problem
+        raise
 
 
 _SENT_NAMES = ("Sent", "Sent Items", "Sent Mail", "Sent Messages", "[Gmail]/Sent Mail", "INBOX.Sent", "INBOX/Sent")

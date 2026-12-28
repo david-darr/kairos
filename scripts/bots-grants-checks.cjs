@@ -42,7 +42,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   const expected = [];   // error toasts this check caused on purpose
 
   const savedInterface = await js("localStorage.getItem('kairos:bots-interface') || ''");
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   let botId = null, phone = false;
   try {
     demoState.botsLive = true;

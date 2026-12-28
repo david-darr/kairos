@@ -63,6 +63,13 @@ export function allowanceText(outbound) {
   return `${outbound.used} of ${outbound.cap} outside messages used today. ${outbound.remaining} left.`;
 }
 
+/** At Full it sends on its own. With host feature full_autonomy (`counts_at_full`) up to the day's allowance, and then it asks. */
+export function fullAllowanceText(outbound) {
+  if (outbound?.always_ask) return 'It asks you before each outside message, at Full too.';
+  if (!outbound?.counts_at_full) return 'At Full it sends on its own, so the allowance does not apply.';
+  return `At Full it sends on its own. ${outbound.used} of ${outbound.cap} outside messages used today; after that it asks you.`;
+}
+
 export function messageOf(error) {
   const detail = error?.detail ?? error?.message ?? error;
   return typeof detail === 'string' && detail ? detail : 'That did not work.';

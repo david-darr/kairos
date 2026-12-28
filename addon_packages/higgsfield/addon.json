@@ -2,11 +2,11 @@
   "id": "higgsfield",
   "name": "Higgsfield",
   "description": "Generate visual assets with your private Higgsfield connection across Kairos.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "skills": [
     "higgsfield-creation"
   ],
   "files": {
-    "skills/higgsfield-creation/SKILL.md": "cccdd839024bbaf40ddc5ec138c95be9d29d8cfff34f912caa3f077d775680a0"
+    "skills/higgsfield-creation/SKILL.md": "d0c902950b652c484493e720c49ca0269635c328bf6e8ae0a9dbe8c2c9e3e896"
   }
 }

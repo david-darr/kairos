@@ -6,8 +6,11 @@
 import { el } from './api.js';
 import { ICONS } from './icons.js';
 import { mountBotsRail } from './botsRail.js';
+import { mountBotsList } from './botsList.js';
+import { icon } from './botsIcons.js';
 import { closeChatHistory } from './chatHistoryPopout.js';
 import { motionMs } from './motionTokens.js';
+import { loadBotsCss } from './botsUi.js';
 
 const KEEP_KEY = 'kairos:bots-popout-keep-open';
 let current = null;
@@ -21,6 +24,9 @@ const botsRow = () => document.querySelector('#rd-primary .rd-bots-row');
 export function openBotsPopout({ opener = document.activeElement } = {}) {
   if (current) return;
   if (!matchMedia('(min-width: 769px)').matches) return;
+  // 2.4.0 Bots pages (host feature bots_redesign): the dock holds the Bots list (botsList.js) as drawn, with Keep open and
+  // Close in its head, and opens over any tab like Chats' list: the Bots row opens it, not Bots home (David, 2026-12-18).
+  const v24 = !!document.documentElement?.classList?.contains('bots-v24');
   // One popup beside the sidebar at a time.
   closeChatHistory(false);
   let keepOpen = false;
@@ -38,12 +44,24 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
   closeBtn.innerHTML = ICONS.close;
   closeBtn.addEventListener('click', () => close(true));
   const body = el('div', { class: 'rd-bots-popout-body' });
-  const panel = el('aside', { id: 'rd-bots-popout', class: 'rd-history rd-bots-popout', role: 'dialog', 'aria-labelledby': 'rd-bots-popout-title' }, [
-    el('header', { class: 'rd-history-head' }, [title, keep, closeBtn]), body]);
+  const panel = v24
+    ? el('aside', { id: 'rd-bots-popout', class: 'rd-history rd-bots-popout rd-bots-dock', role: 'dialog', 'aria-label': 'Bots' }, [body])
+    : el('aside', { id: 'rd-bots-popout', class: 'rd-history rd-bots-popout', role: 'dialog', 'aria-labelledby': 'rd-bots-popout-title' }, [
+      el('header', { class: 'rd-history-head' }, [title, keep, closeBtn]), body]);
+  // The list's tokens, menus and dialogs are scoped to Bots (bots.css); on another tab <body> carries that scope while it
+  // is open, as Kip's page does (views/kip.js).
+  const scoped = v24 && !document.body.dataset.appMode;
+  if (scoped) { document.body.dataset.appMode = 'bots'; document.body.classList.add('bl-dock-scope'); }
+  if (v24) { keep.classList.add('bl-keep'); closeBtn.className = 'bl-icon rd-press'; closeBtn.innerHTML = ''; closeBtn.append(icon('x', { size: 16 })); }
   // Right after the sidebar in the page, so Tab goes from the sidebar into the popup, then on to the page (2026-11-24).
   const sidebar = document.getElementById('sidebar');
   if (sidebar) sidebar.after(panel); else document.body.append(panel);
-  const unmountRail = mountBotsRail(body, { popout: true });
+  let unmountRail;
+  if (v24) {
+    Promise.all([loadBotsCss('/static/css/bots.css'), loadBotsCss('/static/css/bots-v24.css')]).catch(() => {});
+    const list = mountBotsList(body, { onNavigate: () => onNavigate(), tools: [keep, closeBtn] });
+    unmountRail = () => list.dispose();
+  } else unmountRail = mountBotsRail(body, { popout: true });
   void panel.offsetWidth;
   panel.classList.add('is-on');
   // Focus moves into the popup, as Chats' does (its search field). The rail is hidden until its stylesheets load,
@@ -51,7 +69,7 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
   let tries = 0;
   const focusIn = () => {
     if (disposed) return;
-    panel.querySelector('.bots-rail-search')?.focus({ preventScroll: true });
+    panel.querySelector('.bots-rail-search, .bl-find-input')?.focus({ preventScroll: true });
     if (panel.contains(document.activeElement) || ++tries > 30) return;
     requestAnimationFrame(focusIn);
   };
@@ -78,13 +96,14 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
   const desktop = matchMedia('(min-width: 769px)');
   const onWidth = () => { if (!desktop.matches) close(false); };
   const modeWatch = new MutationObserver(() => { if (document.documentElement.dataset.appMode !== 'bots') close(false); });
-  modeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-app-mode'] });
+  if (!v24) modeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-app-mode'] });
   setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
   document.addEventListener('keydown', onKey);
   document.addEventListener('jarvis:navigate', onNavigate);
   document.addEventListener('kairos:chat-history', onHistory);
   desktop.addEventListener('change', onWidth);
   document.documentElement.classList.add('rd-history-docked');
+  if (v24) document.documentElement.classList.add('rd-history-bots');   // the dock's own width and its slide over a narrow page (bots-v24.css)
   const row = botsRow();
   row?.setAttribute('aria-expanded', 'true'); row?.classList.add('is-open');
 
@@ -101,8 +120,11 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
     document.removeEventListener('jarvis:navigate', onNavigate);
     document.removeEventListener('kairos:chat-history', onHistory);
     desktop.removeEventListener('change', onWidth); modeWatch.disconnect();
+    if (scoped) document.body.classList.remove('bl-dock-scope');
+    if (scoped && document.body.dataset.appMode === 'bots' && document.documentElement.dataset.view !== 'kip') delete document.body.dataset.appMode;
     // Chats may have taken the dock already.
     if (!document.getElementById('rd-history')) document.documentElement.classList.remove('rd-history-docked');
+    document.documentElement.classList.remove('rd-history-bots');
     const bots = botsRow();
     bots?.setAttribute('aria-expanded', 'false'); bots?.classList.remove('is-open');
     // The sidebar is rebuilt when Bots opens, so the saved opener may be gone: fall back to the current Bots row.

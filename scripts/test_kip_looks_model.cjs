@@ -75,19 +75,19 @@ const check = (name, fn) => Promise.resolve().then(fn).then(() => passed.push(na
     for (const value of L.MATCHER_VALUES.shape) assert.ok(M.AJAR_SHAPES.includes(value));
   });
   await check('a texture on an ink body gets a colour to sit on, and says so', () => {
-    const result = L.matchLook('black with engraved stripes');
-    assert.equal(result.look.texture, 'engraved');
+    const result = L.matchLook('black with retro');
+    assert.equal(result.look.texture, 'retro');
     assert.notEqual(result.look.color, 'ink');
     assert.ok(result.reasons.some(line => /needs a colour/.test(line)));
     lookIsValid(result.look);
   });
   await check('parts Kip has not got are named, never drawn', () => {
     const result = L.matchLook('a frog with sunglasses and a beret');
-    assert.deepEqual([...result.left].sort(), ['beret', 'frog', 'sunglasses']);
-    assert.match(result.line, /I do not have frog, beret, sunglasses, so I left that out/);
+    assert.deepEqual([...result.left].sort(), ['beret', 'frog']);
+    assert.match(result.line, /I do not have frog, beret, so I left that out/);
     lookIsValid(result.look);
-    assert.equal(result.look.glasses === 'visor', false, 'sunglasses are not turned into the visor');
-    for (const word of ['cloud', 'bowtie', 'headphones']) assert.ok(L.matchLook(`a ${word} kip`).left.includes(word), word);
+    assert.equal(result.look.glasses, 'shades');
+    for (const word of ['cloud', 'bowtie', 'headphones']) assert.ok(Object.values(L.matchLook(`a ${word} kip`).look).includes(word), word);
   });
   await check('words that match nothing pick a ready-made look, the same one each time, and say why', () => {
     const a = L.matchLook('zzz qqq', names), b = L.matchLook('zzz qqq', names);

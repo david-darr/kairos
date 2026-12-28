@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 
 module.exports = async function checkArtifactViewers({ js, win, waitFor, capture, delay, navigate }) {
   const active = '.artifact-tab-panel:not([hidden])';
-  const open = name => js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_${name}', '${name}', document.querySelector('.artifact-card')))`);
+  const open = name => js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_${name}', '${name}', document.querySelector(':is(.artifact-card, .mr-doc-preview)')))`);
   const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
   const click = label => js(`document.querySelector('${active} [aria-label="${label}"]').click()`);
   win.setContentSize(1920, 1080); await navigate('chat', { sessionId: 's1' });

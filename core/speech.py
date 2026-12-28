@@ -39,6 +39,7 @@ import wave
 
 import httpx
 
+from core import engine_idle
 from core.constants import DATA_DIR
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ _model_name: str | None = None
 # serializes on this one lock. The routes share it. The CUDA whisper-server child is a separate process that answers
 # requests concurrently, so a call that is already on the GPU does NOT take it (see transcribe_call).
 ENGINE_LOCK = threading.Lock()
+USE = engine_idle.Use()
 
 
 class SpeechUnavailable(Exception):
@@ -120,7 +122,7 @@ def engine_available() -> bool:
 
 
 def status() -> dict:
-    from core import speech_acceleration, speech_optional, turn_detect, vc_runtime
+    from core import host_features, speech_acceleration, speech_optional, turn_detect, vc_runtime
     return {
         # Windows without the Microsoft Visual C++ runtime: Settings > Models and voice > Speech and voice shows one line saying to install it.
         "vc_runtime": vc_runtime.status(),
@@ -132,6 +134,8 @@ def status() -> dict:
         "models": list_models(),
         "call_model": "small.en",
         "acceleration": speech_acceleration.status(),
+        # The page says when a recording starts, so the model is not given back in the middle of it (core/engine_idle.py).
+        **({"idle_release": True} if host_features.enabled("speech_idle_release") else {}),
     }
 
 
@@ -146,7 +150,25 @@ def start_download(name: str) -> None:
     if _download_progress.get(name, {}).get("status") == "downloading":
         return
     _download_progress[name] = {"status": "downloading", "completed": 0, "total": 0, "done": False, "error": None}
-    asyncio.create_task(_run_download(name, entry["url"]))
+    _stop_requested.discard(name)
+    task = asyncio.create_task(_run_download(name, entry["url"]))
+    _downloads.add(task); task.add_done_callback(_downloads.discard)   # held: an unheld task can be collected mid-download
+
+
+_stop_requested: set[str] = set()
+_downloads: set = set()
+
+
+def stop_download(name: str) -> bool:
+    """Stop a running download and keep what has arrived (the call setup card's "Stop download", 2.4.0).
+
+    The bytes stay in the .part file; the next start_download asks the server for the rest (an HTTP range) and
+    starts over only if the server will not give one. Returns whether a download was running.
+    """
+    if _download_progress.get(name, {}).get("status") != "downloading":
+        return False
+    _stop_requested.add(name)
+    return True
 
 
 async def _run_download(name: str, url: str) -> None:
@@ -156,17 +178,31 @@ async def _run_download(name: str, url: str) -> None:
     # download can never be mistaken for a usable model on the next launch.
     tmp_path = target + ".part"
     try:
+        # A .part file is only ever left by stop_download (a failure removes it): carry on from where it stopped.
+        try:
+            kept = os.path.getsize(tmp_path)
+        except OSError:
+            kept = 0
         async with httpx.AsyncClient(timeout=None, follow_redirects=True) as client:
-            async with client.stream("GET", url) as resp:
+            async with client.stream("GET", url, headers={"Range": f"bytes={kept}-"} if kept else None) as resp:
                 resp.raise_for_status()
-                total = int(resp.headers.get("content-length", 0))
-                _download_progress[name]["total"] = total
-                completed = 0
-                with open(tmp_path, "wb") as handle:
+                resumed = bool(kept) and resp.status_code == 206
+                completed = kept if resumed else 0
+                length = int(resp.headers.get("content-length", 0))
+                _download_progress[name]["total"] = completed + length if length else 0
+                _download_progress[name]["completed"] = completed
+                with open(tmp_path, "ab" if resumed else "wb") as handle:
                     async for chunk in resp.aiter_bytes(1024 * 256):
+                        if name in _stop_requested:
+                            break
                         handle.write(chunk)
                         completed += len(chunk)
                         _download_progress[name]["completed"] = completed
+        if name in _stop_requested:
+            _stop_requested.discard(name)
+            _download_progress[name].update(status="stopped", stopped=True)
+            logger.info("speech: download of %s stopped at %s bytes", name, completed)
+            return
         os.replace(tmp_path, target)
         _download_progress[name].update(status="done", done=True)
         logger.info("speech: downloaded %s", name)
@@ -191,6 +227,7 @@ def selected_model(name: str | None = None) -> str:
     return name
 
 
+@USE
 def prepare(name: str | None = None) -> str:
     if not engine_available():
         raise SpeechUnavailable("Speech recognition is not available in this build.")
@@ -199,6 +236,7 @@ def prepare(name: str | None = None) -> str:
     return name
 
 
+@USE
 def prepare_call(name: str, backend: str = 'auto') -> dict:
     from core import speech_acceleration
     name = selected_model(name)
@@ -223,6 +261,7 @@ def _clean_segments(segments: list[dict]) -> list[dict]:
     return [segment for segment in cleaned if segment['text']]
 
 
+@USE
 def transcribe_call(audio: bytes, name: str, backend: str = 'auto', segments: bool = False, blocking: bool = True) -> dict:
     """One call-quality transcription.
 
@@ -273,8 +312,26 @@ def transcribe_call(audio: bytes, name: str, backend: str = 'auto', segments: bo
     return finish(outcome[0], info, outcome[1])
 
 
+def idle() -> bool:
+    from core import speech_acceleration
+    return (_model is not None or speech_acceleration.loaded()) and USE.idle()
+
+
+def release_idle() -> bool:
+    """Give the model back when nobody has used it lately (core/engine_idle.py), and end the graphics card helper, which
+    holds another copy. Its files stay verified, so it is back in under a second."""
+    from core import speech_acceleration
+
+    def drop():
+        global _model, _model_name
+        _model = _model_name = None
+        speech_acceleration.stop()
+    return (_model is not None or speech_acceleration.loaded()) and USE.release(drop, ENGINE_LOCK)
+
+
 def _load(name: str):
     global _model, _model_name
+    USE.touch()
     if _model is not None and _model_name == name:
         return _model
     from pywhispercpp.model import Model
@@ -329,6 +386,7 @@ def _wav_to_float32(audio: bytes):
     return samples
 
 
+@USE
 def transcribe_segments(audio: bytes, model_name: str | None = None) -> tuple[str, list[dict]]:
     """Like transcribe(), also returning the timed segments ({text, start_ms, end_ms}) whisper cut the audio into.
     Callers serialize on ENGINE_LOCK (the cached instance is shared)."""

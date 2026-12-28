@@ -6,6 +6,7 @@
 //   node scripts/run-electron-test.cjs chat-bot-maker-checks
 const { app, BrowserWindow } = require('electron');
 const { exitAfterFlush } = require('./electron-exit.cjs');
+const { botPageShows } = require('./bot-page-name.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -112,15 +113,17 @@ app.whenReady().then(async () => {
 
     // 2. Open bot: the Bots tab shows it.
     await js("document.querySelector('#chat-messages .bot-made-open').click(); true");
-    await waitFor("document.querySelector('.bots-head-name')?.textContent === 'Nova'", 20000);
-    checks.push('Open bot shows Nova in the Bots tab');
+    await botPageShows({ js, waitFor, bot: nova, welcome: true });
+    checks.push('Open bot shows Nova in the Bots tab, with the name in view');
     await shot('bots-tab');
 
     // 3. Edit opens its settings.
     await nav({ tab: 'chat', sessionId: chat.id });
     await waitFor("!!document.querySelector('#chat-messages .bot-made-edit')");
     await js("document.querySelector('#chat-messages .bot-made-edit').click(); true");
-    await waitFor("document.querySelector('.bots-head-name')?.textContent === 'Nova' && !!document.querySelector('#bots-panel:not([hidden]), .bots-panel')", 20000);
+    await waitFor("!!document.querySelector('#bots-panel:not([hidden]), .bots-panel')", 20000);
+    await botPageShows({ js, waitFor, bot: nova });
+    assert.ok(await js("!!document.querySelector('#bots-panel:not([hidden]), .bots-panel')?.getClientRects().length"), 'the settings are on the page beside the name');
     checks.push('Edit opens Nova\'s settings');
 
     // 4. Kip's conversation in Bots mode shows the same card.

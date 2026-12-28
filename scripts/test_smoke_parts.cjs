@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..');
 const scripts = path.join(root, 'scripts');
 const smoke = fs.readFileSync(path.join(root, 'scripts/ui-smoke.cjs'), 'utf8').replace(/\r\n/g, '\n');
 const runner = fs.readFileSync(path.join(root, 'scripts/run-electron-test.cjs'), 'utf8');
-const { PARTS, isFullRun, partOf } = require(path.join(root, 'scripts/ui-smoke-parts.cjs'));
+const { PARTS, isFullRun, partOf, unknownOptions } = require(path.join(root, 'scripts/ui-smoke-parts.cjs'));
 
 // What the flag-less path of scripts/ui-smoke.cjs loaded on dev 945e5358 (before the split), Bots checks aside:
 // those load by name, every scripts/bots-*-checks.cjs (runBotsCheck).
@@ -29,7 +29,8 @@ const botsChecks = fs.readdirSync(scripts).filter(file => /^bots-.+-checks\.cjs$
 // unit C's live drafts (makes-stream-checks.cjs), in part 2 beside the other Makes checks.
 // Microsoft 365 accounts (2026-12-03), in part 1 beside the Google checks. The desktop top bar and the Makes tabs (2026-12-09), in
 // part 1 beside the window controls.
-const ADDED_AFTER_SPLIT = ['text-controls-checks.cjs', 'makes-stream-checks.cjs', 'microsoft-accounts-checks.cjs', 'top-bar-checks.cjs'];
+// Part 4 (2026-12-22): the popups and the chat screens of 2.4.0, out of part 1.
+const ADDED_AFTER_SPLIT = ['setting-change-checks.cjs', 'pair-notices-checks.cjs', 'two-step-checks.cjs', 'setup-remote-checks.cjs', 'know-how-checks.cjs', 'chat-workspace-checks.cjs', 'window-controls-checks.cjs', 'text-controls-checks.cjs', 'makes-stream-checks.cjs', 'microsoft-accounts-checks.cjs', 'top-bar-checks.cjs'];
 
 // The modules a stretch of ui-smoke.cjs loads: require('./x.cjs'), and the three loaded at the top under a name.
 function loads(text) {
@@ -80,7 +81,13 @@ for (const pick of ['--makes-only', '--bots-only', '--bots-look-only', '--part',
 assert.equal(partOf(['--part', '2']), 2);
 assert.equal(partOf(['--part=3']), 3);
 assert.equal(partOf(['--mascot-off']), null);
-assert.throws(() => partOf(['--part', '4']), /--part takes/);
+assert.throws(() => partOf(['--part', '5']), /--part takes/);
+// An option nothing reads is refused before a window or a slot is taken; every run an area names is a real one.
+assert.deepEqual(unknownOptions(['--chat-smoke-only', '--bots-models-only', '--bots-nothing-only', '--tab-motion-only', '--mascot-off', '--part', '2', '--part=3', '--record-coverage=x.json', '--base=dev', '--changed']), ['--chat-smoke-only', '--bots-nothing-only']);
+for (const area of require('./ui-smoke-areas.cjs').AREAS) for (const [name, ...options] of area.runs)
+  if (name === 'ui-smoke') assert.deepEqual(unknownOptions(options), [], `the area "${area.name}" names options ui-smoke has`);
+const refused = require('node:child_process').spawnSync(process.execPath, [path.join(root, 'scripts/run-electron-test.cjs'), 'ui-smoke', '--chat-smoke-only'], { encoding: 'utf8', timeout: 20000 });
+assert.ok(refused.status !== 0 && /ui-smoke has no --chat-smoke-only/.test(refused.stderr), 'the runner refuses an option ui-smoke does not have');
 // The limits: about twice the measured time, at least 20 minutes; the stale-lock age stays above the longest one.
 for (const p of PARTS) assert.ok(p.limit >= 20 && p.limit >= p.minutes * 1.5, `part ${p.part} limit ${p.limit} min fits its ${p.minutes} min`);
 // The stale age lives with the Electron test slots (scripts/electron-slots.json, 2026-12-10).

@@ -3,6 +3,10 @@
 // capacity wording, journal rows and diffs drawn as inert text, and the gate that makes a section safe
 // to destroy while its requests are still out.
 
+// Learn from rooms (a bot's Memory page) and Remember what is said in rooms (Settings > Keys): both are kept, and
+// nothing reads them: notes are never taken from a room by themselves (services/bot_turn_context.py owner_conversation).
+export const ROOM_NOTES_HINT = 'Saved, but nothing uses it yet.';
+
 export const INDEX_PATH = 'MEMORY.md';
 export const ARCHIVE_PATH = 'memory/archive.md';
 export const ABSENT = 'absent';

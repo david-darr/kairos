@@ -14,8 +14,9 @@
 import { api, openPanelDialog, toast } from './api.js';
 import { loadBotsCss, isAdvanced } from './botsUi.js';
 import { icon } from './botsIcons.js';
+import { modelLine, mountHold } from './botsModelChoice.js';
 import { normalizeRoutine, draftFromRoutine, emptyDraft, bodyFromDraft, previewBody, validateDraft, refusalOf,
-  REPEATS, ADVANCED_REPEATS, CRON_PRESETS, WEEKDAYS, toMs, whenText, LIMITS } from './botsAutomationModel.js';
+  REPEATS, ADVANCED_REPEATS, CRON_PRESETS, WEEKDAYS, toMs, whenText, whenMid, LIMITS } from './botsAutomationModel.js';
 
 const CSS = '/static/css/bots-automations.css';
 
@@ -142,17 +143,20 @@ export function openRoutineEditor({ id = '', agentId = '', onSaved, routine = nu
   (async () => {
     await loadBotsCss(CSS);
     const [bots, existing] = await Promise.all([visibleBots(), routine ? Promise.resolve(routine) : id ? loadRoutine(id, agentId) : Promise.resolve(null)]);
+    // A list may hand over the server's own record (kipMore.js): the form reads the normalized one.
+    const known = existing?.bot_id && !existing.botId ? normalizeRoutine(existing) : existing;
     if (id && !existing) { toast('That routine is not there any more.', 'error'); return; }
     if (!bots.length) { toast('Make a bot first, then give it a routine.', 'error'); return; }
-    const draft = existing ? draftFromRoutine(existing) : { ...emptyDraft(agentId || bots[0].id), ...(prefill || {}) };
+    const draft = known ? draftFromRoutine(known) : { ...emptyDraft(agentId || bots[0].id), ...(prefill || {}) };
     if (!existing && !draft.botId) draft.botId = bots[0].id;
-    const dialog = buildRoutineDialog({ draft, bots, editing: !!existing, onSaved, opener });
+    const dialog = buildRoutineDialog({ draft, bots, editing: !!existing, routine: known, onSaved, opener });
     closeDialog = dialog.close;
   })().catch(error => { console.warn('Bots: the routine editor could not open', error); toast('The editor could not open. Try again.', 'error'); });
   return handle;
 }
 
-function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
+function buildRoutineDialog({ draft, bots, editing, routine = null, onSaved, opener }) {
+  let beforeTimer = 0, before = null;   // Kip's "Before you turn it on" read (below)
   const state = { draft: { ...draft }, errors: {}, serverError: '', preview: null, saving: false, advancedOpen: false, endpoints: null, threads: [] };
   const fields = {};
   const TEXT_ONLY = ['name', 'prompt', 'botId', 'resultsThreadId', 'overlap', 'runOnStartup', 'continuity', 'multiStep', 'access', 'call', 'durationMinutes', 'timeoutMinutes'];
@@ -264,14 +268,29 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
   const more = el('button', { type: 'button', class: 'bots-btn bots-ed-more', 'aria-expanded': 'false', 'aria-controls': advanced.id }, [icon('sliders-horizontal', { size: 16 }), 'More options']);
   more.addEventListener('click', () => { state.advancedOpen = !state.advancedOpen; sync(); });
 
+  // For a bot that picks its model for each job: this routine's model (or "Pia picks"), what its last runs used and why, and the
+  // card of a run that waits for a model. Nothing for any other bot.
+  let model = routine?.model ?? null, hold = null;
+  const picks = [];
+  if (routine?.models) {   // a select, as the form's other choices are: a floating menu would sit behind this dialog
+    const pick = select([{ value: '', label: `${bots.find(b => b.id === routine.botId)?.name || 'It'} picks` }, ...routine.models.map(m => ({ value: m.key, label: `${m.name} (${m.account})` }))], model || '', { name: 'model' });
+    pick.addEventListener('change', () => { model = pick.value || null; });
+    picks.push(field({ label: 'Model', control: pick, name: 'model' }));
+  }
+  const ran = routine?.models ? routine.runs.filter(run => run.modelPick).slice(0, 5) : [];
+  if (ran.length) picks.push(el('section', { class: 'bmc bmc-runs' }, [el('h3', { text: 'Last runs' }), ...ran.map(run => el('div', { class: 'bmc-run' }, [
+    el('span', { text: whenMid(run.startedAt ?? run.scheduledAt).replace(/^./, c => c.toUpperCase()) }), modelLine(run.modelPick)]))]));
+  const waiting = routine?.modelHold ? el('div', { class: 'bmc-hold-slot' }) : null;
+  if (waiting) { hold = mountHold(waiting, { onChanged: () => onSaved?.({ id: routine.id, revision: routine.revision, kind: 'routine' }) }); hold.update(routine.modelHold); }
+
   const previewBox = el('div', { class: 'bots-ed-preview', 'aria-live': 'polite' });
   const problem = el('p', { class: 'bots-ed-error', role: 'alert', hidden: '' });
 
   const body = el('form', { class: 'bots-ed-form', novalidate: '' }, [
-    fields.name, fields.bot,
+    waiting, fields.name, fields.bot,
     el('div', { class: 'bots-ed-grid' }, [fields.date, fields.time]),
     fields.repeat, fields.weekdays,
-    fields.prompt, more, advanced, previewBox, problem,
+    fields.prompt, picks[0], more, advanced, previewBox, picks[1], problem,
   ]);
   body.addEventListener('submit', event => { event.preventDefault(); save(); });
 
@@ -280,7 +299,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
   const footer = el('div', { class: 'bots-dialog-footer' }, [cancel, saveButton]);
   saveButton.addEventListener('click', event => { event.preventDefault(); save(); });
 
-  const dialog = newDialog({ title: editing ? 'Edit routine' : 'New routine', body, footer, className: 'bots-ed-dialog', opener, initialFocus: name });
+  const dialog = newDialog({ title: editing ? 'Edit routine' : 'New routine', body, footer, className: 'bots-ed-dialog', opener, initialFocus: name, onClose: () => hold?.dispose() });
   cancel.addEventListener('click', () => dialog.close());
 
   const simple = ['once', 'daily', 'weekdays', 'weekly'];
@@ -316,10 +335,11 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
     const p = state.preview;
     if (!p || Object.keys(state.errors).length) { previewBox.replaceChildren(); previewBox.hidden = true; return; }
     previewBox.hidden = false;
-    previewBox.replaceChildren(
+    previewBox.replaceChildren(...[
       el('p', { class: 'bots-ed-sentence', text: p.sentence || '' }),
       p.next?.length ? el('ul', { class: 'bots-ed-next', 'aria-label': 'Next times' }, p.next.map(ms => el('li', { text: whenText(ms, Date.now(), state.draft.timeZone || undefined) }))) : null,
-      ...(p.warnings || []).map(w => el('p', { class: 'bots-ed-hint', text: w })));
+      ...(p.warnings || []).map(w => el('p', { class: 'bots-ed-hint', text: w }))].filter(Boolean));
+    if (before) drawBefore();
   }
 
   // Preview from the engine (debounced). Client checks run first so a typo never costs a round trip.
@@ -340,6 +360,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
         const result = await api('/api/bot-routines/preview', { method: 'POST', body: JSON.stringify(previewBody(state.draft)), signal: previewControl.signal, toast: false });
         state.preview = { sentence: result.sentence || '', next: (result.next || result.next_runs || []).map(toMs).filter(v => v !== null).slice(0, 3), warnings: result.warnings || [] };
         drawPreview();
+        if (!editing) loadBeforeEnabling();
       } catch (error) {
         if (error?.name === 'AbortError') return;
         const refusal = refusalOf(error);
@@ -348,6 +369,35 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
         showErrors(named ? { [named]: refusal.message } : {}, true, named ? '' : refusal.message);
       }
     }, 280);
+  }
+  // Kip's own routine, before it is turned on (host feature kip_routine_preview; POST /api/front-desk/routine-preview): the exact rule, what it
+  // reads, the time zone, its limits, when it ends and its next runs. A 404 (the feature off, or another bot) shows nothing.
+  function loadBeforeEnabling() {
+    clearTimeout(beforeTimer);
+    const draft = state.draft;
+    if (!draft.botId || !String(draft.name || '').trim() || !String(draft.prompt || '').trim()) { before = null; drawBefore(); return; }
+    beforeTimer = setTimeout(async () => {
+      try {
+        const body = bodyFromDraft(draft);
+        before = await api('/api/front-desk/routine-preview', { method: 'POST', toast: false, body: JSON.stringify({ bot_id: draft.botId, name: body.name,
+          instructions: body.instructions, schedule: body.schedule, access: body.access, duration_minutes: body.duration_minutes, timeout_minutes: body.timeout_minutes }) });
+      } catch { before = null; }
+      drawBefore();
+    }, 350);
+  }
+  function drawBefore() {
+    previewBox.querySelector('.bots-ed-before')?.remove();
+    if (!before || previewBox.hidden) return;
+    const line = (label, value) => el('li', {}, [el('span', { class: 'bots-ed-before-label', text: label }), el('span', { text: value })]);
+    const limits = before.limits || {};
+    previewBox.append(el('div', { class: 'bots-ed-before' }, [
+      el('p', { class: 'bots-ed-hint', text: 'Before you turn it on' }),
+      el('ul', { class: 'bots-ed-before-list' }, [
+        line('It does', before.does), line('Rule', before.rule),
+        line('Reads', before.sources?.length ? before.sources.map(item => item.label).join(', ') : 'Nothing in advance'),
+        line('Time zone', before.time_zone), line('Limits', [limits.daily_runs ? `${limits.daily_runs} runs a day` : '', limits.minutes ? `${limits.minutes} minutes a run` : ''].filter(Boolean).join(', ') || 'The bot\'s own'),
+        line('Ends', before.expires_note), line('Next runs', (before.next_runs || []).slice(0, 3).map(iso => whenText(Date.parse(iso), Date.now(), before.time_zone || undefined)).join('; ') || 'None')]),
+      el('p', { class: 'bots-ed-hint', text: before.note })]));
   }
   // The server names no field in its 400 text, so route known words to the field they are about.
   function fieldFromMessage(message) {
@@ -395,6 +445,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
     state.saving = true; state.serverError = ''; sync();
     try {
       const payload = bodyFromDraft(state.draft);
+      if (routine?.models && model !== (routine.model ?? null)) payload.model = model;
       const saved = state.draft.id
         ? await api(`/api/bot-routines/${encodeURIComponent(state.draft.id)}`, { method: 'PATCH', body: JSON.stringify(payload), toast: false })
         : await api('/api/bot-routines', { method: 'POST', body: JSON.stringify(payload), toast: false });

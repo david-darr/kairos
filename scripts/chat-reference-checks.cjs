@@ -24,7 +24,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes }) 
   await key('#chat-input', 'ArrowUp');
   assert.equal(await js("document.getElementById(document.querySelector('#chat-input').getAttribute('aria-activedescendant')).parentElement.getAttribute('aria-label')"), 'Chats', 'Up wraps across groups');
   await key('#chat-input', 'Escape');
-  await js("document.querySelector('#chat-input').value = 'Review this'; document.querySelector('#chat-input').setSelectionRange(11, 11); document.querySelector('#overflow-plus-btn').click(); [...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.textContent.trim() === 'Use a skill').click()");
+  await js("document.querySelector('#chat-input').value = 'Review this'; document.querySelector('#chat-input').setSelectionRange(11, 11); document.querySelector('#overflow-plus-btn').click(); [...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.querySelector(':scope > span')?.textContent.trim() === 'Skill').click()");
   await waitFor("!document.querySelector('#chat-main .chat-reference-picker').hidden && document.querySelector('#chat-main .chat-reference-heading')?.textContent === 'Skills'");
   assert.deepEqual(await headings('#chat-main'), ['Skills'], 'Use a skill filters the picker');
   assert.equal(await js("document.activeElement.id"), 'chat-input');

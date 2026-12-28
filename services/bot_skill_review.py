@@ -140,7 +140,7 @@ def parse_proposals(text):
     return [r for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str) and isinstance(r.get("skill_md"), str)][:MAX_PROPOSALS]
 
 
-def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, now=None):
+def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, now=None, outside=None):
     """Run one review. Returns {"staged": [cards], "applied": [receipts], "state": ...}."""
     bot_id = bot_skills._bot_id(scope)
     ident(thread_id)
@@ -168,7 +168,7 @@ def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, no
         try:
             card = bot_skill_learning.stage(bot_id, proposal["name"], proposal["skill_md"], references=proposal.get("references") or {},
                                             source="background review", gist=proposal.get("gist", ""), thread_id=thread_id,
-                                            actor="reviewer")
+                                            actor="reviewer", outside=outside)
         except SkillError:
             continue  # a proposal the scan or limits refuse is dropped
         staged.append(card)
@@ -176,7 +176,9 @@ def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, no
             try:
                 applied.append(bot_skill_learning.apply(bot_id, card["id"], reviewed_sha256=card["bundle_sha256"], auto=True))
             except SkillError:
-                pass  # it stays as a held card for the person
+                continue  # it stays as a held card for the person
+            from services import bot_skill_shares
+            bot_skill_shares.after_apply(bot_id, card, thread_id=thread_id)
     with LOCK:
         state = _state(bot_id)
         state["threads"][thread_id].update(count=0, failures=0, next_at=0, touched=now, transcript="")

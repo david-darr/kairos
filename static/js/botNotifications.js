@@ -44,6 +44,10 @@ const TITLES = {
   needs_you: name => `${name} needs you`, failures: name => `${name} hit a problem`,
   results: name => `${name} has results`, completions: name => `${name} finished`,
 };
+// The face on a notification, as a mascot pose: a question looks up, a problem is worried (the notch's error face),
+// and only good news laughs.
+const POSES = { needs_you: 'needs', failures: 'error' };
+export const noticePose = kind => POSES[kind] || 'success';
 export function plan(newItems, { prefs: saved = prefs(), names = {}, focusedAgentId = null, focusedSessionId = null } = {}) {
   const p = { ...EXTRA_DEFAULTS, ...saved };
   if (!p.enabled) return [];
@@ -97,8 +101,8 @@ export function feedItemsOf(feed) {
   return (feed?.rows || []).filter(row => row.agent_id && row.id).map(row => ({
     key: `feed:${row.id}`, agentId: row.agent_id, kind: FEED_KINDS[row.kind] || 'results', title: row.title || '',
     target: row.target || null, backlog: row.backlog === true, read: row.read === true,
-    // A report's notification opens that report in the Inbox (its reading view), not a chat.
-    ...(row.kind === 'done' && String(row.inbox_id || '').startsWith('item:') ? { inboxId: row.inbox_id } : {}),
+    // A report's notification opens that report in the Inbox (its reading view), not a chat; one about a problem too.
+    ...(['done', 'incident'].includes(row.kind) && String(row.inbox_id || '').startsWith('item:') ? { inboxId: row.inbox_id } : {}),
   }));
 }
 

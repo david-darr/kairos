@@ -2,10 +2,12 @@ import { api, el, unlockForge } from './api.js';
 import { openInBrowse } from './browserPane.js';
 import { forgeVendor } from './forgeEditor.js';
 
-export async function mountForgeTerminal(panel, tab, onNew) {
+// `options` is for a terminal outside Forge (a chat's Workspace card, chatWorkspaceTerminal.js): its own routes (`base`),
+// no toolbar of its own (`toolbar: false`), its own colours (`theme(panel)`), and a word when its shell ends (`onClosed`).
+export async function mountForgeTerminal(panel, tab, onNew, options = {}) {
   let disposed = false, terminal, fit, retry, visible = true, resizing, pending = '', sending = Promise.resolve(), flushTimer;
   let cursor = 0, closed = false, locked = false;
-  const base = `/api/forge/sessions/${encodeURIComponent(tab.sessionId)}/terminals/${encodeURIComponent(tab.terminalId)}`;
+  const base = options.base || `/api/forge/sessions/${encodeURIComponent(tab.sessionId)}/terminals/${encodeURIComponent(tab.terminalId)}`;
   const controller = new AbortController();
   const status = el('p', { class: 'meta', role: 'status' });
   const host = el('div', { class: 'forge-terminal-host' });
@@ -15,7 +17,7 @@ export async function mountForgeTerminal(panel, tab, onNew) {
     el('button', { class: 'btn quiet', text: 'Paste', onclick: async () => { try { terminal?.paste(await navigator.clipboard.readText()); } catch (error) { status.textContent = error.message; } } }),
     el('span', { class: 'meta forge-terminal-phone-note', text: 'A keyboard helps on a phone.' }),
   ]);
-  panel.replaceChildren(toolbar, status, host);
+  panel.replaceChildren(...(options.toolbar === false ? [status, host] : [toolbar, status, host]));
   panel._cleanup = () => { disposed = true; controller.abort(); clearTimeout(retry); clearTimeout(resizing); clearTimeout(flushTimer); cancelAnimationFrame(themeFrame); observer?.disconnect(); themeObserver?.disconnect(); terminal?.dispose(); };
   panel._closeTerminal = () => api(base, { method: 'DELETE' }).catch(error => { status.textContent = error.message; throw error; });
   let observer, themeObserver, themeFrame = 0;
@@ -23,11 +25,12 @@ export async function mountForgeTerminal(panel, tab, onNew) {
   const { Terminal, FitAddon, WebLinksAddon } = await forgeVendor();
   if (disposed) return;
   function theme() {
+    if (options.theme) return options.theme(panel);
     const css = getComputedStyle(panel), color = key => css.getPropertyValue(key).trim();
     return { background: color('--bg-panel-solid'), foreground: color('--text'),
       cursor: color('--text'), cursorAccent: color('--bg-panel-solid'), selectionBackground: color('--accent-dim') };
   }
-  terminal = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: getComputedStyle(panel).getPropertyValue('--font-mono').trim() || 'monospace', theme: theme(), allowProposedApi: false });
+  terminal = new Terminal({ cursorBlink: true, fontSize: options.fontSize || 13, lineHeight: options.lineHeight || 1, fontFamily: getComputedStyle(panel).getPropertyValue('--font-mono').trim() || 'monospace', theme: theme(), allowProposedApi: false });
   fit = new FitAddon(); terminal.loadAddon(fit);
   terminal.loadAddon(new WebLinksAddon((_event, url) => {
     if (!/^https?:\/\//i.test(url)) return;
@@ -97,7 +100,7 @@ export async function mountForgeTerminal(panel, tab, onNew) {
           const lines = packet.split('\n');
           const event = lines.find(l => l.startsWith('event: '))?.slice(7);
           if (event === 'reset') terminal.reset();
-          if (event === 'closed') { closed = true; status.textContent = 'Terminal closed.'; }
+          if (event === 'closed') { closed = true; status.textContent = 'Terminal closed.'; options.onClosed?.(); }
           if (event === 'locked') locked = true;
           const data = lines.find(l => l.startsWith('data: '));
           if (data && !event) {

@@ -14,9 +14,35 @@ export function keepEndAcross(node, change) {
   for (const helper of ends) helper.toEnd();
 }
 
+// A chat opened at its end stays there while its pictures arrive: each one makes the page longer, and the last message slid out of
+// view. Only until something moves it up, a person or a jump to another place in it, or the person presses anything in it: what they
+// opened there makes the page longer below, and they are reading it (AR308). From then on nothing here moves it again.
+export function followPictures(scroller) {
+  let top = scroller.scrollTop, frame = 0;
+  // True while it has not been moved up. A page that grew keeps its place, one that shrank is put at its new end by the browser.
+  const still = () => {
+    const now = scroller.scrollTop, atEnd = scroller.scrollHeight - now - scroller.clientHeight <= 2;
+    if (!atEnd && now < top - 1) { stop(); return false; }
+    top = now; return true;
+  };
+  const onScroll = () => { if (!frame) frame = requestAnimationFrame(() => setTimeout(() => { frame = 0; if (top !== null) still(); }, 0)); };   // read once the frame is drawn, when it costs nothing
+  const follow = () => { if (top !== null && scroller.clientHeight && still()) { scroller.scrollTop = scroller.scrollHeight; top = scroller.scrollTop; } };
+  const onLoad = event => { if (event.target.matches?.('img, video')) follow(); };
+  // A picture has its height as soon as its size is known, and "load" is told later: on a busy computer a frame was drawn in between,
+  // with the end pushed down by it. Heard after layout and before the frame is drawn, so no frame shows it.
+  const sizes = new ResizeObserver(follow);
+  for (const node of scroller.querySelectorAll('img, video')) if (node.complete === false || node.readyState === 0) sizes.observe(node);
+  const acts = ['pointerdown', 'keydown', 'click'];   // a click also comes from a screen reader, with no press before it
+  const stop = () => { top = null; cancelAnimationFrame(frame); sizes.disconnect(); scroller.removeEventListener('scroll', onScroll); for (const type of ['load', 'loadedmetadata']) scroller.removeEventListener(type, onLoad, true); for (const type of acts) scroller.removeEventListener(type, stop, true); };
+  scroller.addEventListener('scroll', onScroll, { passive: true });
+  for (const type of ['load', 'loadedmetadata']) scroller.addEventListener(type, onLoad, true);   // neither bubbles
+  for (const type of acts) scroller.addEventListener(type, stop, { capture: true, passive: true });
+  return stop;
+}
+
 export function keepReadingPosition(scroller, { pinned } = {}) {
   let lastWidth = null, atBottom = true, anchor = null, frame = 0;
-  let held = false, heldUntil = 0, releaseTimer = 0;
+  let held = false, heldUntil = 0, releaseTimer = 0, holds = 0;
   const candidates = '.msg, .forge-prompt, .forge-turn, .msg-body > *, .chat-prose > *, .forge-prose > *, .artifact-card, li, tr, pre';
   function lineTop(node, offset) {
     const range = document.createRange();
@@ -44,18 +70,40 @@ export function keepReadingPosition(scroller, { pinned } = {}) {
       if (scroller.contains(el)) { anchor = { el, top: el.getBoundingClientRect().top - top }; return; }
     }
     // Empty space can still use the innermost block crossing the top edge.
+    // Only the scroller's blocks from the first one reaching the top edge are looked at (2026-12-18): each block holds its
+    // own content (a message; chat.css lays old ones out only near the screen), so nothing in a block that ends above the
+    // edge can cross it. Measuring every candidate from the top laid out each message above the reader again, up to
+    // 466 ms on a scroll in a 400-message chat, and still about 2 ms a scrolled frame once those were skipped.
     let crossing = null, below = null;
-    for (const node of scroller.querySelectorAll(candidates)) {
-      const rect = node.getBoundingClientRect();
-      if (rect.top > top + scroller.clientHeight) break;
-      if (rect.bottom <= top + 1) continue;
-      const candidate = { el: node, top: rect.top - top };
-      if (rect.top <= top + 1) crossing = candidate;
-      else if (!below) below = candidate;
+    const blocks = scroller.children;
+    const bottomOf = index => {
+      // A block with no box (hidden) takes the place of the next one that has one, so the search stays in order.
+      for (let i = index; i < blocks.length; i++) { const rect = blocks[i].getBoundingClientRect(); if (rect.width || rect.height) return rect.bottom; }
+      return Infinity;
+    };
+    let low = 0, high = blocks.length;
+    while (low < high) { const mid = (low + high) >> 1; if (bottomOf(mid) <= top + 1) low = mid + 1; else high = mid; }
+    scan: for (let i = low; i < blocks.length; i++) {
+      const block = blocks[i];
+      for (const node of [...(block.matches(candidates) ? [block] : []), ...block.querySelectorAll(candidates)]) {
+        const rect = node.getBoundingClientRect();
+        if (rect.top > top + scroller.clientHeight) break scan;
+        if (rect.bottom <= top + 1) continue;
+        const candidate = { el: node, top: rect.top - top };
+        if (rect.top <= top + 1) crossing = candidate;
+        else if (!below) below = candidate;
+      }
     }
     anchor = crossing || below;
   }
   const release = () => { clearTimeout(releaseTimer); held = false; capture(); };
+  // A hold lasts a second from the first frame drawn after it, not from the call: on a busy computer putting a pane in takes longer
+  // than that, and a later hold of the same change then took the place the page had already moved to (49 px off, 2026-12-25).
+  const startClock = () => {
+    const mine = ++holds;
+    heldUntil = Infinity;
+    requestAnimationFrame(() => setTimeout(() => { if (mine === holds) heldUntil = performance.now() + 1000; }, 0));
+  };
   const helper = {
     atEnd: node => scroller.contains(node) && scroller.clientHeight > 0
       && (pinned?.() ?? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < END_REACH),
@@ -64,14 +112,14 @@ export function keepReadingPosition(scroller, { pinned } = {}) {
     if (!scroller.clientHeight || !scroller.isConnected) return;
     // One pane change can hold several times (mount, then setMaximized after
     // the split's first layout); keep the first, pre-change position.
-    if (held && performance.now() <= heldUntil) return;
+    if (held && performance.now() <= heldUntil) { startClock(); return; }
     // Native anchoring in the split's first layout can move scrollTop before
     // any observable width change, so capture synchronously before mounting.
     cancelAnimationFrame(frame); frame = 0;
     clearTimeout(releaseTimer);
     lastWidth = scroller.clientWidth;
     capture();
-    held = true; heldUntil = performance.now() + 1000;
+    held = true; startClock();
   } };
   live.add(helper);
   const scheduleCapture = () => {

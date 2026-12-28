@@ -92,10 +92,10 @@
 [data-app-mode="bots"] .bots-chatgrid.is-collapsed > .bots-convos { opacity: 0; pointer-events: none; border-width: 0; padding: 0; }
 [data-app-mode="bots"] .bots-convo-new { flex: none; margin: 6px 6px 10px; min-height: 40px; justify-content: center; font-size: 14.5px; }
 [data-app-mode="bots"] .bots-convo-list { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
-[data-app-mode="bots"] .bots-convo-item { display: flex; align-items: center; gap: 4px; border-radius: 14px; }
+[data-app-mode="bots"] .bots-convo-item { display: flex; align-items: center; gap: 4px; border-radius: var(--k-r); }
 [data-app-mode="bots"] .bots-convo-item:hover { background: rgba(var(--ink-rgb), .05); }
 [data-app-mode="bots"] .bots-convo-item.active { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); }
-[data-app-mode="bots"] .bots-convo-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 48px; justify-content: center; padding: 6px 10px; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; border-radius: 14px; cursor: pointer; }
+[data-app-mode="bots"] .bots-convo-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 48px; justify-content: center; padding: 6px 10px; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer; }
 [data-app-mode="bots"] .bots-convo-open:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
 [data-app-mode="bots"] .bots-convo-title { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-convo-meta, [data-app-mode="bots"] .bots-convo-none { font-size: 12.5px; color: var(--rd-ink-faint); }
@@ -123,7 +123,7 @@
 [data-app-mode="bots"] .bots-gcaps { margin: 0 0 8px 6px; font-size: 11.5px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
 [data-app-mode="bots"] .bots-ggroup { display: flex; flex-direction: column; padding: 4px; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-group); }
 [data-app-mode="bots"] .bots-grow {
-  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 10px 14px; box-sizing: border-box; border: 0; border-radius: 14px;
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 10px 14px; box-sizing: border-box; border: 0; border-radius: var(--k-r);
   background: transparent; color: var(--rd-ink); font: inherit; text-align: left;
 }
 [data-app-mode="bots"] .bots-grow + .bots-grow { border-top: 1px solid var(--rd-line); border-radius: 0; }
@@ -133,7 +133,7 @@
 [data-app-mode="bots"] .bots-grow-wrap { flex-wrap: wrap; row-gap: 10px; }
 [data-app-mode="bots"] .bots-grow-wrap > .bots-grow-main { flex: 1 1 180px; }
 [data-app-mode="bots"] .bots-grow-wrap > .bots-grow-main .bots-grow-hint { white-space: normal; }
-[data-app-mode="bots"] .bots-grow-ico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 12px; background: color-mix(in srgb, var(--rd-gold) 12%, transparent); color: var(--accent); }
+[data-app-mode="bots"] .bots-grow-ico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-gold) 12%, transparent); color: var(--accent); }
 [data-app-mode="bots"] .bots-grow-main { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
 [data-app-mode="bots"] .bots-grow-title { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-grow-hint { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--rd-ink-dim); }
@@ -144,7 +144,7 @@
 [data-app-mode="bots"] .bots-ggroup-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
 [data-app-mode="bots"] .bots-ggroup-cols .bots-grow { border-top: 1px solid var(--rd-line); border-radius: 0; }
 [data-app-mode="bots"] .bots-ggroup-cols .bots-grow:nth-child(-n+2) { border-top: 0; }
-[data-app-mode="bots"] .bots-spill { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+[data-app-mode="bots"] .bots-spill { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 24px; padding: 0 10px; border-radius: var(--k-r); font-size: 12px; font-weight: 500; white-space: nowrap; }
 [data-app-mode="bots"] .bots-spill.is-ok { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
 [data-app-mode="bots"] .bots-spill.is-warn { background: color-mix(in srgb, var(--rd-gold) 18%, transparent); color: var(--accent); }
 [data-app-mode="bots"] .bots-spill.is-off { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); color: var(--rd-ink-faint); }
@@ -196,7 +196,7 @@
 [data-app-mode="bots"] .bots-runs > i.is-quiet, [data-app-mode="bots"] .bots-run-dot.is-quiet { background: var(--rd-line-strong); opacity: 1; }
 [data-app-mode="bots"] .bots-run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
 /* The switch is the gold toggle on the snappy spring. */
-[data-app-mode="bots"] .bots-tog { position: relative; flex: none; width: 46px; height: 28px; padding: 0; border: 0; border-radius: 14px; cursor: pointer; background: color-mix(in srgb, var(--rd-ink) 18%, transparent); transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy); --rd-press: .9; }
+[data-app-mode="bots"] .bots-tog { position: relative; flex: none; width: 46px; height: 28px; padding: 0; border: 0; border-radius: var(--k-r); cursor: pointer; background: color-mix(in srgb, var(--rd-ink) 18%, transparent); transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy); --rd-press: .9; }
 [data-app-mode="bots"] .bots-tog > i { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--on-image); box-shadow: var(--rd-elev-float); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 [data-app-mode="bots"] .bots-tog[aria-checked="true"] { background: var(--rd-gold); }
 [data-app-mode="bots"] .bots-tog[aria-checked="true"] > i { transform: translateX(18px); }
@@ -208,7 +208,7 @@
 [data-app-mode="bots"] .bots-cal-count { font-size: 13px; color: var(--rd-ink-faint); }
 [data-app-mode="bots"] .bots-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 12px; }
 [data-app-mode="bots"] .bots-cal-dow { text-align: center; font-size: 11px; color: var(--rd-ink-faint); }
-[data-app-mode="bots"] .bots-cal-day { position: relative; height: 36px; padding: 4px 6px; box-sizing: border-box; border-radius: 10px; background: var(--rd-surface); font-size: 11.5px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-cal-day { position: relative; height: 36px; padding: 4px 6px; box-sizing: border-box; border-radius: var(--k-r); background: var(--rd-surface); font-size: 11.5px; color: var(--rd-ink-faint); }
 [data-app-mode="bots"] .bots-cal-day.is-out { opacity: .35; background: transparent; }
 [data-app-mode="bots"] .bots-cal-day > b { position: absolute; bottom: 5px; left: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--rd-gold); }
 [data-app-mode="bots"] .bots-cal-day.is-today { outline: 1.5px solid var(--rd-gold); color: var(--rd-ink); }
@@ -225,7 +225,7 @@
 [data-app-mode="bots"] .bots-outward-state { margin: 0; font-size: 14px; font-weight: 500; color: var(--success); }
 [data-app-mode="bots"] .bots-outward .bots-btn { align-self: flex-start; min-height: 40px; }
 [data-app-mode="bots"] .bots-hold {
-  position: relative; display: block; width: 100%; height: 44px; padding: 0; overflow: hidden; border-radius: 22px; cursor: pointer; font: 500 14.5px/1 var(--bots-font-sans);
+  position: relative; display: block; width: 100%; height: 44px; padding: 0; overflow: hidden; border-radius: var(--k-r); cursor: pointer; font: 500 14.5px/1 var(--bots-font-sans);
   color: var(--danger); background: transparent; border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); --rd-press: .98; touch-action: none; user-select: none;
 }
 [data-app-mode="bots"] .bots-hold-fill { position: absolute; inset: 0; background: color-mix(in srgb, var(--danger) 22%, transparent); transform: scaleX(0); transform-origin: left; transition: transform var(--rd-dur-fade) var(--rd-ease); }

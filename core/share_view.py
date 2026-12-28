@@ -19,6 +19,7 @@ import json
 import re
 from typing import Optional
 
+from core.frame_style import FRAME_SCROLLBARS
 from core import chat_makes, design_formats, design_html, design_render, design_store
 
 MAX_STORAGE_SNAPSHOT = chat_makes.STORAGE_QUOTA
@@ -113,7 +114,7 @@ def title_of(kind: str, item_id: str) -> str:
 
 # -- the viewer page -------------------------------------------------------------------------------------------------
 
-PAGE_STYLE = """:root{color-scheme:light dark;--bg:#f6f3ec;--ink:#201c14;--dim:#6b6455;--line:rgba(120,110,90,.3);--card:#fff}
+PAGE_STYLE = FRAME_SCROLLBARS + """:root{color-scheme:light dark;--bg:#f6f3ec;--ink:#201c14;--dim:#6b6455;--line:rgba(120,110,90,.3);--card:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#17150f;--ink:#efe9da;--dim:#a39b88;--line:rgba(200,190,160,.25);--card:#1f1c14}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}

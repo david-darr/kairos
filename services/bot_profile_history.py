@@ -9,9 +9,11 @@ import time
 import uuid
 from pathlib import Path
 
+from core import atomic_io
+
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ROWS = 500
-ACTORS = ("user", "bot", "file", "import", "system")
+ACTORS = ("user", "bot", "file", "import", "system", "kip")  # kip: Kip with full access (services/kip_full_access.py)
 
 
 def path_for(service, agent_id):
@@ -76,4 +78,4 @@ def append(service, agent_id, before, after, revision, actor="user", receipt_id=
             size += len(line)
         temporary = path.with_suffix(".tmp")
         temporary.write_bytes(b"".join(reversed(kept)))
-        os.replace(temporary, path)
+        atomic_io.put_in_place(temporary, path)

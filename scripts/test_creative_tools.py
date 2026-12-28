@@ -39,6 +39,11 @@ class Isolated:
         self.ctx = tool_registry.ToolContext(session_id=self.sid, is_admin=True)
         creative._busy.clear(); creative._refresh_locks.clear()
 
+    def behind_the_add_on(self):
+        """Higgsfield as it is while `higgsfield_connector` is off: behind creative_tools."""
+        settings.update_settings(host_features={"higgsfield_connector": False})
+        self.addCleanup(settings.update_settings, host_features={})
+
     def pair(self):
         creative.connect_blender("alice", 9876, "private-pairing-token-12345")
         creative._update("alice", "blender", blend_file="C:/test/game.blend")
@@ -135,6 +140,7 @@ class Styles(Isolated, unittest.TestCase):
 
 class Connections(Isolated, unittest.IsolatedAsyncioTestCase):
     async def test_oauth_round_trip_is_owner_scoped_and_encrypted(self):
+        self.behind_the_add_on()
         from mcp.shared.auth import OAuthToken
         state = "random-test-state"
         async def connect(url, provider):
@@ -160,7 +166,7 @@ class Connections(Isolated, unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(creative.tool(self.ctx, "call", "blender", "execute", {"code": code}))
             prompt = await asyncio.wait_for(channel.get(), 2)
             self.assertIn("visible-tail", prompt["arguments"])
-            permissions.answer(prompt["id"], "deny", "alice"); await task
+            permissions.answer(prompt["id"], "reject", "alice"); await task
             with self.assertRaises(ValueError):
                 await creative.tool(self.ctx, "call", "blender", "execute", {"code": "x" * 81000})
         finally: permissions.close_channel(surface)
@@ -195,7 +201,7 @@ class Connections(Isolated, unittest.IsolatedAsyncioTestCase):
                 prompt = await asyncio.wait_for(channel.get(), 2)
                 self.assertEqual(prompt["tool"], "creative_tools"); self.assertFalse(task.done())
                 self.assertTrue(all(c["scope"] == "once" for c in prompt["choices"]))
-                permissions.answer(prompt["id"], "deny", "alice")
+                permissions.answer(prompt["id"], "reject", "alice")
                 self.assertIn("Not run", (await task)["text"]); call.assert_not_awaited()
         finally: permissions.close_channel(surface)
 
@@ -252,6 +258,7 @@ class Connections(Isolated, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(creative.principal(owned, "bot1"), ("bob", []))
 
     async def test_schema_changes_are_held_until_explicit_review(self):
+        self.behind_the_add_on()
         creative._update("alice", "higgsfield", oauth={"tokens": "fake"})
         creative.select("alice", ["higgsfield"], sid=self.sid)
         schema = {"type": "object", "properties": {"prompt": {"type": "string"}}}

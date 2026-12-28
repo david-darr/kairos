@@ -3,9 +3,9 @@
 // scripts/test_call_defaults.cjs checks every rule in plain node.
 
 const CLI = new Set(['claude_cli', 'codex_cli', 'antigravity_cli']);
-// When Kairos has measured nothing, the order it tries kinds in: a hosted API, Claude Code (on Haiku its first sentence
-// came in about 0.6 s, see core/cli_dialogue.py), then a local model (fast once loaded, slow to load the first time).
-const KIND_ORDER = { api: 0, claude_cli: 1, local: 2, codex_cli: 3, antigravity_cli: 4 };
+// When Kairos has measured nothing, the order it tries kinds in: Claude Code (on Haiku its first sentence came in about
+// 0.6 s, see core/cli_dialogue.py), then a local model (fast once loaded, slow to load the first time).
+const KIND_ORDER = { claude_cli: 1, local: 2, codex_cli: 3, antigravity_cli: 4 };
 
 // A model version the call can send for this connection. A sign-in may send none: Claude Code then talks on Haiku,
 // Codex and Antigravity on their own default. An API or local connection needs one.
@@ -18,12 +18,20 @@ function usableModel(choice, wanted) {
 }
 
 // Conversation model: what this bot's calls last used if it still exists, else the bot's own connection, else the
-// quickest connection Kairos knows about (measured time to first output, then KIND_ORDER). A connection marked slower is
-// skipped while any other one can be used. Returns { endpoint, model, source } or null when there is no connection.
+// quickest sign-in or local model Kairos knows about (measured time to first output, then KIND_ORDER). One marked slower is
+// skipped while another can be used. An API key costs money each time, so nobody gets one unasked while anything else can
+// talk (core/default_model.py); alone it is used, with the source 'key', and named as one. Returns { endpoint, model, source }
+// or null when there is no connection.
 export function pickConversation(choices, saved = {}, agent = {}) {
   const list = Array.isArray(choices) ? choices : [];
+  if (list.some(choice => choice.listed)) {   // a bot with its own list of models: the person's choice on it, else none is named and the bot picks
+    const kept = list.find(choice => choice.id === saved?.endpoint);
+    const model = usableModel(kept, saved?.model);
+    return model !== null && kept.models?.includes(model) ? { endpoint: kept.id, model, source: 'last' } : { endpoint: '', model: '', source: 'list' };
+  }
   const byId = id => list.find(choice => choice.id === id);
-  const fast = list.filter(choice => !choice.slower && usableModel(choice, '') !== null);
+  const usable = list.filter(choice => usableModel(choice, '') !== null), free = usable.filter(choice => choice.kind !== 'api');
+  const fast = free.filter(choice => !choice.slower);
   const last = byId(saved?.endpoint);
   if (last && usableModel(last, saved.model) !== null) return { endpoint: last.id, model: usableModel(last, saved.model), source: 'last' };
   const own = byId(agent?.endpoint_id);
@@ -31,16 +39,17 @@ export function pickConversation(choices, saved = {}, agent = {}) {
     const model = usableModel(own, own.kind === 'claude_cli' ? '' : agent.model_override || '');
     if (model !== null) return { endpoint: own.id, model, source: 'bot' };
   }
-  const pool = fast.length ? fast : list.filter(choice => usableModel(choice, '') !== null);
+  const pool = [fast, free, usable].find(some => some.length) || [];
   if (!pool.length) return null;
   const measured = choice => Number.isFinite(choice.first_output_s) ? choice.first_output_s : Infinity;
   const best = pool.map((choice, at) => ({ choice, at })).sort((a, b) => measured(a.choice) - measured(b.choice)
     || (KIND_ORDER[a.choice.kind] ?? 9) - (KIND_ORDER[b.choice.kind] ?? 9) || a.at - b.at)[0].choice;
-  return { endpoint: best.id, model: usableModel(best, ''), source: 'fastest' };
+  return { endpoint: best.id, model: usableModel(best, ''), source: free.length ? 'fastest' : 'key' };
 }
 
-// The label a connection gets in Call settings.
-export function conversationLabel(choice) {
+// The label a connection gets in Call settings. `picked`: what pickConversation answered.
+export function conversationLabel(choice, picked = null) {
+  if (picked?.source === 'key' && picked.endpoint === choice.id) return `${choice.name} (API key: costs money each time)`;
   return choice.slower ? `${choice.name} (slower)` : choice.name;
 }
 
@@ -89,6 +98,21 @@ export function pickVoice(agent = {}, saved = {}, catalog = null) {
   if (saved?.provider === 'neural' && ready && models.includes(saved.model) && has(saved.voice)) return { provider: 'neural', model: saved.model, voice: saved.voice };
   if (ready) return { provider: 'neural', model: models[0], voice: (voices.find(voice => voice.id === 'default') || voices[0]).id };
   return { provider: 'device', model: '', voice: '' };
+}
+
+// The call setup card's "The voice is not connected" (2.4.0): the voice the person chose does not answer. Chosen means
+// their own saved engine voice on this device, or a voice server someone connected (anything but the built-in Kokoro);
+// someone who never chose one, or chose the device voice, gets the built-in voice with no card. Returns null, or the
+// inset line: a server's address and "no answer", or the engine by name.
+export function voiceLost(saved = {}, catalog = null) {
+  const ready = !catalog?.error && Array.isArray(catalog?.voices) && catalog.voices.length > 0 && Array.isArray(catalog?.models) && catalog.models.length > 0;
+  if (ready || saved?.provider === 'device') return null;
+  const protocol = catalog?.protocol || 'kokoro';
+  if (saved?.provider !== 'neural' && (protocol === 'kokoro' || protocol === 'pocket')) return null;
+  if (protocol === 'kokoro') return { where: 'Kokoro', what: 'not downloaded' };
+  if (protocol === 'pocket') return { where: 'Kairos Voice', what: 'no answer' };
+  if (protocol === 'elevenlabs') return { where: 'ElevenLabs', what: 'no answer' };
+  return { where: String(catalog?.url || 'The voice server'), what: 'no answer' };
 }
 
 // Paid realtime voice is agreed once per bot and connection, then remembered on this device.

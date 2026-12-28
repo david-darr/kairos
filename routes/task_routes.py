@@ -6,13 +6,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from core import model_endpoints, outbox, task_scheduler
+from core import model_endpoints, older_accounts, outbox, task_scheduler
 from core.builtin_tasks import BUILTIN_TASKS, list_builtin_tasks
 from core.middleware import require_admin, require_user
 from core.auth import auth_manager
-from services.task_service import task_service
+from services.task_service import CardMoved, task_service
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +77,19 @@ class UpdateTaskRequest(BaseModel):
     weekdays: Optional[list[int]] = None
     # The Claude connectors (claude.ai Gmail, say) a plain task may use; none by default (core/brain.py, field report item 41).
     allowed_connectors: Optional[list[str]] = None
+    # "Allowed connectors run unattended" (host feature task_connectors_unattended): tools set to Allowed in Settings >
+    # Connectors run in this plain task without asking; sends and deletes still ask.
+    connectors_run_unattended: Optional[bool] = None
+    # The tools or connectors this task needs (host feature task_declared_tools): a missing one fails the run and alerts.
+    needs: Optional[list[str]] = None
 
 
 class CardStatusRequest(BaseModel):
     status: str
     note: Optional[str] = None
+    # Optional (2.4.0): the status the person saw. When the card has moved since, the move is refused with 409, so
+    # two devices deciding the same review cannot both win. Old clients send nothing and behave as before.
+    expect_status: Optional[str] = Field(None, max_length=16)
 
 
 def _check_endpoint(endpoint_id: Optional[str]) -> None:
@@ -91,7 +99,8 @@ def _check_endpoint(endpoint_id: Optional[str]) -> None:
 
 @router.get("")
 async def list_tasks(user: str = Depends(require_user)) -> list[dict]:
-    return [task for task in task_service.list_tasks() if task_service.visible_to(task, user, auth_manager.is_admin(user))]
+    from services.routine_access import task_for_person
+    return [task_for_person(task, user) for task in task_service.list_tasks() if task_service.visible_to(task, user, auth_manager.is_admin(user))]
 
 
 # Built-in premade tasks (David's ask 2026-08-31, matching Odysseus's
@@ -99,10 +108,14 @@ async def list_tasks(user: str = Depends(require_user)) -> list[dict]:
 # isn't swallowed by the dynamic task_id route.
 @router.get("/builtin")
 async def get_builtin_tasks(user: str = Depends(require_user)) -> list[dict]:
-    by_action = {t["builtin_action"]: t for t in task_service.list_tasks()
+    from services.routine_access import task_for_person
+    by_action = {t["builtin_action"]: task_for_person(t, user) for t in task_service.list_tasks()
                  if t.get("builtin_action") and task_service.visible_to(t, user, auth_manager.is_admin(user))}
     return [
         {**b, "enabled": bool(by_action.get(b["action_id"], {}).get("enabled")),
+         # Paused by Kairos, and for what (services/routine_access.py): the library says it as the list on the same page does.
+         "access_paused": bool(by_action.get(b["action_id"], {}).get("access_paused")),
+         "access_check": by_action.get(b["action_id"], {}).get("access_check"),
          "task_id": by_action.get(b["action_id"], {}).get("id"),
          "deliver_to_channel": by_action.get(b["action_id"], {}).get("deliver_to_channel")}
         for b in list_builtin_tasks()
@@ -119,8 +132,15 @@ async def enable_builtin_task(action_id: str, body: Optional[EnableBuiltinReques
         raise HTTPException(status_code=404, detail="unknown built-in task")
     _check_channel(body.deliver_to_channel if body else None, user)
     existing = next((t for t in task_service.list_tasks() if t.get("builtin_action") == action_id), None)
-    if existing:
-        return task_service.update_task(existing["id"], enabled=True)
+    task = task_service.update_task(existing["id"], enabled=True) if existing else _make_builtin(action_id, body)
+    # Asked now, as the list's Turn on does, and not first at its next run.
+    from services import routine_access
+    if routine_access.on_enable(task["id"]) is not None:
+        task = routine_access.task_for_person(task_service.get_task(task["id"]) or task, user)
+    return task
+
+
+def _make_builtin(action_id: str, body: Optional[EnableBuiltinRequest]) -> dict:
     defn = BUILTIN_TASKS[action_id]
     # A built-in with a default_daily_time wants a wall-clock slot, not a
     # drifting 24h interval — the Daily Brief is only a "daily brief" if it
@@ -185,7 +205,17 @@ async def update_task(task_id: str, body: UpdateTaskRequest, user: str = Depends
         if existing and existing.get("agent_id"):
             task_service.bind_owner(task_id, user)
         # The person's own edit of the instructions (as_person is a keyword of its own, never part of fields).
-        return task_service.update_task(task_id, as_person=True, **fields)
+        updated = task_service.update_task(task_id, as_person=True, **fields)
+        if fields.get("enabled") is True:
+            from services import routine_access
+            if routine_access.on_enable(task_id) is not None:   # what it cannot reach (routine_access_check)
+                updated = routine_access.task_for_person(task_service.get_task(task_id) or updated, user)
+        elif "endpoint_id" in fields:
+            from services import routine_access
+            if routine_access.waiting(task_id):     # another model may be what it waited for: looked at now, not at the next sweep
+                routine_access.check_again(task_id)
+                updated = routine_access.task_for_person(task_service.get_task(task_id) or updated, user)
+        return updated
     except KeyError:
         raise HTTPException(status_code=404, detail="task not found")
     except ValueError as e:
@@ -196,8 +226,13 @@ async def update_task(task_id: str, body: UpdateTaskRequest, user: str = Depends
 async def set_card_status(task_id: str, body: CardStatusRequest, user: str = Depends(require_user), _own: None = Depends(task_is_visible), _: None = Depends(agent_task_is_admins)) -> dict:
     """Move a card on the work board. Review -> Ready with a note is
     "request changes"; Review -> Done is approval; Blocked -> Ready retries."""
+    from services import bot_room_review
     try:
-        return task_service.set_card_status(task_id, body.status, note=body.note, by=user)
+        return bot_room_review.move_card(task_id, body.status, note=body.note, by=user, expect=body.expect_status)
+    except bot_room_review.Refused as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except CardMoved as e:
+        raise HTTPException(status_code=409, detail={"message": str(e), "status": e.now})
     except KeyError:
         raise HTTPException(status_code=404, detail="card not found")
     except ValueError as e:
@@ -232,7 +267,7 @@ async def run_task_now(task_id: str, request: Request = None, user: str = Depend
     if task["schedule_kind"] == "card" and task_service.next_card(card_id=task_id) is None:
         raise HTTPException(status_code=409, detail="this card is running, finished, or still waiting on other cards")
     if _wants_async(request):
-        return await _run_now_async(task, AdmissionDenied)
+        return await _run_now_async(task, AdmissionDenied, user)
     try:
         started = await task_scheduler.start_run(task, "manual")
     except AdmissionDenied as exc:
@@ -244,10 +279,10 @@ async def run_task_now(task_id: str, request: Request = None, user: str = Depend
     # Its message, if any, goes out now, so the answer can say whether it landed.
     await outbox.send_due()
     runs = task_service.list_runs(task_id)
-    return runs[0] if runs else {"ok": True}
+    return older_accounts.shown_to(user, task, runs[0]) if runs else {"ok": True}
 
 
-async def _run_now_async(task: dict, AdmissionDenied) -> JSONResponse:
+async def _run_now_async(task: dict, AdmissionDenied, user: str) -> JSONResponse:
     """Start the run and answer 202 with its record (its `id` and `outcome` "running" or "queued") once it has one;
     the run goes on after the answer. The refusals Run now gives (already running, admission) come back as before."""
     if task_scheduler.run_in_progress(task["id"]):
@@ -277,7 +312,7 @@ async def _run_now_async(task: dict, AdmissionDenied) -> JSONResponse:
                                 if task["schedule_kind"] == "card" else "this task is already running")
         await outbox.send_due()
         record = next((r for r in task_service.list_runs(task["id"]) if r["id"] not in before), None)
-        return JSONResponse(record or {"ok": True}, status_code=200)   # it ended already: the same answer as before
+        return JSONResponse(older_accounts.shown_to(user, task, record) if record else {"ok": True}, status_code=200)   # it ended already: the same answer as before
 
     async def finish():
         try:
@@ -289,6 +324,42 @@ async def _run_now_async(task: dict, AdmissionDenied) -> JSONResponse:
     _async_runs.add(follow)
     follow.add_done_callback(_async_runs.discard)
     return JSONResponse(record or {"id": None, "task_id": task["id"], "outcome": "running"}, status_code=202)
+
+
+@router.post("/{task_id}/retry/cancel")
+async def cancel_task_retry(task_id: str, user: str = Depends(require_user), _own: None = Depends(task_is_visible)) -> dict:
+    """The Automation sheet's Don't retry (services/task_recovery.py, host feature task_run_recovery)."""
+    from core import host_features
+    from services import task_recovery
+    if not host_features.enabled(task_recovery.FEATURE):
+        raise HTTPException(status_code=404, detail="not available")
+    if task_service.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    return {"cancelled": task_recovery.cancel_retry(task_id)}
+
+
+@router.post("/{task_id}/access-check")
+async def check_task_access_again(task_id: str, user: str = Depends(require_user),
+                                  _own: None = Depends(task_is_visible)) -> dict:
+    """The routine sheet's Check again: a paused routine whose problems are fixed turns back on
+    (services/routine_access.py, host feature routine_access_check)."""
+    from services import routine_access
+    result = routine_access.check_again(task_id)
+    if result is None:      # gone, or the check is off and nothing waits
+        raise HTTPException(status_code=404, detail="not available")
+    task = task_service.get_task(task_id)
+    return {**routine_access.for_person(task, result, user), "task": routine_access.task_for_person(task, user)}
+
+
+@router.post("/{task_id}/allow-key")
+async def allow_key(task_id: str, user: str = Depends(require_user), _own: None = Depends(task_is_visible),
+                    _: None = Depends(agent_task_is_admins)) -> dict:
+    """The person's yes to an API key that work without a model of its own would run on by itself (services/key_consent.py)."""
+    from services import routine_access
+    result = routine_access.allow_key(task_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    return {**result, "task": task_service.get_task(task_id)}
 
 
 @router.post("/{task_id}/stop")
@@ -323,7 +394,7 @@ async def list_task_runs(task_id: str, user: str = Depends(require_user)) -> lis
     task = task_service.get_task(task_id)
     if task is None or not task_service.visible_to(task, user, auth_manager.is_admin(user)):
         raise HTTPException(status_code=404, detail="task not found")
-    return task_service.list_runs(task_id)
+    return [older_accounts.shown_to(user, task, run) for run in task_service.list_runs(task_id)]
 
 
 # Bots routines (phase 3 unit U2): its routes carry their complete

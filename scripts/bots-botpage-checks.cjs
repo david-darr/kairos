@@ -14,6 +14,8 @@
 // Run: node scripts/run-electron-test.cjs scripts/ui-smoke.cjs --bots-botpage-only
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+// A held step's own words, too long for the line its card has for them.
+const LONG = ['import bpy', ...Array.from({ length: 40 }, (_, i) => `bpy.data.objects['Part ${i}'].hide_render = True`), "print('done')"].join('\n');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, demoState, base }) => {
   const q = JSON.stringify;
@@ -30,17 +32,18 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   const wrote = (method, re) => writes.filter(w => w.method === method && re.test(w.path));
   const section = id => `.bots-sec-${id}`;
   const goTo = async id => { await click(`.bots-sections-switch [data-value=${id}]`); await waitFor(`document.querySelector('.bots-sections-switch [aria-selected=true]').dataset.value === ${q(id)} && document.querySelector('${section(id)}').classList.contains('is-on')`); };
-  const parchment = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
+  const parchment = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))");
   const night = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))");
   const now = Math.floor(Date.now() / 1000);
 
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   try {
     demoState.botsLive = true;
     delete demoState.botsApprovals;
     demoState.botsAutomations = { owning: true, seed: { a: 'a1', b: 'a2' } };
     demoState.botsAttention = { items: [
-      { id: 'item:approve', kind: 'approval', bot: 'a1', subject: 'Run git status in the project?', body: 'It wants to check what changed before it commits.', at: now - 120, status: 'open', actions: ['allow', 'deny'] },
+      { id: 'item:approve', kind: 'approval', bot: 'a1', subject: 'Run git status in the project?', body: 'It wants to check what changed before it commits.', at: now - 120, status: 'open', actions: ['allow', 'deny'],
+        parked: true, whole: [{ label: 'Command', value: LONG }] },
       { id: 'item:ask', kind: 'question', bot: 'a1', subject: 'Which account should it use?', body: 'Two accounts are connected.', at: now - 300, status: 'open', actions: ['respond'],
         questions: [{ question: 'Which account?', options: [{ label: 'Work' }, { label: 'Home' }] }] },
       { id: 'item:done', kind: 'done', bot: 'a1', subject: 'Morning brief sent at 8:00', body: 'Sent.', at: now - 7200, status: 'resolved', actions: [] },
@@ -61,7 +64,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     // -- A face arrives from the card that was pressed ------------------------------------------------------------------------
     await js("window.__zoom = { seen: false }; new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) if (n.dataset && 'faceZoom' in n.dataset) window.__zoom.seen = true; }).observe(document.body, { childList: true }); true");
     await click('.bots-bot-card[data-agent-id=a1]');
-    await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] .bots-composer-input')");
+    await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] #chat-input')");
     // The flight starts on the next animation frame after the threads load; in a long hidden-window run that frame can come after the
     // composer is in place (2026-11-17: it failed only inside --bots-only), so wait for it rather than expect it at once.
     await waitFor("window.__zoom.seen", 2500).catch(() => {});
@@ -138,6 +141,18 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal(await js("document.querySelector('.bots-inbox [data-reports] [data-id=\"item:rep1\"]').getAttribute('aria-label')"), 'Unread report. Hourly check');
     assert.equal(await js("document.querySelector('.bots-inbox-side .bots-gcaps').textContent"), 'Made by Scout');
     assert.equal(await js("document.querySelectorAll('.bots-inbox-side .bots-grow').length"), 4, 'report, notifications, activity, the full inbox');
+    // A held step whose command is too long for its line can be read to the end before anyone says yes.
+    const all = '.bots-need-card[data-id="item:approve"] .bots-whole';
+    assert.equal(await js(`document.querySelector('${all} > summary').textContent`), 'Show all');
+    assert.equal(await js(`document.querySelector('${all}').open`), false, 'closed at first');
+    await js(`document.querySelector('${all} > summary').click()`);
+    await waitFor(`document.querySelector('${all} > summary').textContent === 'Show less'`);
+    assert.equal(await js(`document.querySelector('${all} .bots-whole-text').textContent`), LONG, 'every line, as written');
+    assert.ok(await js(`(() => { const t = document.querySelector('${all} .bots-whole-text'), c = t.closest('.bots-need-card'); return t.getBoundingClientRect().right <= c.getBoundingClientRect().right && t.scrollWidth <= t.clientWidth + 1; })()`), 'the long command stays inside its card');
+    await capture('desktop-bots-page-inbox-show-all');
+    await parchment(); await delay(500); await capture('desktop-bots-page-inbox-show-all-parchment'); await night(); await delay(300);
+    await js(`document.querySelector('${all} > summary').click()`);
+    await waitFor(`document.querySelector('${all} > summary').textContent === 'Show all'`);
     await capture('desktop-bots-page-inbox');
     await parchment(); await delay(500); await capture('desktop-bots-page-inbox-parchment'); await night(); await delay(300);
     await js("document.querySelector('.bots-need-card[data-id=\"item:approve\"] [data-action=allow]').click()");

@@ -140,8 +140,9 @@ def wipe(kind: str) -> None:
                 if session_store.get_session(session_id):
                     forge_apps.forget(session_id)
             session_store.delete_all_sessions()
-        from core import context_results  # and the saved tool results those chats kept
+        from core import app_results, context_results  # and the saved tool results and app files those chats kept
         context_results.sweep()
+        app_results.sweep()
     elif kind == "notes":
         write_json_atomic(notes_service._file, [])  # this account's notes only
         notes_service._notes = {}

@@ -14,8 +14,10 @@
 // reason shows here.
 import { icon } from './botsIcons.js';
 import { Segmented } from './botsUi.js';
+import { wholeStep } from './botsWholeStep.js';
 import { agentAvatar } from './agentAvatar.js';
 import { defaultMascot, mascotUrl } from './mascot.js';
+import { mountHold } from './botsModelChoice.js';
 import { getDraft, setDraftField, clearDraft, pruneDrafts } from './questionDraft.js';
 import {
   BASE, INBOX_SCOPES, ACTION_LABELS, bucketCounts, rowsFor, groupRows, dayGroup, formatAge, kindLabel, kindIcon, hasAction, buildAnswers, h, errorText,
@@ -299,7 +301,19 @@ export async function mount(root, ctx) {
     const actions = [];
     if (hasAction(row, 'approve')) actions.push(button(ACTION_LABELS.approve, () => act('approve'), 'primary'));
     if (hasAction(row, 'allow')) actions.push(button('Allow once', () => act('allow'), 'primary'));
-    if (hasAction(row, 'deny')) actions.push(button(ACTION_LABELS.deny, () => act('deny'), 'danger'));
+    // A skill the bot wants to share: the whole text first, then the answers (botsSkillCard.js words, the server's rules).
+    if (row.kind === 'skill') {
+      if (hasAction(row, 'share')) actions.push(button('Share', () => act('share'), 'primary'));
+      if (hasAction(row, 'deny')) actions.push(button('Don’t share', () => act('deny')));
+      if (hasAction(row, 'undo')) actions.push(button('Undo', () => act('undo')));
+      if (hasAction(row, 'dismiss')) actions.push(button('Dismiss', () => act('dismiss')));
+      if (hasAction(row, 'read')) actions.push(button('Read', async () => {
+        try {
+          const answer = await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/respond`, { action: 'read', expected_revision: row.revision });
+          view.skillText = { id: row.id, text: answer.card?.skill_md || '' }; await load(); draw();
+        } catch (error) { view.error = errorText(error); await load(); draw(); }
+      }));
+    } else if (hasAction(row, 'deny')) actions.push(button(ACTION_LABELS.deny, () => act('deny'), 'danger'));
     if (hasAction(row, 'skip')) actions.push(button(ACTION_LABELS.skip, () => act('skip')));
     if (hasAction(row, 'close')) actions.push(button('Close question', () => act('close')));
 
@@ -313,7 +327,7 @@ export async function mount(root, ctx) {
     const back = h('button', { type: 'button', class: 'bots-back', 'data-action': 'back' }, [icon('arrow-left', { size: 14 }), 'Inbox']);
     back.addEventListener('click', () => { view.focusId = row.id; view.openId = ''; view.error = ''; draw(); });
     // An open question or approval is settled by its own buttons; Mark done would only hide it while the bot still waits.
-    const asks = row.status === 'open' && (row.kind === 'question' || row.kind === 'approval');
+    const asks = row.status === 'open' && (row.kind === 'question' || row.kind === 'approval' || row.kind === 'skill' || row.kind === 'model-hold');
     // A report is filed when it opens, and its source is closed: there is nothing to move back.
     const filing = h('button', { type: 'button', class: 'bots-btn', text: row.done ? 'Move back to inbox' : 'Mark done', hidden: (asks && !row.done) || row.kind === 'report' });
     filing.addEventListener('click', async () => {
@@ -329,6 +343,10 @@ export async function mount(root, ctx) {
       return node;
     });
 
+    // A job waiting for one of its bot's models: the same card as in its chat (botsModelChoice.js).
+    const waitingJob = row.model_hold ? h('div', { class: 'bmc-hold-slot' }) : null;
+    if (waitingJob) mountHold(waitingJob, { onChanged: () => load() }).update(row.model_hold);
+
     // Fades in once, when the item is opened; a poll or a refused answer that redraws it does not replay that.
     const arrive = view.arrive; view.arrive = false;
     const node = h('article', { class: `bots-attn-read${arrive ? ' arrive' : ''}`, 'data-id': row.id, 'data-bot': row.sender?.id || '', tabindex: '-1' }, [
@@ -343,9 +361,10 @@ export async function mount(root, ctx) {
         ]),
       ]),
       h('h3', { class: 'bots-attn-read-title', text: row.subject }),
-      row.body ? h('div', { class: 'bots-attn-body-card' }, [h('p', { class: 'bots-attn-body-text', text: row.body })]) : null,
+      row.body ? h('div', { class: 'bots-attn-body-card' }, [h('p', { class: 'bots-attn-body-text', text: view.skillText?.id === row.id ? view.skillText.text : row.body })]) : null,
+      wholeStep(row.whole),
       row.answer ? h('p', { class: 'bots-attn-answer', text: `Your answer: ${row.answer}` }) : null,
-      questions,
+      questions, waitingJob,
       actions.length ? h('div', { class: 'bots-attn-actions' }, actions) : null,
       replyBlock,
       status,

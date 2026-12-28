@@ -37,7 +37,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   const resize = size => { win.setContentSize(size[0], size[1]); return delay(500); };
   const rows = "[...document.querySelectorAll('.bots-auto-row')].map(n => ({ key: n.dataset.key, status: n.dataset.status, sentence: n.querySelector('.bots-auto-row-sentence').textContent, timing: n.querySelector('.bots-auto-row-timing').textContent }))";
 
-  const restore = await isolateBotsCheck({ js, demoState }, { botsAutomations: undefined });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsAutomations: undefined });
   const made = [];
   try {
     demoState.botsLive = true;
@@ -274,6 +274,10 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await fill('.bots-ed-dialog input[name="time"]', '18:15');
     await waitSel('.bots-ed-preview:not([hidden])');
     await fill('.bots-ed-dialog select[name="bot"]', beta.id);
+    // Kip's routine preview: before it is enabled, the exact rule, sources, time zone, limits, expiry and next runs (2.4.0 audit gaps).
+    await waitSel('.bots-ed-before');
+    const before = await textOf('.bots-ed-before');
+    for (const part of ['Before you turn it on', 'Calendar', 'Time zone', '12 runs a day', 'No end date', 'Next runs', 'Nothing is saved or running yet']) assert.ok(before.includes(part), `the routine preview says ${part}`);
     await capture?.('desktop-bots-automations-editor');
     mark = writes.length;
     await click('.bots-ed-dialog .bots-btn.primary');

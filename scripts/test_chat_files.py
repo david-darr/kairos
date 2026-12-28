@@ -33,7 +33,7 @@ class FakeSessions:
         if not any(item["id"] == entry["id"] for item in files):
             files.append(entry)
 
-    def list_sessions(self):
+    def list_sessions(self, owner_user=None, archived=False):
         return [{"id": item["id"], "title": item["title"]} for item in self.sessions.values()]
 
 

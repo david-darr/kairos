@@ -8,15 +8,18 @@ instead if it is set up; past that the caller's own fallback (the device voice) 
 
 Kairos Voice has two quality levels (David, 2026-11-10): Standard (Kokoro, the default for everyone) and, on a PC with
 a capable NVIDIA card where the person installed it, HD (Qwen3-TTS through core/hd_voice.py). HD falls back to Kokoro
-sentence by sentence while it loads or if it fails.
+sentence by sentence while it loads or if it fails. With host feature pocket_voice, Standard is Pocket
+(core/pocket_voice.py: eight voices, on any processor) wherever it is downloaded and keeps up, with Kokoro behind it.
 
 Stored per account in call_voice.json as {version: 2, choice, quality, hd_voice, voicebox_url, compatible_url,
-compatible_voices, notice}.
+compatible_voices, notice, pocket_voice}.
 An older file ({url, protocol}) is migrated on first read so nobody loses a configured engine; a saved VoiceStudio
 (removed 2026-11-10) becomes Kairos Voice with a one-line notice.
 """
 import asyncio
+import contextlib
 import logging
+import re
 from urllib.parse import urlsplit
 import httpx
 from core.atomic_io import read_json, write_json_atomic
@@ -50,10 +53,12 @@ ELEVENLABS_URL = 'https://api.elevenlabs.io'
 def _clean(raw):
     raw = raw if isinstance(raw, dict) else {}
     voices = raw.get('compatible_voices')
+    from core import pocket_voice
     from core.hd_voice import VOICE_IDS
     return {'version': 2, 'choice': raw.get('choice') if raw.get('choice') in CHOICES else 'kairos',
             'quality': raw.get('quality') if raw.get('quality') in QUALITIES else 'standard',
             'hd_voice': raw.get('hd_voice') if raw.get('hd_voice') in VOICE_IDS else '',
+            'pocket_voice': raw.get('pocket_voice') if raw.get('pocket_voice') in pocket_voice.VOICE_IDS else '',
             'voicebox_url': str(raw.get('voicebox_url') or ''), 'compatible_url': str(raw.get('compatible_url') or ''),
             'compatible_voices': [str(v)[:160] for v in voices[:50] if str(v).strip()] if isinstance(voices, list) else [],
             'notice': str(raw.get('notice') or '')[:300]}
@@ -121,6 +126,11 @@ def set_hd_voice(value):
     if value not in hd_voice.VOICE_IDS: raise ValueError('Unknown HD voice.')
     _save(hd_voice=value)
 
+def set_pocket_voice(value):
+    from core import pocket_voice
+    if value not in pocket_voice.VOICE_IDS: raise ValueError('Unknown voice.')
+    _save(pocket_voice=value)
+
 def set_compatible_voices(names):
     _save(compatible_voices=[n.strip() for n in names if n.strip()])
 
@@ -141,16 +151,17 @@ def configuration():
     if value['quality'] == 'hd':
         from core import hd_voice
         if hd_voice.ready()[0]: return {'choice':current, 'url':HD_URL, 'protocol':'hd'}
-    from core import kokoro_voice
+    from core import kokoro_voice, pocket_voice
+    if pocket_voice.ready()[0]: return {'choice':current, 'url':pocket_voice.URL, 'protocol':'pocket'}
     return {'choice':current, 'url':KOKORO_URL if kokoro_voice.ready()[0] else '', 'protocol':'kokoro'}
 
 def configure(url, protocol):
     """The older per-engine call (PUT /api/agent-calls/voices): the matching Voice choice."""
     if protocol not in PROTOCOLS: raise ValueError('Unknown voice engine.')
     if protocol == 'kokoro':
-        from core import kokoro_voice
+        from core import kokoro_voice, pocket_voice
         ok, reason = kokoro_voice.ready()
-        if not ok: raise ValueError(f'Kokoro is not ready yet. {reason}. Use Settings > Models and voice > Speech and voice, or keep the device voice.')
+        if not ok and not pocket_voice.ready()[0]: raise ValueError(f'Kokoro is not ready yet. {reason}. Use Settings > Models and voice > Speech and voice, or keep the device voice.')
         return set_choice('kairos')
     return set_choice(protocol, url)
 
@@ -184,6 +195,13 @@ async def catalog():
         first = stored()['hd_voice'] or hd_voice.DEFAULT_VOICE
         found = sorted(({'id': v['id'], 'name': v['name']} for v in hd_voice.VOICES), key=lambda v: v['id'] != first)
         return {**config, 'voices': found, 'models': [hd_voice.NAME]}
+    if config.get('protocol') == 'pocket':
+        # Kokoro's voices follow Pocket's while Kokoro is set up, so a bot or a person who chose one keeps it. A voice id
+        # decides which of the two speaks (_kokoro_id).
+        from core import kokoro_voice, pocket_voice
+        more = await asyncio.to_thread(kokoro_voice.voice_names)
+        return {**config, 'voices':pocket_voice.catalog(stored()['pocket_voice']) + [{'id':v, 'name':f'{v} (Kokoro)'} for v in more],
+                'models':[pocket_voice.NAME] + ([kokoro_voice.NAME] if more else [])}
     if config.get('protocol') == 'kokoro':
         # Unavailable is an answer, not a failure: no voices and the reason, so the dialog falls back to the device voice.
         from core import kokoro_voice
@@ -207,7 +225,11 @@ async def catalog():
         return {**config, **found}
     return await _compatible_catalog(config)
 
-FALLS_BACK = ('elevenlabs', 'voicebox', 'hd')
+FALLS_BACK = ('elevenlabs', 'voicebox', 'hd', 'pocket')
+
+def _kokoro_id(voice):
+    """One of Kokoro's voice ids (af_heart, bm_george): two letters, an underscore, a name."""
+    return bool(re.fullmatch(r'[a-z][fm]_[a-z0-9]+', str(voice or '')))
 
 
 def sweep_old_filler_cache() -> int:
@@ -235,13 +257,24 @@ def sweep_old_filler_cache() -> int:
         pass
     return removed
 
-async def pcm(text, model, voice):
+async def pcm(text, model, voice, pace=None):
     # Whatever reaches a voice engine is plain words: markdown that slipped past the model is stripped here, once, for
     # every caller (calls, bots, voice notes).
     from core import voice_style
+    from core import voice_natural   # when on: no stage directions said, the person's pronunciation list applied
+    if voice_natural.enabled(): text = voice_natural.strip_effects(text)   # before the markdown goes, or "*laughs*" is read
     text = voice_style.strip_for_speech(text)
-    if not text: return
+    natural = voice_natural.enabled()
     config = configuration()
+    if config.get('protocol') == 'kokoro':   # a page that chose a Kairos voice, with no Kokoro here to speak instead
+        from core import kokoro_voice, pocket_voice
+        if voice in pocket_voice.VOICE_IDS and not kokoro_voice.ready()[0] and pocket_voice.can_speak()[0]:
+            config = {**config, 'url':pocket_voice.URL, 'protocol':'pocket'}
+    if natural:
+        text = voice_natural.for_engine(text, config.get('protocol'))
+        pace = voice_natural.load_guide().get('pace') or pace   # the person's own pace wins over a default
+        if pace: config = {**config, 'pace': pace}
+    if not text: return
     if config.get('protocol') not in FALLS_BACK:
         async for item in _engine(config, text, model, voice): yield item
         return
@@ -254,11 +287,17 @@ async def pcm(text, model, voice):
             yield item
     except Exception as error:
         if started: raise
-        from core import kokoro_voice
+        from core import kokoro_voice, pocket_voice
+        if config.get('protocol') != 'pocket' and pocket_voice.ready()[0]:
+            logger.info('voice engine %s failed (%s); Kairos Voice speaks instead', config.get('protocol'), type(error).__name__)
+            async for item in _engine({'url':pocket_voice.URL, 'protocol':'pocket'}, voice_natural.for_engine(text, 'pocket') if natural else text, pocket_voice.NAME, ''):
+                yield item
+            return
         if not kokoro_voice.ready()[0]:
             raise ValueError(str(error) if isinstance(error, ValueError) else 'The voice engine could not speak.') from error
         logger.info('voice engine %s failed (%s); Kokoro speaks instead', config.get('protocol'), type(error).__name__)
-        async for item in _engine({'url':KOKORO_URL, 'protocol':'kokoro'}, text, kokoro_voice.NAME, kokoro_voice.DEFAULT_VOICE):
+        if natural: text = voice_natural.for_engine(text, 'kokoro')
+        async for item in _engine({'url':KOKORO_URL, 'protocol':'kokoro', **({'pace':config['pace']} if 'pace' in config else {})}, text, kokoro_voice.NAME, kokoro_voice.DEFAULT_VOICE):
             yield item
 
 async def _engine(config, text, model, voice):
@@ -272,12 +311,24 @@ async def _engine(config, text, model, voice):
         if not key: raise ValueError('No ElevenLabs key is saved. Add one in Settings > Models and voice > Speech and voice.')
         async for item in elevenlabs_voice.stream(text, model, voice, key): yield item
         return
+    if config.get('protocol') == 'pocket':
+        from core import kokoro_voice, pocket_voice, voice_natural
+        if not (_kokoro_id(voice) and kokoro_voice.ready()[0]):
+            tail = voice_natural.pause_ms(text) / 1000 if voice_natural.enabled() else None
+            async with contextlib.aclosing(pocket_voice.stream(voice_natural.readable(text), voice, tail)) as spoken:
+                async for item in spoken: yield item
+            return
+        config = {**config, 'protocol':'kokoro'}
     if config.get('protocol') == 'kokoro':
         from core import kokoro_voice
         # One sentence per call (the speaker already cuts text into sentences and prefetches the next while one plays).
         # Rendered in a worker thread, then handed out in ~100 ms pieces so playback can start on the first piece.
-        try: data = await asyncio.to_thread(kokoro_voice.synthesize, text, voice)
+        from core import voice_natural
+        speed = [config['pace']] if config.get('pace') else []
+        try: data = await asyncio.to_thread(kokoro_voice.synthesize, text, voice, *speed)
         except kokoro_voice.KokoroUnavailable as error: raise ValueError(str(error)) from error
+        if voice_natural.enabled():   # one natural pause at each join: the engine's own lead and tail silence is capped
+            data = voice_natural.trim_silence(data, kokoro_voice.SAMPLE_RATE, lead_ms=20, tail_ms=voice_natural.pause_ms(text))
         yield {'sample_rate':kokoro_voice.SAMPLE_RATE}
         for at in range(0, len(data), 4800): yield {'audio':data[at:at+4800]}
         return

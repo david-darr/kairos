@@ -36,6 +36,7 @@ import re
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 from typing import Optional
 
 from core import bot_schedules
@@ -49,6 +50,8 @@ logger = logging.getLogger(__name__)
 # draft_bot_team (core/bot_team_maker.py, 2.3.1) drafts a whole team under the same guard; it makes nothing until the
 # person presses Install on its card.
 NAMES = frozenset({"create_bot", "update_bot", "draft_bot_team"})
+# manage_bots (2.4.0 field runs) is listed only while its host feature is on, so it is outside NAMES.
+MANAGE_NAMES = frozenset({"manage_bots"})
 CAP_PER_HOUR = 5
 LOG_KEEP = 200
 # field-report list item 11 (2026-12-02): the routine engine's own limit, capped by what one-step creation
@@ -61,13 +64,13 @@ COLORS = {"gold": "#D9B260", "powder": "#B9D2E3", "sand": "#E8C39E", "rose": "#D
 # 2026-11-17: the five iPhone shapes join the original three. The name-seeded default
 # stays over the original three so an unnamed bot's shape never changes.
 _SEED_SHAPES = ("round", "squircle", "tall")
-SHAPES = _SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
+SHAPES = _SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost", "pebble", "capsule", "star", "cloud", "diamond", "sprout", "mochi", "shield", "cat", "octopus")
 ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
 # Look v4 parts (services/agent_service.py AJAR_EYES and the rest, static/js/kipParts.js).
-EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small")
-GLASSES = ("none", "round", "half", "frames", "visor")
-EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig")
-TEXTURES = ("flat", "halftone", "pixel", "engraved", "grain")
+EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small", "determined", "curious", "robotic")
+GLASSES = ("none", "round", "half", "frames", "visor", "shades", "monocle", "square")
+EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig", "beanie", "crown", "headphones", "wizard", "halo", "bowtie", "cape", "backpack")
+TEXTURES = ("flat", "pixel", "soft3d", "fluffy", "clay", "glass", "sketch", "plush", "neon", "paper", "retro", "mono")
 _LOCK = threading.Lock()
 
 
@@ -77,19 +80,50 @@ class Refused(ValueError):
 
 # -- where it may run -----------------------------------------------------------------
 
-def guard(name: str, ctx) -> Optional[str]:
+# This call is the very step the person said yes to in the Inbox (services/parked_steps.py for a bot, services/chat_card_inbox.py
+# for an ordinary chat whose card ran out); set by `guard` for each call.
+_SAID_YES: ContextVar[bool] = ContextVar("bot_maker_said_yes", default=False)
+
+
+def take_the_yes(name: str, ctx, args) -> None:
+    """The gate let the call through: a yes `guard` relied on is used up, also when the gate did not need it."""
+    if _SAID_YES.get() and (name in NAMES or name in MANAGE_NAMES):
+        from services import chat_card_inbox, parked_steps
+        if ctx.agent_id:
+            parked_steps.use_up(ctx.agent_id, name, args)
+        else:
+            chat_card_inbox.use_up(ctx.session_id, name, args)
+
+
+def guard(name: str, ctx, args=None) -> Optional[str]:
     """Run by core/tool_registry.call before the approval gate. None when the call may go on."""
-    if name not in NAMES:
+    _SAID_YES.set(False)
+    if name not in NAMES and name not in MANAGE_NAMES:
         return None
-    verb = {"create_bot": "made", "draft_bot_team": "drafted"}.get(name, "changed")
-    if ctx.turn_taint is not None and ctx.turn_taint.tainted:
+    if ctx.agent_id:
+        # At Full a step the person asked to be asked about waits in the Inbox, and the turn after the yes counts as one
+        # that read outside content, with Kairos's words as its message. The person's yes to exactly this step stands for
+        # their own request; every other check below holds, and the gate still takes the yes.
+        from core import full_autonomy
+        from services import parked_steps
+        _SAID_YES.set(full_autonomy.on_for(ctx.agent_id, ctx.session_id)
+                      and parked_steps.approved(ctx.agent_id, name, args if isinstance(args, dict) else {}))
+    elif ctx.session_id:
+        # An ordinary chat's card for an API key that ran out: the turn after the yes has Kairos's words as its message.
+        from services import chat_card_inbox
+        _SAID_YES.set(chat_card_inbox.approved(ctx.session_id, name, args))
+    said_yes = _SAID_YES.get()
+    verb = {"create_bot": "made", "draft_bot_team": "drafted", "manage_bots": "prepared"}.get(name, "changed")
+    # A command line's own web search counts like a page Kairos read for it, so every model is held to the same rule.
+    taint = ctx.turn_taint
+    if taint is not None and (taint.tainted or getattr(taint, "looked_outside", False)) and not said_yes:
         return (f"Not {verb}: this turn read outside content, so a bot is only {verb} when the person asks again "
                 "in a new message.")
     # Not ctx.assignment_run_id: core/tool_access.py fills it with the run id of every turn, the person's own Codex
     # chat turns included. What kind of run this is comes from the run itself.
     if ctx.helper or ctx.read_only or ctx.source_card_id or not ctx.session_id:
         return f"Not {verb}: a bot is only {verb} in a conversation the person is in."
-    from core import runs, task_scope
+    from core import runs, session_manager_store, task_scope
     from core.session_manager import session_manager
     scope = task_scope._current.get()
     run = runs.current_for(ctx.session_id)
@@ -108,13 +142,18 @@ def guard(name: str, ctx) -> Optional[str]:
         agent = agent_service.get(ctx.agent_id)
         if not agent or agent.get("builtin") != "front_desk":
             return f"Not {verb}: only Kairos and Kip make bots. Ask the person to use the Bots tab."
-    if session.get("untrusted_context"):
+    if session_manager_store.turn_mark(session):
         return f"Not {verb}: this conversation carries outside content, so bots are made in the Bots tab here."
+    if said_yes:
+        return None
     # A turn's taint resets with each message while earlier tool results stay in the model's context (a page or an
     # email read one turn could steer the next after "continue"). So the person's own latest message must ask.
     if name == "create_bot" and not asks_for_a_bot(latest_user_text(session)):
         return ("Not made: the person's latest message does not ask for a bot. Make one only when they ask for it "
                 "in their own words; if you suggested one, ask them to say so.")
+    if name == "manage_bots" and not asks_for_a_bot(latest_user_text(session)):
+        return ("Not prepared: the person's latest message does not ask to change their bots. Propose changes only when "
+                "they ask in their own words.")
     if name == "draft_bot_team" and not (asks_for_a_bot(latest_user_text(session))
                                          or TEAM_WORDS.search(latest_user_text(session))):
         return ("Not drafted: the person's latest message does not ask for bots or a team. Draft one only when they "
@@ -386,8 +425,10 @@ def make(args: dict, ctx) -> dict:
         line = "Skills to reach for first: " + ", ".join(skills) + "."
         instructions = (instructions + "\n\n" + line).strip()
     with _LOCK:
-        if made_in_last_hour() >= CAP_PER_HOUR:
-            raise Refused(f"{CAP_PER_HOUR} bots were already made from chats in the last hour. The person can make "
+        from services import bot_manage
+        cap = bot_manage.cap_per_hour()
+        if made_in_last_hour() >= cap:
+            raise Refused(f"{cap} bots were already made from chats in the last hour. The person can make "
                           "more in the Bots tab, or ask again later.")
         name = _free_name(name, [a["name"] for a in agent_service.list_agents()])
         avatar = _look(args, name)
@@ -453,6 +494,26 @@ async def _create_bot(args, ctx):
     return " ".join(lines)
 
 
+def made_bot(ctx, bot_id) -> Optional[dict]:
+    """The bot an update_bot call is about, or None: only one this conversation made. A team's bots are installed from the card,
+    so the model knows them by name: match only bots made here."""
+    from services.agent_service import agent_service
+    if not isinstance(bot_id, str):
+        return None
+    agent = agent_service.get(bot_id)
+    if agent is None:
+        named = [a for a in agent_service.list_agents()
+                 if a.get("name", "").casefold() == bot_id.strip().casefold() and made_here(a["id"], ctx.session_id)]
+        return named[0] if len(named) == 1 else None
+    return agent if made_here(agent["id"], ctx.session_id) else None
+
+
+def not_asked_now(ctx, agent: dict) -> bool:
+    """The person's latest message does not ask to change this bot, and they did not say yes to this step in the Inbox."""
+    from core.session_manager import session_manager
+    return not _SAID_YES.get() and not asks_for_a_bot(latest_user_text(session_manager.get_session(ctx.session_id) or {}), agent["name"])
+
+
 async def _update_bot(args, ctx):
     from services import bot_record
     from services.agent_service import agent_service
@@ -460,18 +521,11 @@ async def _update_bot(args, ctx):
     unknown = sorted(set(args) - set(UPDATE_SCHEMA["properties"]))
     if unknown:
         return f"Not changed: {', '.join(unknown)} cannot be changed here. The person changes that in the bot's settings."
-    bot_id = args.pop("bot_id", None)
-    agent = agent_service.get(bot_id) if isinstance(bot_id, str) else None
-    if agent is None and isinstance(bot_id, str):
-        # A team's bots are installed from the card, so the model knows them by name: match only bots made here.
-        named = [a for a in agent_service.list_agents()
-                 if a.get("name", "").casefold() == bot_id.strip().casefold() and made_here(a["id"], ctx.session_id)]
-        if len(named) == 1:
-            agent, bot_id = named[0], named[0]["id"]
-    if not agent or not made_here(bot_id, ctx.session_id):
+    agent = made_bot(ctx, args.pop("bot_id", None))
+    if not agent:
         return "Not changed: update_bot only changes a bot this conversation made, or installed as part of a team, in the last day."
-    from core.session_manager import session_manager
-    if not asks_for_a_bot(latest_user_text(session_manager.get_session(ctx.session_id) or {}), agent["name"]):
+    bot_id = agent["id"]
+    if not_asked_now(ctx, agent):
         return (f"Not changed: the person's latest message does not ask to change {agent['name']}. Change it only "
                 "when they ask in their own words.")
     try:
@@ -569,6 +623,53 @@ register(
     "change to it. Approval level, routines and access are changed by the "
     "person in the bot's settings.",
     UPDATE_SCHEMA, effect=WRITE)(_update_bot)
+
+
+MANAGE_SCHEMA = _object({
+    "changes": {"type": "array", "minItems": 1, "maxItems": 20, "description": "Up to 20 changes in one request.", "items": {
+        "type": "object", "additionalProperties": False, "required": ["bot", "action"], "properties": {
+            "bot": {"type": "string", "description": "The bot's id from list_agents, or its exact name."},
+            "action": {"type": "string", "enum": ["archive", "unarchive", "edit", "model"]},
+            "model": {"type": "string", "maxLength": 200, "description": "For action model: one of the person's model connections, by name"},
+            "model_version": {"type": "string", "maxLength": 160, "description": "For action model: a version on that connection, when they name one"},
+            "name": {"type": "string", "maxLength": 100}, "role": {"type": "string", "maxLength": 200},
+            "instructions": {"type": "string", "maxLength": 8000}, "intro": {"type": "string", "maxLength": 400}}}},
+}, ("changes",))
+MANAGE_SCHEMA["additionalProperties"] = False
+
+
+async def _manage_bots(args, ctx):
+    from core.session_manager import session_manager
+    from services import bot_manage
+    if not bot_manage.enabled():
+        return "Not prepared: managing bots from chat is turned off."
+    session = session_manager.get_session(ctx.session_id) or {}
+    owner = session.get("owner_user") or ctx.owner_user
+    extra = sorted(set(args or {}) - {"changes"})
+    if extra:
+        return f"Not prepared: {', '.join(extra)} cannot be set here."
+    try:
+        batch = bot_manage.plan((args or {}).get("changes"), session_id=ctx.session_id, owner=owner)
+    except bot_manage.Refused as error:
+        return f"Not prepared: {error}"
+    try:
+        session_manager.append_message(ctx.session_id, "assistant", f"Proposed changes to {len(batch['items'])} bot(s).",
+                                       extra={"type": "bot_changes", "id": uuid.uuid4().hex[:12],
+                                              "bot_changes": bot_manage.card_of(batch)})
+    except Exception:
+        logger.exception("the bot changes card could not be added to %s", ctx.session_id)
+    return (f"Prepared {len(batch['items'])} change(s) as one card in this conversation. NOTHING has changed yet: the "
+            "person presses Apply on the card, and Undo is there afterwards. Tell them in a sentence what you proposed. "
+            "Access, approval level, routines and connectors are never part of it.")
+
+
+register(
+    "manage_bots",
+    "Propose archiving, unarchiving, editing (name, role, instructions, intro) or changing the model of any of the "
+    "person's bots, up to 20 in one request, when they ask. This only PREPARES a preview card: nothing changes until the person presses Apply on "
+    "it, and it has Undo. It never changes access, approval level, routines or connectors, and it does not "
+    "touch built-in bots such as Kip.",
+    MANAGE_SCHEMA, effect=WRITE)(_manage_bots)
 
 
 # draft_bot_team (a whole team drafted from a chat, 2.3.1) reuses this module's checks, so it registers once this module

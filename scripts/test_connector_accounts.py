@@ -36,6 +36,9 @@ from core import connector_accounts, connector_modes, connector_products, integr
 from core.atomic_io import write_json_atomic  # noqa: E402
 from core.secret_storage import encrypt  # noqa: E402
 from services import connector_page  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 ATLASSIAN = "https://mcp.atlassian.com/v2/mcp"
 TOKEN_A, TOKEN_B = "tok-FIRST-ACCOUNT-7731", "tok-SECOND-ACCOUNT-9054"

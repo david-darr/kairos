@@ -53,6 +53,8 @@ BY_DESIGN = {
     # Added 2026-11-10 (92fad4e2) with the same capability as the asset route above: the player page's render token
     # names the account, and without one or a sign-in it answers 404 (test_a_video_frame_needs_a_token_or_a_sign_in).
     "/api/videos/{video_id}/assets/media/{sha}/{frame}": "one decoded frame of an uploaded clip, same capability as video assets",
+    "/api/videos/{video_id}/assets/recording/{rec_id}": "what the player draws a screen recording from, same capability as video assets; 404 without the video's token or its owner's sign-in",
+    "/api/videos/{video_id}/assets/recording/{rec_id}/{picture}": "one picture of a screen recording, same",
     "/api/design-render/jobs": "Electron render worker; _worker() checks its own credential",
     "/api/design-render/result/{job_id}": "same",
     "/api/content-studio/page-reads/jobs": "Electron page-read worker (Content Studio); _worker() checks the same render token",
@@ -148,6 +150,45 @@ class RouteSweepTests(Base):
             self.assertEqual(self.anon.get(path).status_code, 404)
             self.assertEqual(self.anon.get(path + "?rt=forged").status_code, 404)
             self.assertEqual(self.admin.get(path).status_code, 200, "a signed-in caller is served the same frame")
+
+    def test_a_screen_recording_needs_its_videos_token_or_its_owner(self):
+        """The two recording routes are open to sessionless render windows like the other video assets: with a real recording on disk, whoever
+        has neither this video's own token nor its owner's sign-in gets nothing, and is not told that it is there."""
+        import io
+        from PIL import Image
+        from core import accounts, design_render, video_recordings, video_store
+        shot = io.BytesIO()
+        Image.new("RGB", (64, 36), (10, 90, 120)).save(shot, "JPEG")
+
+        def recorded(name):
+            owner = auth_manager.account_id(name)
+            with accounts.as_account(owner):
+                video = video_store.create("Recorded", look="nordic", beats=[{"id": "a", "kind": "title", "text": "Hi", "bars": 1}], owner=owner)["id"]
+                with video_recordings.begin(video, user=owner, title="Home", source={"kind": "demo", "name": "Kairos demo"}, view={"width": 1280, "height": 720}, fps=30) as new:
+                    new.frame(shot.getvalue(), (10, 20))
+                    new.frame(shot.getvalue(), (11, 20))
+                    made = new.finish()
+                token = design_render.sign(video, "player")
+                self.assertEqual(design_render.asset_account(video, token), owner)
+                return video, f"/api/videos/{video}/assets/recording/{made['id']}", token
+        video, home, token = recorded("boss")
+        with accounts.as_account(auth_manager.account_id("boss")):
+            other = video_store.create("Another", look="nordic", beats=[{"id": "a", "kind": "title", "text": "Hi", "bars": 1}], owner=auth_manager.account_id("boss"))["id"]
+            of_other_video = design_render.sign(other, "player")
+        _, members, of_member = recorded("member")
+        expires, *rest = token.split(".")
+        for path, kind in ((home, "application/json"), (home + "/0.jpg", "image/jpeg")):
+            with self.subTest(path=kind):
+                refused = {"nothing": self.anon.get(path), "a forged token": self.anon.get(path + "?rt=forged"), "a changed token": self.anon.get(path + "?rt=" + token[:-1] + ("0" if token[-1] != "0" else "1")),
+                           "a longer life": self.anon.get(path + "?rt=" + ".".join([str(int(expires) + 9999), *rest])), "another video's token": self.anon.get(path + "?rt=" + of_other_video),
+                           "another account's token": self.anon.get(path + "?rt=" + of_member), "another account's sign-in": self.member.get(path),
+                           "another video's address": self.admin.get(path.replace(video, other)), "a forged token beside a sign-in": self.admin.get(path + "?rt=forged")}
+                self.assertEqual({k: r.status_code for k, r in refused.items()}, dict.fromkeys(refused, 404))
+                self.assertFalse([k for k, r in refused.items() if "Kairos demo" in r.text or r.content.startswith(bytes.fromhex("ffd8"))])
+                for served in (self.admin.get(path), self.anon.get(path + "?rt=" + token)):
+                    self.assertEqual((served.status_code, served.headers["content-type"].split(";")[0]), (200, kind))
+        self.assertEqual(self.member.get(members).status_code, 200, "the member's own recording is theirs")
+        self.assertEqual(self.admin.get(members).status_code, 404, "and an admin's sign-in does not open it")
 
     def test_members_are_refused_on_every_a21_admin_route(self):
         for method, path in A21_ADMIN:

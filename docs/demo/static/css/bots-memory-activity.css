@@ -28,7 +28,7 @@
 [data-app-mode="bots"] .bots-mact-form .bots-mact-input { flex: 1 1 160px; }
 [data-app-mode="bots"] .bots-mact-input, [data-app-mode="bots"] .bots-mact-about {
   box-sizing: border-box; min-height: 36px; padding: 6px 10px; color: var(--bots-ink); background: var(--bots-control);
-  border: 1px solid var(--bots-control-line); border-radius: 10px;
+  border: 1px solid var(--bots-control-line); border-radius: var(--k-r);
 }
 [data-app-mode="bots"] .bots-mact-about { width: 100%; min-height: 180px; resize: vertical; line-height: 1.5; }
 [data-app-mode="bots"] :is(.bots-mact-input, .bots-mact-about):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
@@ -40,7 +40,7 @@
 [data-app-mode="bots"] .bots-mact-idea-title { font-weight: 600; }
 [data-app-mode="bots"] .bots-mact-cite { color: var(--bots-accent-text); font-size: var(--bots-text-hint); }
 [data-app-mode="bots"] .bots-mact-snippet, [data-app-mode="bots"] .bots-mact-opened { overflow-wrap: anywhere; white-space: pre-wrap; }
-[data-app-mode="bots"] .bots-mact-opened { padding: 8px 10px; background: var(--bots-inset); border-radius: 10px; max-height: 240px; overflow: auto; }
+[data-app-mode="bots"] .bots-mact-opened { padding: 8px 10px; background: var(--bots-inset); border-radius: var(--k-r); max-height: 240px; overflow: auto; }
 [data-app-mode="bots"] .bots-mact-result > .bots-btn { justify-self: start; }
 [data-app-mode="bots"] .bots-mact-fact { grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
 [data-app-mode="bots"] .bots-mact-fact-text { min-width: 0; overflow-wrap: anywhere; }

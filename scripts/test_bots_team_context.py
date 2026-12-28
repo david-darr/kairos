@@ -85,6 +85,32 @@ class TeamBlocksReachEveryTurn(Case):
         await self.h.idle()
         self.assert_no_team(self.last_prompt())
 
+    async def test_a_lead_is_told_that_teammates_cannot_open_the_chats_folder(self):
+        """Live, 2026-12-23: the lead handed on work in its chat's folder and every step of it was refused."""
+        from core.brain import Brain
+        from core.session_manager import session_manager
+        kept = tempfile.TemporaryDirectory(prefix="kairos-job-", ignore_cleanup_errors=True)
+        self.addCleanup(kept.cleanup)
+        vault, outside = os.path.join(kept.name, "vault"), os.path.join(kept.name, "Client job")
+        inside = os.path.join(vault, "Job")
+        os.makedirs(inside)
+        os.makedirs(outside)
+        own = patch.dict(os.environ, {"JARVIS_VAULT_DIR": vault})
+        own.start()
+        self.addCleanup(own.stop)
+        sid = self.h.thread(self.ada)
+        for folder, told in ((None, False), (inside, False), (outside, True)):
+            session_manager.set_workspace(sid, folder)
+            await self.h.send(sid, "share this job out")
+            await self.h.idle()
+            self.assertEqual("Teammates cannot open that folder" in self.last_prompt(), told, folder)
+        self.assertIn(outside, self.last_prompt())
+        self.assertNotIn("cannot open that folder", "\n".join(context._team_sections(self.solo["id"], sid)), "nobody to hand work to")
+        run = Brain.__new__(Brain)      # and it is true: a teammate's run has no folder of its own
+        run.is_admin, run.agent_id, run.cwd_override, run.vault_dir = False, self.bo["id"], None, vault
+        self.assertIn("Not allowed", run._fence_refusal("Read", {"file_path": os.path.join(outside, "plan.md")}))
+        self.assertIsNone(run._fence_refusal("Read", {"file_path": os.path.join(inside, "plan.md")}))
+
     async def test_a_background_run_carries_the_team_blocks_and_a_solo_bot_gets_none(self):
         member = agent_service._background_context(self.scope(self.ada), "do the weekly digest")
         self.assert_team_member(member.context)

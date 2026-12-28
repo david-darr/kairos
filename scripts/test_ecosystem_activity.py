@@ -14,10 +14,11 @@ from routes import agent_routes
 
 
 class ActivityTests(unittest.TestCase):
+    # A run says whose turn it is (`_agent_id`): a bot's own chat, or a bot answering in an ordinary chat.
     def test_projection_is_bounded_and_excludes_other_agents_and_finished_turns(self):
-        runs = {'one': {'status': 'processing', 'sessionTitle': 'Study', 'prompt': 'x' * 1000, 'startedAt': 1},
-                'two': {'status': 'processing', 'sessionTitle': 'Other agent', 'prompt': 'private', 'startedAt': 3},
-                'three': {'status': 'done', 'sessionTitle': 'Finished', 'prompt': 'old', 'startedAt': 4}}
+        runs = {'one': {'status': 'processing', '_agent_id': 'a', 'sessionTitle': 'Study', 'prompt': 'x' * 1000, 'startedAt': 1},
+                'two': {'status': 'processing', '_agent_id': 'b', 'sessionTitle': 'Other agent', 'prompt': 'private', 'startedAt': 3},
+                'three': {'status': 'done', '_agent_id': 'a', 'sessionTitle': 'Finished', 'prompt': 'old', 'startedAt': 4}}
         with patch.dict(chat_live._runs, runs, clear=True), patch.object(chat_live.chat_service.session_manager, 'get_session', side_effect=lambda sid: {'agent_id': 'b' if sid == 'two' else 'a'}):
             value = chat_live.agent_activity('a')
         self.assertEqual(value['name'], 'Study')
@@ -26,8 +27,8 @@ class ActivityTests(unittest.TestCase):
         self.assertNotIn('text', value)
 
     def test_latest_chat_and_any_pending_approval_are_reported(self):
-        runs = {'old': {'status': 'processing', 'sessionTitle': 'Study', 'prompt': '', 'startedAt': 1, 'permission': {'tool': 'read'}},
-                'new': {'status': 'processing', 'sessionTitle': 'Debug', 'prompt': '', 'startedAt': 2}}
+        runs = {'old': {'status': 'processing', '_agent_id': 'a', 'sessionTitle': 'Study', 'prompt': '', 'startedAt': 1, 'permission': {'tool': 'read'}},
+                'new': {'status': 'processing', '_agent_id': 'a', 'sessionTitle': 'Debug', 'prompt': '', 'startedAt': 2}}
         with patch.dict(chat_live._runs, runs, clear=True), patch.object(chat_live.chat_service.session_manager, 'get_session', return_value={'agent_id': 'a'}):
             value = chat_live.agent_activity('a')
         self.assertTrue(value['waiting'])

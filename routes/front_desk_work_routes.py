@@ -31,8 +31,10 @@ class AgainBody(Body):
 
 @contextmanager
 def guard():
+    from core import job_origin
     try:
-        yield
+        with job_origin.job(True):      # the person's own press
+            yield
     except KeyError:
         raise HTTPException(404, "Task or suggestion not found")
     except Conflict as error:
@@ -67,7 +69,7 @@ async def start_task(body: TaskBody, user: str = Depends(require_user)):
                                                    channel_tag=body.channel_tag, send_id=body.send_id)}
         return work.project(tasks.start(body.text, origin="make" if body.kind == "make" else "asked",
                                        kind=body.kind, make_kind=body.make_kind, channel_tag=body.channel_tag,
-                                       send_id=body.send_id))
+                                       send_id=body.send_id, by_person=True))
 
 
 @router.get("/tasks/{task_id}/report")
@@ -110,3 +112,23 @@ async def start_suggestion(suggestion_id: str, body: Body, user: str = Depends(r
 async def hide_suggestion(suggestion_id: str, body: Body, user: str = Depends(require_user)):
     with guard():
         return suggestions.hide(suggestion_id, user=user)
+
+
+def _notices_on():
+    from core import host_features
+    if not host_features.enabled("kip_notices"):   # 2.4.0 Kip: Don't suggest this and Undo (off: 404)
+        raise HTTPException(404, "Not found")
+
+
+@router.post("/suggestions/{suggestion_id}/never")
+async def never_suggestion(suggestion_id: str, body: Body, user: str = Depends(require_user)):
+    _notices_on()
+    with guard():
+        return suggestions.hide(suggestion_id, user=user, never=True)
+
+
+@router.post("/suggestions/{suggestion_id}/unhide")
+async def unhide_suggestion(suggestion_id: str, body: Body, user: str = Depends(require_user)):
+    _notices_on()
+    with guard():
+        return suggestions.unhide(suggestion_id, user=user)

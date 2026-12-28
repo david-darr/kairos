@@ -20,6 +20,7 @@ is the same shape as `claude_cli`: no base_url/api_key, wraps a CLI already
 authenticated on the machine (`codex` — see core/codex_brain.py), `model` is
 an optional override rather than a required field.
 """
+import logging
 import os
 import uuid
 from typing import Any, Optional
@@ -27,6 +28,8 @@ from typing import Any, Optional
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from core.secret_storage import decrypt, decrypt_for, encrypt
+
+logger = logging.getLogger(__name__)
 
 ENDPOINTS_FILE = None  # override (tests); else the current account's model_endpoints.json
 # Connections an account shares with others (D3, Multi-Account phase 3a): install-level, keyed
@@ -207,6 +210,11 @@ def create_endpoint(name: str, base_url: str = "", model: str = "", api_key: Opt
     if cli_sign_in is not None:
         data[endpoint_id]["cli_sign_in"] = cli_sign_in
     write_json_atomic(endpoints_file(), data)
+    try:
+        from services import bot_threads   # a bot's conversation that waits for its first model has one now
+        bot_threads.fill_models()
+    except Exception:
+        logger.exception("the bots' conversations could not be given the new connection")
     return _masked(data[endpoint_id])
 
 

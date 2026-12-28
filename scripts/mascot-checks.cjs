@@ -5,7 +5,9 @@
 // The chat marker's stream (thinking, success, idle, error) is in chat-smoke.
 const assert = require('node:assert/strict');
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState, writes, fixtures }) => {
-  const setMascot = on => js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ kip: '${on ? 'halftone' : 'hidden'}' }))`);
+  // 2026-12-18, Codex's Kip and bot looks (8d9acf40): Halftone, Grain and Engraved are retired (kipStyle.js KIP_STYLES), so
+  // showing Kip again picks Soft light (flat, the default) where it picked halftone; an unknown 'halftone' now reads as hidden.
+  const setMascot = on => js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ kip: '${on ? 'flat' : 'hidden'}' }))`);
   // ui-smoke --mascot-off: the same checks from a start with the switch off.
   const startedOff = process.argv.includes('--mascot-off');
   if (startedOff) {
@@ -51,15 +53,16 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   await waitFor("!!document.querySelector('[data-section=appearance]')");
   await js("document.querySelector('[data-section=appearance]').click()");
   await waitFor("!!document.getElementById('appearance-kip')");
-  assert.equal(await js("document.querySelector('#appearance-kip [aria-checked=true]').dataset.kipStyle"), 'halftone', 'halftone by default, or after the earlier checks restored it');
+  assert.equal(await js("document.querySelector('#appearance-kip [aria-checked=true]').dataset.kipStyle"), 'flat', 'Soft light (flat) by default, or after the earlier checks restored it');
+  assert.equal(await js("document.querySelector('#appearance-kip [data-kip-style=halftone]')"), null, 'the retired Halftone is not offered (8d9acf40)');
   await js("document.querySelector('#appearance-kip [data-kip-style=hidden]').click()");
   await waitFor("document.documentElement.dataset.mascot === 'off'");
   await js("document.querySelector('#appearance-kip [data-kip-style=pixel]').click()");
   await waitFor("document.documentElement.dataset.mascot === 'on' && document.documentElement.dataset.kip === 'pixel'");
   assert.equal(await js("document.querySelector('#appearance-kip [aria-checked=true]').dataset.kipStyle"), 'pixel');
   await capture('mascot-settings-switch');
-  await js("document.querySelector('#appearance-kip [data-kip-style=halftone]').click()");
-  await waitFor("document.documentElement.dataset.kip === 'halftone'");
+  await js("document.querySelector('#appearance-kip [data-kip-style=flat]').click()");
+  await waitFor("document.documentElement.dataset.kip === 'flat'");
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   await delay(300);
 
@@ -74,7 +77,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
 
   // -- Bots: every face is an Ajar ------------------------------------------------------
-  demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
+  // These are the pages before the 2.4.0 ones (the rail, the hero); the new pages' faces are in bots-redesign and bots-chat24.
+  const restoreBots = await require('./bots-check-support.cjs').isolateBotsCheck({ js, demoState }, { oldPages: true });
   await navigate('agents', { agentId: 'a1' });
   await waitFor("!!document.querySelector('.bots-rail-row .agent-mascot img') && !!document.querySelector('.bots-hero kairos-mascot svg.ajar')");
   assert.equal(await js("document.querySelectorAll('.agent-dot-avatar img[src^=\"data:image/svg+xml\"]').length > 0 && [...document.querySelectorAll('.agent-mascot')].every(n => JSON.parse(n.dataset.avatarSpec).version === 4)"), true, 'every face reads as a v4 Ajar');
@@ -86,7 +90,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   await waitFor("!!document.querySelector('.bots-hero kairos-mascot svg.ajar')");
   assert.equal(await js("document.querySelector('.bots-hero kairos-mascot').getAttribute('state')"), 'needs');
   assert.equal(await js("document.querySelector('.bots-hero kairos-mascot').getAttribute('aria-hidden')"), 'true', 'decorative beside its text status');
-  assert.ok(await js("document.querySelectorAll('kairos-mascot').length <= 12"), 'live mascots stay few');
+  // 2026-12-18 (8d9acf40): the Kip style picker now previews twelve styles (it was three), each a still kairos-mascot kept
+  // in its closed popover; they are counted on their own, and must all stand still, so the live faces still stay few.
+  assert.ok(await js("document.querySelectorAll('kairos-mascot:not([data-preview])').length <= 12"), 'live mascots stay few');
+  assert.ok(await js("[...document.querySelectorAll('kairos-mascot[data-preview]')].every(n => n.hasAttribute('still'))"), 'the style previews stand still');
+  assert.ok(await js("document.querySelectorAll('kairos-mascot[data-preview]').length <= 12"), 'one preview for each Kip style');
   await capture('mascot-bots-page');
   // Roster polls keep the same face nodes (no flicker).
   await js("window.mascotFace = document.querySelector('.bots-rail-row[data-agent-id=\"a2\"] .agent-mascot img'); window.mascotSrc = window.mascotFace.src; document.dispatchEvent(new CustomEvent('jarvis:agents-changed'))");
@@ -124,19 +132,24 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   // Kip on the launch page opens the shared style sheet.
   await js("document.querySelector('.rd-kip-switch').click()");
   await waitFor("!!document.querySelector('.ms-sheet .kip-choices')");
-  assert.deepEqual(await js("[...document.querySelectorAll('.ms-sheet [role=radio]')].map(n => n.dataset.kipStyle + ':' + (n.getBoundingClientRect().height >= 44))"), ['flat:true', 'halftone:true', 'pixel:true', 'hidden:true']);
+  assert.deepEqual(await js("[...document.querySelectorAll('.ms-sheet [role=radio]')].map(n => n.dataset.kipStyle + ':' + (n.getBoundingClientRect().height >= 44))"),
+    // 2026-12-18 (8d9acf40): the Kip styles are now these twelve and Hidden; Halftone is retired.
+    ['flat', 'pixel', 'soft3d', 'fluffy', 'clay', 'glass', 'sketch', 'plush', 'neon', 'paper', 'retro', 'mono', 'hidden'].map(style => style + ':true'));
   await js("document.querySelector('.ms-sheet [data-kip-style=pixel]').click()");
   await waitFor("document.documentElement.dataset.kip === 'pixel'");
   await js("document.querySelector('.ms-sheet .ms-sheet-header button').click()");
   await waitFor("!document.querySelector('.ms-sheet')");
   await setMascot(true);
   await capture('mascot-phone-home');
+  // Kip has the focus again after his sheet: its frame has the app's corner, not a bare box. The notices stand over Home's cards: no words show through.
+  assert.deepEqual(await js("(() => { const n = document.querySelector('.rd-kip-switch'); return [n === document.activeElement, getComputedStyle(n).borderRadius]; })()"), [true, '12px'], "the focus frame around Kip");
+  assert.deepEqual(await js("[...document.querySelectorAll('.ms-finished-deck > button')].map(n => { const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.fillStyle = getComputedStyle(n).backgroundColor; c.fillRect(0, 0, 1, 1); return n.textContent + ' ' + c.getImageData(0, 0, 1, 1).data[3]; })"), ['Finished (1) 255', 'Clear all 255'], 'the notices are solid');
   await navigate('agents', { agentId: 'a1' });
   await waitFor("!!document.querySelector('.bots-hero kairos-mascot svg') || !!document.querySelector('.bots-composer-input')");
   await delay(300);
   await capture('mascot-phone-bot-page');
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
-  delete demoState.botsLive; delete demoState.botsAttention;
+  await restoreBots();
   win.setContentSize(1440, 900); await delay(300);
 
   // The website's Kip strip left with the Orbit site (1c83d82e, 2026-12-12): docs/index.html no longer draws Kip.

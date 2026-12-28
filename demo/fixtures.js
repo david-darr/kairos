@@ -11,9 +11,58 @@
 })(typeof self !== "undefined" ? self : this, function createFixtures(options = {}) {
   const state = options.state || { empty: false };
   const now = options.now ?? Date.now() / 1000;
+  // What a new Kairos has on (core/host_features.py): the same names, kept so by scripts/test_demo_features.py. A check, or the
+  // demo, sets one feature itself with state.hostFeatures = { name: true or false }. state.sendSafety and state.fieldReports
+  // (beta 2) and the call screen's voice features still have switches of their own below.
+  const HOST_ON = new Set((
+    "action_record add_mcp_stdio_from_chat alert_self_test attempt_rows_live bot_accepted_results bot_context_delta " +
+    "bot_context_insert_delta bot_context_rebuild bot_edit_impact bot_manage_from_chat bot_model_choice " +
+    "bot_outward_switches bot_profile_v2 bot_room_files bot_thread_reset_on_narrow bot_voice_preview bots_archived_counts " +
+    "bots_briefing bots_make_page bots_message_card bots_redesign bots_room_review bots_room_work brief_invalidation " +
+    "call_browser_float call_captions call_finish_speaking call_keep_alive call_kept_notice call_recap " +
+    "card_heartbeat_reconcile card_input_scope card_lease_fencing card_state_flow card_typed_keep card_write_serialize " +
+    "chat_app_results chat_archive chat_archive_from_chat chat_auto_handoff chat_bot chat_calls chat_card_inbox " +
+    "chat_deliverable_cards chat_file_status chat_filing_from_chat chat_gap_fill chat_gap_fill_history chat_idle_close " +
+    "chat_item_ids chat_item_kinds chat_maths chat_media_cutout chat_media_tools chat_note_boxes chat_peek chat_reply_media " +
+    "chat_scoped_edits chat_turn_card cli_added_context compaction_cancel_stale compaction_fit_estimate " +
+    "compaction_meter_guard compaction_protected_facts computer_named_controls connector_first_wait " +
+    "connector_grants_from_chat connector_grants_on_phone connector_paid_calls connector_space_names connector_tool_hold " +
+    "contact_pronouns context_inspector context_rebuild_queue deferred_by_request delete_after_send_guard delivery_digest " +
+    "direct_answers dispatch_checks dispatch_source_access draft_means_draft email_batches email_reply_checks " +
+    "email_zip_open event_version_coalesce fit_offer folder_read_ahead full_autonomy gmail_filters_tool " +
+    "handoff_partial_finish higgsfield_connector home_scenes kip_activity_undo kip_contact_intents kip_fair_tick kip_flow kip_job_correlation " +
+    "kip_notices kip_page kip_plans kip_prep_status kip_private_prep kip_quiet_hours kip_reminders kip_routine_preview " +
+    "kip_schedule_rules kip_settings_v2 kip_shadow kip_solo know_how know_how_calls know_how_learner know_how_lookup " +
+    "know_how_profile late_skip_alert learning_offer limit_watch line_comment_anchors makes_evict_hidden makes_revisions " +
+    "makes_side_card morning_queue_texts morning_send_queue notch_actions notch_calls notch_redesign parked_step_cards " +
+    "password_guard phone_chat_files phone_chats_reads phone_connector_reconnect phone_push_default phone_website_preview " +
+    "phone_workspace_read plan_approval_hash pocket_voice remote_update removal_revokes_queued repeat_read_guard " +
+    "reply_shapes rerun_guard result_reuse review_evidence_v2 review_evidence_v3 review_turn_usage room_catch_up " +
+    "room_guard_split room_lead_ask room_private_copy_guard room_private_takeover room_simple_work routine_access_check " +
+    "routine_dry_run routine_own_notes scheduled_check_skip send_daily_limits send_guard send_guard_block " +
+    "send_recipient_lists sent_check_before_retry sent_proof settings_from_chat short_routine_outcomes side_jobs_any_model " +
+    "skill_sharing_by_level skip_exact_screenshots speech_idle_release standing_rules step_times studio_audio_edit " +
+    "studio_binding studio_cache_keys studio_camera_checks studio_cancel studio_channel_delete studio_chat_videos " +
+    "studio_clip_from_chat studio_clock studio_compare studio_content_v2 studio_delete_forever studio_delivery_status " +
+    "studio_drafts studio_editor_v2 studio_evidence studio_file_cuts studio_filmed_shots studio_free_direction studio_jobs studio_model_probes " +
+    "studio_posts_per_week studio_reference_start studio_references studio_reviewer_packet studio_scoped_edits " +
+    "studio_screen_recordings studio_states studio_storyboard studio_style_traits studio_switch studio_sync " +
+    "tab_routes_remote task_approval_park task_connectors_unattended task_declared_tools task_run_recovery " +
+    "team_cost_ceiling team_memory_rules team_token_reservations team_work_fields team_work_view text_quiet_hours " +
+    "tool_result_digest tool_result_range_merge two_step_signin typed_unavailable usage_screens video_kairos_voices " +
+    "voice_capture_state voice_duplex_fallback voice_events voice_natural voice_stop_results voice_transcript_control " +
+    "voice_turn_state watch_backup_contact watch_status_tool watchdog_status workspace_desktop_app workspace_file_marks " +
+    "workspace_fill_window workspace_following workspace_kairos_terminal workspace_large_repos workspace_launch_app " +
+    "workspace_launch_recovery workspace_line_notes workspace_line_ranges workspace_open_browser workspace_reconnect " +
+    "workspace_repo_actions workspace_terminal workspace_turn_changes workspace_website"
+  ).split(" "));
+  const hostOn = name => state.hostFeatures?.[name] ?? HOST_ON.has(name);
+  // A part of a chat's Workspace: what a check set (state.workspaceTerminal, say), else as this Kairos ships.
+  const part = (key, name) => state[key] ?? hostOn(name);
+  Object.defineProperty(state, "hostOn", { value: hostOn, configurable: true });   // for the backends that share this state
   const future = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
   const models = [
-    { id: "m1", name: "Claude", model: "Sonnet", kind: "claude_cli", mark: "claude" },
+    { id: "m1", name: "Claude", model: "Sonnet", kind: "claude_cli", mark: "claude", default: true },
     { id: "m2", name: "Codex", model: "Default", kind: "codex_cli", mark: "openai" },
     { id: "m3", name: "Local workspace", model: "Local model", kind: "local", mark: null },
   ];
@@ -32,7 +81,7 @@
   const kip = () => {
     const k = kipState();
     return { bot_id: "demo-kip", main_thread_id: "", name: k.name, named: true, display_name: k.name, subtitle: "Your Kip", look: k.look, avatar: k.look, picture: null,
-      status: "idle", needs_count: 0, unread: 0, last_check_at: null, onboarding: { step: "done", done_at: 1, mode: "existing", answered: { name: "named", look: "chosen" }, missing: [] } };
+      status: "idle", needs_count: 0, unread: 0, last_check_at: null, onboarding: { step: "done", done_at: 1, mode: "existing", answered: { name: "named", look: "chosen" }, missing: [] }, full_access: k.full_access !== false };
   };
   // Kip's access (K7), the daily loop (K9) and the running site (W5): the demo's own small copies. Every write stays in this page's memory.
   const kipAccess = () => (state.demoKipAccess ||= { google: { configured: true, accounts: [{ id: "g1", address: "alex@example.com", read: { mail: true, calendar: true, files: true, contacts: false }, switches: { mail: true, calendar: true, files: false, contacts: false } }] },
@@ -194,12 +243,32 @@
     return body;
   }
 
+  // The plan in "Planning the week ahead": seven days from today, with what the calendar above holds and made-up work around it.
+  const weeklyPlan = () => {
+    const work = [
+      ['Choose three things for this week', 'Clear the desk for tomorrow'],
+      ['Collect feedback on the workspace design', 'Write up the check-in notes'],
+      ['Keep the morning free for focused work', 'Go through the reference material'],
+      ['Draft the project brief', 'Answer the open messages'],
+      ['Go through the project budget', 'Lunch away from the screen'],
+      ['Finish the workspace presentation', 'Share it with the team'],
+      ['Leave the afternoon open', 'Look at what next week needs'],
+    ];
+    return '# Planning the week\n\n' + work.map((lines, n) => {
+      const date = new Date(); date.setDate(date.getDate() + n);
+      const key = dayString(date), timed = [...events, ...googleEvents].filter(e => !e.all_day && !e.completed && dayString(new Date(e.start)) === key)
+        .sort((a, b) => new Date(a.start) - new Date(b.start)).map(e => `${new Date(e.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} ${e.title}`);
+      const whole = googleEvents.filter(e => e.all_day && e.start <= key && key < e.end).map(e => `All day: ${e.title}`);
+      return `## ${date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}\n\n` + [...timed, ...whole, ...lines].slice(0, 3).map(l => `- ${l}\n`).join('');
+    }).join('\n');
+  };
+
   const artifacts = {
     'review-grid.xlsx': { kind: 'office', data: { kind: 'xlsx', sheets: [
       { name: 'Sheet1', rows: [['A1', 'B1', 'C1'], ['A2', 'B2', 'C2'], ['A3', 'B3', 'C3']] }] } },
     'review-image.png': { kind: 'image', type: 'image/png', base64: 'iVBORw0KGgoAAAANSUhEUgAAAUAAAACgCAIAAADywSLLAAAB8ElEQVR4nO3TQQ3AIADAQJh/PyjBAjrmgQ9pcqegn86z1wCavtcBwD0DQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRjCDAxhBoYwA0OYgSHMwBBmYAgzMIQZGMIMDGEGhjADQ5iBIczAEGZgCDMwhBkYwgwMYQaGMANDmIEhzMAQZmAIMzCEGRhG1w/bVQOyK5Pb0gAAAABJRU5ErkJggg==' },
     'project-brief.md': { kind: 'markdown', body: '# Project brief\n\nA calm workspace.\n\n' + Array.from({ length: 80 }, (_, i) => `## Step ${i + 1}\n\nReview the plan and collect feedback.\n`).join('\n') },
-    'weekly-plan.md': { kind: 'markdown', body: '# Planning the week\n\nMake time for the next step.\n' },
+    'weekly-plan.md': { kind: 'markdown', body: weeklyPlan() },
     'review-notes.txt': { kind: 'text', body: 'Review notes\nKeep the next step clear.\n' },
     'budget.xlsx': { kind: 'office', data: { kind: 'xlsx', sheets: [
       { name: 'Budget', rows: [['Item', 'Budget'], ['Research', '1200']] },
@@ -237,7 +306,18 @@
     'tone.wav': { kind: 'audio', type: 'audio/wav', base64: 'UklGRsYMAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgATElTVBoAAABJTkZPSVNGVA0AAABMYXZmNjMuMS4xMDAAAGRhdGGADAAAgIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXqAhYqNj4+OioWAe3ZycHBxdXl+hImNj4+Oi4aBfHdzcHBxdHh9g4iMj4+OjIeCfXdzcHBwc3d9goeLjo+PjIiDfXh0cXBwc3d8gYaLjo+PjYmEfnl1cXBwcnZ7gIWKjo+PjYqFgHp1cnBwcXV6f4SJjY+PjoqGgXt2cnBwcXR5foOIjI+PjouHgnx3c3BwcXR4fYKIjI+Pj4yIg314dHFwcHN3fIKHi46Pj4yIg355dHFwcHJ2e4GGio6Pj42JhH96dXFwcHJ1eoCFio2Pj46KhYB7dnJwcHF1eX6EiY2Pj46LhoF8d3NwcHF0eH2DiIyPj46Mh4J9d3NwcHBzd32Ch4uOj4+MiIN9eHRxcHBzd3yBhouOj4+NiYR+eXVxcHBydnuAhYqOj4+NioWAenVycHBxdXp/hImNj4+OioaBe3ZycHBxdHl+g4iMj4+Oi4eCfHdzcHBxdHh9goiMj4+PjIiDfXh0cXBwc3d8goeLjo+PjIiDfnl0cXBwcnZ7gYaKjo+PjYmEf3p1cXBwcnV6gIWKjY+PjoqFgHt2cnBwcXV5foSJjY+PjouGgXx3c3BwcXR4fYOIjI+PjoyHgn13c3BwcHN3fYKHi46Pj4yIg314dHFwcHN3fIGGi46Pj42JhH55dXFwcHJ2e4CFio6Pj42KhYB6dXJwcHF1en+EiY2Pj46KhoF7dnJwcHF0eX6DiIyPj46Lh4J8d3NwcHF0eH2CiIyPj4+MiIN9eHRxcHBzd3yCh4uOj4+MiIN+eXRxcHBydnuBhoqOj4+NiYR/enVxcHBydXo=' },
     'icon.svg': { kind: 'text', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" rx="12" fill="#815e1e"/><circle cx="40" cy="40" r="18" fill="#f4ead8"/></svg>' },
     'example.py': { kind: 'text', body: 'focus = "the work that matters"\nprint(focus)\n' },
+    // Replies laid out like a document (scripts/media-reply-checks.cjs): pictures shaped like the boards' art.
+    'hall-dawn.png': { kind: 'image', type: 'image/png', base64: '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' },
+    'hall-dusk.png': { kind: 'image', type: 'image/png', base64: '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EizBEizBEizBEiwES7AES7AQLMESLMESLMESLMFCsARLsAQLwRIswRIswRIswRIsBEuwBEuwBEuwBEuwBEuwBEuwBAvBEizBEizBEiwES7AES7AES7AQLMESLMESLMFCsBAswRIswUKwBEuwBEuwBAvBQrAES7AEC8ESLMESLMESLAQLwRIswVoVrIeDKcOkLvR9Y4J14vcrz0oP9yFYgiVYCJZgCZZgCZZgIViCJViCJViChWAhWIIlWIKFYAmWYAmWYAkWgoVgCZZgCRaCJViCJViCJVg0CxaAYAGCBSBYAIIFCBaAYAGsDNZnACEECxAsAMECBAtAsAAECxAsgFmD9QgghGABOcF6DBBCsADBAhAsQLAABAtAsADBAhAsgI3B+hwghGABggUgWIBgAQgWgGABggUgWAAbg/UFQAjBAgQLQLAAwQKYPlhfAoQQLECwAAQL6BusrwBCCBYgWACCBQgWgGABCBYgWACCBbAxWF8DhBAsQLAABAsQLADBAhAsQLAABAtAsADBAhAsgHXB+hYghGABggUgWIBgAQgWgGABggUwa7C+AwghWIBgAQgWIFgAggUgWIBgAcwarO8BQggWIFgAggUIFoBgAQgWIFgAggWwMVg/AIQQLECwAAQLECwAwQIQLECwAGYN1o8AIQQLECwAwQIEC0CwAAQLECwAwQLYGKyfAEIIFiBYAIIFCBaAYAEIFiBYALMG62eAEIIFCBaAYAGCBSBYAIIFCBaAYAFsDNYvACEECxAsAMECBAtAsAAECxAsgFmD9StACMECBAtAsIC+wboLEEKwAMECECxAsACmD9ZvACEECxAsAMECBAtAsAAECxAsAMECECxAsAAEC0CwgOLB+h0ghGABggVw8WD9ARBCsADBAhAsQLAABAtAsADBApg1WH8ChBAsQLAABAsQLADBAhAsoF2w/gIIIVhATrD+BgghWIBgAQgWIFgAggUgWIBgAcwarH8AQggWIFgAggUIFoBgAQgWIFgAggWwzb+rCbZEOHLe/gAAAABJRU5ErkJggg==' },
+    'kairos-poster.png': { kind: 'image', type: 'image/png', base64: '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' },
+    'character-plan.pdf': { kind: 'pdf', body: pdfFixture(4), type: 'application/pdf' },
+    'pump-house-04.html': { kind: 'html', body: '<h1>Pump House 04</h1><p>A playable rough draft.</p>' },
+    'concept-art.zip': { kind: 'unsupported', body: 'Synthetic download' },
   };
+  // Other names for the same media: a video, and the copies the viewer's tools make (name-cut-out.png and so on).
+  const mediaAliases = { 'before-and-after.webm': 'clip.webm', 'kairos-poster-2.png': 'kairos-poster.png', 'kairos-poster-3.png': 'kairos-poster.png' };
+  const mediaArtifact = name => mediaArtifacts[name] || mediaArtifacts[mediaAliases[name]]
+    || mediaArtifacts[name.replace(/(?:-(?:cut-out|erased|resized))+(?=\.png$)/, '')];
   const mediaChatFiles = { '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa': 'harbor.png', '/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb': 'skyline.png', '/chat-files/cccccccccccccccccccccccc': 'reference.pdf',
     // A video sent in a Bots chat (scripts/bots-chat-checks.cjs).
     '/chat-files/dddddddddddddddddddddddd': 'clip.webm',
@@ -248,7 +328,7 @@
     return target === sharedFileURL ? 'shared-notes.txt' : mediaChatFiles[target] || target.split('/').pop().replace(/^[a-f0-9]{12}_/, '');
   };
   const artifactFor = url => url.searchParams.get('url') === sharedFileURL ? artifacts['review-notes.txt']
-    : artifacts[artifactName(url)] || mediaArtifacts[artifactName(url)];
+    : artifacts[artifactName(url)] || mediaArtifact(artifactName(url));
 
   // Binary and HTML responses are shared by the smoke server and demo shim too.
   function media(url) {
@@ -295,7 +375,7 @@
     ...item, ...(state.communityInstalls?.[item.slug] || {}), local_id: item.slug })) });
   const tabManifest = (tab) => ({ id: tab.slug, label: tab.name, format: tab.format, user_tab: tab.kind === "user",
     view_url: `/tab-files/${tab.slug}/view.js`,
-    style_url: tab.slug === "crm" ? (options.demo ? "tabs/crm/view.css" : "/tab-files/crm/view.css") : null });
+    style_url: tab.slug === "crm" || (options.demo && tab.slug === "school") ? (options.demo ? `tabs/${tab.slug}/view.css` : "/tab-files/crm/view.css") : null });
   function recordingDraft(steps) {
     const labels = steps.map(step => {
       if (step.private) return 'The person enters the private field themselves.';
@@ -344,7 +424,47 @@
     const held = s.all_accounts.on ? "An admin turned on the kill switch for every account." : s.kill_switch.on ? "The kill switch is on." : null;
     return { ...s, held, is_admin: state.isAdmin !== false };
   }
+  // 2.4.0 send safety (routes/safety_routes.py): the send settings and the queue, record and people lists answer only
+  // for the features named in state.sendSafety, as the server does with its host features off. Off in the website demo.
+  function sendOn(name) { return (state.sendSafety || []).includes(name); }
+  function sendSafety(route, method, body) {
+    const d = state.sendSafetyData = state.sendSafetyData || {
+      rules: { per_person: 2, per_bot: 25, quiet_start: "20:00", quiet_end: "08:00", ai_check: false, ai_words: [], preferred_name: "", other_names: [], only_these: {},
+        deferred: [{ id: "d1", who: "pat@example.com", status: "Deferred by request", note: "not before this trip", until: null }] },
+      queue: [{ id: "q1", status: "queued", hash: "h1", message: { from: "me@example.com", to: ["pat@example.com"], cc: [], subject: "Practice schedule", body: "Hi Pat, here is the schedule for next week." } },
+        { id: "q2", status: "queued", hash: "h2", message: { from: "me@example.com", to: ["lee@example.com"], cc: [], subject: "Kit order", body: "Hi Lee, the kit order is ready." } }],
+      actions: [{ id: "a1", at: Date.now() / 1000 - 3600, who: { type: "bot", name: "Scout" }, kind: "drafted", what: "draft_email to pat@example.com \"Practice schedule\"" }],
+      people: [{ name: "Sam Lee", email: "sam@example.com", pronouns: "", role: "" }] };
+    const features = Object.fromEntries(["send_daily_limits", "text_quiet_hours", "send_guard_block", "send_recipient_lists", "deferred_by_request", "morning_send_queue", "action_record", "contact_pronouns", "send_guard", "email_reply_checks", "sent_proof"].map(n => [n, sendOn(n)]));
+    if (route === "/api/safety/send-rules" && method === "GET") return { features, rules: d.rules, bots: [{ id: "b1", name: "Scout" }], any: Object.values(features).some(Boolean) };
+    if (route === "/api/safety/send-rules" && method === "PUT") { Object.assign(d.rules, body); return { features, rules: d.rules, bots: [{ id: "b1", name: "Scout" }], any: true }; }
+    if (route === "/api/safety/send-queue" && method === "GET") return sendOn("morning_send_queue") ? { items: d.queue } : { _status: 404, detail: "Not Found" };
+    const gate = route.startsWith("/api/safety/send-queue/") ? "morning_send_queue" : route.startsWith("/api/safety/actions") ? "action_record" : route === "/api/safety/people" ? "contact_pronouns" : null;
+    if (gate && !sendOn(gate)) return { _status: 404, detail: "Not Found" };
+    if (route === "/api/safety/send-queue/approve") {
+      for (const item of body.items || []) { const q = d.queue.find(r => r.id === item.id); if (q) q.status = "approved"; }
+      return { approved: (body.items || []).map(i => i.id), refused: [], items: d.queue };
+    }
+    if (route.startsWith("/api/safety/send-queue/") && method === "PUT") {
+      const q = d.queue.find(r => r.id === route.split("/").pop());
+      if (!q) return { _status: 400, detail: "That draft is not in your queue." };
+      q.message = { ...q.message, ...body, ...(typeof body.cc === "string" ? { cc: body.cc.split(",").map(a => a.trim()).filter(Boolean) } : {}) }; q.hash += "x";
+      return { items: d.queue };
+    }
+    if (route === "/api/safety/send-queue/reject") { for (const id of body.ids || []) { const q = d.queue.find(r => r.id === id); if (q) q.status = "rejected"; } return { items: d.queue }; }
+    if (route === "/api/safety/actions" && method === "GET") return { rows: d.actions, kinds: ["drafted", "sent", "closed", "scheduled"] };
+    if (route.startsWith("/api/safety/actions/")) {
+      const id = route.split("/").pop();
+      if (method === "DELETE") d.actions = d.actions.filter(r => r.id !== id); else Object.assign(d.actions.find(r => r.id === id) || {}, body);
+      return { rows: d.actions, kinds: ["drafted", "sent", "closed", "scheduled"] };
+    }
+    if (route === "/api/safety/people" && method === "GET") return { people: d.people };
+    if (route === "/api/safety/people" && method === "PUT") { Object.assign(d.people.find(p => p.name === body.name) || {}, { pronouns: body.pronouns, role: body.role }); return { people: d.people }; }
+    return undefined;
+  }
   function safetyMutate(route, method, body) {
+    const sent = sendSafety(route, method, body);
+    if (sent !== undefined) return sent;
     const s = (safety(), state.safety);
     if (route === "/api/safety/kill-switch" && method === "POST") {
       s[body.scope === "all" ? "all_accounts" : "kill_switch"] = body.on ? { on: true, at: Date.now() / 1000, by: "Alex" } : { on: false };
@@ -362,6 +482,248 @@
       return safety();
     }
     return undefined;
+  }
+  // 2.4.0 field reports (routes/field_report_routes.py): every route 404s until a check names the features that are on in
+  // state.fieldReports (["standing_rules", ...]), as the server does with its host features off. Off in the website demo.
+  function fieldOn(name) { return (state.fieldReports || []).includes(name); }
+  function fieldRules() {
+    return state.fieldRules ||= [
+      { id: "r1", kind: "rule", text: "Always write dates as 18 December 2026, never 12/18.", at: now - 15 * 86400, source: "chat", session_id: "s1" },
+      { id: "r2", kind: "correction", text: "Don’t call the shop “the store”. It’s “the workshop”.", at: now - 9 * 86400, source: "chat", session_id: "s1" },
+      { id: "r3", kind: "rule", text: "Keep replies short unless I ask for detail.", at: now - 7 * 86400, source: "other" },
+      { id: "r4", kind: "rule", text: "Never send email to a whole list without asking first.", at: now - 4 * 86400, source: "here" },
+    ];
+  }
+  // Bots > Automations for the paused-routine card (routine_access_check): two routines of the demo bot Scout, served
+  // only while a check sets state.fieldRoutines (the Automations page's own fixture needs live bots).
+  function fieldRoutineRows() {
+    if (state.fieldRoutines === true) {
+      const routine = (id, name, sentence, enabled, check) => ({ id, bot_id: "a1", agent_id: "a1", name, instructions: "Check the week's invoices.", enabled,
+        schedule: { kind: "daily", time: "09:00", weekdays: [0], time_zone: null }, sentence, revision: 1, state: enabled ? "working" : "paused",
+        status: {}, next_run_at: enabled ? new Date((now + 3600) * 1000).toISOString() : null, recent_runs: [], last_run: null,
+        access_check: check, access_paused: !!check && !check.ok });
+      state.fieldRoutines = [
+        routine("rt-invoice", "Weekly invoice check", "Mondays at 09:00", false, { checked_at: now - 60, ok: false,
+          problems: [{ what: "Gmail", why: "It is not signed in.", fix: "Sign in to it in Settings > Connectors.", fix_kind: "sign_in", target: "i-gmail" },
+            { what: "Google Drive", why: "This connector is turned off.", fix: "Turn it on in Settings > Connectors.", fix_kind: "allow", target: "i-drive" }],
+          passed: ["Google Sheets"] }),
+        routine("rt-inbox", "Inbox tidy", "Every hour", true, null),
+        ...(state.fieldKey ? [routine("rt-key", "Evening round-up", "Every day at 18:00", state.fieldKey === "allowed", state.fieldKey === "allowed" ? null : fieldKeyCheck())] : []),
+      ];
+    }
+    return (state.fieldRoutines || []).map(r => ({ kind: "routine", id: r.id, bot_id: r.bot_id, name: r.name, sentence: r.sentence, state: r.state,
+      enabled: r.enabled, next_run_at: r.next_run_at, last_run: null, fix: null, routine: r }));
+  }
+  // Work that would start by itself on an API key nobody chose for it (services/key_consent.py): a task, a board card and a
+  // bot's routine wait for one OK. Only while a check sets state.fieldKey; Allow on any of them (POST .../allow-key) lets all go.
+  function fieldKeyCheck() {
+    return { checked_at: now - 60, ok: false, passed: [], problems: [{ what: "Work key", fix_kind: "key", target: "m-key",
+      why: "It would run on this API key by itself, which costs money each time.", fix: "Allow it here, or pick another model for it." }] };
+  }
+  function fieldKeyTasks() {
+    const waits = state.fieldKey !== "allowed", check = waits ? { access_check: fieldKeyCheck() } : {};
+    return [{ id: "t-key", name: "Weekly reading list", enabled: !waits, access_paused: waits, schedule_kind: "daily", run_time: "18:00",
+      next_run_at: waits ? null : new Date((now + 7200) * 1000).toISOString(), ...check },
+      { id: "c-key", name: "Sort the photo folder", schedule_kind: "card", status: "ready", depends_on: [], attempts: 0, endpoint_id: null,
+        created_at: now - 500, comments: [], ...check }];
+  }
+  // Tasks for the run-failure card (task_run_recovery): one plain daily task whose 07:00 run failed after 2 minutes, with
+  // what it got done and a retry at 07:30 (services/task_recovery.py's fields). Only while a check sets state.fieldTasks.
+  function fieldTaskList() {
+    const today = (hh, mm) => { const d = new Date(); d.setHours(hh, mm, 0, 0); return d.getTime() / 1000; };
+    if (state.fieldTasks === true) state.fieldTasks = { retry_at: today(7, 30) };
+    return [{ id: "t-digest", name: "Morning research digest", enabled: true, schedule_kind: "daily", run_time: "07:00",
+      next_run_at: new Date((now + 86400) * 1000).toISOString(), last_run_at: today(7, 0), retry_at: state.fieldTasks.retry_at || null,
+      retry_count: state.fieldTasks.retry_at ? 1 : 0 }];
+  }
+  function fieldTaskRuns() {
+    const today = (hh, mm) => { const d = new Date(); d.setHours(hh, mm, 0, 0); return d.getTime() / 1000; };
+    return [{ id: "run-digest", task_id: "t-digest", started_at: today(7, 0), ran_at: today(7, 0), duration_seconds: 122, outcome: "failed",
+      error: "Connection timed out", output: "", failure_cause: "network", failure_heading: "The connection failed",
+      failure_advice: "The connection failed. Kairos tries again shortly.",
+      partial: { tools: ["the saved sources", "a web search"], files_changed: [], outward_actions: [] },
+      retry_plan: state.fieldTasks.retry_at ? { at: state.fieldTasks.retry_at, try: 2, of: 3 } : null }];
+  }
+  function fieldRoutineMutate(route, method, body) {
+    if (state.fieldTasks && route === "/api/tasks/t-digest/retry/cancel" && method === "POST") { state.fieldTasks.retry_at = null; return { cancelled: true }; }
+    if (state.fieldKey && /^\/api\/tasks\/[^/]+\/allow-key$/.test(route) && method === "POST") {
+      state.fieldKey = "allowed"; if (state.fieldRoutines) state.fieldRoutines = true;
+      return { checked_at: Date.now() / 1000, ok: true, problems: [], passed: [], turned_on: true };
+    }
+    if (!state.fieldRoutines) return undefined;
+    const patchMatch = route.match(/^\/api\/bot-routines\/([^/]+)$/);
+    const checkMatch = route.match(/^\/api\/tasks\/([^/]+)\/access-check$/);
+    const found = id => state.fieldRoutines.find(r => r.id === decodeURIComponent(id));
+    if (patchMatch && method === "PATCH" && found(patchMatch[1])) {
+      const r = found(patchMatch[1]);
+      if (body.enabled === true && r.access_check && !r.access_check.ok) { r.enabled = false; r.access_paused = true; r.access_check.checked_at = Date.now() / 1000; }
+      else if (typeof body.enabled === "boolean") { r.enabled = body.enabled; r.state = body.enabled ? "working" : "paused"; }
+      return r;
+    }
+    if (checkMatch && method === "POST" && found(checkMatch[1])) {
+      const r = found(checkMatch[1]);
+      const fixed = !!state.fieldRoutinesFixed;
+      if (fixed) { r.access_check = { checked_at: Date.now() / 1000, ok: true, problems: [], passed: ["Gmail", "Google Sheets"] }; r.access_paused = false; r.enabled = true; r.state = "working"; }
+      return { ...(r.access_check || {}), turned_on: fixed, task: r };
+    }
+    return undefined;
+  }
+  // Shared know-how (routes/know_how_routes.py): 404 and no `know_how` feature until a check sets state.knowHow to
+  // {on, learn, helper, cards, modes, conflict}. Off in the website demo.
+  function knowHowCards() {
+    const today = new Date(now * 1000);
+    const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    const card = (id, title, when, extra = {}) => ({ id, title, when_to_use: when, steps: ["Open the draft in the newsletter folder", "Run the spelling check", "Open every link once", "Schedule it for Tuesday at 9:00"],
+      tools: ["read_file", "gmail_send"], gotchas: ["Update the month in the footer", "Send yourself a test first"], source: { kind: "chat", ref: "s1", name: "Chat", date: day },
+      status: "active", bot_id: null, times_used: 0, last_result: null, last_used: now, created_at: now, updated_at: now, needs_approval: false, revision: 1, source_open: true, ...extra });
+    const bot = (id, name) => ({ bot_id: id, source: { kind: "bot", ref: "s1", name, date: day } });
+    return [
+      card("k1", "Book a meeting room", "Reserving a room through the venue’s web form", { status: "waiting", needs_approval: true }),
+      card("k2", "Fill in the expense form", "Claiming travel costs at the end of a month", { status: "waiting", needs_approval: true, ...bot("a1", "Scout") }),
+      card("k3", "Publish the newsletter", "Sending the monthly newsletter to subscribers", { times_used: 12, last_result: "worked" }),
+      card("k4", "Turn a recording into notes", "Writing up a talk or a meeting from its audio", { times_used: 9, last_result: "worked", ...bot("a1", "Scout") }),
+      card("k5", "Compare prices across shops", "Finding the cheapest shop for one product", { times_used: 7, last_result: "failed", ...bot("a1", "Scout") }),
+      card("k6", "Rename and sort receipts", "Tidying a folder of scanned receipts", { times_used: 6, last_result: "corrected", gotchas: ["The person corrected an earlier run: keep the shop name first"], ...bot("a2", "Archivist") }),
+      card("k7", "Make the weekly report", "Monday’s summary of the week before", { times_used: 5, last_result: "worked", source: { kind: "routine", ref: "t1", name: "Monday report", date: day }, source_open: false }),
+      card("k8", "Write alt text for pictures", "Describing pictures on a web page", { source: { kind: "person", ref: "", name: "", date: day }, source_open: false }),
+      card("k9", "Check the stock sheet", "Finding items that are about to run out", { status: "private", times_used: 4, ...bot("a2", "Archivist") }),
+      card("k10", "Draft a thank-you note", "Thanking someone after a visit", { status: "retired" }),
+      card("k11", "Export the guest list", "Sending the list to a venue", { status: "retired" }),
+      card("k12", "Tidy the downloads folder", "Clearing old files", { status: "retired" }),
+    ];
+  }
+  function knowHow(route, method, body) {
+    if (!route.startsWith("/api/know-how")) return undefined;
+    const state_ = state.knowHow;
+    if (!state_) return { _status: 404, detail: "Shared know-how is off." };
+    const cards = state_.cards ||= knowHowCards();
+    const status = () => ({ on: state_.on !== false, learn: state_.learn !== false, helper: state_.helper !== false, learner: state_.helper !== false ? "ready" : state_.learner || "choose", waiting: cards.filter(c => c.status === "waiting").length, paid_key: !!state_.paidKey, ask_key: !!state_.askKey, daily_limit: 20 });
+    if (route === "/api/know-how/status") { if (method === "PUT") { if (body.on !== undefined) state_.on = body.on; if (body.learn !== undefined) state_.learn = body.learn; if (body.use_key) state_.askKey = false; } return status(); }
+    if (route === "/api/know-how/export") return { cards };
+    // The one offer to turn learning on (host feature learning_offer): state.knowHow.offer = { answered, worked, learner, fail }.
+    if (route === "/api/know-how/offer") {
+      const offer = state_.offer;
+      if (!offer) return { _status: 404, detail: "The learning offer is off." };
+      if (method === "POST") {
+        if (offer.fail) { offer.fail--; return { _status: 503, detail: "Not saved." }; }
+        if (!offer.answered) { Object.assign(offer, { answered: true, answer: body.answer }); if (body.answer === "yes") state_.on = true; }
+      }
+      return { answered: !!offer.answered, answer: offer.answer || null, on: state_.on !== false, worked: !offer.answered && offer.worked !== false, learner: offer.learner || "ready", paid_key: !!state_.paidKey };
+    }
+    const bot = route.match(/^\/api\/know-how\/bots\/([^/]+)\/mode$/);
+    if (bot) { state_.modes ||= {}; if (method === "PUT") state_.modes[bot[1]] = body.mode; return { bot_id: bot[1], mode: state_.modes[bot[1]] || "shared" }; }
+    if (route === "/api/know-how") {
+      if (method === "DELETE") { const n = cards.length; cards.length = 0; return { forgotten: n }; }
+      if (method === "POST") {
+        const made = { tools: [], gotchas: [], when_to_use: "", ...body, id: "k" + (cards.length + 20), source: { kind: "person", date: new Date(now * 1000).toISOString().slice(0, 10) },
+          status: "active", bot_id: null, times_used: 0, last_result: null, revision: 1, source_open: false };
+        cards.unshift(made);
+        return made;
+      }
+      const counts = { active: 0, waiting: 0, private: 0, retired: 0 };
+      for (const c of cards) counts[c.status]++;
+      return { cards, counts, limits: { live: 200, card_chars: 3000 } };
+    }
+    const [, id, verb] = route.match(/^\/api\/know-how\/([^/]+)(?:\/(\w+))?$/) || [];
+    const card = cards.find(c => c.id === id);
+    if (!card) return { _status: 404, detail: "No such card." };
+    if (method === "DELETE") { cards.splice(cards.indexOf(card), 1); return { forgotten: id }; }
+    if (method === "PUT") {
+      // state.knowHow.conflict: another save got there first, once.
+      if (state_.conflict) { Object.assign(card, state_.conflict, { revision: card.revision + 1 }); delete state_.conflict; return { _status: 409, detail: "This card changed since you opened it." }; }
+      const { expected_revision, ...fields } = body;
+      Object.assign(card, fields, { revision: card.revision + 1 });
+    }
+    if (verb === "approve") {
+      if (state_.mergeInto) { cards.splice(cards.indexOf(card), 1); const into = cards.find(c => c.id === state_.mergeInto); delete state_.mergeInto; return into; }
+      card.status = "active"; card.needs_approval = false;
+    }
+    if (verb === "retire") card.status = "retired";
+    if (verb === "restore") card.status = "active";
+    return { ...card };
+  }
+  // Archived chats (static/js/chatArchive.js; routes/chat_archive_routes.py): kept while the page is open. Chats that are working,
+  // families and the card for many are in the checks' own backend (chat-archive-checks.cjs).
+  const archivedChat = id => hostOn("chat_archive") ? (state.archivedChats ||= {})[id] : undefined;
+  function chatArchive(route, method, body, query) {
+    const off = { _status: 404, detail: "not available" };
+    if (!hostOn("chat_archive")) return off;
+    const kept = (state.archivedChats ||= {}), all = [...(state.extraSessions || []), ...sessions];
+    const row = s => ({ id: s.id, title: s.title, archived_at: kept[s.id].at, updated_at: s.updated_at, starred: !!s.starred, message_count: s.message_count || 2,
+      model_endpoint_id: s.model_endpoint_id || "m1", group: kept[s.id].group, project_id: s.project_id || null, project: projects.find(p => p.id === s.project_id)?.name || null, schedule: null, with: 0 });
+    const rows = all.filter(s => kept[s.id]).map(row).sort((a, b) => b.archived_at - a.archived_at);
+    const back = picks => { for (const item of picks) delete kept[item.id]; return picks; };
+    const per = Object.fromEntries(projects.map(p => [p.id, rows.filter(r => r.project_id === p.id).length]).filter(([, count]) => count));
+    if (method === "GET") {
+      if (route === "/api/chat-archive/counts") return { total: rows.length, projects: per, waiting: {} };
+      if (route !== "/api/chat-archive") return off;
+      const needle = (query?.get("q") || "").toLowerCase(), project = query?.get("project");
+      return { total: rows.length, projects: projects.filter(p => per[p.id]).map(p => ({ id: p.id, name: p.name, count: per[p.id] })),
+        items: rows.filter(r => r.title.toLowerCase().includes(needle) && (!project || r.project_id === project)) };
+    }
+    if (route === "/api/chat-archive") {
+      const group = `group-${state.archiveGroup = (state.archiveGroup || 0) + 1}`, gone = all.filter(s => body.ids.includes(s.id) && !kept[s.id]);
+      for (const s of gone) kept[s.id] = { at: Date.now() / 1000, group };
+      return { group, archived: gone.map(s => ({ id: s.id, title: s.title, with: 0, schedule: null })), waiting: [], skipped: [] };
+    }
+    if (route === "/api/chat-archive/restore") { const restored = back(rows.filter(r => body.ids.includes(r.id))); return restored.length ? { restored, ids: restored.map(r => r.id) } : { _status: 404, detail: "No such archived chat." }; }
+    if (route === "/api/chat-archive/undo") return { restored: back(rows.filter(r => r.group === body.id)).map(r => r.id), kept: [] };
+    if (route === "/api/chat-archive/keep") return { kept: false };
+    return off;
+  }
+  function fieldReports(route, method, body) {
+    if (!route.startsWith("/api/field/")) return undefined;
+    if (route === "/api/field/features") return { on: [...new Set(["home_scenes", ...["chat_archive", "chat_archive_from_chat"].filter(hostOn), ...(state.fieldReports || []), ...(state.knowHow ? ["know_how"] : [])])] };  // home_scenes is on by default
+    const off = { _status: 404, detail: "not available" };
+    if (route.startsWith("/api/field/standing-rules")) {
+      if (!fieldOn("standing_rules")) return off;
+      const rules = fieldRules();
+      if (route === "/api/field/standing-rules" && method === "GET") return { rules, max: 40 };
+      if (route === "/api/field/standing-rules" && method === "POST") {
+        const rule = { id: "r" + (Date.now() % 1e6), kind: "rule", text: String(body.text || "").trim(), at: Date.now() / 1000, source: "here" };
+        if (!rule.text) return { _status: 422, detail: "text is required" };
+        rules.push(rule); return rule;
+      }
+      if (route === "/api/field/standing-rules/restore") { const rule = { ...body, source: body.source || "here" }; rules.push(rule); rules.sort((a, b) => a.at - b.at); return rule; }
+      const id = decodeURIComponent(route.split("/").pop());
+      const at = rules.findIndex(rule => rule.id === id);
+      if (at < 0) return { _status: 404, detail: "No standing rule has that id." };
+      if (method === "PATCH") { rules[at] = { ...rules[at], text: String(body.text || "").trim() }; return rules[at]; }
+      if (method === "DELETE") { const [gone] = rules.splice(at, 1); return { ...gone, owner: null }; }
+    }
+    if (route.startsWith("/api/field/email-batches")) {
+      if (!fieldOn("email_batches")) return off;
+      const batches = state.fieldBatches ||= [
+        { id: "b1", from: "hello@workshop.example", status: "approved", created_at: now - 3600, agent_id: null,
+          messages: ["ana", "ben", "cara", "dev", "eli", "fay", "gil", "hugo"].map((name, i) => ({ to: [`${name}@example.org`], cc: i === 1 ? ["desk@example.org"] : [],
+            subject: "You’re invited: open day, 10 January", send_at: now - 3600 + i * 900, sent_at: i < 2 ? now - 3600 + i * 900 + 20 : null,
+            status: i < 2 ? "sent" : i === 2 ? "unsure" : "pending", note: null })).map((m, i) => i > 2 ? { ...m, send_at: now + (i - 2) * 900 } : m) },
+        { id: "b2", from: "billing@workshop.example", status: "done", created_at: now - 7200, agent_id: "a1",
+          messages: [["fin", "sent", "Invoice 2041 is due Friday"], ["gus", "failed", "Invoice 2043 is due Friday"], ["hal", "skipped", "Invoice 2044 is due Friday"]]
+            .map(([name, status, subject], i) => ({ to: [`${name}@example.com`], subject, status, send_at: now - 7200 + i * 60, sent_at: status === "sent" ? now - 7200 : null, note: null })) },
+      ];
+      if (method === "GET") return { batches };
+      const [, , , , id, action] = route.split("/");
+      const batch = batches.find(b => b.id === id);
+      if (!batch) return { _status: 404, detail: "No batch of yours has that id." };
+      const wanted = body && body.recipient ? String(body.recipient).toLowerCase() : null;
+      let count = 0;
+      for (const m of batch.messages) {
+        const match = !wanted || m.to.map(a => a.toLowerCase()).includes(wanted);
+        if (action === "cancel" && match && m.status === "pending") { m.status = "cancelled"; m.note = "cancelled by the person"; count++; }
+        if (action === "undo-cancel" && match && m.status === "cancelled" && m.note === "cancelled by the person" && m.send_at > Date.now() / 1000) { m.status = "pending"; m.note = null; count++; }
+      }
+      if (action === "cancel" && !wanted) batch.status = "cancelled";
+      return action === "cancel" ? { cancelled: count, batch: id } : { restored: count, batch: id };
+    }
+    if (route === "/api/field/connection-status") {
+      if (!fieldOn("limit_watch")) return off;
+      return { connections: state.fieldConnections || [
+        { endpoint_id: "m1", state: "signed_out" },
+        { endpoint_id: "m2", state: "near", used_percent: 92, resets_at: now + 2 * 3600 },
+        { endpoint_id: "m3", state: "working" }] };
+    }
+    return off;
   }
   // Settings > Connectors (2026-12-02): a connector's tools with Allowed / Ask / Off (routes/connectors_page_routes.py).
   // The same default as core/connector_modes.py: a name opening with a looking verb is Allowed, anything else Ask.
@@ -491,10 +853,83 @@
     if (note && method === 'DELETE') { ms.blocked = ms.blocked.filter(n => n.id !== note[1]); return microsoftStatus(); }
     return undefined;
   }
+  // state.workspaceWebsite: the Website section drawn as on the Workspace card (host feature workspace_website); as shipped until a check sets it.
+  // state.workspaceDesktopApp: the folder is an Electron app (host feature workspace_desktop_app): it starts in its own window,
+  // with no port and no page (the Website section's "Running in its own window"); Show window counts in state.chatAppShown.
+  // state.workspaceLaunchApp: Code and Changes offer Start app (host feature workspace_launch_app); as shipped until a check sets it.
   const chatAppStatus = id => { const a = chatApp()[id] || {};
-    return { session_id: id, fixture: true, running: !!a.running, ready: !!a.ready, ports: a.running ? [5173] : [], auto_reload: false, ...(a.command ? { command: a.command.replace("{port}", "5173"), port: 5173, url: a.running ? "http://127.0.0.1:5173/" : null, exit_code: a.running ? null : (a.exit_code ?? null), started_at: a.started_at || null } : {}),
+    if (a.desktop) return { session_id: id, fixture: true, ...(part("workspaceWebsite", "workspace_website") ? { website_card: true } : {}), ...(part("workspaceLaunchApp", "workspace_launch_app") ? { launch_app: true } : {}), running: !!a.running, ready: !!a.ready, ports: [], auto_reload: false,
+      command: a.command, port: null, url: null, exit_code: a.running ? null : (a.exit_code ?? null), started_at: a.started_at || null, ...(a.running ? { desktop: true, app_name: "Orbit" } : {}) };
+    return { session_id: id, fixture: true, ...(part("workspaceWebsite", "workspace_website") ? { website_card: true } : {}), ...(part("workspaceLaunchApp", "workspace_launch_app") ? { launch_app: true } : {}), running: !!a.running, ready: !!a.ready, ports: a.running ? [5173] : [], auto_reload: false, ...(a.command ? { command: a.command.replace("{port}", "5173"), port: 5173, url: a.running ? "http://127.0.0.1:5173/" : null, exit_code: a.running ? null : (a.exit_code ?? null), started_at: a.started_at || null } : {}),
       ...(a.running ? { fixture_html: '<!doctype html><style>body{font:16px system-ui;background:#f5f0e5;padding:24px;color:#30251e}button{padding:10px}</style><h1>Capstone</h1><p>Your course site, running.</p><button>Enrol</button>' } : {}) }; };
+  // -- The Workspace card's Terminal section (2.4.0; static/js/chatWorkspaceTerminal.js, scripts/chat-workspace-checks.cjs) --------
+  // As shipped until a check sets it: state.workspaceTerminal (your terminals: a made-up shell that
+  // echoes what is typed and answers a few commands) and state.workspaceKairosRan (the read-only Kairos tab; "none" before Kairos ran anything, "more" with older requests left out). Off answers 404,
+  // as the server does. One function answers both the reads (fixture) and the writes (mutate).
+  const workspaceTerminalPrompt = "PS C:\\Users\\demo\\Projects\\capstone> ";
+  const workspaceTerminalAnswers = { "git status --short": " M src/routes/enrollments.jsx\r\n?? db/migrations/004_enrollments.sql", "npm test": "  12 passed, 0 failed  (1.8 s)" };
+  function workspaceTerminalDemo(route, method, body = {}, after = 0) {
+    const match = route.match(/^\/api\/sessions\/([^/]+)\/workspace\/(terminals|kairos-ran)(?:\/([^/]+))?(?:\/(output|input|resize))?$/);
+    if (!match) return undefined;
+    const [, chat, what, id, action] = match;
+    if (what === "kairos-ran") return !part("workspaceKairosRan", "workspace_kairos_terminal") ? { _status: 404, detail: "What Kairos ran is not available on this Kairos." }
+      : { more: part("workspaceKairosRan", "workspace_kairos_terminal") === "more", clip: 4000, requests: part("workspaceKairosRan", "workspace_kairos_terminal") === "none" ? [] : [
+        { run_id: "r-term-2", at: now - 600, request: "Make the hero title 18 px higher.", more: false, commands: [
+          { at: now - 598, command: "npm run build", ok: true, result: "built in 2.4 s", seconds: 2.4 },
+          { at: now - 590, command: "npm test", ok: true, result: "12 passed, 0 failed  (1.8 s)", seconds: 1.8 }] },
+        { run_id: "r-term-1", at: now - 1260, request: "Build the launch page as a demo site.", more: false, commands: [
+          { at: now - 1255, command: "npm install", ok: true, result: "added 212 packages", seconds: 9.1 },
+          { at: now - 1240, command: "npm run lint", ok: false, result: "1 error  src/App.jsx:8", seconds: 1.1 },
+          { at: now - 1200, command: "npm run lint", ok: true, result: "no problems", seconds: 1.0 }] }] };
+    if (!part("workspaceTerminal", "workspace_terminal")) return action === "output" ? { events: [], ended: true, reset: false } : { _status: 404, detail: "The Workspace terminal is not available on this Kairos." };
+    const all = state.workspaceTerminals ||= {};
+    const mine = () => Object.values(all).filter(t => t.chat === chat && !t.ended).sort((a, b) => a.number - b.number);
+    const shown = t => ({ id: t.id, name: t.name || "Terminal " + t.number, renamed: !!t.name, root: t.root, folder: "C:\\Users\\demo\\Projects\\capstone", label: "capstone", shell: "PowerShell" });
+    if (!id) {
+      if (method === "GET") return { terminals: mine().map(shown), shell: "PowerShell" };
+      if (mine().length >= 4) return { _status: 400, detail: "You can open up to four terminals in a chat. Close one first." };
+      const taken = mine().map(t => t.number), number = [1, 2, 3, 4].find(n => !taken.includes(n));
+      const made = { id: "fixture-chat-terminal-" + (Object.keys(all).length + 1), chat, number, root: body.root || "folder", ended: false, line: "", rows: body.rows, cols: body.cols,
+        events: [{ id: 1, data: workspaceTerminalPrompt }], sequence: 1 };
+      all[made.id] = made;
+      return shown(made);
+    }
+    const terminal = all[id];
+    if (!terminal || terminal.chat !== chat || (terminal.ended && action !== "output")) return action === "output" ? { events: [], ended: true, reset: false } : { _status: 404, detail: "Terminal not found for this chat." };
+    if (action === "output") return { events: terminal.events.filter(event => event.id > after), ended: terminal.ended, reset: false };
+    if (method === "DELETE") { terminal.ended = true; return { ok: true }; }
+    if (method === "PATCH" && !action) { terminal.renames = (terminal.renames || 0) + 1; terminal.name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, 40); return shown(terminal); }
+    if (action === "resize") { terminal.rows = body.rows; terminal.cols = body.cols; return { ok: true }; }
+    if (action === "input") {
+      for (const char of String(body.data || "")) {
+        if (char !== "\r") { terminal.line += char; terminal.events.push({ id: ++terminal.sequence, data: char }); continue; }
+        const answer = workspaceTerminalAnswers[terminal.line.trim()];
+        terminal.line = "";
+        terminal.events.push({ id: ++terminal.sequence, data: "\r\n" + (answer ? answer + "\r\n" : "") + workspaceTerminalPrompt });
+      }
+      return { ok: true };
+    }
+    return { _status: 404, detail: "Not found" };
+  }
+  // A rebuild of a chat's context queued for its next message, with Undo (host feature context_rebuild_queue;
+  // services/chat_context_queue.py). Made-up figures, for a model that keeps its own thread.
+  function contextRebuild(route, method, body) {
+    const id = /^\/api\/sessions\/([^/]+)\/context\/rebuild$/.exec(route)?.[1];
+    if (!id) return undefined;
+    if (!hostOn("context_rebuild_queue")) return { _status: 404, detail: "A context rebuild cannot be queued on this Kairos." };
+    const queued = state.contextRebuilds ||= new Set();
+    if (method === "DELETE") return queued.delete(id) ? { queued: false } : { _status: 409, detail: "There is nothing to undo. The rebuild has started, or it was undone already." };
+    if (method === "POST") {
+      if (body.revision !== "demo-1") return { _status: 409, detail: "The chat changed since this preview. Look at the new one." };
+      queued.add(id);
+    }
+    return { queued: queued.has(id), queued_at: queued.has(id) ? now : null, revision: "demo-1", available: true, current: 48200, capacity: 258400, estimated: true,
+      request: "Let's make the workspace feel more focused.", waits_for: 0, kind: "fresh", projected: null, conversation_tokens: 22000, messages_kept: 12, messages_left_out: 0 };
+  }
   function mutate(route, method, body = {}, query = {}) {
+    const rebuild = contextRebuild(route, method, body);
+    if (rebuild) return rebuild;
+    { const terminalWrite = workspaceTerminalDemo(route, method, body); if (terminalWrite !== undefined) return terminalWrite; }
     // "Allow sign-in from other Kairos desktops" (routes/auth_routes.py): turning it on asks the password ("demo" here).
     if (route === "/api/auth/account/desktop-sign-in" && method === "PUT") {
       if (body.enabled && body.password !== "demo") return { _status: 401, detail: "Wrong password." };
@@ -506,6 +941,7 @@
       const k = kipState();
       if (typeof body?.name === "string" && body.name.trim()) k.name = body.name.trim().slice(0, 40);
       if (body?.look) k.look = { ...kipLook, ...body.look, version: 4, character: "ajar" };
+      if (typeof body?.full_access === "boolean") k.full_access = body.full_access;
       return kip();
     }
     if (route.startsWith("/api/front-desk/access/") || route === "/api/front-desk/daily") {
@@ -527,6 +963,63 @@
       }
       if (route === "/api/front-desk/daily" && method === "PATCH") { Object.assign(kipDaily(), body); return kipDailyView(); }
     }
+    // Open a folder in the Workspace card: only with workspace_repo_actions; the folder joins the roots.
+    if (/^\/api\/sessions\/[^/]+\/workspace\/open$/.test(route) && method === "POST") {
+      if (!part("workspaceRepo", "workspace_repo_actions")) return { _status: 404, detail: "Not Found" };
+      const path = String(body.path || "").trim();
+      if (!/^[A-Za-z]:\\/.test(path)) return { _status: 400, detail: "Choose a folder that exists and is not a system or private one." };
+      state.workspaceOpened = path;
+      return { root: "o1", path };
+    }
+    // Saving a file and discarding one (Workspace card's Code): only with workspace_repo_actions.
+    if (/^\/api\/sessions\/[^/]+\/workspace\/file$/.test(route) && method === "PUT") {
+      if (!part("workspaceRepo", "workspace_repo_actions")) return { _status: 404, detail: "Not Found" };
+      const base = (state.workspaceBase ||= {})[body.path] || "b1";
+      if (body.base !== base) return { _status: 409, detail: "This file changed on disk since you opened it. Reload it before saving." };
+      (state.workspaceSaved ||= {})[body.path] = String(body.text);
+      state.workspaceBase[body.path] = "b" + (Number(base.slice(1)) + 1);
+      (state.workspaceSaves ||= []).push({ path: body.path, base: body.base });
+      return { path: body.path, size: String(body.text).length, base: state.workspaceBase[body.path] };
+    }
+    if (/^\/api\/sessions\/[^/]+\/workspace\/repo\/discard$/.test(route) && method === "POST") {
+      if (!part("workspaceRepo", "workspace_repo_actions")) return { _status: 404, detail: "Not Found" };
+      const files = workspaceRepoFiles(), row = files.find(f => f.path === body.path);
+      if (!row) return { _status: 400, detail: "This file has no uncommitted changes." };
+      state.workspaceRepoFiles = files.filter(f => f !== row);
+      delete (state.workspaceSaved || {})[body.path];
+      return { path: row.path, status: row.status };
+    }
+    // The repository's Commit and Discard all (Workspace card): only with workspace_repo_actions.
+    const repoWrite = route.match(/^\/api\/sessions\/[^/]+\/workspace\/repo\/(commit|discard-all)$/);
+    if (repoWrite && method === "POST") {
+      if (!part("workspaceRepo", "workspace_repo_actions")) return { _status: 404, detail: "Not Found" };
+      const files = workspaceRepoFiles();
+      if (repoWrite[1] === "commit") {
+        if (!String(body.message || "").trim()) return { _status: 422, detail: "Enter a commit message, up to 4,000 characters." };
+        if (!files.length) return { _status: 400, detail: "There are no changes to commit." };
+        (state.workspaceRepoCommits ||= []).push(String(body.message).trim());
+        state.workspaceRepoFiles = [];
+        return { commit: "a1b2c3d", files: files.length };
+      }
+      if (body.confirm !== true) return { _status: 422, detail: "Discarding every change needs confirm: true." };
+      state.workspaceRepoFiles = [];
+      return { discarded: files.length, files: files.map(f => ({ path: f.path, status: f.status })), truncated: false };
+    }
+    // A desktop app's Show window (Website section): only while state.workspaceDesktopApp is set and the app runs.
+    const showWindow = route.match(/^\/api\/sessions\/([^/]+)\/workspace\/app\/show-window$/);
+    if (showWindow && method === "POST") {
+      if (!state.workspaceDesktopApp) return { _status: 404, detail: "Not Found" };
+      if (!chatApp()[showWindow[1]]?.running) return { _status: 400, detail: "The app is not running." };
+      state.chatAppShown = (state.chatAppShown || 0) + 1;
+      return { session_id: showWindow[1], shown: true };
+    }
+    const reconnect = route.match(/^\/api\/sessions\/[^/]+\/workspace\/reconnect$/);
+    if (reconnect) {
+      state.workspaceReconnects = [...(state.workspaceReconnects || []), body.path || null];
+      if (!body.path) return { _status: 400, detail: "The folder is still missing. Choose another one." };
+      state.workspaceGone = false;
+      return { state: "ok", name: "capstone-new", can_reconnect: false };
+    }
     // The chat's running site (W5): start and restart ask first (the shim streams the permission), stop is immediate.
     const chatAppRoute = route.match(/^\/api\/sessions\/([^/]+)\/workspace\/app\/(start|restart|stop|approved)$/);
     if (chatAppRoute) {
@@ -535,7 +1028,12 @@
       const command = String(body.command || app[id]?.command || "npm run dev -- --host 127.0.0.1 --port {port}");
       if (action === "approved" || state.chatAppApproved?.[id] === command) {
         (state.chatAppApproved ||= {})[id] = command;
-        app[id] = { running: true, ready: true, command, started_at: now };
+        // state.chatAppLaunchFailure = { kind, message, recovery }: the launch fails the way the server's LaunchError says
+        // (host feature workspace_launch_recovery): the stream's error packet carries `failure` and `recovery`.
+        if (state.chatAppLaunchFailure) { const f = state.chatAppLaunchFailure; app[id] = { running: false, ready: false, command, lines: f.lines || [] }; return { _appStart: { error: f.message, failure: f.kind, recovery: f.recovery } }; }
+        // Started at the moment it is started, on the real clock: ui-smoke fixes options.now when the run begins and
+        // reaches here minutes later.
+        app[id] = { running: true, ready: true, command, started_at: Date.now() / 1000, ...(state.workspaceDesktopApp ? { desktop: true } : {}) };
         return { _appStart: { status: chatAppStatus(id) } };
       }
       const requestId = "app-approval-chat-" + id;
@@ -544,6 +1042,7 @@
         description: `Command: ${command.replace("{port}", "5173")}\nFolder: C:\\Users\\demo\\Projects\\capstone`,
         choices: [{ id: "once", label: "Approve command", behavior: "allow" }, { id: "reject", label: "Cancel", behavior: "deny" }] } } };
     }
+    if (route === '/api/bot-manage/cap' && state.botCap) { if (state.botCap.fail) return { _status: 500, detail: 'no' }; state.botCap.writes.push(body); state.botCap.cap_per_hour = body.cap_per_hour; return { cap_per_hour: body.cap_per_hour }; }
     if (route.startsWith('/api/microsoft/')) { const answer = microsoftMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
     const connectorRoute = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/);
@@ -557,6 +1056,10 @@
     if (route === "/api/mcp-connectors/custom") return { connector: { id: "i-custom", kind: "mcp_server", name: body.name, mcp_type: "http", url: body.url, auth: body.auth === "oauth" ? "oauth" : "none",
       signed_in: false, status: null, held_tools: [] }, sign_in_url: body.auth === "oauth" ? "https://auth.example.test/authorize" : null };
     if (route.startsWith("/api/safety/")) { const answer = safetyMutate(route, method, body); if (answer !== undefined) return answer; }
+    if (route.startsWith("/api/field/")) { const answer = fieldReports(route, method, body); if (answer !== undefined) return answer; }
+    if (route.startsWith("/api/chat-archive")) return chatArchive(route, method, body);
+    if (route.startsWith("/api/know-how")) return knowHow(route, method, body);
+    if (state.fieldRoutines || state.fieldTasks || state.fieldKey) { const answer = fieldRoutineMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/reach-me")) { const answer = reachMeMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/vault/") || route.startsWith("/api/file-checkpoints/vault-")) { const answer = vaultMutate(route, method, body); if (answer !== undefined) return answer; }
     const organization = route.match(/^\/api\/agents\/conversations\/(agent|team)\/([^/]+)$/);
@@ -674,6 +1177,38 @@
       const project = forgeProjects.find(p => p.id === commandRoute[1]);
       project.app_command = body.command;
       forgeCommands[project.id] = body.command; return project;
+    }
+    // The viewer's message box sends the plain picture as the person's own attachment (no gate: it is theirs to send).
+    if (route === '/api/chat/attachments' && method === 'POST' && state.replyMedia) {
+      state.replyMediaUploads = (state.replyMediaUploads || 0) + 1;
+      return { id: 'up' + String(state.replyMediaUploads).padStart(10, '0'), filename: 'picture.png', size: 1 };
+    }
+    const mediaTool = route.match(/^\/api\/chat\/media\/([^/]+)\/(edit|marks)(-approved)?$/);
+    if (mediaTool && method === 'POST' && state.replyMedia) {
+      const [, sid, kind, approved] = mediaTool, pending = state.replyMediaPending ||= {};
+      if (!approved) {
+        const requestId = 'chat-media-' + sid + '-' + Date.now();
+        pending[sid] = { ...body };
+        forgeAppPending[requestId] = sid; delete forgeAppAnswers[requestId];
+        const titles = { resize: 'Resize the picture?', remove_background: 'Remove the background?', erase: 'Erase the marked area?',
+          markup: 'Attach your marks?', comment: 'Attach the marked area?' };
+        return { _approvedPath: route + '-approved', _appStart: { permission: { id: requestId, tool: 'image_' + body.tool, title: titles[body.tool] || 'Use this picture tool?',
+          description: 'Picture: ' + String(body.url || '').split('/').pop().replace(/^[a-f0-9]{12}_/, '') + '\nThe original stays as it is. Runs on this computer.',
+          choices: [{ id: 'once', label: 'Allow', behavior: 'allow' }, { id: 'reject', label: 'Cancel', behavior: 'deny' }] } } };
+      }
+      const asked = pending[sid] || {}; delete pending[sid];
+      const name = String(asked.url || '').split('/').pop(), stem = name.replace(/^[a-f0-9]{12}_/, '').replace(/\.[^.]+$/, '');
+      if (kind === 'edit') {
+        const suffix = { remove_background: 'cut-out', erase: 'erased', resize: 'resized' }[asked.tool] || 'copy';
+        const copy = { source: asked.url, url: `/generated-images/fedcba987654_${stem}-${suffix}.png`, name: `${stem}-${suffix}.png`, tool: asked.tool, at: Date.now() / 1000 };
+        (state.replyMediaCopies ||= []).push(copy);
+        state.replyMediaEdits = [...(state.replyMediaEdits || []), { tool: asked.tool, url: asked.url, width: asked.width, height: asked.height, box: asked.box }];
+        return { _appStart: { status: copy } };
+      }
+      const staged = { id: 'mk' + Date.now().toString(16).slice(-8), filename: `${stem}-${asked.tool === 'comment' ? 'area' : 'marked'}.png`, size: String(asked.image || '').length,
+        url: asked.url, label: asked.label || '' };
+      state.replyMediaMarks = [...(state.replyMediaMarks || []), { tool: asked.tool, url: asked.url, label: asked.label, note: asked.note, png: String(asked.image || '').startsWith('data:image/png;base64,') }];
+      return { _appStart: { status: staged } };
     }
     const answerRoute = route.match(/^\/api\/permissions\/([^/]+)\/answer$/);
     if (answerRoute && forgeAppPending[answerRoute[1]]) {
@@ -889,6 +1424,11 @@
     }
     if (route === '/api/google/accounts/default' && method === 'POST') { state.googleActiveAccount = body.account; return { ok: true }; }
     if (route === '/api/google/calendar/settings' && method === 'PATCH') { state.googleCalendarIds = body.calendar_ids; return body; }
+    const emailSwitch = route.match(/^\/api\/google\/accounts\/([^/]+)\/email-switch$/);
+    if (emailSwitch) {
+      if (body.enabled) return { url: 'https://accounts.google.com/o/oauth2/v2/auth' };
+      return { ok: true };
+    }
     if (route === '/api/google/oauth/start') { state.googleCalendarMissing = false; return { url: 'https://accounts.google.com/o/oauth2/v2/auth' }; }
     if (route === '/api/google/calendar/action') {
       const [masterId, occurrence] = String(body.event_id || '').split('~');
@@ -1089,7 +1629,7 @@
     { id: "c2", name: "Write the summary", schedule_kind: "card", status: "ready", depends_on: ["c1"], attempts: 0, endpoint_id: null,
       created_at: now - 800, comments: [] },
     { id: "c3", name: "Tidy the vault", schedule_kind: "card", status: "blocked", depends_on: [], attempts: 3, endpoint_id: null,
-      created_at: now - 700, comments: [{ at: now - 60, kind: "error", text: "The model stopped responding.", by: "jarvis" }] },
+      created_at: now - 700, comments: [{ at: now - 60, kind: "error", text: options.demo ? "Waiting for the new folder names." : "The model stopped responding.", by: "jarvis" }] },
     { id: "c4", name: "Draft the newsletter", schedule_kind: "card", status: "running", depends_on: [], attempts: 1, endpoint_id: null,
       created_at: now - 600, run_started_at: now - 120, comments: [] },
   ];
@@ -1105,6 +1645,10 @@
     ],
     c1: [{ task_id: "c1", started_at: now - 725, ran_at: now - 600, duration_seconds: 125, outcome: "succeeded", output: "Three sources found.", error: null, delivered: null, model: "Local model", attempt: 1 }],
   };
+  // The website's demo shows a healthy week; the failures above are for the UI checks.
+  if (options.demo) {
+    for (const list of Object.values(runs)) for (const run of list) Object.assign(run, { outcome: "succeeded", output: run.output || "Two meetings today and one open priority.", error: null, delivered: null, delivery: null, duration_seconds: run.duration_seconds ?? 12 });
+  }
   // Agents (views/agents.js): one waiting on the person, one at work.
   const agentsFixture = [
     { id: "a1", name: "Scout", role: "Watches job postings and applications", instructions: "Be brief.", color: "#d9b260", blurb: '', soul: '', revision: 1,
@@ -1309,6 +1853,15 @@
   // A chat's workspace (static/js/chatWorkspacePane.js): a small made-up project. state.workspaceEmpty shows a chat that has changed nothing.
   const VAULT_START = '12 - School/Week 1', VAULT_NOTE = '12 - School/Week 1/W1 SQL-02 Deliverable - Model the Enrollments.md';
   const VAULT_TEXT = ['# W1 SQL-02 Deliverable', '', 'Model the enrollments.', '', '- Week: 1', '- Status: active', ''].join('\n');
+  // The repository's uncommitted changes (Workspace card, workspace_repo_actions): a made-up branch with three files.
+  const workspaceRepoFiles = () => state.workspaceRepoFiles ||= [
+    { path: "src/App.jsx", status: "M", added: 6, removed: 4 }, { path: "src/tokens.css", status: "M", added: 3, removed: 2 },
+    { path: "src/components/Ring.jsx", status: "A", added: 48, removed: 0 }];
+  const workspaceRepoStatus = () => {
+    const files = workspaceRepoFiles();
+    return { repo: { name: "capstone", top: "C:\\Users\\demo\\Projects\\capstone", branch: "feature/enrollments" }, root: "r1", files, truncated: false,
+      totals: { files: files.length, added: files.reduce((n, f) => n + (f.added || 0), 0), removed: files.reduce((n, f) => n + (f.removed || 0), 0) } };
+  };
   const workspaceDemo = (() => {
     const files = {
       'README.md': '# Capstone\n\nA course enrollment site.\n',
@@ -1340,11 +1893,20 @@
     const row = path => ({ path, status: changed[path].status, added: changed[path].added.length, removed: changed[path].removed.length, binary: false, too_large: false });
     const firstTurn = ['db/schema.sql', 'db/seed.sql', 'docs/SQL-02 write-up.md', 'site/index.html', 'site/style.css'];
     const language = path => ({ jsx: 'jsx', js: 'javascript', sql: 'sql', md: 'markdown', json: 'json', html: 'html', css: 'css' })[path.split('.').pop()] || 'text';
-    const folders = () => { const set = new Set(['']); for (const name of Object.keys(files)) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); } return set; };
+    // state.workspaceLargeFiles (2.4.0, Chat §2): a build log too large to read whole and a binary file join the tree. While
+    // state.workspaceLineRanges is on too (host feature workspace_line_ranges), the log reads as ranges of 2,000 lines.
+    // A minified bundle: one line too long to show whole (its range ends in "… cut off").
+    const LARGE = 'logs/build.log', BINARY = 'assets/logo.bin', MINIFIED = 'assets/bundle.min.js', LARGE_LINES = 4501;
+    const all = () => (state.workspaceLargeFiles ? { ...files, [LARGE]: '', [BINARY]: '', [MINIFIED]: '' } : files);
+    const sizeOf = name => (name === LARGE ? 3_145_728 : name === BINARY ? 48_213 : name === MINIFIED ? 1_572_864 : files[name].length);
+    const folders = () => { const set = new Set(['']); for (const name of Object.keys(all())) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); } return set; };
     return {
       // state.workspaceTwoRoots: the chat also wrote a vault note (roots follow the files, 2026-12-04).
       roots: () => ({ roots: [...(state.workspaceTwoRoots ? [{ id: 'vault', kind: 'vault', label: 'Vault', path: 'C:/Users/you/Vault', start: VAULT_START, branch: null, changed: 1 }] : []),
-        { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '', branch: 'feature/enrollments', changed: Object.keys(changed).length }],
+        // state.workspaceLongRoot: a folder and a branch with names longer than the repository button (they scroll sideways).
+        { id: 'folder', kind: 'folder', ...(state.workspaceLongRoot ? { label: 'capstone-enrollments-service-and-admin-dashboard-monorepo', path: 'C:/Users/you/Projects/school/2026/capstone-enrollments-service-and-admin-dashboard-monorepo', branch: 'feature/enrollments-waitlist-and-seat-limits' }
+          : { label: 'capstone', path: 'C:/Users/you/capstone', branch: 'feature/enrollments' }), start: '', changed: Object.keys(changed).length },
+        ...(state.workspaceOpened ? [{ id: 'o1', kind: 'opened', label: state.workspaceOpened.split(/[\\/]/).filter(Boolean).pop(), path: state.workspaceOpened, start: '', branch: 'main', changed: 0 }] : [])],
         changed: state.workspaceEmpty ? 0 : Object.keys(changed).length + (state.workspaceTwoRoots ? 1 : 0), can_pin: false }),
       // A file as a card names it: the vault note, or a capstone file by its path's end.
       locate(path) {
@@ -1363,19 +1925,36 @@
       tree(path) {
         if (!folders().has(path)) return null;
         const prefix = path ? path + '/' : '', seen = new Map();
-        for (const name of Object.keys(files)) {
+        for (const name of Object.keys(all())) {
           if (!name.startsWith(prefix)) continue;
           const rest = name.slice(prefix.length), head = rest.split('/')[0], full = prefix + head, directory = rest.includes('/');
-          if (!seen.has(full)) seen.set(full, { name: head, path: full, directory, size: directory ? null : files[name].length,
+          if (!seen.has(full)) seen.set(full, { name: head, path: full, directory, size: directory ? null : sizeOf(name),
             changed: state.workspaceEmpty ? null : directory ? (Object.keys(changed).some(c => c.startsWith(full + '/')) ? 'modified' : null) : changed[name]?.status || null });
         }
         return { root: 'folder', path, entries: [...seen.values()].sort((a, b) => (b.directory - a.directory) || a.name.localeCompare(b.name)), truncated: false };
       },
       file(path) {
+        const plain = { root: 'folder', path, name: path.split('/').pop(), size: sizeOf(path in all() ? path : LARGE), mtime: '1', content: '', binary: false, too_large: false };
+        if (state.workspaceLargeFiles && path === BINARY) return { ...plain, language: 'text', binary: true };
+        if (state.workspaceLargeFiles && (path === LARGE || path === MINIFIED)) return { ...plain, size: sizeOf(path), language: path === LARGE ? 'text' : 'javascript', too_large: true };
         if (!(path in files)) return null;
         const mark = state.workspaceEmpty ? null : changed[path];
-        return { root: 'folder', path, name: path.split('/').pop(), size: files[path].length, mtime: '1', language: language(path), content: files[path], binary: false, too_large: false,
+        return { root: 'folder', path, name: path.split('/').pop(), size: files[path].length, mtime: '1', language: language(path), content: (state.workspaceSaved || {})[path] ?? files[path], binary: false, too_large: false,
+          base: (state.workspaceBase || {})[path] || 'b1',
           lines: files[path].split('\n').length - 1, ...(mark ? { changed: mark.status, added_lines: mark.added, removed_lines: mark.removed } : {}) };
+      },
+      lines(path, start) {
+        if (state.workspaceLargeFiles && path === MINIFIED) {
+          if (start > 1) return { _status: 400, detail: 'The file has fewer lines than that.' };
+          return { root: 'folder', path, name: 'bundle.min.js', size: sizeOf(MINIFIED), mtime: '1', language: 'javascript', binary: false, too_large: true,
+            content: 'var a=1;'.repeat(400), range: { start: 1, end: 1, more: true, total: 1 }, cut: true };
+        }
+        if (!state.workspaceLargeFiles || path !== LARGE) return null;
+        if (start > LARGE_LINES) return { _status: 400, detail: 'The file has fewer lines than that.' };
+        const end = Math.min(start + 1999, LARGE_LINES), more = end < LARGE_LINES;
+        const content = Array.from({ length: end - start + 1 }, (_, i) => `[build] step ${start + i}: ok`).join('\n');
+        return { root: 'folder', path, name: 'build.log', size: sizeOf(LARGE), mtime: '1', language: 'text', content, binary: false, too_large: true,
+          range: { start, end, more, total: LARGE_LINES }, cut: false };
       },
       changes: () => ({ root: { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone' }, outside: [], running: false, truncated: false,
         turns: state.workspaceEmpty ? [] : [
@@ -1388,7 +1967,75 @@
           removed: state.workspaceEmpty ? 0 : Object.values(changed).reduce((sum, mark) => sum + mark.removed.length, 0) } }),
     };
   })();
+  // The Studio editor's audit-gap parts (static/js/studioGaps.js), read-only: the shared clock, the host's sync state, the job
+  // drawer, camera checks, a shot's test frames, the compare of a pending change, what a model switch sends, the sound clip's
+  // snap and short-source reads, a finished file's status label and its reviewer packet. They answer only when a check sets
+  // state.studioEditor = { projects: { [id]: project }, host, jobs, rendering, deliveries, packet, short, ... }; the website demo
+  // leaves it unset, as a Kairos with those host features off answers 404.
+  const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const studioEditorFixture = (url, cfg) => {
+    if (url.pathname === "/api/studio/jobs") {
+      const only = url.searchParams.get("project_id");
+      return { jobs: (cfg.jobs || []).filter((j) => !only || j.project_id === only) };
+    }
+    const found = /^\/api\/videos\/([a-f0-9]{12})\/(.+)$/.exec(url.pathname);
+    const project = found && cfg.projects?.[found[1]];
+    if (!project) return undefined;
+    const rest = found[2], fps = project.fps || 30, bpm = project.bpm || 120;
+    const spans = () => {
+      let at = 0;
+      return project.beats.map((b) => {
+        const seconds = Number(b.seconds) > 0 ? Number(b.seconds) : Number(b.bars) * 240 / bpm, first = Math.round(at * fps), end = Math.round((at + seconds) * fps);
+        const out = { id: b.id, first_frame: first, end_frame: end, frames: end - first, start: Math.round(at * 1e6) / 1e6, end: Math.round((at + seconds) * 1e6) / 1e6 };
+        at += seconds;
+        return out;
+      });
+    };
+    if (rest === "clock") { const beats = spans(); return { fps, frames: beats.at(-1)?.end_frame || 0, seconds: beats.at(-1)?.end || 0, sample_rate: 48000, beats, version: project.version, mix_key: "fixture" }; }
+    if (rest === "sync") {
+      const seen = url.searchParams.get("seen");
+      return { video_id: found[1], version: cfg.hostVersion ?? project.version, updated: project.updated, host: { name: cfg.host || "This computer" }, rendering: cfg.rendering || [],
+        ...(seen !== null ? { behind: Number(seen) !== (cfg.hostVersion ?? project.version), seen_version: Number(seen) } : {}) };
+    }
+    if (rest === "camera-checks") {
+      const joins = project.beats.slice(1).map((b, i) => ({ join: i + 1, frame: 0, before: project.beats[i].id, after: b.id, findings: (cfg.cameraFindings?.[i] || []) }));
+      const all = joins.flatMap((j) => j.findings);
+      return { aspect: url.searchParams.get("aspect") || "16:9", fps, joins, findings: all, unmeasured: [], measured: false, major: 0, noticeable: all.filter((f) => f.severity === "noticeable").length };
+    }
+    const frames = /^shots\/([^/]+)\/frames$/.exec(rest);
+    if (frames) {
+      const at = spans().find((s) => s.id === decodeURIComponent(frames[1]));
+      return at ? { beat: at.id, version: project.version, times: [at.start, (at.start + at.end) / 2, Math.max(at.start, at.end - 1 / fps)], frames: [PIXEL, PIXEL, PIXEL], notes: [] } : { _status: 404, detail: "No such shot." };
+    }
+    if (/^agent\/runs\/[^/]+\/compare$/.test(rest)) {
+      return { run: rest.split("/")[2], version: project.version, aspect: url.searchParams.get("aspect") || "16:9", seconds: { before: 6, after: 6.5 }, would_apply: cfg.wouldApply !== false, notes: [],
+        changes: ["Changed shot 2 (statement): text."],
+        pairs: [{ id: project.beats[1]?.id, kind: "shot", before: 2, after: 2, before_frame: PIXEL, after_frame: PIXEL }, { id: "film", kind: "film", before: 3, after: 3.25, before_frame: PIXEL, after_frame: PIXEL }] };
+    }
+    if (rest === "agent/switch") {
+      const name = url.searchParams.get("endpoint_id") || "this model";
+      return { sends: ["Your request and the shot you chose", "The video's words and its timing"], never_sends: ["Your other chats", "Files outside this video", "Another model's saved session"], connection: name, resume: { reused: false, dropped: cfg.dropped || [] } };
+    }
+    if (rest === "audio-edit") {
+      const out = { clips: [], repeats: [], solo: false };
+      const snap = url.searchParams.get("snap");
+      if (snap !== null) { const t = Number(snap), word = (cfg.words || []).reduce((best, w) => (best === null || Math.abs(w - t) < Math.abs(best - t) ? w : best), null);
+        out.snap = word !== null && Math.abs(word - t) <= 0.25 ? { t: word, snapped: true, to: { t: word, kind: "word", edge: "start", beat: project.beats[0].id, word: 0 } } : { t, snapped: false, to: null }; }
+      if (url.searchParams.get("clip") && cfg.short) out.short = cfg.short;
+      else if (url.searchParams.get("clip")) out.short = { short: false, need: 1, have: 1 };
+      return out;
+    }
+    const delivery = /^renders\/([^/]+)\/delivery$/.exec(rest);
+    if (delivery) return cfg.deliveries?.[decodeURIComponent(delivery[1])] || { _status: 404, detail: "This render has no delivery report." };
+    if (/^renders\/[^/]+\/reviewer-packet$/.test(rest)) return cfg.packet || { _status: 404, detail: "Not available on this Kairos." };
+    return undefined;
+  };
   function fixture(url) {
+    if (state.studioEditor) { const studio = studioEditorFixture(url, state.studioEditor); if (studio !== undefined) return studio; }
+    // Replies laid out like a document and the viewer's picture tools (routes/chat_media_routes.py).
+    if (url.pathname === '/api/chat/media/features') return { reply_media: state.replyMedia ?? hostOn('chat_reply_media'), tools: state.replyMedia ?? hostOn('chat_media_tools'), cutout: state.replyMedia ?? hostOn('chat_media_cutout'),
+      maths: state.replyMaths ?? hostOn('chat_maths'), notes: state.replyNotes ?? hostOn('chat_note_boxes'), shapes: state.replyShapes ?? hostOn('reply_shapes') };
+    if (/^\/api\/chat\/media\/[^/]+\/copies$/.test(url.pathname)) return state.replyMedia ?? hostOn('chat_reply_media') ? { copies: state.replyMediaCopies || [] } : { _status: 404, detail: 'Not turned on.' };
     if (url.pathname === '/api/chat/live/snapshot') return { type: 'snapshot', runs: {} };
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) return { items: [], notes: [] };
     if (url.pathname === '/api/addons') return state.a13Addons ?? [];
@@ -1397,6 +2044,9 @@
     // A chat's makes (apps, documents, diagrams, code): none in the demo (an app runs in a frame the backend serves).
     if (url.pathname === '/api/makes') return [];
     if (url.pathname === '/api/makes/gallery') return [];  // Library > Makes: the demo's designs only
+    if (url.pathname === '/api/app-results/features') return { chat_app_results: hostOn('chat_app_results'), chat_app_pages: hostOn('chat_app_pages') };
+    if (url.pathname === '/api/makes/features') return { deliverable_cards: hostOn('chat_deliverable_cards'),
+      ...(hostOn('makes_side_card') ? { side_card: true } : {}), ...(hostOn('makes_evict_hidden') ? { evict_hidden: true } : {}) };
     if (url.pathname === '/api/designs/render-status') return { available: false, message: 'Needs the Kairos desktop app' };
     if (url.pathname === '/api/design-systems') return [{ id: 'kairos', name: 'Kairos', builtin: true }];
     if (url.pathname === '/api/store/catalog') return communityCatalog();
@@ -1611,7 +2261,13 @@
     if (route === "/api/remote/status") return { installed: true, logged_in: true, firewall_ok: false, auth_ready: false, has_any_users: false,
       running_now: false, hostname: "workstation.tail1234.ts.net", port: 8443, url: null };
     // Roadmap phase 8: run timelines and full backup.
-    if (route === '/api/runs' && url.searchParams.get('session_id')) return (forgeRuns[url.searchParams.get('session_id')] || []).slice().reverse().map(({ steps, ...run }) => run);
+    // An ordinary chat's newest runs: a summary written between turns, then its last turn with the requests it took (Chat details).
+    const chatTurn = { id: 'r-chat-turn', surface: 'chat', purpose: null, model: 'synthetic-model', outcome: 'finished', started_at: now - 620, ended_at: now - 596, usage_complete: 1, attempts_known: true, tool_calls: 2,
+      attempts: [['reply', 15800, 12000, 420, 4.2], ['tool_round', 16100, 15800, 310, 6.8], ['tool_round', 16300, 16000, 480, 9.1]].map(([purpose, input_tokens, cache_read_tokens, output_tokens, seconds], seq) => ({ seq, purpose, input_tokens, cache_read_tokens, output_tokens, seconds, status: 'ok' })) };
+    if (route === '/api/runs' && sessions.some(s => s.id === url.searchParams.get('session_id'))) return [
+      { id: 'r-chat-sum', surface: 'side', purpose: 'compact', outcome: 'finished', started_at: now - 590, ended_at: now - 584 }, chatTurn];
+    if (route === '/api/runs/r-chat-turn') return { ...chatTurn, steps: [], parent: null, children: [], helpers: [] };
+    if (route === '/api/runs' && url.searchParams.get('session_id')) return (forgeRuns[url.searchParams.get('session_id')] || []).slice().reverse().map(({ steps, ...run }) => url.searchParams.get('steps') ? { ...run, steps } : run);
     if (route.startsWith('/api/runs/')) {
       const run = Object.values(forgeRuns).flat().find(r => r.id === route.split('/')[3]);
       if (run) return { ...run, parent: null, children: [], helpers: [] };
@@ -1641,15 +2297,17 @@
       { id: "r1", tool: "Bash", content: null, behavior: "allow", scope: "global", admin_only: true, source: "built-in" },
       { id: "r2", tool: "WebFetch", content: "docs.python.org", behavior: "allow", scope: "session", granted_by: "Alex", granted_at: now - 3600 }],
       audit: [{ at: now - 60, decision: "allow", tool: "WebFetch", content: "docs.python.org", by: "Alex" }] };
-    if (route === "/api/file-checkpoints") return [];
-    if (/^\/api\/file-checkpoints\/[^/]+$/.test(route)) {
-      const checkpoint = [...Object.values(forgeReviews).flatMap(review => review.checkpoints), ...(state.forgeCheckpointHistory || [])].find(c => c.id === route.split('/').pop());
+    const checkpointDetail = id => {
+      const checkpoint = [...Object.values(forgeReviews).flatMap(review => review.checkpoints), ...(state.forgeCheckpointHistory || [])].find(c => c.id === id);
       if (checkpoint) return { ...checkpoint, roots: checkpoint.roots.map(root => ({ ...root, changes: root.changes.map(change => ({ ...change,
         restore_state: change.restored_at ? 'restored' : 'available',
         added: 2, removed: 2,
         diff: '@@ -1 +1 @@\n-export const shortcut = "Send";\n+export const shortcut = "Enter";\n@@ -4 +4 @@\n-  return "Start a chat";\n+  return "Build in a worktree";\n',
       })) })) };
-    }
+    };
+    if (route === "/api/file-checkpoints" && url.searchParams.has("ids")) return [...new Set(url.searchParams.get("ids").split(",").filter(Boolean))].map(checkpointDetail).filter(Boolean);
+    if (route === "/api/file-checkpoints") return [];
+    if (/^\/api\/file-checkpoints\/[^/]+$/.test(route)) { const detail = checkpointDetail(route.split('/').pop()); if (detail) return detail; }
     if (route === "/api/settings/agent-tools") return { available: ["Bash", "Read", "Write", "WebFetch"], disabled: ["WebFetch"], extra_allowed: [] };
     if (route === "/api/system/custom-tabs") return tabs.filter((t) => t.status === "on").map(tabManifest);
     if (route === "/api/system/tabs") return state.tabs ?? tabs;
@@ -1672,8 +2330,10 @@
     }
     // Recently deleted chats (static/js/chatTrash.js): the demo keeps nothing deleted, so the list is empty and its button never shows.
     if (route === "/api/chat-trash") return { items: [], retention_days: 30 };
+    if (route.startsWith("/api/chat-bot")) return { _status: 404, detail: "not available" };   // chatBot.js, the same way (chat-bot-checks.cjs)
+    if (route.startsWith("/api/chat-archive")) return chatArchive(route, "GET", null, url.searchParams);
     // state.extraSessions: chats a check adds, with real (12 hex) ids that an address can carry (window-tabs-checks.cjs).
-    if (route === "/api/sessions") return list([...(state.extraSessions || []), ...sessions, ...Object.values(forgeSessions).map(({ messages, ...header }) => ({ ...header, message_count: messages.length }))]);
+    if (route === "/api/sessions") return list([...(state.extraSessions || []), ...sessions].filter(s => !archivedChat(s.id)).concat(Object.values(forgeSessions).map(({ messages, ...header }) => ({ ...header, message_count: messages.length }))));
     if (/^\/api\/sessions\/[^/]+$/.test(route) && forgeSessions[route.split('/')[3]]) return forgeSessions[route.split('/')[3]];
     if (route === '/api/chat/references') {
       const needle = (url.searchParams.get('q') || '').toLowerCase();
@@ -1709,31 +2369,68 @@
       }
       return { ...session, messages };
     }
+    // The hourly cap on bots made from chats (host feature bot_manage_from_chat): off (404) until a check seeds state.botCap.
+    if (route === "/api/bot-manage/cap") return state.botCap ? { cap_per_hour: state.botCap.cap_per_hour, min: state.botCap.min, max: state.botCap.max, can_edit: state.botCap.can_edit !== false } : { _status: 404, detail: "not available" };
     // Must precede the generic /api/sessions/ match below, which would
     // otherwise swallow this and return a whole session object.
     if (route.startsWith("/api/sessions/") && route.includes("/workspace/")) {
+      { const terminalRead = workspaceTerminalDemo(route, "GET", {}, Number(url.searchParams.get("after") || 0)); if (terminalRead !== undefined) return terminalRead; }
       const what = route.split("/")[5];
       if (what === "app") {
         const id = route.split("/")[3], action = route.split("/")[6];
         if (state.chatAppRefusal) return { _status: state.chatAppRefusal.status, detail: state.chatAppRefusal.text };
         if (action === "status") return chatAppStatus(id);
-        if (action === "suggest") return state.chatAppStatic === false ? { command: "npm run dev -- --host 127.0.0.1 --port {port}", suggestions: ["npm run dev -- --host 127.0.0.1 --port {port}", "npm run preview"], static_only: false, static_path: null }
-          : { command: "", suggestions: [], static_only: true, static_path: "site/index.html" };
-        if (action === "logs") return { session_id: id, lines: ["> capstone dev", "Local: http://127.0.0.1:5173/", "Ready in 240 ms"] };
+        if (action === "suggest" && state.workspaceDesktopApp) return { command: "npm run electron", suggestions: ["npm run electron", "npm run dev -- --host 127.0.0.1 --port {port}"], static_only: false, static_path: null, page_path: null };
+        if (action === "logs" && chatApp()[id]?.lines) return { session_id: id, lines: chatApp()[id].lines };
+        if (action === "logs" && state.workspaceDesktopApp && chatApp()[id]?.desktop) return { session_id: id, lines: ["> orbit electron", "electron 31.2 started", "window ready 1280 × 800", "reloaded src/App.jsx", ""] };
+        if (action === "suggest") return state.chatAppStatic === false ? { command: "npm run dev -- --host 127.0.0.1 --port {port}", suggestions: ["npm run dev -- --host 127.0.0.1 --port {port}", "npm run preview"], static_only: false, static_path: null, ...(part("workspaceWebsite", "workspace_website") ? { page_path: "site/index.html" } : {}) }
+          : { command: "", suggestions: [], static_only: true, static_path: "site/index.html", ...(part("workspaceWebsite", "workspace_website") ? { page_path: "site/index.html" } : {}) };
+        if (action === "logs") return { session_id: id, lines: state.chatAppLogs || ["> capstone dev", "Local: http://127.0.0.1:5173/", "Ready in 240 ms"] };
         if (action === "allowed-ports") return { ports: chatApp()[id]?.running ? [5173] : [] };
       }
+      if (what === "repo" && !part("workspaceRepo", "workspace_repo_actions")) return { _status: 404, detail: "Not Found" };
+      // Kairos working on files (2.4.0): each screen needs its own feature and the one it reads (routes/chat_workspace_routes.py).
+      if (what === "working-files") return { turn_card: hostOn("chat_turn_card") && hostOn("workspace_turn_changes"), following: hostOn("workspace_following") && hostOn("chat_file_status"),
+        file_marks: hostOn("workspace_file_marks") && hostOn("chat_file_status"), line_notes: hostOn("workspace_line_notes") && hostOn("line_comment_anchors") };
+      // state.workspaceGone (host feature workspace_reconnect; set by a check): true while the folder is missing.
+      if (what === "desktop-states") return { peek: hostOn("chat_peek"), fill_window: hostOn("workspace_fill_window"), ...(hostOn("workspace_large_repos") ? { large_repos: true } : {}),
+        ...(state.workspaceGone !== undefined || hostOn("workspace_reconnect") ? { reconnect: true } : {}) };
+      // state.workspaceAway (set by a check): the server's refusal to a phone, another computer or the public address.
+      if (what === "roots" && state.workspaceAway) return { _status: 403, detail: state.workspaceAway };
+      // state.workspaceFar (set by a check): the refusal of the repository alone, to a browser over Tailscale.
+      if (what === "repo" && state.workspaceFar) return { _status: 403, detail: state.workspaceFar };
+      if (what === "root-state") return state.workspaceGone ? { state: "missing", name: "capstone", can_reconnect: true } : { state: "ok", name: "capstone", can_reconnect: false };
+      if (what === "file-status") return { _status: 404, detail: "File status is not available on this Kairos." };
+      if (what === "repo" && route.endsWith("/repo/diff")) {
+        const file = url.searchParams.get("path") || "", row = workspaceRepoFiles().find(f => f.path === file);
+        return { path: file, status: row?.status || null, truncated: false, binary: false, lines: row ? [
+          { kind: " ", old: 1, new: 1, text: "import CoursePage from './CoursePage.jsx';" }, { kind: "-", old: 2, new: null, text: "// old layout" },
+          { kind: "+", old: null, new: 2, text: "" }, { kind: " ", old: 3, new: 3, text: "export default function App() {" }] : [] };
+      }
+      if (what === "repo") return workspaceRepoStatus();
       const vault = url.searchParams.get("root") === "vault", path = url.searchParams.get("path") || "";
+      if (route.endsWith("/workspace/file/lines")) {
+        if (!part("workspaceLineRanges", "workspace_line_ranges")) return { _status: 404, detail: "Not available." };
+        return workspaceDemo.lines(path, Number(url.searchParams.get("start") || 1)) || { _status: 404, detail: "File not found." };
+      }
       const found = what === "roots" ? workspaceDemo.roots() : what === "locate" ? workspaceDemo.locate(path)
         : what === "changes" ? (vault ? workspaceDemo.vaultChanges() : workspaceDemo.changes())
         : what === "tree" ? (vault ? workspaceDemo.vaultTree(path) : workspaceDemo.tree(path)) : what === "file" ? (vault ? workspaceDemo.vaultFile(path) : workspaceDemo.file(path)) : null;
-      if (!found) throw new Error("Missing workspace fixture");
+      if (!found) throw new Error(`Missing workspace fixture: ${what} ${vault ? "vault " : ""}${path}`);
       return found;
     }
     // When the chat compacts itself (R2): Claude Code keeps 33K of its window free for that.
     const compactPoint = { kind: "claude_cli", compact_at_tokens: 225400, reserved_tokens: 33000, until_compact_tokens: 177200 };
     if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model", ...compactPoint };
+    // What the next request carries, part by part (host feature context_inspector; services/chat_context_inspect.py). Made-up figures.
+    if (/^\/api\/sessions\/[^/]+\/context\/inspect$/.test(route)) return !hostOn("context_inspector") ? { _status: 404, detail: "The context inspector is not available on this Kairos." } : { session_id: route.split("/")[3], estimated: true, parts: [
+      { part: "system prompt and tools", size: null, measured: false, reason: "kept by the provider's own tool, not measured here" },
+      { part: "conversation", messages: 12, size: { chars: 88000, tokens: 22000, estimated: true }, measured: true, replay_budget: { chars: 400000, tokens: 100000, estimated: true }, left_out_if_replayed: 0, compactions: 1 },
+      ...(hostOn("cli_added_context") ? [{ part: "added by Kairos", size: { chars: 12400, tokens: 3100, estimated: true }, measured: true, messages_with_additions: 4 }] : []),
+      { part: "saved tool results", count: 9, groups: [{ label: "read", count: 5 }, { label: "search", count: 3 }, { label: "bash", count: 1 }] }] };
+    if (route.endsWith("/context/rebuild")) return contextRebuild(route, "GET", {});
     // The Session Rail (chatRailSections.js): where this chat runs, its connectors. Made-up names.
-    const hasWorkspace = id => ({ show: id === "s1", why: id === "s1" ? ["folder", "files"] : [], made: id === "s1" ? 3 : 0 });
+    const hasWorkspace = id => state.workspaceOf?.(id) ?? ({ show: id === "s1", why: id === "s1" ? ["folder", "files"] : [], made: id === "s1" ? 3 : 0 });
     // A chat's family (chatSessionRail.js reads it for every chat that opens): no family in the demo; it says whether the chat has a workspace.
     // `outputs` (a chat's design and make counts) only where the harness can count them (ui-smoke.cjs); the page reads the lists otherwise.
     if (route.startsWith("/api/sessions/") && route.endsWith("/family")) return { parent: null, self: null, workspace: hasWorkspace(route.split("/")[3]), outputs: state.chatOutputs?.(route.split("/")[3]) };
@@ -1747,14 +2444,50 @@
       input_tokens: 182400, fresh_input_tokens: 18300, output_tokens: 9120, cache_read_tokens: 151300, cache_write_tokens: 12800, total_tokens: 204320, cache_hit_percent: 83, tool_calls: 14,
       compactions: 1, helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: "r-computer", model: "synthetic-model", ttft_seconds: 1.42, tokens_per_second: 61.3, fresh_input_tokens: 820, cache_write_tokens: 310, cache_read_tokens: 47070, output_tokens: 1210 },
       context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7 } };
-    if (route === '/api/sessions/s2') return { ...sessions[1], model_endpoint_id: 'm1', messages: [
+    if (route === '/api/sessions/s2') return { ...sessions[1], archived_at: archivedChat('s2')?.at ?? null, model_endpoint_id: 'm1', messages: [
       { role: 'user', content: 'Plan the week ahead.', ts: now - 100 },
       { role: 'assistant', content: '[Weekly plan](/generated-files/fedcba987654_weekly-plan.md)', ts: now - 90 } ] };
-    if (route.startsWith("/api/sessions/")) { const session = { ...sessions[0], id: route.split("/")[3], model_endpoint_id: "m1", messages: [{ role: "user", content: "Let's make the workspace feel more focused.", ts: now - 100 }, { role: "assistant", run_id: "r-computer", content: "## A clearer direction\n\nStart with **what matters most**: clear navigation, a calm reading space, and useful connections between your work.\n\n- Keep the next step easy to find.\n- Bring the files into the conversation.\n- Give every thought room to breathe.\n\n```python\nworkspace = {\n    \"focus\": \"the work that matters\"\n}\n```\n\n[Project brief](/generated-files/012345abcdef_project-brief.md)", ts: now - 90 }] };
+    // A long chat that continued in a new one (chat_auto_handoff): s1 ends on the closing card, "s-cont" starts with the
+    // summary card. Only while a check sets state.fieldHandoff (services/chat_handoff.py writes these fields).
+    if (state.fieldHandoff && ["/api/sessions/s1", "/api/sessions/s-cont"].includes(route)) {
+      const title = "Speed up the product page";
+      if (route.endsWith("/s1")) return { ...sessions[0], id: "s1", title, model_endpoint_id: "m1", thread: { handed_off_to: "s-cont" }, messages: [
+        { role: "user", content: "Also keep the star rating visible while it loads.", ts: now - 300 },
+        { role: "assistant", content: "Done. The rating shows from the start, and the reviews fill in after.", ts: now - 290 },
+        { role: "assistant", content: `This chat grew long (214 messages), so it continues in a new chat, "${title} (continued)", which starts with a summary of this one. This chat stays here as it is.`,
+          handed_off_to: "s-cont", handed_off_title: `${title} (continued)`, display_only: true, ts: now - 280 }] };
+      return { ...sessions[0], id: "s-cont", title: `${title} (continued)`, model_endpoint_id: "m1", thread: { continued_from: "s1" }, messages: [
+        { role: "assistant", content: `This chat continues "${title}", which grew long. A summary of it so far: …`, continued_from: "s1", ts: now - 270,
+          handoff_summary: { from_title: title, messages: 214, files: ["src/page.jsx", "src/ReviewsSkeleton.jsx", "styles/cart.css"],
+            points: ["The product page now loads reviews after the page; the star rating shows from the start.",
+              "Images are lazy-loaded below the fold; first paint went from 3.1 s to 1.2 s.",
+              "Still open: the cart badge flickers on slow connections."] } },
+        { role: "assistant", content: "Picking up from here. Want me to look at the cart badge next?", ts: now - 260 }] };
+    }
+    if (route.startsWith("/api/sessions/")) { const session = { ...sessions[0], id: route.split("/")[3], archived_at: archivedChat(route.split("/")[3])?.at ?? null, model_endpoint_id: "m1", messages: [{ role: "user", content: "Let's make the workspace feel more focused.", ts: now - 100 }, { role: "assistant", run_id: "r-computer", content: "## A clearer direction\n\nStart with **what matters most**: clear navigation, a calm reading space, and useful connections between your work.\n\n- Keep the next step easy to find.\n- Bring the files into the conversation.\n- Give every thought room to breathe.\n\n```python\nworkspace = {\n    \"focus\": \"the work that matters\"\n}\n```\n\n[Project brief](/generated-files/012345abcdef_project-brief.md)", ts: now - 90 }] };
       if (state.connectorAccounts && session.id === 's1') session.messages.push({ role: 'user', content: 'Which launch issues are still open, and what is on my calendar?', ts: now - 72 },
         { role: 'assistant', run_id: 'r-connectors', content: 'Three launch issues are still open in Work, and you have two events this week.', ts: now - 60,
           connectors: CONNECTOR_CHIPS.map((chip, i) => ({ ...chip, at: now - 69 + i * 3 })) });
       if (state.artifactReviewNewer && session.id === 's1') session.messages.push({ role: 'assistant', content: '[Updated brief](/generated-files/abcdef012345_project-brief.md)', ts: now });
+      if (state.replyFormat && session.id === 's1') session.messages.push(...state.replyFormat);   // reply-format-checks.cjs
+      if (state.replyMedia && session.id === 's1') session.messages.push(
+        { role: 'user', content: 'Set up the map, then make concept art of it.', ts: now - 70 },
+        { role: 'assistant', content: '## Pump House 04\n\nThe first playable map is set up, with concept art made from your references.\n\n'
+          + '![The pump hall](/generated-images/0a1b2c3d4e5f_hall-dawn.png)\n![The yard](/generated-images/0a1b2c3d4e5f_hall-dusk.png)\n\n'
+          + '*Concept art · the pump hall and the yard · 2 pictures*\n\n### What\'s in the map\n\n'
+          + '- Pump hall with raised walkways and ramps\n- Shortcuts for moving fast\n- Yard outside and a service corridor\n- First-person camera, 84° view\n\n'
+          + '[Open the map](/generated-files/0a1b2c3d4e5f_pump-house-04.html) [Concept art, full size](/generated-files/0a1b2c3d4e5f_concept-art.zip)\n\n'
+          + 'This is a playable rough draft. The art is the target; textures and detail come later.', ts: now - 68 },
+        { role: 'user', content: 'Make a character plan from the front and back pictures.', ts: now - 66 },
+        { role: 'assistant', content: '**This one is worth a try.** The model is built from your front and back pictures, so the clothes and folds come through.\n\n'
+          + '1. **Make the shape** from the two pictures\n2. **Clean it up** and add bones\n3. **Add materials**: cloth, rubber, metal\n\n'
+          + '![Front](/generated-images/1a2b3c4d5e6f_kairos-poster.png)\n![Back](/generated-images/1a2b3c4d5e6f_kairos-poster-2.png)\n![Side](/generated-images/1a2b3c4d5e6f_kairos-poster-3.png)\n\n'
+          + '### The plan, as a document\n\n[Character plan](/generated-files/1a2b3c4d5e6f_character-plan.pdf)\n\nNothing has been spent yet.', ts: now - 64 },
+        { role: 'user', content: 'Work on weight transfer, follow-through and foot roll, then send a video so I can compare.', ts: now - 62 },
+        { role: 'assistant', content: 'All three changes are in. Here they are side by side.\n\n[Before and after](/generated-files/2a3b4c5d6e7f_before-and-after.webm)\n\n'
+          + '*The full comparison video*\n\n### What changed\n\n- **Weight transfer**: the hips shift over the standing leg.\n'
+          + '- **Follow-through**: shoulders, wrists and head move a beat apart.\n- **Foot roll**: heel first, then the sole, then a push off the toes.\n\n'
+          + 'The placeholder body is still stiff at the shoulders; the real model will help.', ts: now - 60 });
       if (state.mediaViewer && session.id === 's1') session.messages.push(
         ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Planning note ${i + 1}.\n\n` + 'Keep the next step clear and the work in view. '.repeat(12), ts: now - 80 + i })),
         { role: 'user', content: 'Two photos and the brief for the harbor piece.', ts: now - 60, image_attachment_ids: ['mv-a', 'mv-b'],
@@ -1779,7 +2512,7 @@
         { id: 'acct_demo', email: 'demo@example.com', default: active === 'acct_demo', error: null, can_send_email: true },
         { id: 'acct_coach', email: 'coach.demo@example.com', default: active === 'acct_coach', error: null, can_send_email: false },
       ];
-      return { configured: true, connected: true, email: accounts.find(a => a.default)?.email, client_id: 'demo.apps.googleusercontent.com',
+      return { configured: true, connected: true, email_filters: true, email: accounts.find(a => a.default)?.email, client_id: 'demo.apps.googleusercontent.com',
         calendar_connected: !state.googleCalendarMissing, granted_scopes: state.googleCalendarMissing ? [] : ['https://www.googleapis.com/auth/calendar'], calendar_ids: state.googleCalendarIds ?? null,
         accounts, default_account: accounts.find(a => a.default)?.id, active_account: active, calendar_account: 'acct_demo' };
     }
@@ -1817,7 +2550,8 @@
       return occurrence && url.searchParams.get('scope') !== 'series'
         ? calendarInstances([master]).find(e => e.occurrence_date === occurrence) : master;
     }
-    if (route === "/api/tasks") return list(tasks);
+    if (route === "/api/tasks" && state.fieldTasks) return fieldTaskList();
+    if (route === "/api/tasks") return state.fieldKey ? list([...fieldKeyTasks(), ...tasks]) : list(tasks);
     // Webhook triggers (2026-10-05): one waiting for approval, one runs straight away.
     if (route === "/api/triggers") return state.empty || state.homeClear ? { triggers: [], pending: [] } : {
       triggers: [
@@ -1840,10 +2574,22 @@
     if (route === "/api/reach-me") return reachMe();
     // Kairos Business: the demo is plain Kairos, with no business brand file (a check sets state.businessBrand to try one).
     if (route === "/api/business/brand") return { brand: state.businessBrand || null };
+    if (route.startsWith("/api/safety/")) { const answer = sendSafety(route, "GET", {}); if (answer !== undefined) return answer; }
     if (route === "/api/safety") return safety();
+    if (route.startsWith("/api/field/")) return fieldReports(route, "GET", null);
+    if (route.startsWith("/api/know-how")) return knowHow(route, "GET", null);
+    if (route === "/api/usage-screens/features") return { on: !hostOn("usage_screens") ? [] : ["usage_screens",
+      ...["context_inspector", "fit_offer", "team_work_view", "team_token_reservations", "review_turn_usage", "compaction_meter_guard", "context_rebuild_queue"].filter(hostOn)] };  // chat.js reads this on every load
+    if (route === "/api/update/status") return { enabled: false };  // Restart to update is off by default (static/js/remoteUpdate.js)
+    if (route === "/api/bot-automations" && state.fieldRoutines) return { automations: fieldRoutineRows() };
     // Settings > Connections > Phone lines (phone calls): not set up in the demo.
     if (route === "/api/phone") return { connection: { configured: false }, fields: { twilio: ["account_sid", "auth_token"], telnyx: ["api_key", "public_key", "connection_id"] } };
     if (route === "/api/agent-calls/choices") return [];
+    // A call in a chat (host feature chat_calls); state.chatCalls says otherwise for a check (scripts/chat-call-checks.cjs).
+    if (route === "/api/agent-calls/features") return { chat_calls: state.chatCalls ?? hostOn("chat_calls") };
+    // The 2.4.0 voice features, as shipped (routes/call_routes.py voice_features): the call screen reads them once.
+    if (route === "/api/agent-calls/voice-features") return Object.fromEntries(["voice_duplex_fallback", "call_browser_float", "call_keep_alive", "call_kept_notice", "call_captions",
+      "call_finish_speaking", "call_screen_share", "call_recap", "voice_turn_state", "voice_events", "voice_stop_results", "voice_approval"].map(name => [name, hostOn(name)]));
     // Calls to other people (build spec step 9): none in the demo.
     if (route === "/api/phone/outbound/active") return { calls: [] };
     if (route === "/api/phone/outbound") return { calls: [], blocked: [] };
@@ -1855,7 +2601,10 @@
       progress: {}, partial_bytes: 0, runtime_bytes: 2901762237, models_bytes: 4328212420, download_bytes: 7229974657, disk_bytes: 9038212420, default_voice: "iris", running: false, sources: [],
       voices: [{ id: "iris", name: "Iris", description: "Warm female voice, cloned from a donated clip (CC0)." }, { id: "ryan", name: "Ryan", description: "Male voice built into Qwen3-TTS." }, { id: "aiden", name: "Aiden", description: "Male voice built into Qwen3-TTS." }] };
     if (route === "/api/voice-engines/hd") return hdVoice;
-    if (route === "/api/voice-engines") return { choice: "kairos", notice: "", quality: "standard", hd_voice: "iris", hd: hdVoice, kairos: { kokoro_ready: false, kokoro_reason: "Kokoro is not downloaded" },
+    // The eight Kairos voices (core/pocket_voice.py), offered and not downloaded, as on a new Kairos.
+    const pocketVoice = { ready: false, reason: "The Kairos voices are not downloaded", voice: "eve", voices: [["eve", "Eve", "Woman"], ["azelma", "Azelma", "Woman"], ["anna", "Anna", "Woman"], ["jane", "Jane", "Woman"],
+      ["george", "George", "Man"], ["michael", "Michael", "Man"], ["stuart", "Stuart", "Man"], ["javert", "Javert", "Man"]].map(([id, name, kind]) => ({ id, name, kind })) };
+    if (route === "/api/voice-engines") return { choice: "kairos", notice: "", quality: "standard", hd_voice: "iris", hd: hdVoice, kairos: { kokoro_ready: false, kokoro_reason: "Kokoro is not downloaded", ...(hostOn("pocket_voice") ? { pocket: pocketVoice } : {}) },
       gpt_live: { available: false, endpoint_id: null, price_per_minute: 0.05, key_page: "https://platform.openai.com/api-keys", verified: false },
       elevenlabs: { has_key: false, key_page: "https://elevenlabs.io/app/settings/api-keys", models: ["eleven_flash_v2_5", "eleven_multilingual_v2"], price_per_1k: { eleven_flash_v2_5: 0.04, eleven_multilingual_v2: 0.08 }, verified: false },
       voicebox: { url: "http://127.0.0.1:17493", repo: "https://github.com/jamiepine/voicebox", verified: false }, compatible: { url: "", voices: [] } };
@@ -1902,14 +2651,16 @@
           messages: page([]), runs: page([]), attempts: page([]), events: page([]), checkpoints: page([]), shifts: page([]) } };
     }
     if (/^\/api\/swarm\/systems\/s1\/[a-z]+$/.test(route)) return { items: [], total: 0, offset: 0 };
+    if (state.fieldTasks && route === "/api/tasks/t-digest/runs") return fieldTaskRuns();
     if (/^\/api\/tasks\/[^/]+\/runs$/.test(route)) return state.empty ? [] : runs[route.split("/")[3]] || [];
     if (route === "/api/tasks/builtin") return ["Daily briefing", "Review priorities", "Organize memory", "Inbox triage"].map((label, i) => {
       const task = tasks.find(t => t.builtin_action === 'routine' + i);
       return { label, description: "Keep the important things in view with a regular review.", action_id: "routine" + i,
-        enabled: Boolean(task?.enabled) && !state.empty, task_id: state.empty ? null : task?.id || null,
+        enabled: Boolean(task?.enabled) && !state.empty, access_paused: Boolean(task?.access_paused) && !state.empty, access_check: (!state.empty && task?.access_check) || null, task_id: state.empty ? null : task?.id || null,
         deliver_to_channel: task?.deliver_to_channel || null, uses_model: true, default_daily_time: "07:00" };
     });
     if (route === "/api/models") return allModels();
+    if (route === "/api/models/tasks-default") { const first = allModels().find((m) => m.default); return { id: first?.id || null, name: first?.name || null, kind: first?.kind || null }; }
     if (route === "/api/models/choices") { const names = signInNames(); return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local", sign_in: names[m.id] || null })); }
     if (route.startsWith("/api/model-sign-ins")) { const answer = signInRead(route); if (answer !== undefined) return answer; }
     if (route === "/api/speech/status") return { engine_available: true, active_model: null, models: [
@@ -1918,6 +2669,7 @@
     ], optional: [
       { name: "smart-turn", label: "Smart Turn", kind: "turn", description: "", size_mb: 8, downloaded: false, pinned: true, missing_runtime: [], missing_runtime_text: "", state: "not_downloaded", status: "Not downloaded", ready: false, runs_on: null },
       { name: "kokoro", label: "Kokoro voice", kind: "voice", description: "", size_mb: 337, downloaded: false, pinned: true, missing_runtime: [], missing_runtime_text: "", state: "not_downloaded", status: "Not downloaded", ready: false, runs_on: null },
+      ...(hostOn("pocket_voice") ? [{ name: "pocket", label: "Kairos voices", kind: "voice", description: "Eight natural voices that run on any computer's processor and start speaking at once.", size_mb: 147, downloaded: false, pinned: true, missing_runtime: [], missing_runtime_text: "", state: "not_downloaded", status: "Not downloaded", ready: false, runs_on: null }] : []),
     ] };
     if (/^\/api\/models\/[^/]+\/catalog$/.test(route)) {
       const kind = models.find((m) => m.id === route.split("/")[3])?.kind;
@@ -1985,7 +2737,7 @@
         curation: { source: "bundled", origin: null, scan: null, blocked_for_models: false, approved: false, lint: [] },
       })),
       // Roadmap phase 6: an unreadable skill is listed with its reason.
-      { slug: "broken-skill", description: "", error: "Can't be read: its SKILL.md is not UTF-8 text.", curation: null },
+      ...(options.demo ? [] : [{ slug: "broken-skill", description: "", error: "Can't be read: its SKILL.md is not UTF-8 text.", curation: null }]),
       { slug: "weekly-review", description: "Review the week and plan what comes next.",
         curation: { source: "bundled", origin: null, scan: null, blocked_for_models: false, approved: false, lint: [] } },
       { slug: "writing-partner", description: "Turn rough ideas into clear, useful writing.",
@@ -2107,6 +2859,14 @@
       hostname: null, name: null, manual: false, token_saved: false, revoked: false, revocation_pending: false, tunnel_missing: false,
       creating: null, claim: { pending: false, verify_url: null }, binary: { supported: true, installed: false, version: "demo" },
       refusal: null, connect_url: "https://connect.kairos-agents.com", suggestion: "alex", two_step: false, accounts_ready: true };
+    if (route === "/api/bot-pulse/features") return Object.fromEntries(["bots_redesign", "bots_room_work", "card_state_flow", "handoff_partial_finish", "team_cost_ceiling", "team_work_fields",
+      "room_private_takeover", "room_guard_split", "bot_profile_v2", "bot_outward_switches", "routine_dry_run", "bot_edit_impact", "bots_archived_counts", "bot_voice_preview",
+      "room_catch_up", "bots_room_review", "brief_invalidation", "typed_unavailable", "bot_room_files", "bots_message_card", "bot_model_choice"].map(name => [name, hostOn(name)]));
+    // Two-step sign-in (host feature two_step_signin), as a real Kairos answers: 404 while the feature is off, 403 with no
+    // accounts (Settings then draws no group; static/js/twoStepSettings.js readTwoStep).
+    if (route === "/api/auth/two-step") return !hostOn("two_step_signin") ? { _status: 404, detail: "Not available on this Kairos." }
+      : !state.authOn ? { _status: 403, detail: "Turn on sign-in to use this action." }
+      : { on: false, since: null, recovery_left: 0, recovery_total: 10, admin_should_keep_it: true, ...state.twoStep };
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [
       { id: "c0ffee000001", session_id: null, created: 1790200000, applicable: true,
@@ -2120,6 +2880,15 @@
       { id: "deepwiki", name: "DeepWiki", description: "Ask questions about public GitHub repositories.", auth: "none", url: "https://mcp.deepwiki.com/mcp", docs: "https://docs.devin.ai", added: false },
       { id: "linear", name: "Linear", description: "Issues and projects from your Linear workspace.", auth: "oauth", url: "https://mcp.linear.app/mcp", docs: "https://linear.app/docs", added: false },
       { id: "context7", name: "Context7", description: "Up-to-date library documentation.", auth: "none", url: "https://mcp.context7.com/mcp", docs: null, added: true }];
+    // ---- gaps-studio content UI (host features studio_references, studio_style_traits, studio_content_v2) ----
+    // The shapes tabs/studio/routes.py, routes/style_reference_routes.py and routes/content_studio_routes.py answer. Kept apart so a merge
+    // with the other Studio builders stays a plain add.
+    if (/^\/api\/tab-studio\/references\/[a-z0-9]+$/.test(route)) return { reference_id: route.split("/").pop(), status: "ready", progress: 1, analyzed_seconds: 300, duration: 300,
+      analyzed_range: { start: 0, end: 300 }, exceeds_limit: false, report_id: "rrrrrrrrrrrr", error: null };
+    if (/^\/api\/style-references\/[a-z0-9]+\/traits$/.test(route)) return { id: route.split("/")[3], traits: { colour: { basis: "measured", summary: { colours: ["#173d7a"] } },
+      pacing: { basis: "measured", summary: { median_shot_seconds: 2.4 } }, camera: { basis: "estimated", summary: { moves: { push: 3 } } },
+      transitions: { basis: "unknown", summary: {} }, captions: { basis: "unknown", summary: {} }, sound: { basis: "measured", summary: { loudness_dbfs: -16 } } } };
+    if (/^\/api\/content-studio\/posts\/\d+\/notes$/.test(route)) return { notes: [] };
     throw new Error("No fixture for " + route);
   }
   return { fixture, mutate, media, data: { models, sessions, forgeSessions, projects, notes, events, googleEvents, googleFiles, tasks, runs, agentsFixture, agentInbox, docs } };

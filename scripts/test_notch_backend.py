@@ -286,5 +286,34 @@ class CookieOnlyTests(unittest.TestCase):
         self.assertTrue(cli_access.token_route_allowed("/api/chat/live"))
 
 
+class NotchFeatureTests(unittest.IsolatedAsyncioTestCase):
+    """GET /api/notch/features: the redesign and what rides on it, all on by default (the combined beta, C9)."""
+    async def read(self, overrides):
+        app = FastAPI()
+        app.include_router(notch_routes.router)
+        app.dependency_overrides[middleware.require_user] = lambda: SINGLE_USER
+        with patch("core.host_features._overrides", return_value=overrides):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://notch") as client:
+                response = await client.get("/api/notch/features")
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    async def test_everything_is_on_by_default(self):
+        self.assertEqual(await self.read({}), {"redesign": True, "actions": True, "calls": True, "notices": True})
+
+    async def test_each_can_be_switched_off_by_itself(self):
+        for name, key in (("notch_actions", "actions"), ("notch_calls", "calls"), ("kip_notices", "notices")):
+            with self.subTest(name):
+                self.assertEqual(await self.read({name: False}), {"redesign": True, "actions": True, "calls": True, "notices": True, key: False})
+
+    async def test_actions_calls_and_notices_need_the_redesign(self):
+        on = {"notch_actions": True, "notch_calls": True, "kip_notices": True}
+        self.assertEqual(await self.read({**on, "notch_redesign": False}), {"redesign": False, "actions": False, "calls": False, "notices": False})
+        self.assertEqual(await self.read({**on, "notch_redesign": True}), {"redesign": True, "actions": True, "calls": True, "notices": True})
+
+    def test_the_features_route_is_cookie_only(self):
+        self.assertFalse(cli_access.token_route_allowed("/api/notch/features"))
+
+
 if __name__ == "__main__":
     unittest.main()

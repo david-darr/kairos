@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import wave
 from PIL import Image
 
 MISSING = "Video needs FFmpeg, which isn't installed. On Windows run `winget install --id Gyan.FFmpeg -e`, on macOS `brew install ffmpeg`, on Debian or Ubuntu `sudo apt install ffmpeg`; then try again. Kairos never installs it for you."
@@ -59,6 +60,9 @@ def version():
 VIDEO_ARGS = ["-vf", "scale=out_range=tv:out_color_matrix=bt709",
               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709",
               "-color_primaries", "bt709", "-color_trc", "bt709", "-crf", "18", "-preset", "medium"]
+# A picture taken out of a video: a JPEG is always read with the BT.601 colours at full range, and FFmpeg would write the
+# video's own (BT.709) numbers into it, which shifts every colour (green 160 was read as 180).
+JPEG_COLOUR = "out_color_matrix=bt601:out_range=pc"
 # A workprint (core/video_render.py, mode "workprint"): the same colour handling, the fastest encoder settings. It is the
 # quick whole-film baseline, never joined with master parts, so it does not need the master's settings.
 # The encoder is picked by what this computer's FFmpeg can really do (workprint_encoder): libx264 at its fastest preset
@@ -134,6 +138,15 @@ def audio_args(lufs=-16):
     return AUDIO_ARGS if lufs == -16 else ["-c:a", "aac", "-b:a", "192k", "-af", f"loudnorm=I={lufs:g}:TP=-2.5:LRA=11", "-ar", "48000"]
 
 
+def _still(soundtrack) -> bool:
+    """Whether a soundtrack is silent from end to end. The loudness filter breaks off on one under three seconds, and has nothing to level."""
+    try:
+        with wave.open(str(soundtrack), "rb") as w:
+            return not any(any(w.readframes(65536)) for _ in range(0, w.getnframes(), 65536))
+    except (OSError, EOFError, wave.Error):
+        return False
+
+
 class Encoder:
     """A pipe whose stderr goes to disk so verbose FFmpeg cannot deadlock it. Without a soundtrack it writes a
     picture-only part (a long video's chapter); the whole video's sound is added when the parts are joined."""
@@ -147,7 +160,8 @@ class Encoder:
         # JPEG frames are full range; players expect TV range BT.709, or the colours wash out.
         self.argv = ([exe, "-y", "-f", "image2pipe", "-framerate", str(int(fps)), "-c:v", "mjpeg", "-i", "-"]
                      + (["-i", str(soundtrack)] if soundtrack is not None else []) + list(video_args or VIDEO_ARGS)
-                     + (audio_args(lufs) + ["-shortest"] if soundtrack is not None else ["-an"])
+                     + (([a for a in audio_args(lufs) if a != "-af" and not a.startswith("loudnorm")] if _still(soundtrack) else audio_args(lufs)) + ["-shortest"]
+                        if soundtrack is not None else ["-an"])
                      + ["-movflags", "+faststart", str(out)])
         try:
             self.process = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,

@@ -4,6 +4,7 @@
 // the dev copy. Driven over the DevTools protocol; records launch timings.
 //
 //   node scripts/electron-main-checks.cjs
+//   node scripts/electron-main-checks.cjs --notch-only   (the notch when another account signs in, alone)
 //
 // Not covered here (needs a person at the desktop): clicking the tray icon and
 // its menu, and Open in browser opening the default browser.
@@ -17,7 +18,7 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const ELECTRON = require(path.join(ROOT, 'electron', 'node_modules', 'electron'));
 const NAME = 'part2check';
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-main-check-'));
+let profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-main-check-'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const freePort = () => new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
@@ -49,10 +50,10 @@ class Cdp {
   close() { try { this.ws.close(); } catch { /* gone */ } }
 }
 
-function launch({ port, debugPort, background = true, extra = [] }) {
+function launch({ port, debugPort, background = true, extra = [], env: more = {} }) {
   const args = [path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, ...(background ? ['--background'] : []),
     ...(debugPort ? [`--remote-debugging-port=${debugPort}`] : []), ...extra];
-  const env = { ...process.env, JARVIS_PORT: String(port) };
+  const env = { ...process.env, JARVIS_PORT: String(port), ...more };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'JARVIS_INSTANCE', 'JARVIS_DATA_DIR', 'JARVIS_UI_SECRET']) delete env[key];
   // No windowsHide: Windows would apply it to the app's first ShowWindow and
   // turn the window's own show() into a hide. Electron is a GUI app; no console appears.
@@ -124,7 +125,25 @@ async function quit({ app, port, debugPort, page }) {
 (async () => {
   let current;
   const timings = {};
+  // The notch when another account signs in (notch-account-checks.cjs): a profile and a backend of its own.
+  const notch = async () => {
+    const first = profile;
+    profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-notch-check-'));
+    try {
+      await require('./notch-account-checks.cjs').run({ connect: url => Cdp.connect(url), until, health, freePort, quit,
+        launch: options => { const app = launch(options); current = { app }; return app; },
+        output: path.join(ROOT, 'data', 'notch-account-review') });
+      current = null;
+    } finally {
+      if (current?.app && current.app.exitCode === null) { spawn('taskkill', ['/T', '/F', '/PID', String(current.app.pid)], { stdio: 'ignore' }); await sleep(2000); }
+      current = null;
+      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
+      catch (error) { console.error('Left the temp profile behind: ' + error.message); }
+      profile = first;
+    }
+  };
   try {
+    if (process.argv.includes('--notch-only')) { await notch(); return; }
     // Cold launch: an empty profile.
     current = {}; await startAndMeasure('cold launch', current);
     timings.cold = current.timings;
@@ -162,6 +181,7 @@ async function quit({ app, port, debugPort, page }) {
     assert.equal(kept, true, 'a relaunch keeps what was saved');
     await quit(current); current = null;
     console.log('PASS: relaunch keeps the saved data');
+    await notch();
     console.log('TIMINGS ' + JSON.stringify(timings));
     console.log('PASS: real app launch, single instance, close to tray, quit and relaunch.');
   } catch (error) {

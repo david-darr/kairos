@@ -42,3 +42,9 @@ export function setSidebarDensity(user, value) {
   try { localStorage.setItem(sidebarPreferenceKey(user), JSON.stringify(teamSidebarPreferences({ ...readSidebar(user), density: value }))); } catch {}
   if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value } }));
 }
+// The person's own order of pinned bots, in the same record (the phone's list and the desktop's read one order).
+export function pinnedOrder(user) { return teamSidebarPreferences(readSidebar(user)).pinnedOrder; }
+export function setPinnedOrder(user, ids) {
+  try { localStorage.setItem(sidebarPreferenceKey(user), JSON.stringify(teamSidebarPreferences({ ...readSidebar(user), pinnedOrder: ids }))); } catch {}
+  if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'pinnedOrder', value: ids } }));
+}

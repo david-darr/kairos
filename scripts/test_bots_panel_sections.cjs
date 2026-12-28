@@ -107,6 +107,20 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
     assert.equal(D.fieldLabel('mascot_expression'), 'expression');
   });
 
+  await check('what a setting does today is what it says; nothing waits for "a later update"', () => {
+    assert.match(S.KEEP_WARM_HINT, /only with an API key/);
+    assert.match(S.KEEP_WARM_HINT, /up to three small paid requests/);
+    assert.match(S.KEEP_WARM_HINT, /Follow default is off/);
+    assert.match(S.fallbackHint({}), /cannot start an answer in a chat or a room, the next one here answers/);
+    assert.match(S.fallbackHint({}), /work that runs by itself does not use this list/);
+    assert.match(S.fallbackHint({}), /cannot see a picture you sent/);
+    assert.match(S.fallbackHint({ model_choice: 'on' }), /^Not used while this bot picks its own model/);
+    const folder = path.join(__dirname, '..', 'static', 'js');
+    for (const file of fs.readdirSync(folder).filter(f => /^bots.*\.js$/.test(f))) {
+      assert.doesNotMatch(fs.readFileSync(path.join(folder, file), 'utf8'), /(with|in) a later update|Rooms arrive with/, file);
+    }
+  });
+
   await check('the copy has no em-dashes', () => {
     for (const file of ['botsPanelSections.js', 'botsProfileDiff.js', 'botsAvatarEditor.js', 'botsPanel.js']) {
       assert.equal(fs.readFileSync(path.join(__dirname, '..', 'static', 'js', file), 'utf8').includes('—'), false, file);

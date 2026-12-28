@@ -1,5 +1,6 @@
 import { api as sharedApi, el as h } from './api.js';
 import { loadBotsCss } from './botsUi.js';
+import { calledKip } from './kipCompanion.js';
 import { loadBotsModule } from './botsPanelHost.js';
 import { groupsFor, rowText, matches, updatedLabel, checkOutcome } from './botsWorkModel.js';
 import { openNewTask } from './botsNewTask.js';
@@ -110,7 +111,7 @@ export function mount(host, ctx = {}) {
         body.append(row);
       }
       if (!cards.length) body.append(h('div', { class: 'bots-work-empty' }, [h('h3', { text: query ? 'No suggestions match your search.' : 'What can I take off your plate?' }),
-        h('p', { text: query ? 'Try a shorter search.' : 'Check your connected mail and calendar for work Kip can help with.' }),
+        h('p', { text: query ? 'Try a shorter search.' : `Check your connected mail and calendar for work ${calledKip()} can help with.` }),
         h('button', { type: 'button', class: 'bots-btn primary bots-work-show-me', text: checking ? 'Looking...' : 'Show me', disabled: checking, onclick: showMe }),
         h('p', { role: 'status', text: checkMessage })]));
       if (data.coming_up?.length) {

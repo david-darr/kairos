@@ -68,6 +68,14 @@ const iso = ms => new Date(ms).toISOString();
     assert.ok(grid.length >= 5 && grid.length <= 6 && grid.every(week => week.length === 7));
     assert.equal(M.zonedParts(grid[0][0].ms + 12 * 3600000, ZONE).weekday, 0, 'each week opens on Monday');
     assert.equal(grid.flat().filter(c => c.inMonth).length, 30, 'November has 30 days');
+    // A month drawn Sunday to Saturday: every day stands in its own column, whatever day the month starts on.
+    for (let m = 0; m < 24; m++) {
+      const anchor = Date.parse(new Date(Date.UTC(2026, m, 15, 17)).toISOString());
+      const weeks = C.monthGrid(anchor, ZONE, { sundayFirst: true }), p = M.zonedParts(anchor, ZONE);
+      assert.ok(weeks.every(w => w.length === 7));
+      weeks.forEach(w => w.forEach((c, i) => { if (c.inMonth) assert.equal(new Date(Date.UTC(p.year, p.month - 1, c.day)).getUTCDay(), i, `${p.year}-${p.month}-${c.day}`); }));
+      assert.deepEqual(weeks.flat().filter(c => c.inMonth).map(c => c.day), Array.from({ length: new Date(Date.UTC(p.year, p.month, 0)).getUTCDate() }, (_, i) => i + 1), 'every day once');
+    }
     assert.equal(M.dateKey(C.stepAnchor('week', wed, 1, ZONE) + 12 * 3600000, ZONE), '2026-11-11');
     assert.equal(M.dateKey(C.stepAnchor('day', wed, -1, ZONE) + 12 * 3600000, ZONE), '2026-11-03');
     // The day of the spring-forward is 23 hours: nextDay does not add 24.

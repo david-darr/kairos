@@ -447,6 +447,33 @@ def overlay_frame(path, t, box, keep=None):
     return list(median)
 
 
+def acceptance_wav():
+    """130 seconds of our own plain music for the acceptance film: four chords at 120 bpm with a soft pulse, and one clear
+    bell exactly at 1:36.5, so the first thing heard in the film shows where the source was entered."""
+    import io
+    import wave
+    import numpy as np
+    rate, seconds = 48000, 130
+    t = np.arange(rate * seconds) / rate
+    chords = ((220, 277.18, 329.63), (174.61, 220, 261.63), (130.81, 164.81, 196), (196, 246.94, 293.66))
+    bar = (t // 2).astype(int) % 4
+    out = np.zeros(len(t))
+    for i, chord in enumerate(chords):
+        inside = bar == i
+        for hz in chord:
+            out[inside] += .07 * np.sin(2 * np.pi * hz * t[inside])
+    edge = np.minimum(t % 2, 2 - t % 2)
+    out *= np.clip(edge / .04, 0, 1)
+    out += .10 * np.sin(2 * np.pi * 110 * t) * np.exp(-9 * (t % .5))
+    bell = np.clip(t - 96.5, 0, None)
+    out += np.where(t >= 96.5, .35 * np.sin(2 * np.pi * 1318.5 * bell) * np.exp(-3 * bell), 0)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as f:
+        f.setnchannels(1), f.setsampwidth(2), f.setframerate(rate)
+        f.writeframes((np.clip(out, -1, 1) * 32767).astype("<i2").tobytes())
+    return buffer.getvalue()
+
+
 def tone_voice():
     """A stand-in for Kokoro when its model is not on this machine: a soft tone as long as the words take Kokoro to say
     (core/video_narration.KOKORO_PACE, measured), so sample lengths match the real voice."""
@@ -503,11 +530,21 @@ async def main(args):
             await asyncio.sleep(.1)
         else:
             raise RuntimeError("Electron's render worker did not connect.")
+        if args.smooth:
+            import smooth_render_sample
+            result.update(await smooth_render_sample.run(args.keep))
+            return
         spec = CRAYON_SAMPLE if args.crayon else PACK_A if args.pack_a else SAMPLE if args.sample or args.sound else SMOKE
         if args.film:
             # The Cinematic film pack's acceptance film (core/film_sample.py): shots only, no narration and no characters.
             from core import film_sample
             spec = {"title": film_sample.TITLE, "characters": [], "beats": film_sample.beats(), **film_sample.options()}
+        if args.acceptance:
+            # The 2.4.0 acceptance film (core/studio_acceptance.py): placeholder copy, a made test sound, no narration.
+            from core import studio_acceptance
+            film = studio_acceptance.fixture()
+            spec = {"title": film["title"], "characters": [], "beats": film["beats"],
+                    **{k: film[k] for k in ("look", "bpm", "fps", "aspects", "music")}}
         if args.world:
             # The 2.5D World pack's acceptance sample (scripts/world_sample.py): four role figures in three 3D sets.
             import world_sample
@@ -579,6 +616,10 @@ async def main(args):
             result.update(ok=True, job={"status": "ready", "seconds": video_store.duration(video_store.get(project["id"])), "narration": {"lines": 1},
                                         "notes": looked["notes"]}, kept=str(keep), preview=True, sheets=sheets)
             return
+        if args.acceptance:
+            sound = video_store.add_audio(project["id"], acceptance_wav(), "wav", "Test sound")
+            project = video_store.save(project["id"], {**project, "tracks": studio_acceptance.fixture(sound, with_link=False)["tracks"]})
+            result["acceptance"] = studio_acceptance.report(project)
         if args.tracks:
             project = await add_tracks(project)
         if args.fps60 and not args.motion:
@@ -970,6 +1011,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--acceptance", action="store_true", help="the 2.4.0 acceptance film: 900 frames, a made test sound")
     parser.add_argument("--models")
     parser.add_argument("--keep")
     parser.add_argument("--name")
@@ -996,6 +1038,7 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")
     parser.add_argument("--lookfix", action="store_true")
+    parser.add_argument("--smooth", action="store_true", help="a 60 clip and a 3D camera, before and with studio_smooth_film")
     parser.add_argument("--vision-claude", action="store_true", dest="vision_claude")
     parsed = parser.parse_args()
     data = tempfile.mkdtemp(prefix="video-render-smoke-")

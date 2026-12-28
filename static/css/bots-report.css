@@ -8,7 +8,7 @@
 [data-app-mode="bots"] .bots-report-head h2 { font-size: 16px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 [data-app-mode="bots"] .bots-report-body { padding: 12px 16px 20px; overflow-wrap: anywhere; }
 [data-app-mode="bots"] .bots-report-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-[data-app-mode="bots"] .bots-report-body select { min-width: 0; max-width: 100%; box-sizing: border-box; border: 1px solid var(--bots-control-line); border-radius: 8px; background: var(--bots-control); color: var(--bots-ink); font: inherit; padding: 6px 8px; }
+[data-app-mode="bots"] .bots-report-body select { min-width: 0; max-width: 100%; box-sizing: border-box; border: 1px solid var(--bots-control-line); border-radius: var(--k-r); background: var(--bots-control); color: var(--bots-ink); font: inherit; padding: 6px 8px; }
 [data-app-mode="bots"] .bots-report-sub { margin: 10px 0 0; color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-report-totals { margin: 8px 0; font-weight: 600; }
 [data-app-mode="bots"] .bots-report-section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--bots-hairline-dense); }
@@ -40,7 +40,7 @@
 [data-app-mode="bots"] .bots-package-models { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--bots-hairline-dense); border-radius: var(--bots-radius-card); background: var(--bots-card); }
 [data-app-mode="bots"] .bots-package-models h4 { margin: 0 0 6px; font-size: 13px; }
 [data-app-mode="bots"] .bots-package-model { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--bots-hairline-dense); }
-[data-app-mode="bots"] .bots-package-model select { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--bots-control-line); border-radius: 8px; background: var(--bots-control); color: var(--bots-ink); font: inherit; padding: 6px 8px; }
+[data-app-mode="bots"] .bots-package-model select { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--bots-control-line); border-radius: var(--k-r); background: var(--bots-control); color: var(--bots-ink); font: inherit; padding: 6px 8px; }
 [data-app-mode="bots"] .bots-package-model small { grid-column: 1 / -1; color: var(--bots-ink-secondary); }
 @media (max-width: 560px) {
   [data-app-mode="bots"] .bots-report-dialog { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }

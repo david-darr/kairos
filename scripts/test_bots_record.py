@@ -153,12 +153,21 @@ class NewFieldsTests(BotTestCase):
         saved = agent_service.get(bot["id"])
         for key, value in good.items():
             self.assertEqual(saved[key], value, key)
+        self.assertEqual(self.api_patch(bot["id"], origin={"kind": "sentence"}).json()["origin"], {"kind": "sentence"}, "drafted from a sentence")
         self.assertEqual(self.api_patch(bot["id"], thread_limit=1, outbound={"daily_cap": 1}).status_code, 200)
         self.assertEqual(agent_service.get(bot["id"])["outbound"], {"policy": "allow", "daily_cap": 1}, "a partial outbound merges")
+        # Asking first as the person's choice (it holds at Full), apart from "ask" as every bot starts with it.
+        asks = {"policy": "ask", "daily_cap": 1, "always_ask": True}
+        for change, want in (({"policy": "ask"}, asks), ({"daily_cap": 2}, {**asks, "daily_cap": 2}), ({"policy": "allow"}, {"policy": "allow", "daily_cap": 2}),
+                             ({"policy": "ask", "always_ask": False}, {"policy": "ask", "daily_cap": 2}),
+                             ({"policy": "ask"}, {"policy": "ask", "daily_cap": 2}), ({"always_ask": True}, {**asks, "daily_cap": 2})):
+            self.assertEqual(self.api_patch(bot["id"], outbound=change).status_code, 200)
+            self.assertEqual(agent_service.get(bot["id"])["outbound"], want, change)
+        self.assertEqual(self.api_patch(bot["id"], outbound={"policy": "allow", "daily_cap": 1}).status_code, 200)
         bad = [{"section": "S" * 61}, {"thread_limit": 0}, {"thread_limit": 17}, {"place": "cloud"},
                {"cache_keep_warm": "maybe"}, {"origin": {"kind": "stolen"}}, {"origin": {"kind": "blank", "x": 1}},
                {"outbound": {"policy": "never"}}, {"outbound": {"daily_cap": 0}}, {"outbound": {"daily_cap": 1001}},
-               {"outbound": {"daily_cap": True}}, {"outbound": {"daily_cap": "5"}}, {"outbound": {"extra": 1}},
+               {"outbound": {"daily_cap": True}}, {"outbound": {"daily_cap": "5"}}, {"outbound": {"extra": 1}}, {"outbound": {"always_ask": 1}},
                {"tool_scope": {"allow": ["shell"]}}, {"tool_scope": {"allow": ["native:" + "x" * 1030]}},
                {"tool_scope": {"allow": [f"native:t{i}" for i in range(257)]}}, {"tool_scope": {"other": []}},
                {"connector_scopes": {"mail": "admin"}}, {"connector_scopes": {"": "read"}},
@@ -613,7 +622,13 @@ class OverviewAndPromptTests(BotTestCase):
 
 class IdentityBlockGoldenTests(BotTestCase):
     """The prompt text a bot already gets must stay byte-identical: a changed
-    prefix loses the provider's prompt cache (merge gate, 2026-10-28)."""
+    prefix loses the provider's prompt cache (merge gate, 2026-10-28). The words a bot at Full reads with full_autonomy are
+    test_full_autonomy_words.py's; the frozen text here is the one without it."""
+
+    def setUp(self):
+        super().setUp()
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
 
     MEMORIES = ["", "   \n", "# Scout's notes\n\n## About this work\n- Watches postings\n\n## Preferences\n"
                 "- 2026-10-04: remote roles only\n\n## Corrections\n\n## Notes\n",

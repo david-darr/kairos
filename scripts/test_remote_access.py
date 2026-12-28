@@ -148,6 +148,20 @@ class RemoteAccess(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(remote_access.detect()["auth_ready"])
         self.assertNotIn("key", json.dumps(remote_access.detect()).lower().replace("hostkey", ""), "status carries no key material")
 
+    async def test_the_status_page_holds_nothing_else_up(self):
+        """Asking Windows Firewall takes seconds: everything else is answered meanwhile."""
+        import threading
+        import time
+        from routes import remote_routes
+        go = threading.Event()
+        with patch.object(remote_access, "detect", lambda: {"waited": go.wait(5)}):
+            began = time.monotonic()
+            asked = asyncio.create_task(remote_routes.status(user="boss"))
+            await asyncio.sleep(0.05)
+            self.assertLess(time.monotonic() - began, 2, "the server went on with other work")
+            go.set()
+            self.assertEqual(await asked, {"waited": True})
+
     async def test_unreadable_status_is_a_clean_not_running(self):
         patcher = patch.object(remote_access, "_run_tailscale",
                                lambda args, timeout=15: subprocess.CompletedProcess(args, 0, "{not json", ""))

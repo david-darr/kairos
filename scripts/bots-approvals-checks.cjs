@@ -6,8 +6,11 @@
 // assumes which other bots exist, stands in for the desktop shell's prompt, and removes everything it made in `finally`.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const { hooks } = require('./fixtures/bots-attention-backend.cjs');
 
-module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, base }) => {
+module.exports = async context => { await levels(context); await decisions(context); };
+
+async function levels({ js, waitFor, delay, win, capture, writes, demoState, base }) {
   const q = JSON.stringify;
   const exists = selector => js(`!!document.querySelector(${q(selector)})`);
   const text = selector => js(`document.querySelector(${q(selector)})?.textContent || ''`);
@@ -87,7 +90,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await mount(A, threadsA[0], false);
     assert.match(await text(`${HOST} [data-chip=level]`), /This conversation follows the bot \(Full\)/);
     assert.equal(await js(`document.querySelector('${HOST} [aria-label=Approval] [role=radio][aria-checked=true]')?.dataset.value`), 'full', 'Just do it is selected');
-    assert.match(await text(`${HOST} .bots-permissions-outbound`), /At Full it sends on its own/);
+    assert.match(await text(`${HOST} .bots-permissions-outbound`), /At Full it sends on its own\. 0 of \d+ outside messages used today; after that it asks you\./);
+    assert.doesNotMatch(await text(`${HOST} .bots-permissions-outbound`), /does not apply|Below Full/, 'the allowance counts at Full too');
     await capture('desktop-bots-approvals-simple');
 
     // ================= An override on one conversation leaves the others alone, and lowering is immediate =================
@@ -216,4 +220,93 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
       await restore();
     }
   }
-};
+}
+
+// Two bots' results in a room, decided on from the Bots Inbox with real presses: one approved, one sent back with what should
+// change and approved when it comes again. The stand-in settles the room's step as services/bot_room_review.py move_card does
+// (the real routes: scripts/test_person_review_doors.py); here the buttons, what they send and what the person then sees.
+async function decisions({ js, waitFor, delay, navigate, win, capture, demoState, base }) {
+  const q = JSON.stringify, original = win.getContentSize();
+  const all = (selector, read = 'n.textContent.trim()') => js(`[...document.querySelectorAll(${q(selector)})].filter(n => n.getClientRects().length).map(n => ${read})`);
+  const call = (path, body) => js(`fetch(${q(path)}, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${q(JSON.stringify(body))} }).then(r => r.json())`);
+  // A press where the person would put it: the control must be on top at its own middle.
+  const press = async (selector, label = '') => {
+    const at = await js(`(() => { const n = [...document.querySelectorAll(${q(selector)})].find(n => n.getClientRects().length && (!${q(label)} || n.textContent.trim() === ${q(label)})); if (!n) throw new Error('missing ' + ${q(`${selector} ${label}`)});
+      n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+      if (!(n === top || n.contains(top))) throw new Error('covered: ' + ${q(`${selector} ${label}`)} + ' by ' + (top?.className || top?.tagName)); return { x: Math.round(x), y: Math.round(y) }; })()`);
+    for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });
+    await delay(250);
+  };
+  const look = mode => js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${mode === 'parchment' ? "{ mode: 'default' }" : "{ mode: 'night' }"}))`);
+  const both = async name => { for (const mode of ['parchment', 'night']) { await look(mode); await delay(600); await capture(`bots-approvals-${name}-${mode}`); } };
+  const restore = await isolateBotsCheck({ js, demoState }, { botsRooms: {}, botsRoomWork: undefined, botsChat: undefined });
+  try {
+    demoState.hostFeatures = { ...(demoState.hostFeatures || {}), bots_redesign: true };
+    win.setContentSize(1440, 900);
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
+    const ids = [];
+    for (const name of ['Pia', 'Milo']) ids.push((await call('/api/agents', { name })).id);
+    const room = (await call('/api/bot-rooms', { name: 'Newsletter', bot_ids: ids, setup_done: true })).id;
+    const sessions = await js(`Promise.all(${q(ids)}.map(id => fetch('/api/agents/' + id + '/threads').then(r => r.json()).then(r => r.main_id || r.threads?.[0]?.id || '')))`);
+    const at = Math.floor(Date.now() / 1000), steps = [['as-1', 'Cover for the winter issue', 'The title moved up 18 px.'], ['as-2', 'Text for the first page', 'A lantern in the dark, for every road and every night that is still to come.']];
+    const none = { reassign: false, finish_partial: false };
+    demoState.botsRoomWork = { calls: [], view: { room_id: room, unread: 0, quiet: null, takeover: { active: false, held_by_takeover: [], since: null }, jobs: [{ root_id: 'as-1', cost: { ceiling_usd: null, spent_usd: 0, floor: false }, brief_receipts: [],
+      assignments: steps.map(([id, title], i) => ({ id, title, assignee_bot_id: ids[i], state: 'review', generation: 0, blocked: null, due_at: null, status: 'needs_input', review_state: 'awaiting_person', files: [], notes: 0, declined: 0, partial: false, options: none })) }] } };
+    const result = (i, body) => ({ id: `review:${steps[i][0]}`, kind: 'review', bot: ids[i], subject: steps[i][1], body, at: at - 60 * (i + 1), status: 'open', actions: ['approve', 'reply', 'open'], ...(sessions[i] ? { session: sessions[i] } : {}) });
+    demoState.botsAttention.items = steps.map((step, i) => result(i, step[2]));
+    const step = id => demoState.botsRoomWork.view.jobs[0].assignments.find(a => `review:${a.id}` === id), sent = [];
+    hooks.answered = (item, body) => { sent.push({ id: item.id, ...body }); const a = step(item.id);
+      if (body.action === 'approve') Object.assign(a, { state: 'accepted', status: 'completed', review_state: 'approved' });
+      else Object.assign(a, { state: 'working', status: 'working', review_state: null, generation: a.generation + 1, declined: a.declined + 1 }); };
+    const line = i => `.bv-ib-group[data-group="needs"] .bv-ib-line[data-id="review:${steps[i][0]}"]`, reading = i => `.bots-attn .bots-attn-read[data-id="review:${steps[i][0]}"]`;
+    const waiting = () => all('.bv-ib-group[data-group="needs"] .bv-ib-title');
+    const inbox = async () => { await navigate('botsHome'); await navigate('botsInbox'); await waitFor(`!!document.querySelector('.bv-ib')`); await delay(500); };
+    const roomWork = async () => { await navigate('botsHome'); await navigate('botsRoom', { roomId: room }); await waitFor("!!document.querySelector('.bots-room .bots-composer')"); await delay(500);
+      if (!(await all('.bv-side .bv-seg [data-view="work"]')).length) await press('.bv-panel-btn'); await waitFor("(n => n && !n.hidden)(document.querySelector('.bv-side .bv-seg [data-view=\"work\"]'))");
+      await press('.bv-side .bv-seg [data-view="work"]'); await waitFor("document.querySelectorAll('.bv-work-card').length === 2"); await delay(300);
+      return js("[...document.querySelectorAll('.bv-work-card')].map(n => [n.querySelector('.bv-work-state').textContent, [...n.querySelectorAll('.bv-actions button')].map(b => b.textContent)])"); };
+    const decide = ['Send back', 'Send notes', 'Approve'];
+
+    // Both wait: in the Inbox, and as steps of the room.
+    assert.deepEqual(await roomWork(), [['Review', decide], ['Review', decide]]);
+    await inbox(); assert.deepEqual(await waiting(), [steps[0][1], steps[1][1]]); await both('inbox-decisions');
+    // Review opens the result where it can be decided on, with its chat one press further.
+    await press(`${line(0)} [data-action="open"]`, 'Review'); await waitFor(`!!document.querySelector(${q(reading(0))})`); await delay(500);
+    assert.deepEqual(await all(`${reading(0)} button`), ['Inbox', 'Approve', 'Request changes', 'Open in chat', 'Mark done']);
+    const card = await js(`(() => { const d = document.querySelector('.bots-attn'), r = d.getBoundingClientRect(), b = d.querySelector('.bots-back').getBoundingClientRect(); return { radius: getComputedStyle(d).borderRadius, right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), back: b.width < r.width / 2 && b.height >= 32 }; })()`);
+    assert.deepEqual(card, { radius: '12px', right: 8, bottom: 8, back: true }, 'the panel is a rounded card, and Back is a button of its own size');
+    await both('inbox-result');
+    // Yes.
+    await press(`${reading(0)} button`, 'Approve'); await waitFor(`!document.querySelector(${q(reading(0))})`);
+    assert.deepEqual(sent.map(({ id, action, text }) => [id, action, text]), [['review:as-1', 'approve', undefined]]);
+    await press('.bots-attn [aria-label="Close"]'); await inbox(); assert.deepEqual(await waiting(), [steps[1][1]], 'the approved result waits no more');
+    // Send back: not without what should change, then with it.
+    await press(`${line(1)} [data-action="open"]`, 'Review'); await waitFor(`!!document.querySelector(${q(reading(1))})`); await delay(400);
+    await press(`${reading(1)} button`, 'Request changes'); assert.equal(sent.length, 1, 'nothing is sent without a word on what should change');
+    await press(`${reading(1)} textarea`); await win.webContents.insertText('Shorter, please.'); await delay(200); await both('inbox-send-back');
+    await press(`${reading(1)} button`, 'Request changes'); await waitFor(`!document.querySelector(${q(reading(1))})`);
+    assert.deepEqual(sent.slice(1).map(({ id, action, text }) => [id, action, text]), [['review:as-2', 'reply', 'Shorter, please.']]);
+    await press('.bots-attn [aria-label="Close"]'); await inbox(); assert.deepEqual(await waiting(), [], 'nothing waits while the bot works on it');
+    assert.deepEqual(await roomWork(), [['Accepted', []], ['Working', []]], 'the room asks for neither again'); await both('room-after');
+
+    // It comes again, on a phone this time, and is approved there.
+    Object.assign(step('review:as-2'), { state: 'review', status: 'needs_input', review_state: 'awaiting_person' });
+    Object.assign(demoState.botsAttention.items[1], result(1, 'A lantern for every road.'), { answer: undefined });
+    win.setContentSize(390, 844); await delay(500);
+    await inbox(); assert.deepEqual(await waiting(), [steps[1][1]]);
+    assert.ok(await js("document.querySelector('.bv-attn-search').getBoundingClientRect().width > innerWidth - 40"), 'the search has a line of its own, so its words are not cut');
+    await both('phone-inbox-decisions');
+    await press(`${line(1)} [data-action="open"]`, 'Review'); await waitFor(`!!document.querySelector(${q(reading(1))})`); await delay(500);
+    assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"), 'nothing runs off the phone');
+    assert.deepEqual(await js(`[...document.querySelectorAll(${q(`${reading(1)} button`)})].filter(n => n.getClientRects().length && n.getBoundingClientRect().height < 43.5).map(n => n.textContent.trim() + ' ' + Math.round(n.getBoundingClientRect().height))`), [], 'every button is easy to hit');
+    await both('phone-inbox-result');
+    await press(`${reading(1)} button`, 'Approve'); await waitFor(`!document.querySelector(${q(reading(1))})`);
+    assert.deepEqual([sent.length, sent[2].id, sent[2].action], [3, 'review:as-2', 'approve']); assert.notEqual(sent[2].expected_revision, sent[1].expected_revision, 'the answer is for the second result');
+    await press('.bots-attn [aria-label="Close"]'); await delay(400);
+    assert.deepEqual(await roomWork(), [['Accepted', []], ['Accepted', []]]);
+  } finally {
+    hooks.answered = null;
+    win.setContentSize(...original); await look('night').catch(() => {});
+    await restore();
+  }
+}

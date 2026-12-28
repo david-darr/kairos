@@ -1,5 +1,6 @@
 import { api, el, openPanelDialog } from './api.js';
 import { suppressBrowser, releaseBrowser } from './browserPane.js';
+import { withoutReferenceLines } from './chatReferenceText.js';
 
 // A small navigation rail over the saved transcript. The summary is requested
 // only when the person opens it; it never changes the chat's model context.
@@ -162,7 +163,7 @@ export function mountChatTimeline(main, messages, getSessionId) {
     const selected = candidates.filter((_, index) => index === 0 || index === candidates.length - 1 ||
       index % Math.max(1, Math.ceil(candidates.length / 16)) === 0);
     selected.forEach(entry => {
-      const snippet = (entry.message.content || 'Message').replace(/\s+/g, ' ').slice(0, 72);
+      const snippet = (withoutReferenceLines(entry.message.content, entry.message.references) || entry.message.references?.[0]?.label || 'Message').replace(/\s+/g, ' ').slice(0, 72);
       const date = entry.message.ts ? new Date(entry.message.ts * 1000).toLocaleDateString() : '';
       const button = el('button', { type: 'button', class: 'chat-timeline-point',
         title: `${date} · ${snippet}`, 'aria-label': `Jump to message ${entry.index + 1}: ${snippet}` });

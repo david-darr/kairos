@@ -30,11 +30,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   };
   const setAdvanced = on => js(`import('/static/js/botsUi.js').then(m => { m.setAdvanced(${on}); return true; })`);
   const open = (agentId, sessionId) => navigate('botsShell', { agentId, ...(sessionId ? { sessionId } : {}) });
-  const composer = '.bots-composer-input';
+  // 2026-12-16: a desktop bot chat has the Chats prompt bar (#chat-input); a phone keeps the bot composer (.bots-composer-input).
+  const composer = '#chat-input, .bots-composer-input';
   const threadsOf = async id => (await call(`/api/agents/${id}/threads?include_archived=1`)).body.threads;
   const link = id => `[data-thread-id="${id}"]`;
 
-  const restore = await isolateBotsCheck({ js, demoState });
+  // The sidebar and the bot page before 2.4.0 (bots_redesign, on by default since 2026-12-23). The same on the 2.4.0 pages: unsent words
+  // per conversation, pin, unread and Find in bots-kept24-checks.cjs, the phone in bots-phone24, the look in bots-chat24, no bots yet
+  // in bots-redesign.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   const savedPrefs = await js("Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-sidebar:')).map(k => [k, localStorage.getItem(k)]))");
   try {
     demoState.botsLive = true;
@@ -98,7 +102,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
 
     // 5. A density change (the phone's Settings > Bots choice) keeps the mounted conversation and its draft. A desktop's
     // popup keeps full-size rows whatever density is saved, and has no density button (2026-11-24).
-    await js("window.__input = document.querySelector('.bots-composer-input'); true");
+    await js(`window.__input = document.querySelector('${composer}'); true`);
     assert.equal(await js("!!document.querySelector('.bots-rail-density')"), false, 'the rail has no density button');
     await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'compact' } })); true");
     await waitFor("document.documentElement.dataset.botsDensity === 'compact'");
@@ -176,10 +180,21 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     };
     await clickSection();
     const mark = writes.length;
-    for (const [keyName, value] of [['shape', 'squircle'], ['accessory', 'laurel'], ['body', '#B5C7A5']]) await click(`#bots-panel [aria-label="Kip ${keyName}"] [data-value="${value}"]`);
-    for (let i = 0; i < 100 && !writes.slice(mark).some(w => w.path === `/api/agents/${one.id}` && JSON.parse(w.body || '{}').avatar?.acc === 'laurel'); i++) await delay(50);
+    // 2026-12-18, Codex's Kip and bot looks (8d9acf40): the inline picker became "Edit look", the shared look editor
+    // (botsLookDialog.js); its picks save only with Save look, as the v4 spec (`extra`, no v3 `acc`).
+    await click('#bots-panel [data-action=edit-look]');
+    await waitFor("!!document.querySelector('dialog.kb-look[open] .kb-tab')");
+    await click('dialog.kb-look [data-kb=shape-squircle]');
+    await click('dialog.kb-look [data-kb=color-b5c7a5]');
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-tab')].find(b => b.textContent === 'Extras').click()");
+    await waitFor("!!document.querySelector('dialog.kb-look [data-kb=extra-laurel]')");
+    await click('dialog.kb-look [data-kb=extra-laurel]');
+    assert.ok(!writes.slice(mark).some(w => w.path === `/api/agents/${one.id}` && JSON.parse(w.body || '{}').avatar), 'a pick in the editor saves nothing until Save look');
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-footer button')].find(b => b.textContent === 'Save look').click()");
+    for (let i = 0; i < 100 && !writes.slice(mark).some(w => w.path === `/api/agents/${one.id}` && JSON.parse(w.body || '{}').avatar?.extra === 'laurel'); i++) await delay(50);
+    await waitFor("!document.querySelector('dialog.kb-look')");
     const saved = JSON.parse(writes.slice(mark).filter(w => w.path === `/api/agents/${one.id}` && JSON.parse(w.body || '{}').avatar).at(-1).body).avatar;
-    assert.deepEqual([saved.version, saved.character, saved.shape, saved.color, saved.acc, saved.finish], [3, 'ajar', 'squircle', '#B5C7A5', 'laurel', 'flat'], 'the look persists through the real profile save');
+    assert.deepEqual([saved.character, saved.shape, saved.color, saved.extra], ['ajar', 'squircle', '#B5C7A5', 'laurel'], 'the look persists through the real profile save');
     await capture?.('desktop-bots-messenger-custom-character');
     await click('#bots-panel .bots-panel-close');
 

@@ -91,6 +91,7 @@ export const activeTab = () => model.active();
 export const onTabsChange = fn => model.onChange(fn);
 export function setTabState(route, state) { const tab = model.findRoute(route); if (tab) model.setState(tab.id, state); }
 export function setTabTitle(route, title) { const tab = model.findRoute(route); if (tab) model.setTitle(tab.id, title); }
+export const readdressTab = (id, from, route, options) => { const tab = model.readdress(id, from, route, options); if (tab) paintWorking(); return tab; };
 export function moveTab(id, index) { model.move(id, index); }
 // The page on screen may ask to stay (unsaved work): asked once, before any tab changes, so a "stay" leaves the
 // tabs exactly as they were. The tab being opened is made active first, so if the page redirects while opening (an

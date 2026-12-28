@@ -42,7 +42,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js(`[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes(${JSON.stringify(label)})).click()`);
   };
   const errorToasts = "[...document.querySelectorAll('#toast-host .toast.error')].map(n => n.textContent)";
-  const restore = await isolateBotsCheck({ js, demoState }, {
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true,
     sessionFields: { ...(demoState.sessionFields || {}), as1: { agent_id: 'a1' } },
     sidebarBotSessions: undefined, sidebarBotMessages: undefined, liveHoldIds: undefined,
   });
@@ -163,11 +163,20 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.deepEqual(await tell(), [['new', '{}']], 'Ctrl+N starts a new bot in Bots mode');
 
     // -- The rail opens a bot -------------------------------------------------------------
+    // Opening a bot closes the Bots popup after its fade unless Keep open is on (botsPopout.js onNavigate), and the rail goes
+    // with it; keep it open for this step so the active-row check does not race the fade (it lost on a slow run).
+    const keepOpen = on => js(`(() => { const b = document.querySelector('#rd-bots-popout .rd-history-keep'); if (b && b.getAttribute('aria-pressed') !== ${JSON.stringify(String(on))}) b.click(); })()`);
+    await keepOpen(true);
     await js("document.querySelector('.bots-rail-row[data-agent-id=a1]').click()");
-    await waitFor("document.documentElement.dataset.view === 'botsShell' && !!document.querySelector('.bots-shell[data-agent-id=a1] .bots-composer-input')");
+    // 2026-12-16: a desktop bot chat has the Chats prompt bar (#chat-input); the phone page below keeps the bot composer.
+    await waitFor("document.documentElement.dataset.view === 'botsShell' && !!document.querySelector('.bots-shell[data-agent-id=a1] #chat-input')");
     assert.equal(await mode(), 'bots');
     assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=a1]').classList.contains('active') && document.querySelector('.bots-rail-row[data-agent-id=a1]').getAttribute('aria-current') === 'page'"), true, 'the open bot is marked in the rail');
     assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=a2]').classList.contains('active')"), false, 'and only that one');
+    // Back as a person leaves it: Keep open off and the popup closed, as opening a bot would have done.
+    await keepOpen(false);
+    await js("import('/static/js/botsPopout.js').then(m => m.closeBotsPopout(false))");
+    await waitFor("!document.querySelector('#rd-bots-popout')");
     assert.equal(await js("document.documentElement.dataset.botsAgent"), 'a1');
     assert.equal(await js("document.querySelector('.bots-head-name').textContent"), 'Scout');
     assert.equal(await js("document.querySelectorAll('.bots-hero kairos-mascot').length"), 1, 'the hero has one live Kip');
@@ -178,7 +187,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-sections-switch [role=tab]')].map(n => n.querySelector('.bots-glass-label').textContent)"), ['Chat', 'Inbox', 'Routines', 'Access'], 'one glass switch with four sections');
     assert.equal(await js("document.querySelector('.bots-sections-switch [data-value=inbox] .bots-glass-count').textContent"), '2', 'the Inbox segment counts what needs you');
     assert.equal(await js("document.querySelector('.bots-sections-switch [aria-selected=true]').dataset.value"), 'chat');
-    assert.equal(await js("!!document.querySelector('.bots-shell .bots-log') && !!document.querySelector('.bots-shell .bots-composer-input')"), true, 'the chat is the real conversation');
+    assert.equal(await js("!!document.querySelector('.bots-shell .bots-log') && !!document.querySelector('.bots-shell #chat-input')"), true, 'the chat is the real conversation');
     assert.equal(await js("document.querySelectorAll('.bots-convos .bots-convo-list').length"), 1, 'its conversation list is a column beside the chat');
     assert.equal(await js("document.querySelector('.bots-convos').hidden"), false, 'the thread column is open by default on a wide window');
     assert.equal(await js("document.querySelector('.bots-convo-new').textContent.trim()"), 'New chat', 'the gold New chat button sits on top of the thread column');
@@ -221,7 +230,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
     // Streaming, Stop and returning to a running reply belong to bots-stream-checks.cjs (the conversation is unit U3's).
     await open('a1');
-    await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] .bots-composer-input')");
+    await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] #chat-input')");
 
     // -- The panel host (botsPanel.js stubbed) -----------------------------------------------
     await moreMenu('All settings');
@@ -279,7 +288,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("!!document.querySelector('#bots-panel .bots-panel-fallback')");
     assert.match(await js("document.querySelector('#bots-panel .bots-panel-fallback').textContent"), /could not load/);
     assert.equal(await js("document.querySelector('#bots-panel .bots-panel-fallback').getAttribute('role')"), 'alert');
-    assert.equal(await js("!!document.querySelector('.bots-shell .bots-composer-input')"), true, 'the chat still works');
+    assert.equal(await js("!!document.querySelector('.bots-shell #chat-input')"), true, 'the chat still works');
     await js(`window.__botsHost.stubBotsModule('panel', { mountBotPanel: (el) => { el.textContent = 'Back again'; } })`);
     await js("document.querySelector('#bots-panel .bots-panel-fallback button').click()");
     await waitFor("document.querySelector('#bots-panel .bots-panel-body')?.textContent === 'Back again'");

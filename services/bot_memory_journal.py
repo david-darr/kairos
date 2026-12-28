@@ -22,6 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
+from core import atomic_io
 from core.logs import scrub_credentials
 from services import bot_memory_store as store
 
@@ -55,7 +56,7 @@ def _atomic(path: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        atomic_io._replace(temporary, path)
     except BaseException:
         try:
             temporary.unlink()
@@ -98,13 +99,8 @@ def write_manifest(bot_id: str, manifest: dict) -> None:
 
 
 def read_manifest(bot_id: str) -> Optional[dict]:
-    path = store.state_dir(bot_id) / "txn.json"
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (ValueError, OSError):
-        return {"id": "unreadable", "files": [], "broken": True}
+    """The change that was cut off, or None. Raises store.NotebookBusy when it cannot be read now: a broken one is let go."""
+    return store.read_state_file(store.state_dir(bot_id) / "txn.json", {"id": "unreadable", "files": [], "broken": True})
 
 
 def clear_manifest(bot_id: str) -> None:
@@ -197,12 +193,11 @@ def _prune_snapshots(bot_id: str) -> None:
 
 # -- what was last seen (outside-edit observation) ----------------------------------------------------------------
 def read_seen(bot_id: str) -> Optional[dict]:
-    """{path: hash} as last seen, or None when nothing has been seen yet."""
-    try:
-        data = json.loads((store.state_dir(bot_id) / "state.json").read_text(encoding="utf-8"))
-        return data.get("files") if isinstance(data.get("files"), dict) else None
-    except (FileNotFoundError, ValueError, OSError):
-        return None
+    """{path: hash} as last seen, or None when nothing has been seen yet. Raises store.NotebookBusy when it cannot be read now:
+    a new baseline would hide an edit from outside and let its Undo copy go."""
+    data = store.read_state_file(store.state_dir(bot_id) / "state.json")
+    files = data.get("files") if isinstance(data, dict) else None
+    return files if isinstance(files, dict) else None
 
 
 def write_seen(bot_id: str, files: dict) -> None:

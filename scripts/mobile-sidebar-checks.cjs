@@ -50,8 +50,12 @@ module.exports = async function sidebarChecks(c) {
     v.scrollTo?.(0, 0); for (const n of v.querySelectorAll('*')) if (n.scrollTop) n.scrollTop = 0;
     return { last, edge: page - inset };
   })()`);
-  const priorBots = { live: demoState.botsLive, attention: demoState.botsAttention };
+  const priorBots = { live: demoState.botsLive, attention: demoState.botsAttention, work: demoState.botsFdWork };
   demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
+  demoState.botsFdWork = { tasks: [], up_next: [], watch: { state: 'idle' }, log: [] };   // what Kip has going, which his page reads: nothing
+  // The Bots stand-ins know no Kip until he is made: a read of him that landed here (every 30 s) took his row away, and section 9 never ran.
+  await js("fetch('/api/front-desk/ensure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => { if (!r.ok) throw new Error('no Kip: ' + r.status); return true; })");
+  await js("document.dispatchEvent(new Event('kairos:kip-changed')); true"); await delay(300);
 
   // ---- 1. The menu button on a top-level page; the sidebar closed ------------------------------
   await navigate('home'); await menuShown();
@@ -172,7 +176,7 @@ module.exports = async function sidebarChecks(c) {
   eq(await navCurrent(), 'more', 'A tab opened from More marks More');
   await besideTitle('Cookbook');
   // From Bots: the bots' own lists first, then the same Kairos tabs; a Kairos tab switches back to Kairos.
-  await navigate('botsHome'); await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')"); await menuShown();
+  await navigate('botsHome'); await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bb-title')"); await menuShown();
   await js(MORE + ".click()"); await waitFor("!!document.querySelector('.ms-more-sheet[open]')"); await delay(350);
   const botsMore = await js("[...document.querySelectorAll('.ms-more-sheet[open] .ms-tab-group')].map(g => [g.dataset.group, [...g.querySelectorAll('.ms-tab-tile')].map(t => t.dataset.tab)])");
   eq(botsMore[0], ['bots', ['botsChats', 'botsInbox']], 'In Bots, More leads with the bots’ Chats and Inbox');
@@ -277,14 +281,17 @@ module.exports = async function sidebarChecks(c) {
     ok(await js("!!document.querySelector('.ms-conversation:not(.ms-launch-chat)') && !/ms-back-/.test(document.documentElement.className) && getComputedStyle(document.getElementById('content')).transform === 'none'"), 'A short pull on a pushed page eases back and stays there');
   } finally { await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }); }
 
-  // ---- 9. Kip: its page is the bot page (round 2): Back is the way out, and there is no floating menu button ------
+  // ---- 9. Kip: a place of its own (views/kip.js), also from an old link to his bot page: his bar's own menu button is the one way out ------
   const kip = await js("fetch('/api/agents').then(r => r.json()).then(list => list.find(b => b.builtin === 'front_desk')?.id || null)");
-  if (kip) {
-    await navigate('botsShell', { agentId: kip }); await waitFor("!!document.querySelector('.bots-frontdesk .fd-page-chat')"); await delay(400);
-    await menuGone();
-    ok(await js("!document.querySelector('.fd-menu') && !document.querySelector('.fd-float') && !!document.querySelector('.bots-head-back') && !!document.querySelector('.bots-hero')"), 'Kip’s page is the bot page: a hero and a Back button, no floating menu');
-    await js("document.querySelector('.bots-head-back').click()"); await waitFor("document.documentElement.dataset.view === 'botsHome'"); await menuShown();
-  }
+  ok(kip, 'Kip is there for his page');
+  await navigate('botsShell', { agentId: kip }); await waitFor("document.documentElement.dataset.view === 'kip' && !!document.querySelector('.bots-frontdesk .fd-page-chat')"); await delay(400);
+  await menuGone();
+  const own = await js("({ menus: [...document.querySelectorAll('.kc-head .kc-menu')].filter(n => n.getClientRects().length).map(n => n.getAttribute('aria-label')), old: [...document.querySelectorAll('.fd-menu, .fd-float, .bots-head-back, .bots-hero')].map(n => n.className) })");
+  eq(own, { menus: ['Open menu'], old: [] }, 'Kip’s page has one menu button, its own, and no floating one, Back button or bot page hero');
+  eq(await small('.kc-head .kc-menu'), [], 'Kip’s menu button is a 44px target');
+  await js("document.querySelector('.kc-head .kc-menu').click()"); await waitFor("document.documentElement.classList.contains('ms-drawer-open')"); await settled();
+  eq(await navCurrent(), 'kip', 'On Kip’s page the sidebar marks Kip');
+  await js(row('home') + '.click()'); await closed(); await waitFor("document.documentElement.dataset.view !== 'kip'"); await menuShown();
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'"); await menuShown();
 
   // ---- 10. Every top-level tab: the button, the current row, content to the bottom edge -------------
@@ -324,7 +331,7 @@ module.exports = async function sidebarChecks(c) {
     await openSidebar(); await shot(`sidebar-${name}-open`);
     await js("document.querySelector('.ms-drawer-scrim').click()"); await closed();
     await navigate('forgeHome'); await waitFor("!!document.querySelector('.mf-dashboard')"); await delay(500); await menuShown(); await shot(`sidebar-${name}-forge-home`);
-    await navigate('botsHome'); await waitFor("!!document.querySelector('.bots-home')"); await delay(500); await menuShown(); await shot(`sidebar-${name}-bots`);
+    await navigate('botsHome'); await waitFor("!!document.querySelector('.bb-title')"); await delay(500); await menuShown(); await shot(`sidebar-${name}-bots`);
     await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
   }
   await js("(() => { const s = document.documentElement.style; s.removeProperty('--ms-page-height'); s.removeProperty('--native-safe-top'); s.removeProperty('--ms-ios-nudge'); s.setProperty('--native-safe-bottom', '0px'); })()");
@@ -342,5 +349,5 @@ module.exports = async function sidebarChecks(c) {
   ok(await js("!document.documentElement.classList.contains('ms-drawer-open') && !document.getElementById('ms-drawer').getClientRects().length && !document.querySelector('.ms-menu-btn').getClientRects().length && getComputedStyle(document.getElementById('content')).transform === 'none'"), 'Desktop shows no phone sidebar or menu button, and a wide window closes it');
   await resize(W, H); await menuShown();
   eq(await navCurrent(), 'home', 'Back at phone width the menu button returns');
-  for (const [key, value] of [['botsLive', priorBots.live], ['botsAttention', priorBots.attention]]) { if (value === undefined) delete demoState[key]; else demoState[key] = value; }
+  for (const [key, value] of [['botsLive', priorBots.live], ['botsAttention', priorBots.attention], ['botsFdWork', priorBots.work]]) { if (value === undefined) delete demoState[key]; else demoState[key] = value; }
 };

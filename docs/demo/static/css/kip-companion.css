@@ -38,7 +38,7 @@
 /* Kip, centred: the face, and just its name under it. */
 [data-app-mode="bots"] .is-companion .kc-who {
   display: flex; flex-direction: column; align-items: center; align-self: center; flex: none; gap: 6px; max-width: calc(100% - 32px);
-  margin: var(--kc-who-top) 0 0; padding: 8px 22px 8px; border: 0; border-radius: 28px; background: transparent; color: var(--rd-ink); font: inherit; text-align: center; cursor: pointer;
+  margin: var(--kc-who-top) 0 0; padding: 8px 22px 8px; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: inherit; text-align: center; cursor: pointer;
 }
 [data-app-mode="bots"] .is-companion .kc-who:hover, [data-app-mode="bots"] .is-companion .kc-who[aria-expanded="true"] { background: var(--rd-surface-2); }
 [data-app-mode="bots"] .is-companion .kc-who:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
@@ -53,11 +53,17 @@
 @media (min-width: 769px) {
   :root.electron-shell.kairos-redesign[data-view=kip] .bots-shell.is-companion { --kc-who-top: var(--top-bar-h); }
   :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head {
-    position: fixed; top: 0; left: var(--top-bar-left); right: 0; z-index: 40; height: var(--top-bar-h); min-height: 0; margin: 0; gap: 2px;
+    position: fixed; top: 0; left: var(--top-bar-side, var(--top-bar-left)); right: 0; z-index: 40; height: var(--top-bar-h); min-height: 0; margin: 0 0 0 calc(var(--top-bar-left) - var(--top-bar-side, var(--top-bar-left))); gap: 2px;
     padding: 0 max(12px, var(--window-controls-w)) 0 12px; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--rd-line) calc(var(--top-blur, 0) * 100%), transparent);
-    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy), margin-left var(--rd-dur-spring-sheet) var(--rd-spring-sheet);
   }
   :root.electron-shell.platform-mac.kairos-redesign[data-view=kip] .is-companion .kc-head { padding-left: max(12px, calc(92px - var(--top-bar-left))); }
+  /* With the window's tabs in the bar, the first tab starts past the page container's rounded corner, as on .wt-bar (window-tabs.css
+     --wt-bar-start): the open tab's notch is drawn only there (windowTabStrip.js frameGeometry). A chat's list button makes that room. */
+  :root.wt-on.electron-shell:not(.platform-mac).kairos-redesign[data-view=kip] .is-companion .kc-head { padding-left: calc(var(--rd-side-gap, 12px) + var(--k-r-frame) + var(--k-r-control) - 4px); }
+  :root.electron-shell.kairos-redesign[data-view=kip] .bots-shell.is-companion .bots-page { --top-blur-h: var(--top-bar-h); }
+  /* The page does not slide under reduced motion (redesign-sidebar.css), so neither does its bar. */
+  @media (prefers-reduced-motion: reduce) { :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head { transition: none; } }
   :root.electron-shell.platform-mac.single-chat-window.kairos-redesign[data-view=kip] .is-companion .kc-head { padding-left: 78px; }
   :root.electron-shell.kairos-redesign[data-view=kip] .is-companion .kc-head > .bots-head-fill { display: none; }
   /* The room the window's tabs take; with no tabs the region is empty and the buttons sit at the right. */
@@ -102,7 +108,7 @@
 /* A day's name ("Sunday"): one quiet line, as the Chats page draws a quiet note. */
 [data-app-mode="bots"] .is-companion .bots-day { margin: 0; padding: 0; font: 500 12px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 /* Approvals and drafts keep their card, as wide as the column. */
-[data-app-mode="bots"] .is-companion .fd-card { max-width: min(640px, 100%); border-radius: 20px; }
+[data-app-mode="bots"] .is-companion .fd-card { max-width: min(640px, 100%); border-radius: var(--k-r); }
 
 /* The brief, as a message from Kip: plain text like any reply, with what it says, the things that need the person as a short list, and one
    quiet line for routine runs (the runs themselves are in Details, under Recent activity). */
@@ -146,14 +152,14 @@
 .side-panel .kp-name { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 18px/1.25 var(--rd-font-ui); color: var(--rd-ink); }
 .side-panel .kp-status { margin: 2px 0 0; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 .side-panel .kp-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: -6px; }
-.side-panel .kp-field { box-sizing: border-box; width: 150px; height: 32px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 16px; background: var(--rd-ground, transparent); color: var(--rd-ink); font: 14px/1 var(--rd-font-ui); }
+.side-panel .kp-field { box-sizing: border-box; width: 150px; height: 32px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r); background: var(--rd-ground, transparent); color: var(--rd-ink); font: 14px/1 var(--rd-font-ui); }
 .side-panel .kp-field::placeholder { color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 .side-panel .kp-field.kp-time { width: 124px; padding: 0 8px 0 12px; font-size: 13px; }
 .side-panel .kp-field:disabled { opacity: .6; }
 .side-panel select.kp-field { padding: 0 8px 0 10px; text-overflow: ellipsis; cursor: pointer; }
 .side-panel .kp-account { display: flex; flex-direction: column; }
 .side-panel .kp-scopes { display: flex; flex-wrap: wrap; gap: 6px; padding-left: calc(var(--sp-lead) + var(--sp-gap)); margin: -2px 0 8px; }
-.side-panel .kp-scope { display: inline-grid; place-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: 14px; background: transparent; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-scope { display: inline-grid; place-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: transparent; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 .side-panel .kp-scope:disabled { opacity: .55; cursor: default; }
 .side-panel .kp-scope:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 .side-panel .kp-scope.is-on { background: color-mix(in srgb, var(--rd-gold) 18%, transparent); border-color: color-mix(in srgb, var(--rd-gold) 45%, transparent); color: var(--rd-ink); }
@@ -164,6 +170,15 @@
 .side-panel .kp-act-text { overflow: hidden; text-overflow: ellipsis; }
 .side-panel .kp-act-count { flex: none; font-style: normal; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 .side-panel .kp-act-time { font-size: 12px; white-space: nowrap; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+/* A change that can be undone (kip_activity_undo): its words wrap, so it is clear what Undo takes back, and the button sits at the end. */
+.side-panel .kp-act.has-undo { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; row-gap: 2px; padding: 7px 0; line-height: 1.4; }
+.side-panel .has-undo .kp-act-text { white-space: normal; overflow-wrap: anywhere; }
+.side-panel .kp-act-undo { height: 28px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--rd-ink) 18%, transparent); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; }
+.side-panel .kp-act-undo:hover:not(:disabled) { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+.side-panel .kp-act-undo:disabled { opacity: .5; cursor: default; }
+.side-panel .kp-act-undo:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-act-state { font-size: 12.5px; white-space: nowrap; color: var(--rd-ink-dim); }
+.side-panel .kp-act-note { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: var(--rd-ink); }
 .side-panel .kp-link { padding: 0; border: 0; background: none; color: var(--rd-ink-dim); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .side-panel .kp-link:hover { color: var(--rd-ink); }
 .side-panel .kp-act-more { align-self: flex-start; margin-top: 4px; font-size: 12.5px; }
@@ -176,16 +191,16 @@
 .side-panel .kp-look-preview.is-pop > * { animation: kp-pop var(--rd-dur-spring-snappy, .2s) var(--rd-spring-snappy, ease) both; }
 @keyframes kp-pop { from { transform: scale(.94); } to { transform: none; } }
 .side-panel .kp-tabs { display: flex; justify-content: space-between; gap: 2px; flex: none; }
-.side-panel .kp-tab { height: 32px; padding: 0 10px; border: 0; border-radius: 16px; background: transparent; color: var(--rd-ink-faint, var(--rd-ink-dim)); font: 600 13.5px/1 var(--rd-font-ui); cursor: pointer; }
+.side-panel .kp-tab { height: 32px; padding: 0 10px; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-faint, var(--rd-ink-dim)); font: 600 13.5px/1 var(--rd-font-ui); cursor: pointer; }
 .side-panel .kp-tab:hover { color: var(--rd-ink); }
 .side-panel .kp-tab[aria-selected="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
 .side-panel .kp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: none; }
-.side-panel .kp-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 6px 2px 5px; border: 2px solid transparent; border-radius: 16px; background: var(--rd-ground, var(--rd-surface-2)); color: var(--rd-ink-dim); cursor: pointer; }
+.side-panel .kp-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 6px 2px 5px; border: 2px solid transparent; border-radius: var(--k-r); background: var(--rd-ground, var(--rd-surface-2)); color: var(--rd-ink-dim); cursor: pointer; }
 .side-panel .kp-tile img { display: block; width: 52px; height: 52px; }
 .side-panel .kp-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/1.3 var(--rd-font-ui); }
 .side-panel .kp-tile[aria-checked="true"] { border-color: var(--rd-ink); color: var(--rd-ink); }
 .side-panel .kp-tile:disabled { opacity: .45; cursor: default; }
-.side-panel .kp-swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; flex: none; padding: 10px; border: 1px solid var(--rd-line); border-radius: 24px; }
+.side-panel .kp-swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; flex: none; padding: 10px; border: 1px solid var(--rd-line); border-radius: var(--k-r); }
 .side-panel .kp-swatch { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 0 1px var(--rd-line-strong, var(--rd-line)); cursor: pointer; }
 .side-panel .kp-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--rd-surface-solid, var(--rd-surface)), 0 0 0 4px var(--rd-ink); }
 .side-panel .kp-look-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-gap); align-items: center; }
@@ -195,14 +210,14 @@
 .side-panel[data-view="settings"] .sp-body, .side-panel[data-view="instructions"] .sp-body { gap: 18px; }
 .side-panel .kp-set-intro { margin: 0; font-size: 13px; line-height: 1.45; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 .side-panel select.kp-field { width: 150px; }
-.side-panel .kp-text { box-sizing: border-box; width: 100%; min-height: 260px; padding: 12px 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 16px; background: var(--rd-ground, transparent); color: var(--rd-ink); font: 13.5px/1.5 var(--rd-font-ui); resize: vertical; }
+.side-panel .kp-text { box-sizing: border-box; width: 100%; min-height: 260px; padding: 12px 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: var(--k-r); background: var(--rd-ground, transparent); color: var(--rd-ink); font: 13.5px/1.5 var(--rd-font-ui); resize: vertical; }
 .side-panel .kp-text:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 .side-panel .kp-text:disabled { opacity: .6; }
 .side-panel .kp-memory { min-width: 0; }
 
 /* Kip's own picture (kipPicture.js), at the bottom of the look editor. */
 .side-panel .kp-picture-host { flex: none; }
-.side-panel .kp-pic-stage { display: grid; place-items: center; width: 148px; height: 148px; margin: 4px auto 10px; border-radius: 20px; background: var(--rd-ground, var(--rd-surface-2)); touch-action: none; cursor: grab; }
+.side-panel .kp-pic-stage { display: grid; place-items: center; width: 148px; height: 148px; margin: 4px auto 10px; border-radius: var(--k-r); background: var(--rd-ground, var(--rd-surface-2)); touch-action: none; cursor: grab; }
 .side-panel .kp-pic-stage:active { cursor: grabbing; }
 .side-panel .kp-pic-stage:focus-visible, .side-panel .kp-pic-slider input:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 .side-panel .kp-pic-stage .agent-avatar { pointer-events: none; }
@@ -260,30 +275,35 @@
   /* The phone bar mirrors the Chats phone bar (redesign-chat.css, .ms-composer): one row, + | text | Send, 44 px targets, Dictate
      in the + menu. Chats draws that bar only inside its own phone shell (.ms-conversation), so the layout is repeated here. */
   .kairos-redesign[data-view=kip] .bots-composer.is-bar .chat-input-bar { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 0 6px; margin: 0; padding: 8px;
-    border: 1px solid var(--rd-line); border-radius: 30px; background: var(--rd-surface-solid); }
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar :is(.chat-input-top, .chat-input-bottom, .chat-input-left, .chat-input-right) { display: contents; }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-input { grid-column: 2; grid-row: 1; min-height: 44px; padding: 10px 0; font: 15px/24px var(--rd-font-ui); }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar .overflow-wrapper { position: relative; inset: auto; transform: none; grid-column: 1; grid-row: 1; }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar #overflow-plus-btn { width: 44px; height: 44px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-send { display: grid; place-items: center; transform: none; grid-column: 3; grid-row: 1; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-mic { display: none; }
-  .side-panel .kp-field { height: 44px; border-radius: 22px; }
+  /* Files: a row of their own across the top of the phone bar (prompt-bar.css draws the desktop's). */
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar .chat-input-staged:not([hidden]) { display: block; grid-column: 1 / -1; grid-row: 1; min-width: 0; padding: 0 0 6px; }
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar .chat-input-staged:not([hidden]) ~ * #chat-input,
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar .chat-input-staged:not([hidden]) ~ * .overflow-wrapper,
+  .kairos-redesign[data-view=kip] .bots-composer.is-bar .chat-input-staged:not([hidden]) ~ * #chat-send { grid-row: 2; }
+  .side-panel .kp-field { height: 44px; border-radius: var(--k-r); }
   .side-panel .kp-field.kp-time { width: 144px; }
   .side-panel .kp-tab { height: 40px; }
   .side-panel .kp-pic-slider { min-height: 44px; }
   .side-panel .kp-text { min-height: 220px; }
   .side-panel .kp-swatch { width: 36px; height: 36px; }
   .side-panel .kl-edit { width: 44px; height: 44px; }
-  .side-panel .kp-field.kl-name { height: 44px; border-radius: 22px; }
+  .side-panel .kp-field.kl-name { height: 44px; border-radius: var(--k-r); }
   .side-panel .kl-tile { min-height: 100px; }
   #kc-panel .sp-btn, #kc-panel .sp-back, #kc-panel .sp-close { min-height: 44px; min-width: 44px; }
   /* A 44 px switch: the button is the target, the pill and the knob are drawn inside it. */
   #kc-panel .sp-switch { width: 52px; height: 44px; border: 0; border-radius: 0; background: transparent; }
-  #kc-panel .sp-switch::before { content: ""; position: absolute; top: 8px; left: 2px; right: 2px; height: 28px; box-sizing: border-box; border-radius: 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); background: var(--rd-surface-2); }
+  #kc-panel .sp-switch::before { content: ""; position: absolute; top: 8px; left: 2px; right: 2px; height: 28px; box-sizing: border-box; border-radius: var(--k-r); border: 1px solid var(--rd-line-strong, var(--rd-line)); background: var(--rd-surface-2); }
   #kc-panel .sp-switch[aria-checked="true"]::before { background: var(--rd-gold-fill); border-color: transparent; }
   #kc-panel .sp-switch::after { top: 11px; left: 5px; }
   .side-panel .kp-face { width: 72px; height: 72px; }
-  .side-panel .kp-scope { height: 44px; padding: 0 16px; border-radius: 22px; }
+  .side-panel .kp-scope { height: 44px; padding: 0 16px; border-radius: var(--k-r); }
 }
 
 @media (prefers-reduced-motion: reduce) { .side-panel .kp-look-preview.is-pop > * { animation: none; } }

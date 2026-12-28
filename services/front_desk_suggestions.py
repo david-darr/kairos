@@ -44,6 +44,8 @@ def add(title, detail, source, origin, run_id=None, *, ask=None, make_kind=None,
         if any(s["title"].casefold() == title.casefold() and
                (s["status"] == "open" or s["status"] == "hidden" and s.get("hidden_until", 0) > now) for s in rows):
             return None
+        if any(_never_again(s, title, source) for s in rows):     # the person said "Don't suggest this"
+            return None
         if run_id and sum(s.get("run_id") == run_id for s in rows) >= 5:
             return None
         row = {"id": uuid.uuid4().hex[:20], "title": title, "detail": detail, "source": source,
@@ -54,6 +56,15 @@ def add(title, detail, source, origin, run_id=None, *, ask=None, make_kind=None,
         rows.append(row)
         tasks.write_rows("suggestions", rows)
         return row.copy()
+
+
+def _never_again(row, title, source):
+    """A suggestion the person said never to make again: the same title, or the same mail or calendar item."""
+    if not row.get("never"):
+        return False
+    same_source = bool(source and row.get("source") and source.get("ref") and
+                       (source.get("app"), source.get("ref")) == (row["source"].get("app"), row["source"].get("ref")))
+    return row["title"].casefold() == title.casefold() or same_source
 
 
 def _get(rows, suggestion_id):
@@ -80,7 +91,8 @@ def start(suggestion_id, *, user=None):
         return task
 
 
-def hide(suggestion_id, *, user=None):
+def hide(suggestion_id, *, user=None, never=False):
+    """Hide for two weeks, or for good ("Don't suggest this": nor anything from the same mail or calendar item)."""
     with tasks.LOCK:
         if user is not None:
             tasks.require_owner(user)
@@ -88,8 +100,24 @@ def hide(suggestion_id, *, user=None):
         row = _get(rows, suggestion_id)
         if row["status"] == "started":
             return row.copy()
-        if row["status"] != "hidden":
+        if row["status"] != "hidden" or (never and not row.get("never")):
             row.update(status="hidden", hidden_until=time.time() + HIDE_SECONDS)
+            if never:
+                row["never"] = True
+            tasks.write_rows("suggestions", rows)
+        return row.copy()
+
+
+def unhide(suggestion_id, *, user=None):
+    """Undo a Hide or a Don't suggest this: the suggestion is open again."""
+    with tasks.LOCK:
+        if user is not None:
+            tasks.require_owner(user)
+        rows = tasks.read_rows("suggestions")
+        row = _get(rows, suggestion_id)
+        if row["status"] == "hidden":
+            row.update(status="open", hidden_until=None)
+            row.pop("never", None)
             tasks.write_rows("suggestions", rows)
         return row.copy()
 
@@ -108,4 +136,6 @@ def start_watch_offer(row, title, user):
     address = row.get("address") or ""
     if re.fullmatch(r"[A-Za-z0-9_.+-]{1,100}@[A-Za-z0-9.-]{1,218}", address):
         ask += f"\nMailbox: {address}"
-    return tasks.start(ask, origin="suggestion", source=source, send_id="kip-offer:" + row["id"], watch_offer=True)
+    from core import job_origin
+    with job_origin.job(True):      # the watch only offered it: the person pressed Do it
+        return tasks.start(ask, origin="suggestion", source=source, send_id="kip-offer:" + row["id"], watch_offer=True)

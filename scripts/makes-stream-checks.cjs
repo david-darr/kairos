@@ -51,6 +51,9 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
   const composerFocused = () => js("document.activeElement === document.getElementById('chat-input')");
   const focusComposer = () => js("(() => { const i = document.getElementById('chat-input'); i.value = ''; i.dispatchEvent(new Event('input')); i.focus(); return true; })()");
   const sourceText = () => js(`(() => { const pre = document.querySelector('${draftTab} .makes-draft-source'); return pre ? [...pre.querySelectorAll('.artifact-line code')].map(c => c.textContent).join('\\n') : null; })()`);
+  // The pane writes what has arrived once a frame, a tenth of a second later at most (makesDraft.js append): on a busy machine
+  // that frame comes after the check's own wait. The words are then compared exactly, as before.
+  const lastPiece = async text => { for (let i = 0; i < 40 && await sourceText() !== text; i++) await delay(25); };
   const makesOf = sid => js(`fetch('/api/makes?chat=${sid}').then(r => r.json())`);
   let turns = 0;
   const startRun = sid => {
@@ -103,9 +106,10 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         }
         assert.ok(lengths.every((n, i) => !i || n >= lengths[i - 1]), `the Code view only grows (${where}): ${lengths}`);
         assert.ok(new Set(lengths).size >= 15 && lengths[0] < lengths.at(-1) / 4, `the Code view grew visibly, piece by piece (${where}): ${lengths}`);
+        await lastPiece(TIP);
         assert.equal(await sourceText(), TIP, `the draft shows exactly what the model wrote (${where})`);
         assert.ok(/^Writing… · [\d.]+ (KB|bytes) · Preview when done$/.test(await js(`document.querySelector('${active} .artifact-detail').textContent`)), `the draft says Preview waits (${where})`);
-        assert.equal(await js("(localStorage.getItem('jarvis:artifact-pane') || '').includes('draft:')"), false, `a draft is never in the pane's saved state (${where})`);
+        assert.equal(await js("(localStorage.getItem('jarvis:artifact-pane:Alex') || '').includes('draft:')"), false, `a draft is never in the pane's saved state (${where})`);
         assert.equal(await js(`document.querySelectorAll('${pane} iframe, ${pane} webview').length`), 0, `nothing of the draft runs (${where})`);
         // The model finished writing; the tool runs (it saves v1 and the server says make_changed), then done.
         send('s1', live, packets.at(-2));
@@ -144,6 +148,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
           const grown = [];
           for (const packet of ap.slice(1, -2)) { send('s1', live, packet); await delay(25); grown.push((await sourceText() || '').length); }
           assert.ok(grown.every((n, i) => !i || n >= grown[i - 1]) && new Set(grown).size >= 5, `${provider}: the Code view grew piece by piece (${where}): ${grown}`);
+          await lastPiece(api.content);
           assert.equal(await sourceText(), api.content, `${provider}: the draft shows exactly what the model wrote (${where})`);
           assert.equal(await js(`document.querySelector('${active} h2')?.textContent`), api.title, `${provider}: named by the call's title (${where})`);
           if (width === 1440 && provider === 'anthropic') { await capture(`makes-api-stream-${look}`); shots.push(`makes-api-stream-${look}`); }
@@ -210,7 +215,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         for (const packet of update.slice(0, 12)) { send('s1', live, packet); await delay(20); }
         await waitFor(`!!document.querySelector('${active}[data-draft-state]') && document.querySelector('${active} h2')?.textContent === 'Release notes'`);
         assert.ok(await composerFocused(), `the update's draft leaves focus in the composer (${where})`);
-        assert.notEqual(await js("(JSON.parse(localStorage.getItem('jarvis:artifact-pane') || '{}')).open"), true, `a pane open only for a draft is not saved as open (review L5, ${where})`);
+        assert.notEqual(await js("(JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex') || '{}')).open"), true, `a pane open only for a draft is not saved as open (review L5, ${where})`);
         await js("document.getElementById('chat-send').click(); true");
         await waitFor("document.getElementById('chat-send')?.dataset.mode !== 'stop'", 5000).catch(() => {});
         await goOn('s1', live, update.slice(12, -2), async () => {
@@ -220,7 +225,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         await waitFor(`!document.querySelector('${draftTab}') && !document.querySelector('${pane}')`);
         assert.equal((await js(`fetch('/api/makes/${doc}').then(r => r.json())`)).latest, 1, `the document is still v1 (${where})`);
         assert.ok(await composerFocused(), `closing the draft gave focus to nothing else (${where})`);
-        assert.notEqual(await js("(JSON.parse(localStorage.getItem('jarvis:artifact-pane') || '{}')).open"), true, `and the pane is saved closed, as it was (${where})`);
+        assert.notEqual(await js("(JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex') || '{}')).open"), true, `and the pane is saved closed, as it was (${where})`);
 
         // A draft never takes another pane's place (review L5). On a desktop it stacks beside the Computer pane and,
         // dropped, leaves it as it was; in a narrow window, where panes do not stack, it does not open at all.

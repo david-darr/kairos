@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "build:chat": "node scripts/build-chat-vendor.cjs",
-    "build:forge": "node scripts/build-forge-vendor.cjs"
+    "build:forge": "node scripts/build-forge-vendor.cjs",
+    "build:maths": "node scripts/build-maths-vendor.cjs"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "6.0.3",
@@ -24,6 +25,7 @@
     "codemirror": "6.0.2",
     "dompurify": "3.4.15",
     "highlight.js": "11.12.0",
+    "katex": "0.18.10",
     "marked": "18.0.12",
     "mermaid": "12.4.1",
     "pdfjs-dist": "6.3.289"

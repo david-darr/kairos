@@ -173,6 +173,45 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["id"], "draft")
         self.assertEqual([call.args[0].method for call in post.call_args_list], ["POST", "GET"])
 
+    async def test_library_asks_google_for_gmail_filters_for_one_account(self):
+        ident = await self.add_account("bob@example.com", user="bob")
+        other = await self.add_account("second@example.com", user="bob")
+        self.assertTrue((await self.web("/api/google/status", user="bob")).json()["email_filters"])
+        switch = {"kind": "filter", "enabled": True}
+        with patch.object(google_routes, "local_api_base", return_value="http://127.0.0.1:8420/api"):
+            self.assertEqual((await self.web(f"/api/google/accounts/{ident}/email-switch", "POST", switch, user="alice")).status_code, 404)
+            start = await self.web(f"/api/google/accounts/{ident}/email-switch", "POST", switch, user="bob")
+        self.assertEqual(start.status_code, 200, start.text)
+        query = parse_qs(urlsplit(start.json()["url"]).query)
+        asked = set(query["scope"][0].split())
+        self.assertEqual(asked, set(google.SCOPES) | {google.GMAIL_SETTINGS_SCOPE}, "filters alone are added: not reading or writing")
+        self.assertEqual(query["include_granted_scopes"], ["true"])
+        # Refusing at Google changes nothing.
+        with self.assertRaises(google.GoogleError):
+            await google.finish_sign_in(query["state"][0], None, REDIRECT, "access_denied")
+        self.assertFalse(google.can_filter_email(google._state()["accounts"][ident]))
+        with patch.object(google_routes, "local_api_base", return_value="http://127.0.0.1:8420/api"):
+            start = await self.web(f"/api/google/accounts/{ident}/email-switch", "POST", switch, user="bob")
+        self.grant, self.next_email = " ".join(asked), "bob@example.com"
+        await google.finish_sign_in(parse_qs(urlsplit(start.json()["url"]).query)["state"][0], "code", REDIRECT)
+        rows = {a["id"]: a for a in (await self.web("/api/google/status", user="bob")).json()["accounts"]}
+        self.assertTrue(rows[ident]["can_filter_email"] and rows[ident]["email_granted"]["filter"])
+        self.assertFalse(rows[other]["can_filter_email"], "one account only")
+        self.assertFalse(rows[ident]["can_write_email"])
+        # A later reconnect keeps it; off is local, and on again needs no new sign-in.
+        self.assertIn(google.GMAIL_SETTINGS_SCOPE, google.start_sign_in(REDIRECT, "bob", add=True, account_id=ident).replace("%3A", ":").replace("%2F", "/"))
+        off = await self.web(f"/api/google/accounts/{ident}/email-switch", "POST", {"kind": "filter", "enabled": False}, user="bob")
+        self.assertFalse(next(a for a in off.json()["accounts"] if a["id"] == ident)["can_filter_email"])
+        self.assertNotIn(google.GMAIL_SETTINGS_SCOPE, google.start_sign_in(REDIRECT, "bob", add=True, account_id=ident).replace("%3A", ":").replace("%2F", "/"))
+        on = await self.web(f"/api/google/accounts/{ident}/email-switch", "POST", switch, user="bob")
+        self.assertNotIn("url", on.json())
+        self.assertTrue(next(a for a in on.json()["accounts"] if a["id"] == ident)["can_filter_email"])
+        # With the filter tools off there is nothing to grant.
+        from core import email_filters
+        with patch.object(email_filters, "enabled", lambda: False):
+            self.assertFalse((await self.web("/api/google/status", user="bob")).json()["email_filters"])
+            self.assertEqual((await self.web(f"/api/google/accounts/{ident}/email-switch", "POST", switch, user="bob")).status_code, 404)
+
     async def test_a_youtube_only_sign_in_adds_an_account_that_is_never_a_default(self):
         # Content Studio's "Use another Google account" (2026-11-11): the identity and YouTube permissions only.
         legacy = google.resolve_account("bob")
@@ -651,7 +690,7 @@ class SendToolTests(GoogleFixture):
             change.start(); self.addCleanup(change.stop)
 
     async def call(self, name, args, behavior="allow", ctx=None):
-        decide = AsyncMock(return_value=SimpleNamespace(behavior=behavior, reason=None if behavior == "allow" else "rejected"))
+        decide = AsyncMock(return_value=permissions.Decision(behavior, "" if behavior == "allow" else "rejected"))
         with patch.object(permissions, "decide", decide), patch.object(tool_registry, "_tab_task_owner", return_value="fixture"), patch.object(google_chat_tools, "chat_owner", return_value="fixture"):
             text = await tool_registry.call(name, args, ctx or tool_registry.ToolContext(session_id="chat", is_admin=True),
                                             tool_registry.CODEX)
@@ -686,7 +725,7 @@ class SendToolTests(GoogleFixture):
         self.assertIn("Not sent", text)
         for change, reason in (({"from_account": "someone@else.com"}, "not a connected account"),
                                ({"from_account": "riley@school.org"}, "cannot send yet"),
-                               ({"to": "x@example.com\r\nBcc: all@example.com"}, "Invalid"),
+                               ({"to": "x@example.com\r\nBcc: all@example.com"}, "could not read who this goes to"),
                                ({"subject": "Hi\r\nBcc: all@example.com"}, "Invalid"),
                                ({"to": "not-an-address"}, "not a valid"),
                                ({"body": " "}, "1 to 50,000")):
@@ -736,7 +775,7 @@ class SendToolTests(GoogleFixture):
         from core import auth
         await self.sign_in("alice@example.com", user="alice")
         ctx = tool_registry.ToolContext(agent_id=self.bot["id"], owner_user="fixture", is_admin=True)
-        decide = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
+        decide = AsyncMock(return_value=permissions.Decision("allow"))
         async def call(name, args):
             return await tool_registry.call(name, args, ctx, tool_registry.CODEX)
         with patch.object(auth, "auth_enabled", return_value=True), patch.object(permissions, "decide", decide):
@@ -773,7 +812,7 @@ class SendToolTests(GoogleFixture):
             self.assertEqual(kwargs["surface"], f"agent:{self.bot['id']}")
             account = next(a for a in self.data["accounts"].values() if a["email"] == "riley.coach@gmail.com")
             account["owner"] = "alice"
-            return SimpleNamespace(behavior="allow")
+            return permissions.Decision("allow")
         before = len(self.calls)
         with patch.object(auth, "auth_enabled", return_value=True), patch.object(permissions, "decide", side_effect=approve):
             text = await tool_registry.call("send_email", {"from_account": "riley.coach@gmail.com", "to": "to@example.com", "subject": "Hi", "body": "Body"}, ctx, tool_registry.CODEX)

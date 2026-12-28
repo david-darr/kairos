@@ -47,7 +47,8 @@ ASPECTS = ("9:16", "16:9", "1:1")
 LATER_COLUMNS = {"snapshots": {"source": "TEXT NOT NULL DEFAULT 'manual'"},
                  "channels": {"look": "TEXT", "aspect": "TEXT", "notes": "TEXT NOT NULL DEFAULT ''", "voice": "TEXT", "style_pack": "TEXT",
                               "long_per_week": "INTEGER", "renderer": "TEXT", "fps": "INTEGER", "made_for_kids": "INTEGER",
-                              "illustrated_mascot": "TEXT"},
+                              "illustrated_mascot": "TEXT", "posts_per_week": "INTEGER", "deleted_at": "REAL",
+                              "deleted_by": "TEXT", "before_delete": "TEXT"},
                  "posts": {"pick_reason": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT ''",
                            "ai_label": "INTEGER NOT NULL DEFAULT 1", "format_id": "INTEGER REFERENCES formats(id)",
                            "port_id": "INTEGER REFERENCES ports(id)", "style_pack": "TEXT",
@@ -60,11 +61,17 @@ AUDIENCE = {"": None, "no": 0, "yes": 1}
 # What a post keeps as appeal evidence (Video Styles build spec section 7): the person's approval, the shot plan,
 # the sources behind its facts, and the policy checks it passed.
 EVIDENCE_KINDS = ("approval", "shot_plan", "sources", "policy_check", "port", "plan_approval", "api_post", "producer_approval")
-VOICE_ID = re.compile(r"^[a-z]{2}_[a-z0-9]{1,30}$")
 # Long-form (Video Styles section 7, V3, locked): one long video a week per YouTube channel, plus daily Shorts. The cap is
 # set per channel (0 to 7) and is soft: the person can change it on the channel; the team plans long videos within it.
 LONG_PER_WEEK = {"youtube": 1, "tiktok": 0, "instagram": 0}
 LONG_FORM_PLATFORMS = ("youtube",)
+# Posts a week, the person's choice per channel (long videos have their own number). None: about one a day, as before.
+MAX_POSTS_PER_WEEK = 21
+# A channel in Recently deleted ("deleted"), or removed for good after it ("purged"): its row stays, emptied, so its
+# number is never given to a new channel, which would then answer to the old one's sign-ins and history.
+GONE = ("deleted", "purged")
+NOT_GONE = "c.status NOT IN ('deleted', 'purged')"
+ON_ITS_WAY = ("drafted", "awaiting_approval", "approved")
 WEEK = 7 * DAY
 
 
@@ -153,6 +160,9 @@ CREATE INDEX IF NOT EXISTS page_reads_at ON page_reads(platform, at);
 CREATE TABLE IF NOT EXISTS review_marks (
   review_id INTEGER NOT NULL REFERENCES reviews(id), subject_type TEXT NOT NULL, subject_id INTEGER NOT NULL,
   score REAL NOT NULL, median REAL, behind INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS review_notes (
+  id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts(id), at_s REAL NOT NULL, kind TEXT NOT NULL,
+  text TEXT NOT NULL, created_at REAL NOT NULL, sent_at REAL);
 CREATE TABLE IF NOT EXISTS decisions (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id INTEGER NOT NULL,
   subject_name TEXT NOT NULL DEFAULT '', numbers TEXT NOT NULL DEFAULT '{}', reason TEXT NOT NULL DEFAULT '',
@@ -204,6 +214,7 @@ class Store:
                 if name not in have:
                     self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
         self.db.commit()
+        self._looks_kept = False
 
     def close(self):
         with self.lock:
@@ -379,15 +390,34 @@ class Store:
             channel_id = self._insert("channels", niche_id=niche_id, platform=platform, handle=handle, created_at=now)
         return self.get_channel(channel_id)
 
+    def _keep_looks(self):
+        """Once per store, when films first can have their own direction (host feature studio_free_direction): a channel with finished
+        films and no style or look of its own was made in Motion type all along, so that is stored as its style and its films keep
+        their look. The mark and the styles are written together, so a second start or a crash in between changes nothing twice."""
+        from core import video_direction
+        if self._looks_kept or not video_direction.on():
+            return
+        with self.lock:
+            try:
+                with self.db:
+                    if self.db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('looks_kept', 'true')").rowcount:
+                        self.db.execute("UPDATE channels SET style_pack = 'motion-type' WHERE COALESCE(style_pack, '') = '' AND COALESCE(look, '') = '' AND id IN "
+                                        "(SELECT channel_id FROM posts WHERE render_status = 'ok' AND COALESCE(render_ref, '') != '' AND state != 'rejected')")
+            except sqlite3.OperationalError:        # something else writes right now: this read goes on, the next one tries again
+                return
+            self._looks_kept = True
+
     def get_channel(self, channel_id):
-        row = self._row("SELECT c.*, n.name AS niche_name FROM channels c JOIN niches n ON n.id = c.niche_id WHERE c.id = ?",
-                        (channel_id,))
+        self._keep_looks()
+        row = self._row("SELECT c.*, n.name AS niche_name FROM channels c JOIN niches n ON n.id = c.niche_id WHERE c.id = ? "
+                        f"AND {NOT_GONE}", (channel_id,))
         if not row:
             raise not_found("channel")
         return row
 
     def list_channels(self, niche_id=None, status=None):
-        where, args = [], []
+        self._keep_looks()
+        where, args = [NOT_GONE], []
         for col, value in (("c.niche_id", niche_id), ("c.status", status)):
             if value is not None:
                 where.append(f"{col} = ?")
@@ -410,17 +440,29 @@ class Store:
                         "AND created_at > ?", (channel_id, now - WEEK))
         return row["n"] if row else 0
 
+    def post_cap(self, channel):
+        """Posts a week the person chose for this channel, or None (about one a day, the niche's slots). Long videos have
+        their own number (long_cap) and do not count here."""
+        from core import host_features
+        return channel.get("posts_per_week") if host_features.enabled("studio_posts_per_week") else None
+
+    def posts_this_week(self, channel_id, now=None):
+        """Posts planned for the channel in the last seven days, long videos and rejected ones apart."""
+        now = time.time() if now is None else now
+        return self._row("SELECT COUNT(*) AS n FROM posts WHERE channel_id = ? AND long_form = 0 AND state != 'rejected' "
+                         "AND created_at > ?", (channel_id, now - WEEK))["n"]
+
     def edit_channel(self, channel_id, look=None, aspect=None, notes=None, voice=None, style_pack=None, long_per_week=None,
-                     renderer=None, fps=None, made_for_kids=None, illustrated_mascot=None):
+                     renderer=None, fps=None, made_for_kids=None, illustrated_mascot=None, posts_per_week=None):
         """See _edit_channel. Under the account's content lock (core/content_lock.py): a style or mascot picked here is
         checked and written where a delete sees it."""
         from core import content_lock
         with content_lock.held():
             return self._edit_channel(channel_id, look, aspect, notes, voice, style_pack, long_per_week, renderer, fps, made_for_kids,
-                                      illustrated_mascot)
+                                      illustrated_mascot, posts_per_week)
 
     def _edit_channel(self, channel_id, look, aspect, notes, voice, style_pack, long_per_week, renderer, fps, made_for_kids,
-                      illustrated_mascot):
+                      illustrated_mascot, posts_per_week):
         """The channel's own look (a Studio video look id), aspect, voice notes, narrator voice (a Kokoro voice id) and
         style pack (a built-in or the account's own approved pack), so the Editor and Script Writer make each channel's
         posts in its own style and the channel keeps one voice. None leaves a field as it is; "" clears it.
@@ -464,8 +506,9 @@ class Store:
             changes["style_pack"] = style_pack or None
         if voice is not None:
             voice = _clean_text(voice, "voice", 40, False)
-            if voice and not VOICE_ID.match(voice):
-                raise StudioError("the narrator voice is a Kokoro voice id, for example af_heart or bm_george")
+            from core import narrator_voices
+            if voice and not narrator_voices.valid(voice):
+                raise StudioError("the narrator voice is " + narrator_voices.expected())
             changes["voice"] = voice or None
         if look is not None:
             look = _clean_text(look, "look", 80, False)
@@ -484,6 +527,13 @@ class Store:
             if long_per_week and self.get_channel(channel_id)["platform"] not in LONG_FORM_PLATFORMS:
                 raise StudioError("long videos are for YouTube channels; this channel makes Shorts only")
             changes["long_per_week"] = long_per_week
+        if posts_per_week is not None:
+            from core import host_features
+            if not host_features.enabled("studio_posts_per_week"):
+                raise StudioError("posts a week cannot be changed in this version")
+            if isinstance(posts_per_week, bool) or not isinstance(posts_per_week, int) or not 0 <= posts_per_week <= MAX_POSTS_PER_WEEK:
+                raise StudioError(f"posts a week is a whole number from 0 to {MAX_POSTS_PER_WEEK}")
+            changes["posts_per_week"] = posts_per_week
         if changes:
             self._update("channels", channel_id, **changes)
         return self.get_channel(channel_id)
@@ -497,17 +547,18 @@ class Store:
     def style_pack_uses(self, pack_id):
         pack_id = str(pack_id)
         return {
-            "channels": self._rows("SELECT id, platform, handle, status FROM channels WHERE style_pack = ? ORDER BY id", (pack_id,)),
+            "channels": self._rows("SELECT id, platform, handle, status FROM channels c WHERE style_pack = ? "
+                                   f"AND {NOT_GONE} ORDER BY id", (pack_id,)),
             "posts": self._rows("SELECT p.id, p.title, p.state, c.handle, c.platform FROM posts p JOIN channels c ON c.id = p.channel_id "
-                                "WHERE p.style_pack = ? AND p.state != 'posted' ORDER BY p.id", (pack_id,)),
+                                f"WHERE p.style_pack = ? AND p.state != 'posted' AND {NOT_GONE} ORDER BY p.id", (pack_id,)),
             "ports": self._rows("SELECT id, subject, status FROM ports WHERE style_pack = ? AND status IN ('proposed', 'accepted') "
                                 "ORDER BY id", (pack_id,)),
         }
 
     def character_uses(self, character_id):
         """Channels whose Illustrated Stories mascot is a version of this character (live or archived)."""
-        return self._rows("SELECT id, platform, handle, status, illustrated_mascot FROM channels WHERE illustrated_mascot LIKE ? "
-                          "ORDER BY id", (str(character_id) + ":%",))
+        return self._rows("SELECT id, platform, handle, status, illustrated_mascot FROM channels c WHERE illustrated_mascot LIKE ? "
+                          f"AND {NOT_GONE} ORDER BY id", (str(character_id) + ":%",))
 
     def switch_style_pack(self, old, new):
         """Every use of the style pack `old` (style_pack_uses) moves to `new`, in one transaction. Posted posts keep theirs.
@@ -529,6 +580,87 @@ class Store:
                 self.db.rollback()
                 raise
         return counts
+
+    # -- deleting a channel (core/content_trash.py, kind "channel"; host feature studio_channel_delete) ---------------
+    # Called only from there: the person's own act, under the content lock. A deleted channel, its posts and their
+    # numbers are out of every list, score and rotation, and all of them come back with it.
+
+    def channel_uses(self, channel_id):
+        """What still needs the channel: each post on its way (being drafted, waiting for an OK, or approved)."""
+        self.get_channel(channel_id)
+        return self._rows(f"SELECT id, title, state FROM posts WHERE channel_id = ? AND state IN ({', '.join('?' * len(ON_ITS_WAY))}) "
+                          "ORDER BY id", (channel_id, *ON_ITS_WAY))
+
+    def trash_channel(self, channel_id, by, now):
+        with self.lock:
+            channel = self.get_channel(channel_id)
+            if self.channel_uses(channel_id):
+                raise conflict("that channel still has posts on their way")
+            self._update("channels", channel_id, status="deleted", deleted_at=now, deleted_by=str(by or "")[:80],
+                         before_delete=channel["status"])
+            for d in self.list_decisions():     # nothing is left to decide about it
+                if d["subject_type"] == "channel" and d["subject_id"] == channel_id and d["resolved_at"] is None:
+                    self.update_decision(d["id"], status="rejected", resolved_at=now,
+                                         payload={**d["payload"], "rejected_reason": "the channel was deleted"})
+            return self.trashed_channel(channel_id)
+
+    def trashed_channels(self):
+        return self._rows("SELECT c.*, n.name AS niche_name FROM channels c JOIN niches n ON n.id = c.niche_id "
+                          "WHERE c.status = 'deleted' ORDER BY c.id")
+
+    def trashed_channel(self, channel_id):
+        row = next((c for c in self.trashed_channels() if c["id"] == channel_id), None)
+        if row is None:
+            raise not_found("channel")
+        return row
+
+    def untrash_channel(self, channel_id, now):
+        """Back as it was: live or archived. It comes back archived when its niche was retired or its handle was added
+        again meanwhile. A style or mascot removed meanwhile is cleared. Returns (channel, [what changed])."""
+        with self.lock:
+            channel, notes, changes = self.trashed_channel(channel_id), [], {}
+            status = "archived" if channel["before_delete"] == "archived" else "live"
+            if status == "live":
+                reason = ("its niche is retired" if self.get_niche(channel["niche_id"])["status"] != "live" else
+                          "that channel was added again meanwhile" if self._row(
+                              "SELECT id FROM channels WHERE platform = ? AND lower(handle) = lower(?) AND status = 'live'",
+                              (channel["platform"], channel["handle"])) else None)
+                if reason:
+                    status = "archived"
+                    changes.update(archived_at=now, archive_reason=reason)
+                    notes.append(f"It is archived, because {reason}.")
+            from core import style_packs
+            if channel["style_pack"] and style_packs.get(channel["style_pack"]) is None:
+                changes["style_pack"] = None
+                notes.append("Its style was deleted, so it uses the usual one.")
+            if channel["illustrated_mascot"]:
+                from core.video_illustrated import mascot_pin
+                try:
+                    mascot_pin(channel["illustrated_mascot"])
+                except (LookupError, ValueError):
+                    changes["illustrated_mascot"] = None
+                    notes.append("Its mascot was deleted.")
+            self._update("channels", channel_id, status=status, deleted_at=None, deleted_by=None, before_delete=None, **changes)
+            return self.get_channel(channel_id), notes
+
+    def purge_channel(self, channel_id):
+        """Its posts, their numbers and its warnings go for good, and its own row is emptied. Video files stay in Studio."""
+        with self.lock:
+            self.trashed_channel(channel_id)
+            posts = "(SELECT id FROM posts WHERE channel_id = ?)"
+            try:
+                for table in ("snapshots", "post_evidence", "preparations", "page_reads", "review_notes"):
+                    self.db.execute(f"DELETE FROM {table} WHERE post_id IN {posts}", (channel_id,))
+                self.db.execute("DELETE FROM posts WHERE channel_id = ?", (channel_id,))
+                self.db.execute("DELETE FROM channel_warnings WHERE channel_id = ?", (channel_id,))
+                self.db.execute("DELETE FROM decisions WHERE subject_type = 'channel' AND subject_id = ?", (channel_id,))
+                self.db.execute("UPDATE channels SET status = 'purged', handle = '', notes = '', look = NULL, voice = NULL, "
+                                "style_pack = NULL, illustrated_mascot = NULL, archive_reason = NULL, deleted_by = NULL WHERE id = ?",
+                                (channel_id,))
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
 
     def archive_channel(self, channel_id, reason="", now=None):
         now = time.time() if now is None else now
@@ -570,7 +702,7 @@ class Store:
 
     def open_warnings(self):
         return self._rows("SELECT w.*, c.platform, c.handle FROM channel_warnings w JOIN channels c ON c.id = w.channel_id "
-                          "WHERE w.cleared_at IS NULL ORDER BY w.at")
+                          f"WHERE w.cleared_at IS NULL AND {NOT_GONE} ORDER BY w.at")
 
     # -- topics ---------------------------------------------------------------------------------
 
@@ -785,6 +917,11 @@ class Store:
                 raise conflict(f"{channel['handle']} takes {cap} long video{'' if cap == 1 else 's'} a week and {used} "
                                f"{'is' if used == 1 else 'are'} already planned in the last 7 days; make a Short, or the person "
                                "can change the channel's long videos a week in Studio > Content > Channels")
+        cap = None if long_form else self.post_cap(channel)
+        if cap is not None and (used := self.posts_this_week(channel_id, now)) >= cap:
+            raise conflict(f"{channel['handle']} takes {cap} post{'' if cap == 1 else 's'} a week and {used} "
+                           f"{'is' if used == 1 else 'are'} already planned in the last 7 days; the person can change it in "
+                           "Studio > Content, in the channel's Settings")
         if topic_id is not None and self.get_topic(topic_id)["niche_id"] != channel["niche_id"]:
             raise StudioError("that topic belongs to another niche")
         for sid, role in ((script_strategy_id, "script_writer"), (evaluator_strategy_id, "evaluator")):
@@ -801,10 +938,10 @@ class Store:
             format_id, style_pack = port["format_id"], style_pack or channel.get("style_pack") or port["style_pack"]
         if format_id is not None and self.get_format(format_id)["status"] != "active":
             raise conflict("that format is retired")
-        from .formats import all_packs
-        style_pack = style_pack or channel.get("style_pack") or "motion-type"   # the channel's own pack by default
+        from .formats import all_packs, style_of
+        style_pack = style_pack or style_of(channel)        # the channel's own pack by default
         packs = all_packs()
-        if style_pack not in packs:
+        if style_pack and style_pack not in packs:
             raise StudioError(f"style pack must be one of {', '.join(packs)}")
         post_id = self._insert(
             "posts", channel_id=channel_id, topic_id=topic_id, title=_clean_text(title, "title", 200),
@@ -822,13 +959,13 @@ class Store:
         return strategy
 
     def get_post(self, post_id):
-        row = self._row(f"{self.POST_SQL} WHERE p.id = ?", (post_id,))
+        row = self._row(f"{self.POST_SQL} WHERE p.id = ? AND {NOT_GONE}", (post_id,))
         if not row:
             raise not_found("post")
         return row
 
     def list_posts(self, state=None, channel_id=None, niche_id=None):
-        where, args = [], []
+        where, args = [NOT_GONE], []
         for col, value in (("p.state", state), ("p.channel_id", channel_id), ("c.niche_id", niche_id)):
             if value is not None:
                 where.append(f"{col} = ?")
@@ -937,6 +1074,21 @@ class Store:
             raise conflict("the draft changed while linking its Studio video")
         return linked
 
+    def last_direction(self, channel_id, but=None):
+        """The direction of the channel's newest film that has its own (core/video_direction.py): {idea, colours?, type?}, or None.
+        `but`: the post being made. A film the person turned down does not count."""
+        from core import video_store
+        for post in reversed(self.list_posts(channel_id=channel_id)):
+            if post["id"] == but or not post["video_id"] or post["state"] == "rejected":
+                continue
+            try:
+                direction = video_store.get(post["video_id"]).get("direction") or {}
+            except LookupError:
+                continue
+            if direction.get("way") == "own" and direction.get("idea"):
+                return {k: direction[k] for k in ("idea", "colours", "type") if k in direction}
+        return None
+
     def draft_for_video(self, video_id):
         return self._row("SELECT * FROM posts WHERE video_id = ? AND state = 'drafted' ORDER BY id DESC LIMIT 1", (video_id,))
 
@@ -1034,6 +1186,60 @@ class Store:
                 args.append(value)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         return self._rows(f"SELECT * FROM page_reads {clause} ORDER BY id DESC LIMIT ?", (*args, int(limit)))
+
+    # -- Watching a video: timed notes on a post waiting for approval (2.4.0, studio_content_v2) --------------
+
+    NOTE_KINDS = ("edit", "comment")
+
+    def notes(self, post_id):
+        self.get_post(post_id)
+        return self._rows("SELECT id, at_s, kind, text, created_at, sent_at FROM review_notes WHERE post_id = ? "
+                          "ORDER BY at_s, id", (post_id,))
+
+    def add_note(self, post_id, at_s, kind, text, now=None):
+        now = time.time() if now is None else now
+        self.get_post(post_id)
+        if kind not in self.NOTE_KINDS:
+            raise StudioError("a note is an edit or a comment")
+        at_s = _num(at_s, "moment")
+        if not 0 <= at_s <= 6 * 3600:
+            raise StudioError("the moment is inside the video")
+        if len(self.notes(post_id)) >= 200:
+            raise conflict("this post has 200 notes already")
+        ident = self._insert("review_notes", post_id=post_id, at_s=at_s, kind=kind,
+                             text=_clean_text(text, "note", 2000), created_at=now)
+        return self._row("SELECT id, at_s, kind, text, created_at, sent_at FROM review_notes WHERE id = ?", (ident,))
+
+    def delete_note(self, post_id, note_id):
+        if not self._row("SELECT id FROM review_notes WHERE id = ? AND post_id = ?", (note_id, post_id)):
+            raise not_found("note")
+        self._write("DELETE FROM review_notes WHERE id = ?", (note_id,))
+        return {"ok": True}
+
+    def send_edits(self, post_id, now=None):
+        """Send N edits: a post waiting for approval goes back to the drafting steps with its unsent Edit notes as
+        their direction. Not a rejection: the count the Producer's watch reads stays as it was. Comments stay."""
+        now = time.time() if now is None else now
+        with self.lock:
+            edits = [n for n in self.notes(post_id) if n["kind"] == "edit" and n["sent_at"] is None]
+            if not edits:
+                raise conflict("there are no edits to send")
+            post = self._move(post_id, ("awaiting_approval",), "drafted", now, render_status="pending")
+            self._write("UPDATE review_notes SET sent_at = ? WHERE post_id = ? AND kind = 'edit' AND sent_at IS NULL",
+                        (now, post_id))
+            self._write("DELETE FROM preparations WHERE post_id = ?", (post_id,))
+            return post
+
+    def edit_direction(self, post_id):
+        """The edits sent back last, for the drafting steps: the person's words, wrapped as outside text."""
+        from core.untrusted import wrap_untrusted
+        rows = self._rows("SELECT at_s, text, sent_at FROM review_notes WHERE post_id = ? AND kind = 'edit' AND sent_at = "
+                          "(SELECT MAX(sent_at) FROM review_notes WHERE post_id = ? AND kind = 'edit') ORDER BY at_s, id",
+                          (post_id, post_id))
+        if not rows:
+            return ""
+        lines = "\n".join(f"{int(r['at_s']) // 60}:{int(r['at_s']) % 60:02d} {r['text']}" for r in rows)
+        return wrap_untrusted("the person's edits to make, each at its moment in the video", lines)
 
     def redraft(self, post_id, now=None):
         """A rejected post goes back to the drafting steps (the rejection count stays, for the Producer's watch)."""

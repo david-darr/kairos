@@ -8,7 +8,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
-from core import accounts, chat_tasks, helpers, session_manager_store as store
+from core import accounts, chat_tasks, helpers, quiet_steps, session_manager_store as store
 from core.auth import SINGLE_USER, auth_manager
 from core.runs import clip_ends
 
@@ -26,7 +26,7 @@ def require_owner(sid, user):
     from services.chat_live import require_session
     session = require_session(sid, user)
     owner = session.get('owner_user')
-    if (owner is not None and owner != user) or (owner is None and user != SINGLE_USER and not auth_manager.is_admin(user)):
+    if (owner is not None and not accounts.same_person(owner, user)) or (owner is None and user != SINGLE_USER and not auth_manager.is_admin(user)):
         raise HTTPException(404, 'session not found')
     return session
 
@@ -208,7 +208,7 @@ def detail(sid, ident):
         output = clip_ends(receipt.get('error') or receipt.get('output') or '', 4000)
         if ident.startswith('card:'):
             records = store.find_runs(task_id=task_id, limit=1)
-            events = store.run_events(records[0]['id']) if records else []
+            events = quiet_steps.visible(store.run_events(records[0]['id'])) if records else []
             result.update(timeline=[{k: e.get(k) for k in ('at', 'kind', 'name', 'ok', 'detail', 'seconds')} for e in events], output=output)
         else:
             result['text'] = output

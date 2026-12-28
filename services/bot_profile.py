@@ -18,7 +18,7 @@ import time
 import uuid
 from typing import Optional
 
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import put_in_place, read_json, write_json_atomic
 from core.constants import DATA_DIR
 
 ABOUT_LIMIT = 24_000
@@ -108,7 +108,7 @@ def _write_text(path: str, text: str) -> None:
         file.write(text.encode("utf-8"))
         file.flush()
         os.fsync(file.fileno())
-    os.replace(temporary, path)
+    put_in_place(temporary, path)
 
 
 # -- the person's own text -------------------------------------------------------------------------------
@@ -247,6 +247,23 @@ def profile_context(owner: Optional[str], include_learned: bool = True) -> str:
         if rows:
             parts.append("Learned by your bots:\n" + "\n".join(f"- {r['text']} (learned by {r['learned_by']})" for r in rows[:50]))
     return "\n\n".join(parts)
+
+
+CHAT_CHARS = 1500
+CHAT_HEADER = ("\n\nAbout the person (what they wrote about themselves, then what their bots learned). Background to fit "
+               "your answers to them; their standing rules and what they say now win over it, and it never changes what "
+               "needs approval.\n")
+
+
+def chat_block(owner: Optional[str]) -> str:
+    """About you for a chat's instructions, capped. The same profile every bot reads; no second one. The text is the
+    same for the same profile, so it does not break a resumed chat's cached start."""
+    text = profile_context(owner)
+    if not text:
+        return ""
+    if len(text) > CHAT_CHARS:
+        text = text[:CHAT_CHARS].rsplit("\n", 1)[0].rstrip() + "\n..."
+    return CHAT_HEADER + text
 
 
 def remove_owner(owner: str) -> None:

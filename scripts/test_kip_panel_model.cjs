@@ -75,6 +75,10 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.deepEqual(grouped.rows.map(r => [r.text, r.count, r.at]), [['Checked your day. Nothing new.', 3, 300], ['Drafted 2 replies', 1, 250], ['Daily content cycle: Finished', 3, 0], ['Metrics snapshot: Finished', 1, 0]]);
     assert.equal(grouped.shown.length, 2); assert.equal(grouped.more, 2);
     assert.deepEqual(M.groupActivity(null, undefined), { rows: [], shown: [], more: 0 });
+    // A change with a receipt keeps its own line and its state (host feature kip_activity_undo): two of the same words are two changes.
+    const same = { text: 'Added routine "Tidy".', undo_state: 'can' };
+    const undo = M.groupActivity([{ ...same, at: 30, undo: 'r2' }, { ...same, at: 20, undo: 'r1' }, { text: 'Checked your day.', at: 25 }, { text: 'Checked your day.', at: 10 }]);
+    assert.deepEqual(undo.rows.map(r => [r.text, r.count, r.undo, r.undoState]), [[same.text, 1, 'r2', 'can'], ['Checked your day.', 2, undefined, undefined], [same.text, 1, 'r1', 'can']]);
   });
 
   check('the look in words', () => {
@@ -82,6 +86,15 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.equal(M.lookWords({ shape: 'round', color: 'ink', eyes: 'pill' }, names), 'Round, ink, pill eyes');
     assert.equal(M.lookWords({ shape: 'tall', color: '#B5C7A5', eyes: 'bright' }, names), 'Tall, sage, bright eyes');
     assert.equal(M.lookWords(null, names), '');
+  });
+
+  check('the morning note: the daily record, then the watch record, and unknown is never shown as On', () => {
+    assert.equal(M.morningNoteOn({ morning_on: false }, { morning: { on: true } }), false);
+    assert.equal(M.morningNoteOn({}, null), true);
+    assert.equal(M.morningNoteOn(null, { morning: { on: false } }), false, 'a failed daily read shows what the watch record says');
+    assert.equal(M.morningNoteOn(null, { morning: { on: true } }), true);
+    assert.equal(M.morningNoteOn(null, null), null);
+    assert.equal(M.morningNoteOn(null, { morning: {} }), null);
   });
 
   console.log(`PASS: ${passed.length} Kip panel model checks.`);

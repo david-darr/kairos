@@ -8,6 +8,7 @@
 // "public" connection to the local server. A page that redirects to http://127.0.0.1:8080/ must never reach the local
 // secret route, and a service worker the page registers must never run or fetch.
 const { app } = require('electron');
+require('./electron-exit.cjs');   // an uncaught error fails the run instead of opening an error box
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');

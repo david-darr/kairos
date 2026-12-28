@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 environment = tempfile.TemporaryDirectory(prefix="jarvis-swarm-workers-")
 os.environ["JARVIS_DATA_DIR"] = environment.name
 
@@ -151,6 +152,29 @@ class AccountTests(unittest.TestCase):
         codex = capability_for({"kind": "codex_cli"})
         self.assertTrue(codex.structured_tools)
         self.assertIsNone(codex.blocked_reason())
+
+    def test_antigravity_is_refused_in_plain_words_before_a_company_starts(self):
+        """It has no worker here; taken for an API connection, every step would fail on an address it does not have."""
+        reason = capability_for({"kind": "antigravity_cli"}).blocked_reason()
+        self.assertIn("Antigravity cannot work in a company yet", reason)
+        self.assertIn("Choose another connection", reason)
+        self.assertEqual(accounts.account_key({"kind": "antigravity_cli"}), "antigravity_cli")
+        self.assertEqual(accounts.account_label({"kind": "antigravity_cli"}), "Antigravity account")
+        with self.assertRaisesRegex(ValueError, "Antigravity"):
+            build_worker(Mock(endpoint={"kind": "antigravity_cli"}))
+
+    def test_codex_and_antigravity_can_draft_a_team_as_plain_text(self):
+        from core import one_answer
+        from core.swarm import architect
+        asked = []
+        async def ask(endpoint, text, purpose, effort=None):
+            asked.append((endpoint["kind"], "YouTube" in text, purpose))
+            return json.dumps({"lead": {"name": "Ada", "role": "Lead"}, "specialists": [{"name": "Bo", "role": "Writer"}]})
+        with patch.object(one_answer, "ask", ask):
+            for kind in ("codex_cli", "antigravity_cli"):
+                drafted = asyncio.run(architect.draft({"id": "x", "kind": kind, "model": None}, "Launch a YouTube channel"))
+                self.assertEqual(drafted["lead"]["name"], "Ada")
+        self.assertEqual(asked, [(kind, True, "team_draft") for kind in ("codex_cli", "antigravity_cli")])
 
 
 class ToolTests(unittest.TestCase):
@@ -372,13 +396,12 @@ class OpenAIWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(set(identifiers)), 2, "each charge needs its own id or the store dedupes it away")
 
     async def test_an_endpoint_without_structured_tools_is_refused_not_downgraded(self):
-        def script(_body):
-            return 400, {"error": "tools are not supported"}
-
-        worker, assignment = self.worker(script)
-        with self.assertRaises(UnsupportedEndpoint):
-            await self.collect(worker, assignment)
-        self.assertEqual(len(Scripted.requests), 1, "a refused endpoint is never retried without tools")
+        for answer in ((400, {"error": "tools are not supported"}),
+                       (404, {"error": {"message": "No endpoints found that support tool use."}})):   # OpenRouter's way
+            worker, assignment = self.worker(lambda _body, answer=answer: answer)
+            with self.assertRaises(UnsupportedEndpoint):
+                await self.collect(worker, assignment)
+            self.assertEqual(len(Scripted.requests), 1, "a refused endpoint is never retried without tools")
 
     async def test_tool_shaped_prose_is_never_executed(self):
         def script(_body):

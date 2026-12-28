@@ -50,6 +50,11 @@ def database():
                     at REAL NOT NULL, data TEXT NOT NULL, UNIQUE(owner,id));
                 CREATE INDEX IF NOT EXISTS observation_thread ON observations(owner,session,at);
                 CREATE INDEX IF NOT EXISTS observation_bot ON observations(owner,bot,at);
+                CREATE TABLE IF NOT EXISTS inbox_later (
+                    owner TEXT NOT NULL, id TEXT NOT NULL, until REAL NOT NULL, PRIMARY KEY(owner,id));
+                CREATE TABLE IF NOT EXISTS inbox_outcomes (
+                    owner TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, at REAL NOT NULL,
+                    PRIMARY KEY(owner,id));
             """)
             with db:
                 yield db
@@ -76,6 +81,12 @@ def publish(owner, source, row):
         db.execute("DELETE FROM notifications WHERE owner=? AND id NOT IN "
                    "(SELECT id FROM notifications WHERE owner=? ORDER BY at DESC,id DESC LIMIT 500)", (owner, owner))
     return data
+
+
+def receipted(owner, source):
+    """Whether this person's feed was ever given this source."""
+    with database() as db:
+        return db.execute("SELECT 1 FROM receipts WHERE owner=? AND source=?", (owner, source)).fetchone() is not None
 
 
 def publish_many(owner, items):
@@ -141,6 +152,18 @@ def inbox_preferences(owner):
                 db.execute("SELECT * FROM inbox_state WHERE owner=?", (owner,))}
 
 
+def set_outcome(owner, ident, label):
+    """What the person did with an inbox row (bots_briefing): shown on its Done line."""
+    with database() as db:
+        db.execute("INSERT OR REPLACE INTO inbox_outcomes(owner,id,label,at) VALUES(?,?,?,?)",
+                   (owner, ident, str(label)[:40], time.time()))
+
+
+def outcomes(owner):
+    with database() as db:
+        return {r["id"]: r["label"] for r in db.execute("SELECT id,label FROM inbox_outcomes WHERE owner=?", (owner,))}
+
+
 def filed_by_anyone(ident):
     """Whether any account filed this inbox row done (a routine's report is merged into until one has)."""
     with database() as db:
@@ -161,6 +184,20 @@ def report_updated(ident, *, title, body, at):
             data.update(title=scrub_credentials(title)[:200], body=scrub_credentials(" ".join(body.split()))[:240], at=at)
             db.execute("UPDATE notifications SET data=?, at=?, read=0 WHERE owner=? AND id=?",
                        (json.dumps(data, ensure_ascii=False), at, owner, nid))
+
+
+def set_later(owner, ident, until):
+    """An inbox row waiting until a time (services/bots_briefing.py); None clears it."""
+    with database() as db:
+        if until is None:
+            db.execute("DELETE FROM inbox_later WHERE owner=? AND id=?", (owner, ident))
+        else:
+            db.execute("INSERT OR REPLACE INTO inbox_later(owner,id,until) VALUES(?,?,?)", (owner, ident, float(until)))
+
+
+def later_map(owner):
+    with database() as db:
+        return {r["id"]: r["until"] for r in db.execute("SELECT id,until FROM inbox_later WHERE owner=?", (owner,))}
 
 
 def set_inbox(owner, ident, *, read=None, done=None):

@@ -20,6 +20,7 @@ import threading
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from core import atomic_io
 from core.constants import DATA_DIR
 
 KEY_NAME = ".secret_key"
@@ -51,7 +52,7 @@ def _read_or_create(path: str, make) -> Fernet:
                 os.chmod(tmp, 0o600)  # no-op on Windows, real restriction on POSIX
             except OSError:
                 pass
-            os.replace(tmp, path)
+            atomic_io.put_in_place(tmp, path)
         fernet = _cache[path] = Fernet(key)
         return fernet
 

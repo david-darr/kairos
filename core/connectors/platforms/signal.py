@@ -53,7 +53,7 @@ class Signal(Connector):
         ours = quote.get("authorNumber", quote.get("author")) == number
         return Inbound(conversation=f"{GROUP}{group}" if group else sender, sender=sender,
                        sender_name=envelope.get("sourceName", ""), text=data.get("message") or "",
-                       replying_to=quote.get("text", "") if ours else "")
+                       replying_to=quote.get("text", "") if ours else "", private=bool(sender) and not data.get("groupInfo"))
 
     async def send(self, conversation: str, text: str) -> None:
         recipient = conversation

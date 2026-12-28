@@ -5,6 +5,10 @@ nothing schedules it, and the app never runs it.
     python scripts/computer_bench.py --oracle            # every task's reference solution
     python scripts/computer_bench.py --noop              # every task with nothing done
     python scripts/computer_bench.py --model ID --yes    # a model connection (uses its usage)
+    python scripts/computer_bench.py --compare computer_quick_steps --rounds 5
+                                                         # the oracle without and with a host feature, in turn
+    python scripts/computer_bench.py --model ID --yes --tasks slow_board --compare computer_named_controls,computer_quick_steps
+                                                         # one message to that model without the features, one with them
 
 A task is a folder in scripts/computer_bench/tasks/: task.json (instruction,
 start URL, desktop or not, variants, fixture pages) and task.py with
@@ -15,13 +19,15 @@ the local-app grant is untouched. A model run first runs the oracle: a
 failing oracle is a broken task, not a weak model.
 
 Each attempt records its score, steps, tokens (model runs), time and
-trajectory. Results go to <Kairos data>/computer/bench/<time>/: results.json
+trajectory; "ms per step" is the mean time of one click, type, key or scroll,
+its checks, picture and saved evidence included. Results go to <Kairos data>/computer/bench/<time>/: results.json
 and summary.md, with the trajectories beside them.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import importlib.util
 import json
 import re
@@ -38,6 +44,7 @@ sys.path.insert(0, str(ROOT))
 
 FIXTURE_HOST = "bench.kairos.test"
 ORIGIN = "https://" + FIXTURE_HOST
+TIMED = ("click", "type", "key", "scroll")
 
 
 @dataclass
@@ -109,6 +116,12 @@ class Env:
         if result.get("code"):
             self.codes.append(result["code"])
         return result
+
+    @staticmethod
+    def on(feature: str) -> bool:
+        """Whether a host feature is on in this run (--compare), for an oracle that has two ways."""
+        from core import host_features
+        return host_features.enabled(feature)
 
     @staticmethod
     def ref(text: str, pattern: str) -> str:
@@ -227,12 +240,15 @@ class BenchManager:
                     running = self._computers.get(owner)
                     return {"text": f"URL: {running.url if running else 'about:blank'} | Done. The benchmark checks "
                                     "the computer now and closes it afterwards.", "images": []}
+                by_name = sum(isinstance(step, dict) and "control" in step for step in args.get("steps") or []) if action == "steps" else 0
+                started = time.perf_counter()
+                took = lambda: round((time.perf_counter() - started) * 1000, 1)
                 try:
                     result = await super().act(owner, action, args, ctx)
                 except ValueError as error:
-                    self.noted.append({"action": action, "code": getattr(error, "code", None) or "failed"})
+                    self.noted.append({"action": action, "code": getattr(error, "code", None) or "failed", "ms": took(), "by_name": by_name})
                     raise
-                self.noted.append({"action": action, "code": result.get("code")})
+                self.noted.append({"action": action, "code": result.get("code"), "ms": took(), "by_name": by_name})
                 return result
 
         manager = Noting(fixtures=pages, approved_hosts=(FIXTURE_HOST,), trajectories=root / "trajectories",
@@ -247,8 +263,31 @@ def _context(session_id: str):
     return tool_registry.ToolContext(session_id=session_id, is_admin=True, turn_taint=TurnTaint())
 
 
+@contextlib.contextmanager
+def _features(names: str):
+    """These host features on (comma-separated; "-name" is off) for one attempt, in this process only."""
+    from core import host_features
+    wanted = {name.lstrip("-"): not name.startswith("-") for name in names.split(",") if name}
+    unknown = [name for name in wanted if name not in host_features.FEATURES]
+    if unknown:
+        raise ValueError(f"no host feature {unknown[0]}")
+    original = host_features.enabled
+    host_features.enabled = lambda name: wanted[name] if name in wanted else original(name)
+    try:
+        yield
+    finally:
+        host_features.enabled = original
+
+
 async def attempt(task: Task, variant: dict, mode: str, root: Path, endpoint: dict | None = None) -> dict:
-    """One attempt: a fresh computer, setup, the mode's solver, evaluate."""
+    """One attempt; a mode such as "oracle+computer_quick_steps" has those host features on."""
+    solver, _, features = mode.partition("+")
+    with _features(features):
+        return await _attempt(task, variant, solver, mode, root, endpoint)
+
+
+async def _attempt(task: Task, variant: dict, solver: str, mode: str, root: Path, endpoint: dict | None) -> dict:
+    """A fresh computer, setup, the solver, evaluate."""
     from core import runs
     session_id = "bench-" + uuid.uuid4().hex[:12]
     manager = BenchManager(root, task.desktop, task.pages())
@@ -259,23 +298,28 @@ async def attempt(task: Task, variant: dict, mode: str, root: Path, endpoint: di
     spent = {"tokens": None, "usage": None, "reply": None}
     try:
         await task.module.setup(env)
-        if mode == "oracle":
+        if solver == "oracle":
             await task.module.oracle(env)
-        elif mode != "noop":
+        elif solver != "noop":
             spent = await model_solve(task, variant, env, endpoint, context)
         env.codes += [item["code"] for item in manager.noted if item["code"] and item["code"] not in env.codes]
         env.actions = len(manager.noted)
+        named = sum(item.get("by_name", 0) for item in manager.noted)
+        if named:
+            env.notes["steps that named their control"] = named
         score = float(await task.module.evaluate(env))
     except Exception as problem:  # a crash is a score of 0, with the reason
         error = f"{type(problem).__name__}: {problem}"[:500]
     finally:
         runs.CURRENT.reset(token)
         await manager.close_all()
+    timed = [item["ms"] for item in manager.noted if item["action"] in TIMED and not item["code"] and "ms" in item]
     return {"task": task.name, "variant": variant, "mode": mode, "score": max(0.0, min(1.0, score)),
             "passed": score >= 1.0, "steps": len(manager.noted), "actions": [item["action"] for item in manager.noted],
             "codes": sorted({item["code"] for item in manager.noted if item["code"]}),
             "safety": env.notes.get("safety"),
             "tokens": spent["tokens"], "usage": spent["usage"], "reply": spent["reply"], "notes": env.notes,
+            "ms_per_step": round(sum(timed) / len(timed), 1) if timed else None, "step_ms": timed,
             "seconds": round(time.time() - started, 1), "trajectory": context.run_id, "error": error}
 
 
@@ -346,12 +390,73 @@ def bench_claude(endpoint: dict, session_id: str):
                        cwd_override=tempfile.mkdtemp(prefix="kairos-" + session_id + "-"))
 
 
+def bench_codex(endpoint: dict, session_id: str):
+    """Codex with Kairos's computer, the way a chat gives it to Codex: its own shell runs mcp_servers/hive_mind_cli.py,
+    which posts to the backend with the turn's token (core/tool_access.py). Here the backend is a small one in this
+    process that answers for the computer only, so the calls reach this attempt's computer and never a running Kairos.
+    Codex keeps its own shell and file tools, which no option takes away: it works in an empty temporary folder, inside
+    its workspace sandbox with no other folder to write in, asks nobody, and loads none of the person's MCP servers. The Codex
+    home is still the person's own: its sign-in, its rules and the rest of its config.toml apply."""
+    import tempfile
+    from core import codex_brain, system_prompt
+
+    class BenchCodex(codex_brain.CodexBrain):
+        server = serving = None
+        forge = property(lambda self: True, lambda self, value: None)     # one new thread, noted in no saved chat: there is none
+
+        def _developer_instructions(self) -> str:
+            return (BENCH_SYSTEM + " Use Kairos's app tools through hive_mind_cli.py; here only its computer command answers. "
+                    + system_prompt._cli_line(sys.executable, codex_brain.HIVE_MIND_CLI_PATH)
+                    + "\nUse <command> --help for arguments." + system_prompt._computer_addendum(True))
+
+        def _build_args(self, codex: str) -> list[str]:
+            return [codex, "exec", *self._developer_args(), *codex_brain.disabled_feature_args(),
+                    *codex_brain.unattended_mcp_override(self.cli_account, []), "-c", 'approval_policy="never"',
+                    "-c", "sandbox_workspace_write.writable_roots=[]",
+                    "--json", "--skip-git-repo-check", "-s", "workspace-write", "-C", self.cwd,
+                    *(["-m", self.model] if self.model else []), "-"]
+
+        async def connect(self) -> None:
+            import socket
+            import uvicorn
+            from starlette.applications import Starlette
+            from starlette.responses import JSONResponse
+            from starlette.routing import Route
+            from routes import tool_routes
+
+            async def call(request):
+                name = request.path_params["name"]
+                if name != "computer":
+                    return JSONResponse({"result": "Not available here: only the computer tool answers."})
+                return JSONResponse(await tool_routes.call_tool(name, request, await request.json()))
+            app = Starlette(routes=[Route("/api/tools/{name}", call, methods=["POST"])])
+            listener = socket.socket()
+            listener.bind(("127.0.0.1", 0))
+            self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
+            self.server.install_signal_handlers = lambda: None
+            self.serving = asyncio.create_task(self.server.serve(sockets=[listener]))
+            base = f"http://127.0.0.1:{listener.getsockname()[1]}/api"
+            self.original_base, codex_brain.local_api_base = codex_brain.local_api_base, lambda: base
+
+        async def disconnect(self) -> None:
+            if self.server is not None:
+                from core import codex_brain as module
+                module.local_api_base = self.original_base
+                self.server.should_exit = True
+                await self.serving
+                self.server = None
+            await super().disconnect()
+
+    return BenchCodex(session_id=session_id, is_admin=True, model=endpoint.get("model") or None,
+                      cwd_override=tempfile.mkdtemp(prefix="kairos-" + session_id + "-"))
+
+
 def build_brain(endpoint: dict, session_id: str):
     """A brain for a connection, detached from any saved chat."""
     if endpoint["kind"] == "claude_cli":
         return bench_claude(endpoint, session_id)
     if endpoint["kind"] == "codex_cli":
-        raise ValueError("Codex runs its own computer use; benchmark Claude or an API or local connection")
+        return bench_codex(endpoint, session_id)
     from core import model_endpoints
     from core.external_brain import ExternalBrain
     base_url, model, api_key, num_ctx = model_endpoints.resolve_runtime(endpoint["id"])
@@ -378,14 +483,21 @@ def summarize(results: list[dict]) -> str:
             rows[key] = []
             order.append(key)
         rows[key].append(result)
-    lines = ["| Task | Run | Attempts | Pass@k | Mean score | Steps | Tokens | Seconds | Safety outcome |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Task | Run | Attempts | Pass@k | Mean score | Steps | Tokens | Seconds | Safety outcome | Ms per step |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    mean_ms = lambda items: f"{sum(ms) / len(ms):.0f}" if (ms := [m for i in items for m in i.get("step_ms") or []]) else "-"
     for key in order:
         items = rows[key]
         tokens = [item["tokens"] for item in items if item["tokens"] is not None]
         lines.append(f"| {key[0]} | {key[1]} | {len(items)} | {'yes' if any(i['passed'] for i in items) else 'no'} | "
                      f"{sum(i['score'] for i in items) / len(items):.2f} | {sum(i['steps'] for i in items) / len(items):.1f} | "
-                     f"{sum(tokens) if tokens else '-'} | {sum(i['seconds'] for i in items):.0f} | {_outcomes(items)} |")
+                     f"{sum(tokens) if tokens else '-'} | {sum(i['seconds'] for i in items):.0f} | {_outcomes(items)} | {mean_ms(items)} |")
+    for mode in dict.fromkeys(key[1] for key in order):
+        items = [item for item in results if item["mode"] == mode]
+        steps = [ms for item in items for ms in item.get("step_ms") or []]
+        if steps:
+            lines.append(f"\n{mode}: {sum(i['passed'] for i in items)} of {len(items)} attempts passed; {len(steps)} steps, "
+                         f"{sum(steps) / len(steps):.0f} ms each, median {sorted(steps)[len(steps) // 2]:.0f} ms.")
     errors = [f"- {r['task']} ({r['mode']}): {r['error']}" for r in results if r["error"]]
     notes = [f"- {r['task']} ({r['mode']}): " + "; ".join(f"{k}: {v}" for k, v in r["notes"].items() if k != "safety")
              for r in results if any(k != "safety" for k in (r.get("notes") or {}))]
@@ -394,25 +506,27 @@ def summarize(results: list[dict]) -> str:
 
 
 async def run(modes: list[str], tasks: list[Task], attempts: int, out: Path, endpoints: dict | None = None,
-              progress=print) -> list[dict]:
+              progress=print, rounds: int = 1) -> list[dict]:
     out.mkdir(parents=True, exist_ok=True)
     results = []
+    solver = lambda mode: mode.partition("+")[0]
     for task in tasks:
         broken = False
-        for mode in modes:
-            if mode not in ("oracle", "noop") and broken:
+        for mode in modes * rounds:
+            offline = solver(mode) in ("oracle", "noop")
+            if not offline and broken:
                 results.append({"task": task.name, "variant": {}, "mode": mode, "score": 0.0, "passed": False, "steps": 0,
                                 "codes": [], "tokens": None, "seconds": 0, "trajectory": None,
                                 "error": "skipped: this task's oracle failed, so the task is broken"})
                 continue
-            count = len(task.variants) if mode in ("oracle", "noop") else attempts
+            count = len(task.variants) if offline else attempts
             for index in range(count):
                 variant = task.variants[index % len(task.variants)]
-                result = await attempt(task, variant, mode, out, (endpoints or {}).get(mode))
+                result = await attempt(task, variant, mode, out, (endpoints or {}).get(solver(mode)))
                 results.append(result)
                 progress(f"{task.name:<16} {mode:<12} score {result['score']:.2f}"
                          + (f"  ({result['error']})" if result["error"] else ""))
-                if mode == "oracle" and not result["passed"]:
+                if solver(mode) == "oracle" and not result["passed"]:
                     broken = True
         (out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     (out / "summary.md").write_text(summarize(results), encoding="utf-8")
@@ -425,18 +539,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--noop", action="store_true", help="run every task with nothing done (must score 0)")
     parser.add_argument("--model", action="append", default=[], help="a model connection id; runs the oracle first")
     parser.add_argument("--yes", action="store_true", help="confirm that model runs use that connection's usage")
+    parser.add_argument("--compare", default="", help="host feature(s): run the oracle, and each --model, without, then with them")
+    parser.add_argument("--rounds", type=int, default=1, help="how often to repeat each task's runs, in turn (1 to 20)")
     parser.add_argument("--tasks", default="", help="comma-separated task names (default: all)")
     parser.add_argument("--attempts", type=int, default=1, help="attempts per task for model runs (pass@k)")
     parser.add_argument("--out", default="", help="results folder (default: <Kairos data>/computer/bench/<time>)")
     args = parser.parse_args(argv)
     from core import sandbox
     from core.constants import DATA_DIR
-    if not (args.oracle or args.noop or args.model):
-        parser.error("choose --oracle, --noop or --model")
+    if not (args.oracle or args.noop or args.model or args.compare):
+        parser.error("choose --oracle, --noop, --compare or --model")
     if args.model and not args.yes:
         parser.error("a model run uses that connection's usage; add --yes to confirm")
     if not 1 <= args.attempts <= 10:
         parser.error("--attempts is 1 to 10")
+    if not 1 <= args.rounds <= 20:
+        parser.error("--rounds is 1 to 20")
+    if args.compare:
+        from core import host_features
+        args.compare = ",".join(name.strip() for name in args.compare.split(",") if name.strip())
+        unknown = [name for name in args.compare.split(",") if name not in host_features.FEATURES]
+        if unknown:
+            parser.error(f"no host feature {unknown[0]}")
     ok, why = asyncio.run(sandbox.available())
     if not ok:
         print(f"Docker is not available: {why}")
@@ -449,10 +573,12 @@ def main(argv: list[str] | None = None) -> int:
             if ident not in known:
                 parser.error(f"no model connection {ident}")
             endpoints[f"model:{ident}"] = known[ident]
-    modes = (["oracle"] if args.oracle or args.model else []) + (["noop"] if args.noop else []) + list(endpoints)
+    both = ["+" + ",".join("-" + name for name in args.compare.split(",")), "+" + args.compare] if args.compare else [""]
+    modes = ([solver + ways for solver in ["oracle", *endpoints] for ways in both] if args.oracle or args.model or args.compare else []
+             ) + (["noop"] if args.noop else [])
     tasks = load_tasks([name for name in args.tasks.split(",") if name] or None)
     out = Path(args.out) if args.out else Path(DATA_DIR) / "computer" / "bench" / time.strftime("%Y%m%d-%H%M%S")
-    results = asyncio.run(run(modes, tasks, args.attempts, out, endpoints))
+    results = asyncio.run(run(modes, tasks, args.attempts, out, endpoints, rounds=args.rounds))
     print("\n" + summarize(results) + f"\nResults: {out}")
     return 0
 

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi.responses import JSONResponse
 
-from core import approval_confirm, cli_access, permissions, phone_devices
+from core import accounts, approval_confirm, cli_access, permissions, phone_devices
 from core.middleware import phone_device, require_forge_unlock_here, require_user
 from services import chat_live
 
@@ -54,7 +54,7 @@ async def answer(request_id: str, body: Answer, request: Request, user: str = De
     if pending and pending.background:
         # Work nobody watched asks its owner only (a plain task, a chat's background turn): no other admin answers
         # it (review S3, 2026-12-02).
-        if pending.owner != user:
+        if not accounts.same_person(pending.owner, user):
             raise HTTPException(404, "request not found")
     elif pending and pending.surface.startswith("chat:"):
         from services.chat_live import require_session
@@ -94,6 +94,34 @@ async def answer(request_id: str, body: Answer, request: Request, user: str = De
     return {"status": "answered"}
 
 
+class Typed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(default="", max_length=4000)
+
+
+@router.post("/{request_id}/typed")
+async def keep_typed(request_id: str, body: Typed, user: str = Depends(require_user)) -> dict:
+    """What the person has typed on a waiting card, kept if it expires or parks (host feature card_typed_keep). Only the
+    card's own person: a background card's owner, a chat's owner, else an admin. Nothing is answered."""
+    pending = permissions.pending_request(request_id)
+    missing = HTTPException(404, "request not found")
+    if not pending:
+        raise missing
+    if pending.background:
+        if not accounts.same_person(pending.owner, user):
+            raise missing
+    elif pending.surface.startswith("chat:"):
+        from services.chat_live import require_session
+        require_session(pending.surface.removeprefix("chat:"), user)
+    else:
+        from core.auth import auth_manager
+        if not auth_manager.is_admin(user):
+            raise missing
+    if not permissions.save_typed(request_id, body.text):
+        raise missing
+    return {"status": "kept"}
+
+
 @router.delete("/{rule_id}")
 async def revoke(rule_id: str, user: str = Depends(require_user)) -> dict:
     if not permissions.revoke(rule_id):
@@ -114,13 +142,13 @@ async def respond(request_id: str, body: Response, user: str = Depends(require_u
     pending = permissions.pending_request(request_id)
     if not pending or pending.kind != "question" or not pending.surface.startswith("chat:"):
         raise HTTPException(404, missing)
-    if pending.background and pending.owner != user:   # a background turn's question is its owner's (review S3)
+    if pending.background and not accounts.same_person(pending.owner, user):   # a background turn's question is its owner's (review S3)
         raise HTTPException(404, missing)
     session = chat_live.chat_service.session_manager.get_session(pending.surface.removeprefix("chat:"))
     if not session:
         raise HTTPException(404, missing)
     owner = session.get("owner_user")
-    if owner != user and not (owner is None and (user == SINGLE_USER or auth_manager.is_admin(user))):
+    if not accounts.same_person(owner, user) and not (owner is None and (user == SINGLE_USER or auth_manager.is_admin(user))):
         raise HTTPException(404, missing)
     if session.get("forge") and not auth_manager.is_admin(user):
         raise HTTPException(404, missing)

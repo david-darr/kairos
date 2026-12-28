@@ -1,6 +1,8 @@
 import { api, el, customSelect, toast, confirmDialog } from "../api.js";
 import { runHistory } from "../runHistory.js";
 import { runNow } from "../taskRunNow.js";
+import { taskDefaultName } from "../defaultModel.js";
+import { accessPausedCard } from "../fieldRunCards.js";
 
 // The work board (Hermes track 2026-09-23, after Hermes's kanban): one-off
 // cards Kairos works through by itself. The task loop claims one Ready card at
@@ -16,8 +18,8 @@ const POLL_MS = 5000;
 // The header and the add form are built once; only the columns refresh, so a
 // card being typed is never wiped by the board updating itself.
 export async function renderBoard(host) {
-  const [cards, models, agents] = await Promise.all([loadCards(), api("/api/models").catch(() => []),
-                                                     api("/api/agents").catch(() => [])]);
+  const [cards, models, agents, runsOn] = await Promise.all([loadCards(), api("/api/models").catch(() => []),
+    api("/api/agents").catch(() => []), api("/api/models/tasks-default", { toast: false }).catch(() => null)]);
   host.innerHTML = "";
   const columns = el("div", { class: "task-board" });
   host.append(
@@ -25,10 +27,11 @@ export async function renderBoard(host) {
     el("div", { class: "meta", style: "margin:4px 0 12px;", text:
       "One-off work Kairos does by itself. Ready cards run one at a time; results wait in Review for you. "
       + "A card can wait for others and gets their results." }),
-    addForm(columns, cards, models),
+    addForm(columns, cards, models, runsOn),
     columns,
   );
   columns.models = models;
+  columns.runsOn = runsOn;
   columns.agents = new Map(agents.map((a) => [a.id, a]));
   // Cards whose run history is open, kept open across the board's redraws.
   columns.openHistory = new Set();
@@ -77,18 +80,18 @@ function watch(columns, cards) {
   }
 }
 
-function modelOptions(models, selected = "") {
+function modelOptions(models, runsOn, selected = "") {
   return [
-    el("option", { value: "", text: "Claude (default)", ...(selected ? {} : { selected: "" }) }),
+    el("option", { value: "", text: taskDefaultName(models, runsOn), ...(selected ? {} : { selected: "" }) }),
     ...models.map((m) => el("option", { value: m.id, text: m.name, ...(m.id === selected ? { selected: "" } : {}) })),
   ];
 }
 
-function addForm(columns, cards, models) {
+function addForm(columns, cards, models, runsOn) {
   const form = el("details", { class: "disclosure-panel" });
   const nameInput = el("input", { placeholder: "e.g. Draft the release notes" });
   const promptInput = el("textarea", { rows: "3", placeholder: "What should Kairos do? Be as specific as you would with a person." });
-  const modelSelect = customSelect({}, modelOptions(models));
+  const modelSelect = customSelect({}, modelOptions(models, runsOn));
   const waitSelect = customSelect({}, [
     el("option", { value: "", text: "Nothing" }),
     ...cards.filter((c) => c.status !== "done").map((c) => el("option", { value: c.id, text: c.name })),
@@ -130,7 +133,7 @@ function cardEl(columns, card, byId, modelName) {
   const last = [...(card.comments || [])].reverse().find((c) => c.kind === "result" || c.kind === "error");
   const agent = card.agent_id ? columns.agents?.get(card.agent_id) : null;
   const meta = [
-    agent ? agent.name : card.agent_id ? "a deleted agent" : card.endpoint_id ? modelName.get(card.endpoint_id) || "a removed model" : "Claude",
+    agent ? agent.name : card.agent_id ? "a deleted agent" : card.endpoint_id ? modelName.get(card.endpoint_id) || "a removed model" : taskDefaultName(columns.models, columns.runsOn),
     waiting.length ? `waits for ${waiting.map((d) => byId.get(d)?.name || "a deleted card").join(", ")}` : "",
     card.attempts && card.status !== "done" ? `attempt ${card.attempts} of 3` : "",
     card.trigger ? `from trigger ${card.trigger.name}` : "",
@@ -140,6 +143,13 @@ function cardEl(columns, card, byId, modelName) {
     el("div", { class: "board-card-name", text: card.name }),
     el("div", { class: "meta", text: meta }),
   ]);
+  // It would be taken up by itself on an API key nobody chose for it (services/key_consent.py).
+  if (card.status === "ready" && card.access_check?.problems?.length) {
+    node.append(accessPausedCard(card.access_check, { onFix: async () => {
+      try { await api(`/api/tasks/${card.id}/allow-key`, { method: "POST" }); } catch (problem) { toast(problem.message, "error"); }
+      await refreshColumns(columns);
+    } }));
+  }
   if (last) {
     node.append(el("details", { class: "board-card-output", ...(card.status === "review" || card.status === "blocked" ? { open: "" } : {}) }, [
       el("summary", { text: last.kind === "error" ? "Last error" : "Result" }),

@@ -42,9 +42,11 @@ Safety properties, because this touches a user's real memory:
 import logging
 import os
 import re
+import time
 from typing import Optional
 
 from core.vault import resolve_vault_dir
+from core.vault_graph import NoteRefused
 from services.notes_service import notes_service
 
 logger = logging.getLogger(__name__)
@@ -87,14 +89,22 @@ def parse_task_file(path: str, strict: bool = False) -> Optional[list[dict]]:
     """[{heading, line, text, completed}] for every checkbox item. An unreadable
     file is [] (None when strict, so the caller can tell it from an empty one)."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            lines = f.read().splitlines()
+        with open(path, "rb") as f:
+            text = f.read().decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None if strict else []
+    return _items(text)
 
-    items = []
-    heading = "General"
-    for line in lines:
+
+def _items(text: str) -> list[dict]:
+    """The checkbox items of a note's text. `at` is where the line starts, `nth` its place among equal lines under
+    the same heading, so that of two equal tasks each keeps its own card and its own tick."""
+    items: list[dict] = []
+    equal: dict[tuple, int] = {}
+    heading, at = "General", 0
+    for whole in text.splitlines(keepends=True):
+        start, line = at, whole.splitlines()[0]
+        at += len(whole)
         heading_match = _HEADING_RE.match(line)
         if heading_match:
             heading = heading_match.group(1).strip()
@@ -105,11 +115,15 @@ def parse_task_file(path: str, strict: bool = False) -> Optional[list[dict]]:
         body = box.group(2).strip()
         if not body or body.lower() in _EMPTY_MARKERS:
             continue
+        key = (heading, _norm_line(line))
+        equal[key] = equal.get(key, -1) + 1
         items.append({
             "heading": heading,
             "line": line,          # exact original, for write-back matching
             "text": _display_text(body),
             "completed": box.group(1).lower() == "x",
+            "nth": equal[key],
+            "at": start,
         })
     return items
 
@@ -131,6 +145,9 @@ def sync_from_vault() -> dict:
     for note in notes_service.list_notes(include_dismissed=True):
         if note.get("vault_source"):
             index.setdefault(_note_key(note), []).append(note)
+    # Equal lines: the first card belongs to the first line, and so on. Cards from before the place was kept go by age.
+    for same in index.values():
+        same.sort(key=lambda n: (n["vault_source"].get("nth", 0), n["created_at"]))
     matched: set[str] = set()
     legacy_matched = False   # a note imported before notes carried their vault matched this vault
     sources: dict[str, dict] = {}   # note id -> vault_source to store (tag, line, unsynced)
@@ -153,7 +170,8 @@ def sync_from_vault() -> dict:
                 created = notes_service.create_note(
                     text=item["text"],
                     project=item["heading"],
-                    vault_source={"file": filename, "line": item["line"], "heading": item["heading"], "vault": tag},
+                    vault_source={"file": filename, "line": item["line"], "heading": item["heading"], "vault": tag,
+                                  **_place(item)},
                     completed=item["completed"],
                 )
                 matched.add(created["id"])
@@ -166,8 +184,8 @@ def sync_from_vault() -> dict:
                 # A tick made in the vault changes the line: keep the stored
                 # original in step so the app's write-back still matches. The
                 # vault tag follows the note to wherever its line was found.
-                new_source = {k: v for k, v in source.items() if k != "unsynced"}
-                new_source.update(line=item["line"], heading=item["heading"], vault=tag)
+                new_source = {k: v for k, v in source.items() if k not in ("unsynced", "nth")}
+                new_source.update(line=item["line"], heading=item["heading"], vault=tag, **_place(item))
                 if new_source != source:
                     sources[existing["id"]] = new_source
                 if existing.get("dismissed"):
@@ -219,12 +237,16 @@ def sync_from_vault() -> dict:
 def write_back_completion(note: dict, completed: bool) -> bool:
     """Flip a single checkbox in the vault file to match the app.
 
-    Deliberately narrow: it finds the one line equal to the imported
-    original and rewrites only that line's `[ ]`/`[x]`. Everything else in
-    the file — indentation, links, wording, other lines — is preserved
-    byte-for-byte. If the line can't be found (the user edited or moved it
-    in Obsidian), nothing is written and the next sync_from_vault() will
-    reconcile from the vault instead of guessing."""
+    Deliberately narrow: it finds the line the card was imported from (of
+    equal lines, the one in its place) and writes one character into the file that is there. Nothing
+    else in it is touched (line endings, encoding, rights, links), no new
+    file and no space is needed, and a program that keeps the note open does
+    not stand in the way. If the line can't be found (the user edited or
+    moved it in Obsidian), nothing is written and the next sync_from_vault()
+    will reconcile from the vault instead of guessing.
+
+    Raises vault_graph.NoteRefused when the note is there but cannot be
+    written, after about half a second."""
     source = note.get("vault_source") or {}
     filename, original = source.get("file"), source.get("line")
     if not filename or not original:
@@ -233,42 +255,67 @@ def write_back_completion(note: dict, completed: bool) -> bool:
     path = os.path.join(resolve_vault_dir(), filename)
     if not os.path.isfile(path):
         return False
-
-    try:
-        with open(path, "r", encoding="utf-8", newline="") as f:
-            content = f.read()
-    except OSError:
-        return False
-
-    lines = content.splitlines(keepends=True)
-    target_idx = None
-    for i, line in enumerate(lines):
-        if line.rstrip("\r\n") == original:
-            target_idx = i
+    if not os.access(path, os.W_OK):
+        raise NoteRefused(path, f"{filename} is read-only, so the tick was not saved.")
+    for attempt in range(10):
+        try:
+            updated = _set_box(path, note, completed)
             break
-    if target_idx is None:
-        logger.info("vault_sync: source line no longer present, skipping write-back")
-        return False
-
-    line = lines[target_idx]
-    new_box = "[x]" if completed else "[ ]"
-    updated = re.sub(r"\[[ xX]\]", new_box, line, count=1)
-    if updated == line:
-        return False
-    lines[target_idx] = updated
-
-    try:
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.writelines(lines)
-    except OSError:
-        logger.exception("vault_sync: couldn't write back to %s", filename)
+        except PermissionError as problem:
+            if attempt == 9:
+                raise NoteRefused(path, f"{filename} is in use by another program, so the tick was not saved. "
+                                        "Try again in a moment.") from problem
+            time.sleep(0.05)
+        except UnicodeDecodeError as problem:
+            raise NoteRefused(path, f"{filename} is not saved as UTF-8 text, so the tick was not saved. "
+                                    "Save the note as UTF-8, then tick it again.") from problem
+        except NoteRefused:
+            raise
+        except OSError as problem:
+            raise NoteRefused(path, f"{filename} could not be written, so the tick was not saved.") from problem
+    if updated is None:
+        logger.info("vault_sync: nothing to change in %s, skipping write-back", filename)
         return False
 
     # Keep the stored original in step, so a later toggle still matches.
-    source["line"] = updated.rstrip("\r\n")
+    source["line"] = updated
     notes_service.update_note(note["id"], write_back=False, vault_source=source)
-    logger.info("vault_sync: wrote %s back to %s", new_box, filename)
+    logger.info("vault_sync: wrote a tick back to %s", filename)
     return True
+
+
+def _set_box(path: str, note: dict, completed: bool) -> Optional[str]:
+    """Put x or a space in the box of this card's line, in place, and return the line as it is now. None: no such line,
+    or it already says so."""
+    with open(path, "r+b", buffering=0) as f:
+        text = f.read().decode("utf-8")
+        item = _find(_items(text), note, path)
+        if item is None or item["completed"] == completed:
+            return None
+        line = item["line"]
+        box, mark = _BOX_RE.search(line).start() + 1, "x" if completed else " "
+        f.seek(len((text[:item["at"]] + line[:box]).encode("utf-8")))
+        f.write(mark.encode("ascii"))
+        return line[:box] + mark + line[box + 1:]
+
+
+def _find(items: list[dict], note: dict, path: str) -> Optional[dict]:
+    """The card's own line: by its place among equal ones under its heading. Under another heading by now (renamed or
+    moved in Obsidian): the only such line, and never one of several by guessing."""
+    _, heading, line = _note_key(note)
+    same = [i for i in items if _norm_line(i["line"]) == line]
+    here = [i for i in same if i["heading"] == heading]
+    if here:
+        nth = note["vault_source"].get("nth", 0)
+        return here[nth] if nth < len(here) else None
+    if len(same) > 1:
+        raise NoteRefused(path, f"{os.path.basename(path)} has this task more than once, under other headings than "
+                                "before, so the tick was not saved. Sync the vault, then tick it again.")
+    return same[0] if same else None
+
+
+def _place(item: dict) -> dict:
+    return {"nth": item["nth"]} if item["nth"] else {}
 
 
 def _norm_line(line: str) -> str:
@@ -278,7 +325,7 @@ def _norm_line(line: str) -> str:
 def _note_key(note: dict) -> tuple:
     source = note["vault_source"]
     # Notes imported before the heading was stored carry it as their project.
-    return (source.get("file"), source.get("heading", note["project"]), _norm_line(source.get("line") or ""))
+    return (source.get("file"), source.get("heading", note.get("project")), _norm_line(source.get("line") or ""))
 
 
 def sync_on_startup() -> None:

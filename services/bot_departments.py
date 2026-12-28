@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import tempfile
 import threading
 import time
 import unicodedata
@@ -18,7 +17,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from core.atomic_io import write_json_atomic
+from core.atomic_io import _replace, temp_beside, write_json_atomic
 from core.constants import DATA_DIR
 from services import bot_attention
 
@@ -266,13 +265,13 @@ def put_instructions(ident, text, expected_hash, user=None, *, source=None):
             raise HTTPException(409, "Team instructions changed. Reload them first")
         path = directory(ident, user) / "instructions.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(dir=path.parent)
+        fd, temporary = temp_beside(path, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
                 stream.write(text)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, path)
+            _replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
         data = _sync()
@@ -446,13 +445,25 @@ def team_block(bot_id):
             "search_team_memory finds facts the team keeps, and propose_team_memory suggests a new one for the person to accept.")
 
 
-def context_blocks(bot_id):
+def folder_note(folder):
+    """What a lead is told, before it hands work on, about the folder its conversation works in: a teammate's run stays
+    in the vault and that bot's own folder (core/brain.py fence_roots), so all its work there would be refused."""
+    from core.vault import chosen_vault_dir
+    from services.bot_team_dispatch import _inside
+    if not folder or _inside(folder, [chosen_vault_dir()]):
+        return ""
+    return (f"This conversation works in the folder {_line(folder, 300)}. Teammates cannot open that folder: anything they "
+            "try to read or change there is refused. Before you hand work on, put everything it needs into your message, "
+            "and do the parts that need the folder yourself.")
+
+
+def context_blocks(bot_id, folder=None):
     """The team's part of a turn (bot_turn_context.prepare): its instructions, its shared memory, a short "your team"
     block and, for a Chief (or Kip standing in as one), the Chief of Staff prompt with the live roster. A bot in no
     team gets none of it."""
     from services import bot_team_memory, bot_chief
     team = team_of(bot_id)
-    blocks = []
+    blocks, block = [], ""
     if team:
         text = instructions(team["id"])["text"]
         from core.untrusted import wrap_untrusted
@@ -471,4 +482,7 @@ def context_blocks(bot_id):
     chief = bot_chief.prompt(bot_id)
     if chief:
         blocks.append(chief)
+    note = folder_note(folder) if block or chief else ""
+    if note:
+        blocks[-1] += "\n" + note      # beside the words on how to hand work on
     return blocks

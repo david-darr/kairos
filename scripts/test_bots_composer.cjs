@@ -145,6 +145,18 @@ global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventL
     await assert.rejects(ctl.send(), /Conflict/);
     assert.equal(draft.read().text, 'second', 'a 409 frees the text');
     assert.equal(draft.outbox(), null);
+    // A refused password leaves neither the box nor the saved draft holding it.
+    const guard = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'services', 'password_guard.py'), 'utf8');
+    assert.match(guard, /LINE = \("That message has a password in it/, 'the words the composer looks for are the server\'s');
+    const refusal = Object.assign(new Error('422: That message has a password in it, so I did not send it.'), { status: 422 });
+    assert.equal(C.isPasswordRefusal(refusal), true);
+    assert.equal(C.isPasswordRefusal(Object.assign(new Error('422: Too long'), { status: 422 })), false, 'another refusal keeps the words');
+    const guarded = draftFor();
+    guarded.update({ text: 'my password is hunter2!' });
+    const sendGuarded = C.createSendController({ draft: guarded, flushSettings: async () => ({ ok: true }), getLeaf: () => 'leaf-1', request: async () => { throw refusal; } });
+    await assert.rejects(sendGuarded.send(), /password/);
+    assert.equal(guarded.read().text, '', 'the draft is cleared');
+    assert.equal(guarded.outbox(), null, 'and nothing is kept to retry');
     mode = 'slow'; draft.update({ text: 'third' });
     const sending = ctl.send();
     assert.equal(ctl.send(), sending, 'a second press shares the running send');
@@ -254,6 +266,33 @@ global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventL
     form = 'phone'; comp.paint(); assert.equal(root.dataset.form, 'phone');
     comp.dispose();
     assert.equal(host.children.length, 0, 'dispose removes the composer');
+  }
+
+  // Edit of a waiting message, with the page's own function (botsChat.js), the real draft, uploader and composer: everything it
+  // carried comes back, beside what was being written.
+  {
+    const A = await load('botsChatAttachments.js');
+    const source = require('node:fs').readFileSync(path.join(__dirname, '..', 'static', 'js', 'botsChat.js'), 'utf8').replace(/\r\n/g, '\n');
+    const from = source.indexOf('  async function editQueued('), code = source.slice(from, source.indexOf('\n  }\n', from) + 5);
+    assert.ok(from > 0, 'editQueued is in botsChat.js');
+    const editing = (taken, typed = {}, files = []) => {
+      const draft = draftFor(); if (Object.keys(typed).length) draft.update(typed);
+      const uploader = A.createUploader({ upload: async () => ({}), initialIds: files }), asked = [], notices = [];
+      const comp = C.mountBotsComposer(new Node_('div'), { draft, uploader, name: 'Scout', form: () => 'simple', submit: async () => {}, queue: {} });
+      comp.notice = text => notices.push(text);
+      const scope = { call: async url => { asked.push(url); return { queue_id: 'q1', draft: taken, items: [] }; }, enc: String, sid: 's1', composer: comp, draft, uploader, refreshState: async () => {}, MAX_STAGED: A.MAX_STAGED };
+      return { edit: new Function(...Object.keys(scope), `${code}\nreturn editQueued;`)(...Object.values(scope)), draft, uploader, comp, asked, notices };
+    };
+    const waiting = { id: 'q1', text: 'read this', attachment_ids: ['f1'], attachments: [{ id: 'f1', filename: 'plan.pdf' }], reply_to_id: 'm4', citations: [{ message_id: 'm4', quote: 'the second part' }], mode: 'goal' };
+    const plain = editing(waiting); await plain.edit(waiting);
+    const back = plain.draft.read();
+    assert.deepEqual([back.text, back.reply_to_id, back.mode, back.attachment_ids], ['read this', 'm4', 'goal', ['f1']], 'words, reply, goal mark and file');
+    assert.deepEqual(back.citations, waiting.citations, 'and its quote');
+    assert.deepEqual(plain.uploader.items().map(i => i.name), ['plan.pdf'], 'the file is seen in the box, by name');
+    const both = editing({ ...waiting, reply_to_id: null, citations: [], mode: null }, { text: 'and then', reply_to_id: 'm9', attachment_ids: ['mine'] }, ['mine']); await both.edit(waiting);
+    assert.deepEqual([both.draft.read().text, both.draft.read().reply_to_id, both.draft.read().attachment_ids], ['read this\nand then', 'm9', ['mine', 'f1']], 'what was being written keeps its own');
+    const full = editing(waiting, {}, Array.from({ length: A.MAX_STAGED }, (_, i) => `own-${i}`)); await full.edit(waiting);
+    assert.deepEqual([full.asked.length, full.notices.length], [0, 1], 'no room for its files: it stays in the queue, and that is said');
   }
   console.log('PASS: bots composer keys, round button, menus, send controller and mounted behaviour.');
 })().catch(error => { console.error(error); process.exit(1); });

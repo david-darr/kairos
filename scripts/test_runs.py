@@ -271,6 +271,45 @@ class CodexTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.turn([{"type": "turn.failed", "error": {"message": "bad model"}}])
 
+    async def test_a_resumed_turn_that_may_have_acted_is_not_started_again_and_the_person_is_told(self):
+        """A resume that fails is run again on a fresh thread. One that had done more than look could post, send or change the same
+        thing twice (F176)."""
+        from services import chat_service
+
+        class Fails(FakeProc):
+            async def wait(self):
+                return 1
+
+        started = lambda **item: {"type": "item.started", "item": {"id": "s", **item}}
+        posts = started(id="p", type="mcp_tool_call", server="linkedin", tool="create_post", arguments={"text": "Lantern is out."})
+        reads = started(type="web_search", query="lantern")
+        for name, lines, used in (("no step", [], None), ("a look", CODEX_TURN[1:3], None), ("a search", [reads], None),
+                                  ("a command", CODEX_TURN[1:4], "a command"), ("cut off in the command", [started(type="command_execution", command="git push")], "a command"),
+                                  ("a post", [reads, posts], "create post")):
+            with self.subTest(name):
+                brain, again = CodexBrain(vault_dir=environment.name), []
+                brain.thread_id = "old"
+
+                async def second(text):
+                    again.append(text)
+                    yield runs.result(False)
+
+                stderr = asyncio.create_task(asyncio.sleep(0, result=b""))
+                error = None
+                with patch.object(brain, "_run_process", second):
+                    try:
+                        await collect(brain._consume_process(Fails(lines), stderr, False, "x"))
+                    except RuntimeError as e:
+                        error = e
+                self.assertIsNone(brain.thread_id, "the next message starts a fresh thread either way")
+                if used is None:
+                    self.assertEqual((again, error), (["x"], None))
+                    continue
+                self.assertEqual(again, [])
+                words = chat_service.failure_words(error)
+                self.assertIn(f"did not run it again, because it may already have acted. It had already used: {used}.", words)
+                self.assertNotIn("exited with an error", words)
+
     async def test_reply_excludes_progress_with_or_without_a_phase(self):
         def message(text, **fields):
             return {"type": "item.completed", "item": {"type": "agent_message", "text": text, **fields}}
@@ -368,20 +407,32 @@ class ExternalTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(items[-1].data["usage_complete"], "a call that reported nothing leaves usage incomplete")
 
     async def test_whole_reply_callers_make_plain_requests(self):
-        """send_message and tasks read whole replies (stream=False): a server
-        that rejects tools gets one plain request through the same boundary,
-        as run_turn always sent, never a token stream."""
+        """send_message and tasks read whole replies (stream=False): in a chat a
+        server that rejects tools gets one plain request through the same
+        boundary, as run_turn always sent, never a token stream. In a task, and
+        once a tool has run, that is a failed run, never a plain answer."""
         request = openai_compatible.httpx.Request("POST", "http://fake")
         rejected = openai_compatible.httpx.HTTPStatusError(
             "bad", request=request, response=openai_compatible.httpx.Response(400, request=request))
-        endpoint = Scripted(reply(tool_call()), rejected, reply({"role": "assistant", "content": "plain"}))
-        with patch.object(openai_compatible, "_post_chat", new=endpoint):
-            outcome = await runs.complete(self.brain(), "hi", runs.RunContext("task"))
-        self.assertEqual(outcome.text, "plain")
-        self.assertEqual((len(endpoint.bodies), outcome.tool_calls), (3, 1))
+        endpoint = Scripted(rejected, reply({"role": "assistant", "content": "plain"}))
+        brain = self.brain()
+        brain._messages += [{"role": "assistant", "content": None, "tool_calls": [{"id": "old", "type": "function",
+                             "function": {"name": "search_vault", "arguments": "{}"}}]},
+                            {"role": "tool", "tool_call_id": "old", "content": "an earlier turn's"}]
+        with patch.object(openai_compatible, "_post_chat", new=endpoint), patch.object(brain, "_watched", return_value=True):
+            outcome = await runs.complete(brain, "hi", runs.RunContext("chat"))
+        self.assertEqual(outcome.text, openai_compatible.NO_TOOLS_LINE + "plain")
+        self.assertEqual(len(endpoint.bodies), 2)
         self.assertNotIn("tools", endpoint.bodies[-1])
+        self.assertNotIn("stream", endpoint.bodies[-1])
         self.assertFalse(any(m.get("role") == "tool" for m in endpoint.bodies[-1]["messages"]),
                          "the plain retry carries text only")
+        for before, watched in (((), False), ((reply(tool_call()),), True)):
+            endpoint, brain = Scripted(*before, rejected), self.brain()
+            with patch.object(openai_compatible, "_post_chat", new=endpoint), patch.object(brain, "_watched", return_value=watched):
+                with self.assertRaises(openai_compatible.httpx.HTTPStatusError):
+                    await runs.complete(brain, "hi", runs.RunContext("task"))
+            self.assertEqual(len(endpoint.bodies), len(before) + 1)
 
     async def test_a_stop_mid_tool_is_unconfirmed_and_the_history_stays_valid(self):
         running = asyncio.Event()
@@ -418,7 +469,7 @@ class HomeUsageTests(unittest.IsolatedAsyncioTestCase):
         self.sid = session_manager.create_session("runs")["id"]
         patch.object(chat_service, "_resolve_endpoint", return_value=LOCAL).start()
         patch("core.model_endpoints.resolve_runtime", return_value=("http://fake", "local-model", None, None)).start()
-        patch.object(chat_service, "_run_context", side_effect=lambda *a: runs.RunContext("chat")).start()
+        patch.object(chat_service, "_run_context", side_effect=lambda *a, **_: runs.RunContext("chat")).start()
         patch.object(chat_service.file_checkpoints, "around_turn", no_checkpoint).start()
 
     async def asyncTearDown(self):

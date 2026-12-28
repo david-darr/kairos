@@ -805,7 +805,9 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
                  "tab_hooks": Mock(reconcile=AsyncMock(), stop_all=AsyncMock()),
                  "start_store_watch": Mock(), "stop_store_watch": AsyncMock(),
                  # A backup restored before the imports (core/backup.py); none here.
-                 "_RESTORED": None}
+                 "_RESTORED": None,
+                 # A store another program holds is waited for while Kairos starts (core/start_stores.py), not once it serves.
+                 "_start_stores": Mock()}
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), scope)
         application = FastAPI()
         # New live services stay isolated too (2026-10-15). Exercise both a
@@ -842,6 +844,8 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
                     for collaborator in [*scope.values(), *isolated.values()]:
                         if isinstance(collaborator, Mock):
                             collaborator.reset_mock(side_effect=True)
+                    heard = []      # what the scheduler reports as it starts (a run Kairos was closed in) reaches the phone too
+                    scope["task_scheduler"].start.side_effect = lambda: heard.append(isolated["bot_push"].called)
                     failure = RuntimeError("startup failure" if startup_failure else "fixture failure")
                     if startup_failure:
                         scope["mobile_notifications"].start.side_effect = failure
@@ -851,6 +855,7 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
                                 self.fail("startup should fail before serving")
                             raise failure
                     self.assertIs(caught.exception, failure, "cleanup must preserve the original error")
+                    self.assertEqual(heard, [True], "the phone notices listen before the scheduler starts")
                     swarm.startup.assert_awaited_once_with(application)
                     swarm.shutdown.assert_awaited_once_with(application)
                     self.assertEqual(isolated["call_recovery"].await_count, 0 if startup_failure else 1)
@@ -869,6 +874,8 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
                     scope["chat_service"].shutdown.assert_awaited_once()
                     scope["llamacpp_engine"].stop.assert_called_once()
                     warmup.assert_called()
+                    scope["_start_stores"].begin.assert_called_once()
+                    self.assertEqual(scope["_start_stores"].end.call_count, 0 if startup_failure else 1)
 
 
 if __name__ == "__main__":

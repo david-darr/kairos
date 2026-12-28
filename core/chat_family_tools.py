@@ -12,7 +12,8 @@ NAMES = ("start_chat", "message_chat")
 def _refusal(ctx) -> str | None:
     if not ctx.session_id:
         return "Not run: only a chat can start other chats."
-    if ctx.agent_id:
+    from core import chat_bot
+    if ctx.agent_id and chat_bot.answering_here(ctx.session_id) != ctx.agent_id:
         return "Not run: a bot's conversation cannot start chats."
     return None
 

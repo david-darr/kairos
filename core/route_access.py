@@ -37,8 +37,10 @@ Patterns are matched with `fullmatch` against the request path (a route template
 segment in the test). Only the path and method matter here: what each route then demands of the caller (sign-in,
 admin, machine access) is still decided by its own dependencies.
 
-A tab a person made is not in this table: its routes are not Kairos's own. One under an address this table does serve is
-judged by the tab, never by the address (core/remote_tunnel.py `_tab_may_answer`).
+A custom tab a person made is not in this table: its routes are not Kairos's own. `classify()` answers None for them, so
+they are refused by default; core/remote_tunnel.py `_tab_may_answer` then lets one through only when the tab itself
+declared it and the signed-in account can see that tab. Nothing this table names can be opened that way, and a tab's route under an
+address this table does serve is judged the same way, never by the address (`user_tab_answering`).
 """
 import re
 from typing import Optional
@@ -90,6 +92,16 @@ _DESKTOP = r"""
 /api/system/backup(/.*)?
 /api/system/wipe(-kinds)?
 /api/system/(diagnostics|logs|logs/files)
+# Making, listing and revoking a watchdog token (a new credential): this computer only. The status route itself is PUBLIC.
+/api/system/watchdog-tokens(/.*)?
+# The owner's hourly cap on bots a chat may make: a safety setting, changed on this computer only.
+PUT /api/bot-manage/cap
+# A setting only this computer changes, asked for in a chat: its card is pressed here (routes/chat_settings_routes.py).
+/api/chat-settings/here/.*
+# A connector grant is answered by the signed-in owner on this computer only (services/connector_grants.py).
+/api/connector-grants(/.*)?
+# Who may read the automation status, and the backup contact the watchdog emails: the owner's, on this computer only.
+/api/system/watch-(roles|backup|alerts)(/.*)?
 # The sidebar's list of installed tabs is an account read (_ACCOUNT); installing, approving and removing stay here.
 POST,PUT,PATCH,DELETE /api/system/custom-tabs(/.*)?
 GET /api/system/custom-tabs/pending-approvals
@@ -108,10 +120,17 @@ PUT /api/business/brand
 /api/projects/[^/]+/folder
 /api/bot-lifecycle/reports/open-folder
 /api/vault/(sync|obsidian-url)
-/api/sessions/[^/]+/workspace/app/(start|restart|stop)
+/api/sessions/[^/]+/workspace/app/(start|restart|stop|show-window)
+# The repository a chat works in (host feature workspace_repo_actions), its folders and its files: a commit runs the
+# repository's own hooks, and a hook can be a file these routes write. Every write under a chat's workspace is desktop
+# only, one added later too; the exceptions only read a file for a line note, or keep the chat's own Follow choice.
+/api/sessions/[^/]+/workspace/(open|reconnect|repo)(/.*)?
+WRITE /api/sessions/[^/]+/workspace/(?!comments/(anchor|check)$|follow$).*
 /api/sessions/[^/]+/workspace/roots
 /api/sessions/[^/]+/workspace/locate
 POST /api/sessions/[^/]+/workspace
+# A chat's own terminals (host feature workspace_terminal): a shell on this computer, never over the public address.
+/api/sessions/[^/]+/workspace/terminals(/.*)?
 # --- backups of bots, and packages that bring code in ---------------------------------------------------------
 /api/bot-lifecycle/backups/.*
 POST /api/bot-lifecycle/packages/(import|scout)
@@ -121,7 +140,8 @@ POST /api/addons/[^/]+
 /api/store/(?!catalog$).*
 WRITE /api/skills(/.*)?
 WRITE /api/hooks(?!/pause$)(/.*)?
-WRITE /api/mcp-connectors(/.*)?
+# A paired phone's Reconnect (host feature phone_connector_reconnect) is an account route, in _ACCOUNT.
+WRITE /api/mcp-connectors(?!/[^/]+/reconnect$)(/.*)?
 WRITE /api/bots/mcp(/.*)?
 /api/bots/connections/.*
 POST /api/integrations/(api-service|mcp-server|rea)
@@ -174,6 +194,9 @@ GET /s/a/font/[^/]+/[^/]+
 
 _PUBLIC = r"""
 GET /api/health
+# The watchdog's status carries its own proof: a bearer watchdog token, checked and rate-limited by the handler
+# (routes/watchdog_routes.py). Read-only, names and times only; the token opens nothing else.
+GET /api/system/watchdog
 GET /api/auth/status
 POST /api/auth/(login|logout|logout-all|forgot-password|reset-password|switch|sign-out-account)
 GET /api/auth/device-accounts
@@ -195,6 +218,7 @@ POST /api/triggers/[^/]+
 _SENSITIVE = r"""
 POST /api/auth/password
 POST /api/auth/totp/(enroll|disable)
+POST /api/auth/two-step/recovery-codes
 POST,DELETE /api/auth/recovery
 POST /api/auth/users
 POST /api/auth/users/[^/]+/(admin|password)
@@ -206,6 +230,11 @@ PATCH,DELETE /api/email/accounts/[^/]+
 """
 
 _ACCOUNT = r"""
+# Shared know-how cards (routes/know_how_routes.py): the person's own, behind the know_how host feature.
+/api/know-how(/.*)?
+# A setting changed by asking in a chat: the person's own card (/here, this computer only, is above).
+GET /api/chat-settings/[^/]+
+POST /api/chat-settings/[^/]+/(undo|cancel|claim|device)
 GET /api/system/custom-tabs
 GET /api/business/(brand|asset/[^/]+)
 GET /api/auth/users
@@ -214,6 +243,10 @@ GET /api/auth/recovery
 POST /api/auth/(totp|recovery)/confirm
 # Asking for the proof itself: the account's own password (and code) is what it checks.
 POST /api/auth/reauth
+# Two-step sign-in (host feature two_step_signin): its state, and turning it off, which checks the password and a
+# code itself under the sign-in try limits (like reauth), so it needs no separate proof.
+GET /api/auth/two-step
+POST /api/auth/two-step/disable
 PUT /api/auth/account/(color|switch-pin)
 POST /api/auth/onboarding-complete
 # A paired device swaps its own token (a device's token only, never a browser session).
@@ -222,11 +255,17 @@ POST /api/email/accounts/[^/]+/(test|send)
 /generated-images/.*
 /generated-files/.*
 # Feature areas: whatever a signed-in account does with its own chats, bots, calls, notes and files.
-/api/(agent-calls|agents|bot-[a-z-]+|bots|bots-approvals|bot-decisions\.csv|calendar|channels|characters|chat|chat-trash)(/.*)?
+/api/(agent-calls|agents|app-results|bot-[a-z-]+|bots|bots-approvals|bot-decisions\.csv|calendar|channels|characters|chat|chat-archive|chat-bot|chat-trash)(/.*)?
 /api/(content-studio|content-trash|design-fonts|design-looks|design-systems|designs|devices|documents|file-checkpoints)(/.*)?
-/api/(front-desk|home|library|makes|notes|notifications|permissions|phone|projects|reach-me|rings|runs|safety|shares|shared-with-me)(/.*)?
+/api/(field|front-desk|home|library|makes|notes|notifications|permissions|phone|projects|reach-me|rings|runs|safety|shares|shared-with-me)(/.*)?
 /api/(sandbox|sessions|swarm|tasks|triggers|vault|video-jobs|video-renderers|videos|style-packs)(/.*)?
+/api/(studio/jobs|style-references)(/.*)?
 /api/tab-(crm|school|studio)(/.*)?
+# Restart to update from the owner's own sign-in (host feature remote_update): admin only, checked in the route.
+GET /api/update/status
+POST /api/update/restart
+# Which Token and Context screens are on (host feature usage_screens): flag names only, no data.
+GET /api/usage-screens/features
 # Administration-flavoured areas: only what is named here is remote. A new route under them is desktop only.
 GET /api/system/(status|tabs|events)
 GET /api/settings
@@ -243,11 +282,11 @@ GET /api/skills(/[^/]+)?
 GET /api/models(/.*)?
 POST /api/models/quotas/refresh
 GET /api/voice-engines(/.*)?
-PUT /api/voice-engines/(choice|quality|pronunciations|hd/voice)
-POST /api/voice-engines/(notice/dismiss|hd/preview|hd/pause)
+PUT /api/voice-engines/(choice|quality|pronunciations|hd/voice|pocket/voice)
+POST /api/voice-engines/(notice/dismiss|hd/preview|hd/pause|pocket/preview)
 GET /api/image-provider
 GET /api/speech/(status|models/[^/]+/progress|optional/[^/]+/progress)
-POST /api/speech/(transcribe|turn|partial|prepare)
+POST /api/speech/(transcribe|turn|partial|prepare|listening)
 GET /api/email/(accounts|sending-accounts|triage)
 GET /api/email/accounts/[^/]+/messages
 POST /api/email/triage/run
@@ -257,6 +296,17 @@ POST /api/google/drive/upload
 PATCH /api/google/calendar/settings
 GET /api/microsoft/status
 GET /api/(creative|mcp-connectors|addons|connectors)(/.*)?
+# The iPhone Chats screens (routes/phone_chats_routes.py, each behind its host feature). Reads, plus one POST that
+# only answers a connector account's sign-in link. The folder's path, starting or stopping the site and every other
+# connector change stay desktop only (above).
+GET /api/sessions/[^/]+/workspace/(summary|website)
+GET /api/sessions/[^/]+/workspace/website/preview/.*
+GET /api/sessions/[^/]+/workspace/phone/file
+GET /api/sessions/[^/]+/context/compact-estimate
+GET /api/sessions/[^/]+/limit
+GET /api/chat/suggestions
+GET /api/home/words
+POST /api/mcp-connectors/[^/]+/reconnect
 """
 
 

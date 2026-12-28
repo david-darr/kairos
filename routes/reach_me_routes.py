@@ -16,6 +16,8 @@ class QuietBody(BaseModel):
     enabled: bool = False
     start: str = Field(default="22:00", max_length=5)
     end: str = Field(default="07:00", max_length=5)
+    days: Optional[list[int]] = Field(default=None, max_length=7)          # 0 Monday .. 6 Sunday (kip_quiet_hours)
+    through: Optional[dict[str, bool]] = Field(default=None, max_length=3)  # reminders, needs, calls
 
 
 class ReachBody(BaseModel):
@@ -42,6 +44,24 @@ async def save_reach_me(body: ReachBody, user: str = Depends(require_user)) -> d
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error))
     return reach_service.view()
+
+
+@router.get("/test")
+async def test_status(user: str = Depends(require_user)) -> dict:
+    """The status line under "Send a test alert": whether any phone is paired or set up (alert_self_test)."""
+    from services import alert_test
+    if not alert_test.enabled():
+        raise HTTPException(status_code=404, detail="not available")
+    return alert_test.phone_status()
+
+
+@router.post("/test")
+async def send_test(user: str = Depends(require_user)) -> dict:
+    """Send one test alert through the caller's own order and say which way reached the phone (alert_self_test)."""
+    from services import alert_test
+    if not alert_test.enabled():
+        raise HTTPException(status_code=404, detail="not available")
+    return await alert_test.send_test()
 
 
 @router.post("/pause")

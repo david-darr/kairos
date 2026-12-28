@@ -294,6 +294,8 @@ class TurnBridge:
         self.during = False                    # the person started speaking while the bot was thinking or speaking
         self.played: list = []                 # (sentence, when it starts to play) of the reply being spoken
         self.dropped_backchannels = 0
+        self.generation = 0                    # Voice §2: moves on at every cancelled turn; audio of an older one is never sent
+        self.stale_frames = 0
         self.sent_frames = 0
         self.heard: list[str] = []
         self.frames_in = 0
@@ -509,6 +511,7 @@ class TurnBridge:
         audio: asyncio.Queue = asyncio.Queue()       # (number, sentence, frames) ready to send; None ends it
         ahead = asyncio.Semaphore(RENDER_AHEAD + 1)  # the sentence playing, and the ones rendered after it
         holding: set = set()                         # sentences holding a place in `ahead`
+        offers: set = set()                          # said, but no part of the reply (voice_natural's offer of the rest)
         self.played = []
 
         def mark(name: str) -> None:
@@ -525,7 +528,8 @@ class TurnBridge:
                 texts.put_nowait(None)
 
         async def chunk() -> None:
-            chunker, count = SentenceChunker(), 0
+            plan = self._speech_plan()
+            chunker, count = plan or SentenceChunker(), 0
             try:
                 while True:
                     try:
@@ -539,6 +543,11 @@ class TurnBridge:
                         found = chunker.feed(delta)
                     else:
                         found = chunker.flush_sentence()     # the model paused after a full stop
+                    if plan:
+                        offers.update(text for text, offer in found if offer)
+                        if plan.shortened:
+                            self.pipeline.note_offered(plan.unsaid)
+                        found = [text for text, _ in found]
                     for sentence in found:
                         count += 1
                         mark("first_sentence")
@@ -581,6 +590,7 @@ class TurnBridge:
 
         stages = [asyncio.create_task(stage()) for stage in (pump, chunk, render)]
         playing = None
+        generation = self.generation
         try:
             while (item := await audio.get()) is not None:
                 number, sentence, frames = item
@@ -590,8 +600,9 @@ class TurnBridge:
                     for done in [n for n in holding if n < number]:
                         holding.discard(done)        # played: the voice may render one more ahead
                         ahead.release()
-                    self.played.append((sentence, max(self.play_end, self.clock())))
-                await self._send_frames(frames)
+                    if sentence not in offers:
+                        self.played.append((sentence, max(self.play_end, self.clock())))
+                await self._send_frames(frames, generation)
             await asyncio.gather(*stages)            # a model failure surfaces here, as before
             if self.pace and self.phase == "speaking":
                 await self.sleep(max(0.0, self.play_end - self.clock()))
@@ -601,6 +612,19 @@ class TurnBridge:
             for stage in stages:
                 stage.cancel()
             await asyncio.gather(*stages, return_exceptions=True)
+
+    def _speech_plan(self):
+        """voice_natural: natural cuts and, for a pipeline that can say the rest later, the short
+        spoken form of a long reply. None keeps the plain sentence rule."""
+        from core import voice_natural
+        if not voice_natural.enabled():
+            return None
+        from services import agent_calls
+        asked = self.heard[-1] if getattr(self, "heard", None) else ""
+        plan = agent_calls.speech_plan(asked)
+        if self.phase != "thinking" or not callable(getattr(self.pipeline, "note_offered", None)):
+            plan.shorten = False       # an opening line, an update or another person's call: every word
+        return plan
 
     async def _guarded(self, render, number: int, sentence: str):
         try:
@@ -646,10 +670,17 @@ class TurnBridge:
                     ms("decided", "speech_end"), stt, ms("first_output", "converse"), ms("first_sentence", "converse"),
                     ms("tts_audio", "tts_start"), ms("first_frame", "tts_audio"), ms("first_frame", "speech_end"))
 
-    async def _send_frames(self, frames: list) -> None:
+    async def _send_frames(self, frames: list, generation: Optional[int] = None) -> None:
+        generation = self.generation if generation is None else generation
+        if generation != self.generation:
+            self.stale_frames += len(frames)        # rendered for a reply the person has since talked over
+            return
         if frames and (self.awaiting_since is not None or not self.first_audio_done):
             self._first_frame()
         for frame in frames:
+            if generation != self.generation:        # an interruption landed while this batch was being paced out
+                self.stale_frames += 1
+                continue
             now = self.clock()
             if self.pace and self.play_end - now > LEAD_SECONDS:
                 await self.sleep(self.play_end - now - LEAD_SECONDS)
@@ -667,6 +698,7 @@ class TurnBridge:
 
     async def _cancel_turn(self, spoken: bool) -> None:
         task, self.turn = self.turn, None
+        self.generation += 1
         if task and not task.done():
             now = self.clock()
             self.pipeline.note_heard([sentence for sentence, starts in self.played if starts <= now])

@@ -14,6 +14,8 @@ import {
   STATE_LABEL, counts, disableBody, enableBody, importSummary, isStale, mergeCard, messageOf, originLabel, pendingCards,
   reviewState, sortSkills, sourceLine, switchIntent, validateWritten,
 } from './botsSkillsModel.js';
+import { shareCard } from './botsSkillShare.js';
+import { drawSkillCard } from './botsSkillCard.js';
 
 const advancedNow = ctx => (typeof ctx.advanced === 'function' ? ctx.advanced() : ctx.advanced ?? isAdvanced());
 
@@ -28,6 +30,14 @@ export function mount(host, ctx) {
   let open = '', detail = null, detailError = '', detailStale = false, busy = '', notice = '', importOutcome = null, formError = '';
   const draft = { source: '', pasted: '', name: '', description: '', instructions: '' };
   const cards = new Map();
+  // Sharing (host feature know_how: the list then carries `pending_shares`): the one skill whose card is showing.
+  let sharing = null;   // {name, choice, result, reading}
+  const canShare = () => Array.isArray(data?.pending_shares);
+  // Sharing by the bot's level (host feature skill_sharing_by_level: the list then carries `shares`): the skill's own card.
+  const byLevel = () => Array.isArray(data?.shares);
+  const shareOf = name => (byLevel() ? data.shares.find(row => row.name === name) : null);
+  let levelCard = null;   // {host, handle}
+  const askFor = name => (data?.pending_shares || []).find(row => row.name === name);
   const dropAdvanced = onBotsInterface(() => draw());
 
   // -- data ---------------------------------------------------------------------------------------------
@@ -66,7 +76,58 @@ export function mount(host, ctx) {
     }
   }
 
+  function showShare(skill) {
+    sharing = { name: skill.name, choice: 'every', result: null, reading: false };
+    open = ''; detail = null; formError = ''; notice = '';
+    ctx.cardHead?.show('/' + skill.name, leaveShare);
+    draw();
+  }
+  function showLevel(name, { restore = false } = {}) {
+    levelCard?.handle.dispose();
+    sharing = { name, level: true };
+    open = ''; detail = null; formError = ''; notice = '';
+    ctx.cardHead?.show('/' + name, leaveShare, true);
+    const asked = askFor(name), host = el('div');
+    const send = action => async () => {
+      await api(`/api/bots/shares/${encodeURIComponent(asked.id)}/${action}`, { method: 'POST', toast: false });
+      await refreshData();
+      setTimeout(() => { if (!destroyed && sharing?.name === name) { if (action === 'approve') showLevel(name, { restore: true }); else leaveShare(); } });
+    };
+    levelCard = { host, handle: drawSkillCard(host, { botId: agentId, name, ask: asked ? { deny: send('deny'), share: send('approve') } : null, onChanged: () => { if (!asked) refreshData().catch(() => {}); } }) };
+    draw();
+    if (restore) queueMicrotask(() => root.querySelector('button')?.focus({ preventScroll: true }));
+  }
+  function leaveShare() {
+    levelCard?.handle.dispose(); levelCard = null;
+    const was = sharing?.name;
+    sharing = null; open = ''; detail = null; formError = '';
+    ctx.cardHead?.reset();
+    draw();
+    root.querySelector(`[data-skill="${was}"] .bots-skill-main`)?.focus({ preventScroll: true });
+  }
+  const share = audience => mutate('share', async () => {
+    const result = await api(`${base}/skills/${encodeURIComponent(sharing.name)}/share`, { method: 'POST', toast: false, body: JSON.stringify({ audience }) });
+    sharing.result = result;
+    await refreshData();
+  });
+  const answer = action => mutate('share', async () => {
+    const asked = askFor(sharing.name);
+    const result = await api(`/api/bots/shares/${encodeURIComponent(asked.id)}/${action}`, { method: 'POST', toast: false });
+    await refreshData();
+    if (action === 'approve') sharing.result = { reaches: 'every_bot', message: 'Shared with every bot.', ...result };
+    else setTimeout(leaveShare);
+  });
+  async function readShared() {
+    sharing.reading = !sharing.reading;
+    if (sharing.reading && detail?.name !== sharing.name) {
+      try { detail = await api(`${base}/skills/${encodeURIComponent(sharing.name)}`, { toast: false }); }
+      catch (error) { formError = messageOf(error); sharing.reading = false; }
+    }
+    if (!destroyed) draw();
+  }
+
   async function openSkill(skill) {
+    if (canShare() && askFor(skill.name)) { if (byLevel()) showLevel(skill.name); else showShare(skill); return; }
     if (open === skill.name) { open = ''; draw(); return; }
     open = skill.name; detail = null; detailError = ''; detailStale = false;
     draw();
@@ -139,7 +200,7 @@ export function mount(host, ctx) {
   function skillRow(skill) {
     const state = reviewState(skill);
     const isOpen = open === skill.name;
-    const hint = [originLabel(skill), skill.description].filter(Boolean).join(' · ');
+    const hint = [originLabel(skill), shareOf(skill.name)?.state === 'shared' ? 'Shared with every bot' : '', skill.description].filter(Boolean).join(' · ');
     const toggle = el('button', {
       type: 'button', role: 'switch', class: 'bots-switch', 'aria-checked': state === 'on' ? 'true' : 'false',
       'aria-label': `${state === 'on' ? 'Turn off' : 'Review and turn on'} /${skill.name}`, disabled: !!busy || state === 'retired',
@@ -179,6 +240,7 @@ export function mount(host, ctx) {
       actions.append(Button({ label: 'Enable reviewed skill', variant: 'primary', disabled: !!busy || detailStale, onClick: enable }));
     }
     if (state === 'on') actions.append(Button({ label: 'Turn off', disabled: !!busy, onClick: () => disable(detail) }));
+    if (state === 'on' && canShare()) actions.append(Button({ label: shareOf(skill.name) ? 'Sharing' : 'Share', disabled: !!busy, onClick: () => (shareOf(skill.name) ? showLevel(skill.name) : showShare(skill)) }));
     if (detailStale) actions.append(Button({ label: 'Reload', onClick: () => { formError = ''; loadDetail(skill.name); } }));
     actions.append(Button({ label: 'Remove', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => remove(detail) }));
     box.append(actions);
@@ -263,7 +325,32 @@ export function mount(host, ctx) {
       root.replaceChildren(statusRow(loadError || 'Skills could not be loaded.', 'error'), Button({ label: 'Retry', iconName: 'refresh-cw', onClick: load }));
       return;
     }
+    const shown = sharing && (data.skills || []).find(skill => skill.name === sharing.name);
+    if (sharing?.level && levelCard) {
+      if (!root.contains(levelCard.host)) root.replaceChildren(...[ctx.cardHead ? null : el('div', { class: 'kh-share-head' }, [el('button', { type: 'button', class: 'kh-share-back', 'aria-label': 'Back', onclick: leaveShare }, [icon('chevron-left', { size: 16 })]),
+        el('h3', { text: '/' + sharing.name })]), levelCard.host].filter(Boolean));
+      return;
+    }
+    if (sharing && !shown) { sharing = null; ctx.cardHead?.reset(); }
+    if (shown) {
+      const card = shareCard({ skill: shown, botName: ctx.state?.agent?.name || 'This bot', origin: originLabel(shown), ask: !!askFor(shown.name), busy: !!busy,
+        choice: sharing.choice, result: sharing.result, error: formError,
+        reading: sharing.reading && detail?.name === shown.name ? skillReviewPanel({ skill: detail }) : null }, {
+        choose: value => { sharing.choice = value; draw(); root.querySelector(`[data-audience="${value}"]`)?.focus({ preventScroll: true }); },
+        share, cancel: leaveShare, approve: () => answer('approve'), deny: () => answer('deny'), read: readShared,
+        library: () => { leaveShare(); ctx.go?.('skill-library'); } });
+      // Where the card has no header of its own to say which skill this is, one line here does.
+      const head = ctx.cardHead ? null : el('div', { class: 'kh-share-head' }, [el('button', { type: 'button', class: 'kh-share-back', 'aria-label': 'Back', onclick: leaveShare }, [icon('chevron-left', { size: 16 })]),
+        el('h3', { text: '/' + shown.name })]);
+      root.replaceChildren(...[head, card].filter(Boolean));
+      return;
+    }
     const parts = [];
+    for (const asked of data.pending_shares || []) {
+      const skill = (data.skills || []).find(item => item.name === asked.name);
+      if (skill) parts.push(el('button', { type: 'button', class: 'kh-share-waiting rd-press', 'data-share': asked.name, onclick: () => (byLevel() ? showLevel(skill.name) : showShare(skill)) }, [
+        el('span', { text: '/' + asked.name }), el('small', { text: `${ctx.state?.agent?.name || 'This bot'} wants to share this` })]));
+    }
     if (notice) parts.push(statusRow(notice));
     if (formError && !open) parts.push(statusRow(formError, 'error'));
     const waiting = pendingCards(data.requests);
@@ -301,6 +388,8 @@ export function mount(host, ctx) {
   return {
     destroy() {
       destroyed = true; generation++;
+      if (sharing) ctx.cardHead?.reset();
+      levelCard?.handle.dispose();
       dropAdvanced();
       for (const handle of cards.values()) handle.destroy();
       cards.clear();

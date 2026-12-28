@@ -131,12 +131,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
       radius: +w.dataset.radius, frame: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k-r-frame')), arcs: (d.match(/A/g) || []).length }; })()`);
   assert.deepEqual([washed.left, washed.top, washed.right, washed.bottom], [0, 0, washed.width, washed.height], 'the frame covers the window');
   assert.ok(Math.abs(washed.nL - Math.round(washed.aL)) <= 1 && Math.abs(washed.nR - Math.round(washed.aR)) <= 1, `the open tab is the notch (${JSON.stringify(washed)})`);
-  assert.equal(washed.arcs, 5, 'one outline: the container corner, two tab corners and two feet');
+  assert.equal(washed.arcs, 6, 'one outline: the container\'s bottom and top corners, two tab corners and two feet');
   assert.equal(washed.radius, washed.frame, 'the container corner is the full --k-r-frame');
   // The outline's maths, alone: corners and feet share one radius and the tab's sides land on whole pixels.
   const g = await js(`${S}.then(m => m.frameGeometry({ width: 1000, height: 600, bar: 40, left: 260, radius: 24, tabRadius: 10, tab: { left: 300, right: 500, top: 6 } }))`);
-  assert.equal(g.line, 'M260.5,602 L260.5,63.5 A24,24 0 0 1 284.5,39.5 L290.5,39.5 A10,10 0 0 0 300.5,29.5 L300.5,16.5 A10,10 0 0 1 310.5,6.5 L489.5,6.5 A10,10 0 0 1 499.5,16.5 L499.5,29.5 A10,10 0 0 0 509.5,39.5 L1002,39.5',
-    'the frame outline: container corner, foot, tab corners, foot');
+  assert.equal(g.line, 'M284.5,599.5 A24,24 0 0 1 260.5,575.5 L260.5,63.5 A24,24 0 0 1 284.5,39.5 L290.5,39.5 A10,10 0 0 0 300.5,29.5 L300.5,16.5 A10,10 0 0 1 310.5,6.5 L489.5,6.5 A10,10 0 0 1 499.5,16.5 L499.5,29.5 A10,10 0 0 0 509.5,39.5 L1002,39.5',
+    'the frame outline: the container\'s bottom corner (David 2026-12-17), its top corner, foot, tab corners, foot');
+  assert.ok(g.fill.includes(' M284.5,602 L284.5,599.5 A24,24 0 0 1 260.5,575.5 '), 'the tint fills the bottom corner down to the window\'s last row: ' + g.fill);
+  const short = await js(`${S}.then(m => m.frameGeometry({ width: 1000, height: 70, bar: 40, left: 260, radius: 24, tabRadius: 10 }))`);
+  assert.ok(short.line === 'M275.5,69.5 A15,15 0 0 1 260.5,54.5 L260.5,54.5 A15,15 0 0 1 275.5,39.5 L1002,39.5', 'in a very short window the two corners share the side: ' + short.line);
   assert.equal(g.radius, 24);
   const tight = await js(`${S}.then(m => m.frameGeometry({ width: 1000, height: 600, bar: 40, left: 260, radius: 24, tabRadius: 10, tab: { left: 280, right: 480, top: 6 } }))`);
   assert.equal(tight.radius, 10, 'a tab close to the corner takes room from the corner: the curves meet, never a step');
@@ -201,7 +204,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
   // Drag to reorder: the fourth tab goes first.
   {
     const order = await routes();
-    const from = await center('.wt-tab:nth-child(4)'), to = await center('.wt-tab:nth-child(1)');
+    // By the tab itself: the one closed just before may still be on its way out in the row, and is a child of it too.
+    const fourth = await js("document.querySelectorAll('.wt-tab')[3].dataset.tabId");
+    const from = await center(`.wt-tab[data-tab-id="${fourth}"]`), to = await center('.wt-tab');
     await mouse('mouseMove', ...from); await mouse('mouseDown', ...from);
     for (let x = from[0]; x > to[0] - 40; x -= 30) await mouse('mouseMove', x, from[1]);
     assert.equal(await js("!!document.querySelector('.wt-lift') && !!document.querySelector('.wt-caret')"), true, 'the tab lifts and the caret shows');
@@ -297,9 +302,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
     const savedRoutes = await routes(), savedActive = await active();
     for (const r of ['/chats/s2', '/calendar']) await js(`${T}.then(m => m.openTab(${JSON.stringify(r)}, { background: true })).then(() => true)`);
     await js(`${T}.then(m => m.goToRoute(${JSON.stringify(savedActive)})).then(() => true)`); await settled(); await delay(600);
-    // The drawn notch's left side: the end of the line's second command group's foot arc (frameGeometry's 5th command).
+    // The drawn notch's left side: the end of the line's second command group's foot arc (frameGeometry's 6th command).
     const NOTCH_X = `(() => { const c = (getComputedStyle(document.querySelector('.wt-frame-line')).d || '').match(/[MLA][^MLA]*/g) || [];
-      const a = c[4]; return a ? Math.round(+a.trim().split(/[ ,]+/).filter(Boolean).at(-2)) : null; })`;
+      const a = c[5]; return a ? Math.round(+a.trim().split(/[ ,]+/).filter(Boolean).at(-2)) : null; })`;
     // Samples every frame for `ms` after starting a switch: where the notch is, and whether the page is fading.
     const sampleSwitch = (route, ms = 520) => js(`new Promise(done => {
       const left = ${NOTCH_X}, out = [], t0 = performance.now(), from = left();
@@ -586,6 +591,34 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
 
   // -- Every kind of page: nothing of the page's own sits in the band under the tabs, the tabs fit, and what scrolls under
   //    the bar blurs. A bot's page and Kip's read from the Bots backends (demoState.botsLive), as the Bots checks do.
+  // Make a bot pressed in a window like the app's (no title bar, Windows' own buttons over the page): Windows itself says what is under
+  // the pointer (WM_NCHITTEST: 1 the page, 2 a drag handle) and brings the click. The window stands off the screen and takes no focus.
+  const clickInAppWindow = async () => {
+    const { BrowserWindow } = require('electron'), { execFile } = require('node:child_process');
+    const app = new BrowserWindow({ x: -4000, y: 0, width: 1440, height: 900, show: false, focusable: false, skipTaskbar: true, titleBarStyle: 'hidden', titleBarOverlay: { height: 40 },
+      webPreferences: { contextIsolation: true, nodeIntegration: false, partition: 'window-tabs-app', backgroundThrottling: false } });
+    const run = code => app.webContents.executeJavaScript(code);
+    const until = async code => { for (const end = Date.now() + 15000; Date.now() < end; await delay(50)) if (await run(`!!(${code})`)) return; throw new Error('Timed out in the app window: ' + code); };
+    try {
+      app.showInactive(); await app.loadURL(base + '/'); await until("document.querySelector('.nc-cards')");
+      await run("document.documentElement.classList.add('electron-shell'); import('/static/js/layout.js').then(m => { m.setTabStyle('t1'); return import('/static/js/app.js'); }).then(m => m.switchTab('botsHome')).then(() => true)");
+      await until("document.querySelector('#wt-bar > .bl-tools.is-in-bar .is-gold') && document.querySelector('.bb-page .bb-head')"); await delay(900);
+      const at = await run("(() => { const b = document.querySelector('#wt-bar > .bl-tools .is-gold').getBoundingClientRect(), add = document.querySelector('.wt-add').getBoundingClientRect(); return { button: [b.left + b.width / 2, b.top + b.height / 2], edge: [b.left + 3, b.top + 3], drag: [(add.right + b.left) / 2, 20] }; })()");
+      // Windows' own measure of the window (its pixels, whatever the screen's scale), then the three points, then the press.
+      const ask = script => new Promise((resolve, reject) => execFile('powershell', ['-NoProfile', '-Command', `Add-Type -Namespace K -Name H -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c); [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, int[] r); [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p);'; [K.H]::SetProcessDpiAwarenessContext([IntPtr]-4) | Out-Null; $h = [IntPtr]${app.getNativeWindowHandle().readBigUInt64LE()}; ` + script],
+        { encoding: 'utf8' }, (error, out) => (error ? reject(error) : resolve(out.trim().split(/\s+/).map(Number)))));
+      const [left, top, width, height] = await ask('$r = New-Object int[] 4; $p = New-Object int[] 2; [K.H]::GetClientRect($h, $r) | Out-Null; [K.H]::ClientToScreen($h, $p) | Out-Null; $p[0]; $p[1]; $r[2]; $r[3]');
+      const size = await run('[innerWidth, innerHeight]'), scale = width / size[0];
+      const pack = (x, y) => (Math.round(y) & 0xffff) * 65536 + (Math.round(x) & 0xffff);
+      const under = await ask([at.button, at.edge, at.drag].map(([x, y]) => `[K.H]::SendMessage($h, 0x84, [IntPtr]0, [IntPtr]${pack(left + x * scale, top + y * scale)}).ToInt64()`).join('; '));
+      assert.deepEqual(under, [1, 1, 2], 'Windows: Make a bot is the page to its edge, the room before it moves the window ' + JSON.stringify({ at, left, top, width, height, size }));
+      const inside = pack(at.button[0] * scale, at.button[1] * scale);
+      demoState.botsLive = true;   // the New bot page reads the Bots backends, as the bot's page and Kip's do below
+      await ask([[0x200, 0], [0x201, 1], [0x202, 0]].map(([message, held]) => `[K.H]::PostMessage($h, ${message}, [IntPtr]${held}, [IntPtr]${inside}) | Out-Null`).join('; ') + '; 0');
+      await until("document.documentElement.dataset.view === 'botsMake'"); await delay(800);
+      console.log('PASS: window tabs: Make a bot in the top bar takes a click from Windows and opens New bot; the room before it drags the window');
+    } finally { app.destroy(); delete demoState.botsLive; }
+  };
   const pages = [['calendar', {}], ['notes', {}], ['library', {}], ['library', { section: 'makes' }], ['library', { section: 'vault' }], ['tasks', {}],
     ['botsHome', {}], ['botsShell', { agentId: 'a1' }], ['kip', {}], ['botsAutomations', {}], ['botsTeamMap', {}], ['swarm', {}], ['forgeHome', {}],
     ['cookbook', {}], ['tool-store', {}], ['email', {}]];
@@ -603,13 +636,27 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
       const left = parseFloat(getComputedStyle(html).getPropertyValue('--top-bar-left')) || 0; const strip = document.querySelector('.wt-strip');
       if (!strip) return 'no strip';
       const hits = [...document.querySelectorAll('button, a[href], input, [role=button], [role=tab], [role=alert], h1, h2, h3')]
-        .filter(n => !strip.contains(n) && !n.closest('#sidebar, .wt-pop, .wt-card, #window-drag'))
+        .filter(n => !strip.contains(n) && !n.closest('#sidebar, .wt-pop, .wt-card, #window-drag, #wt-bar > .bl-tools.is-in-bar'))   // a Bots page's buttons in the bar: held to their board just below
         .filter(n => { const r = n.getBoundingClientRect(); if (!r.width || !r.height) return false; const st = getComputedStyle(n); if (st.visibility === 'hidden' || +st.opacity === 0) return false;
           return r.top < h - 2 && r.bottom > 2 && r.right > left; })
         .map(n => (typeof n.className === 'string' ? n.className : n.tagName) + ' ' + (n.textContent || '').trim().slice(0, 30));
       return hits.join(' | ');
     })()`);
     assert.equal(clash, '', `${name}: nothing of the page's own sits in the band under the tabs`);
+    // A Bots page's top-right buttons are the bar's own (Designs/Bots/spec.md, "The desktop app's top bar and window tabs": the tabs, "+",
+    // "at least 48 px of drag room, this page's top-right buttons, a hairline, the window buttons (148 px on Windows)"; "What moves
+    // into the bar: Bots home: gold Make a bot"; its boards, Dark-clear and the rest of set 1, draw it 30 px tall there).
+    const tools = await js(`(() => { const host = document.querySelector('#wt-bar > .bl-tools'); if (!host) return null; const add = document.querySelector('.wt-add').getBoundingClientRect(), box = host.getBoundingClientRect();
+      const buttons = [...host.querySelectorAll('button')].filter(b => b.getClientRects().length);
+      return { labels: buttons.map(b => b.getAttribute('aria-label') || b.textContent.trim()), room: Math.round(box.left - add.right), end: innerWidth - box.right, hosts: document.querySelectorAll('#wt-bar > .bl-tools').length,
+        wrong: buttons.filter(b => { const r = b.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.top < 0 || r.bottom > 40 || getComputedStyle(b).webkitAppRegion !== 'no-drag' || !b.contains(top); }).map(b => b.outerHTML.slice(0, 120)),
+        gold: (g => g && { height: g.getBoundingClientRect().height, text: g.textContent.trim() })(host.querySelector('.is-gold')) }; })()`);
+    assert.equal(!!tools, ['botsHome', 'botsShell-bot', 'botsAutomations', 'botsTeamMap'].includes(name), `${name}: only the Bots pages put buttons in the bar ` + JSON.stringify(tools));
+    if (tools) {
+      assert.ok(tools.labels.length && tools.hosts === 1 && tools.room >= 48 && tools.end >= 148, `${name}: 48 px of drag room before its buttons, the window buttons' 148 px after them ` + JSON.stringify(tools));
+      assert.deepEqual(tools.wrong, [], `${name}: each button is whole in the bar, on top and not a drag handle`);
+      if (name === 'botsHome') { assert.deepEqual([tools.labels, tools.gold], [['Make a bot'], { height: 30, text: 'Make a bot' }], 'Bots home: gold Make a bot, 30 px tall as on its board'); if (process.platform === 'win32') await clickInAppWindow(); }
+    }
     if (['botsHome', 'library', 'botsShell-bot', 'kip'].includes(name)) await shot(`T1-night-${name}`);
     // Scrolled: the blur comes up under the bar; back at the top it is gone.
     const scrolled = await js(`(() => { const all = [...document.querySelectorAll('#content *')].filter(n => n.scrollHeight > n.clientHeight + 200 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.clientHeight > 300 && n.getBoundingClientRect().top <= 40);
@@ -819,6 +866,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
   assert.deepEqual(settingsBand, { strip: true, hits: '' }, 'Settings: the tabs show and nothing sits under them');
   await key('Escape'); await delay(400);
   console.log('PASS: window tabs: Settings > Layout chooses T1 or T3');
+  await require('./window-tabs-forge-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, shot, settled, style });
 
   await js("Object.keys(localStorage).filter(k => k.startsWith('kairos:tabs:')).forEach(k => localStorage.removeItem(k)); localStorage.removeItem('kairos:chat-rail'); document.documentElement.classList.remove('electron-shell'); true");
   // With the strip off (no desktop shell), an idle page leaves <html> alone: a no-op class write there once repainted the

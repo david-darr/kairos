@@ -9,11 +9,13 @@ vault note "Computer Use (Build Spec)".
 """
 import asyncio
 import base64
+import contextvars
 import json
 import logging
 import os
 import re
 import time
+import unicodedata
 import uuid
 import socket
 import ipaddress
@@ -68,6 +70,11 @@ MAX_STEPS = 16
 TRACED_ACTIONS = ("open", "click", "type", "key", "scroll", "back", "launch")
 STEP_ACTIONS = ("click", "type", "key", "scroll", "wait")
 STEP_KEYS = {"action", "ref", "x", "y", "text", "key", "dx", "dy", "seconds", "desktop"}
+# With computer_named_controls on, a click or type step may name its control instead of a ref, and a wait step may
+# wait for one. Only roles of controls a read can list.
+CONTROL_ROLES = ("button", "link", "textbox", "searchbox", "combobox", "listbox", "checkbox", "radio", "switch", "tab",
+                 "menuitem", "menuitemcheckbox", "menuitemradio", "option", "slider", "spinbutton")
+UNTIL = ("appears", "enabled", "gone")
 EXPECT_KEYS = ("url_contains", "title_contains", "text_present", "text_absent", "element")
 # Each refusal keeps its sentence and gains a short code, matched here from
 # the sentence so no message changes (the audit classifies by prefix).
@@ -84,10 +91,15 @@ REFUSAL_CODES = (
     ("unknown computer action", "unknown_action"),
     ("desktop coordinates apply", "bad_arguments"),
     ("choose files, editor", "bad_arguments"),
+    ("a Tab in the text moves", "bad_arguments"),
     ("Not pressed:", "not_approved"),
     ("Not opened:", "site_not_approved"),
     ("Not filled:", "login_not_filled"),
 )
+
+
+# Set while a group's step runs: whether it is the group's last, and whether the model gets that step's picture.
+_group: contextvars.ContextVar[dict | None] = contextvars.ContextVar("computer_group", default=None)
 
 
 class ComputerRefusal(ValueError):
@@ -132,6 +144,8 @@ class Computer:
     last_action: float = field(default_factory=time.monotonic)
     last_action_at: float = field(default_factory=time.time)
     screenshot: bytes | None = None
+    # The driver's number for the picture taken after the last step, and the picture (computer_quick_steps).
+    shot: tuple[int, bytes] | None = None
     frame_jpeg: bytes | None = None
     hosts: set[str] = field(default_factory=set)
     local_ports: set[int] = field(default_factory=set)
@@ -572,8 +586,12 @@ class ComputerManager:
             return None, "the person had control of the computer"
         desktop = c.desktop and (args.get("desktop") is True or action == "launch"
                                  or re.fullmatch(r"d\d+:\d+", str(args.get("ref") or "")) is not None)
+        # Inside a group, the last step's after picture is this step's before when the driver finds nothing happened since.
+        same = {"same_as": c.shot[0]} if _group.get() and c.shot and not desktop and _quick_steps() else {}
         try:
-            reply = await self._command(c, "capture", desktop=desktop)
+            reply = await self._command(c, "capture", desktop=desktop, **same)
+            if same and reply.get("same") == same["same_as"] and c.shot and c.shot[0] == reply["same"]:
+                return c.shot[1], ""
             return base64.b64decode(reply.get("screenshot") or ""), ""
         except (ValueError, sandbox.SandboxUnavailable):
             return None, "the before image could not be taken"
@@ -593,12 +611,16 @@ class ComputerManager:
             running = self._computers.get(owner)
             before = urlsplit(running.url).hostname if running else None
             label = _step_label(step)
+            token = _group.set({"last": index == len(steps), "picture": not _exact_without_picture(steps),
+                                "fields": _fills(step) and index < len(steps) and _fills(steps[index])})
             try:
                 result = await self.act(owner, action, step_args, ctx)
             except ComputerRefusal as error:
                 result = {"text": f"Not run: {error}", "images": [], "code": error.code}
             except ValueError as error:
                 result = {"text": f"Not run: {error}", "images": [], "code": "step_failed"}
+            finally:
+                _group.reset(token)
             text = result["text"].split("\n", 1)[0]
             if result.get("code"):
                 stop, code = f"{index}. {label}: {text} (code: {result['code']})", result["code"]
@@ -621,7 +643,11 @@ class ComputerManager:
         running = self._computers.get(owner)
         if running and code not in ("person_in_control", "computer_stopped"):
             try:
-                final = await self._act_one(owner, "read", {"since": "latest", "screenshot": True}, ctx)
+                token = _group.set({"last": True, "picture": True})
+                try:
+                    final = await self._act_one(owner, "read", {"since": "latest", "screenshot": not _exact_without_picture(steps)}, ctx)
+                finally:
+                    _group.reset(token)
                 images = final["images"]
                 observed = "\n\n" + final["text"].split("\n", 1)[-1].lstrip("\n") if "\n" in final["text"] else ""
             except ValueError as error:
@@ -698,8 +724,14 @@ class ComputerManager:
                 return {"text": f"Not opened: {reason}", "images": []}
             command["url"] = url
         elif action in ("click", "type"):
-            command.update({k: args[k] for k in ("x", "y", "ref") if k in args})
-            inspected = await self._command(c, "inspect", **command)
+            control = _group_control(args)
+            if control:
+                # Looked up now, on the page as it is; from here the control really found goes through what a ref does.
+                inspected = await self._command(c, "find", **command, control=control)
+                command["found"] = inspected["found"]
+            else:
+                command.update({k: args[k] for k in ("x", "y", "ref") if k in args})
+                inspected = await self._command(c, "inspect", **command)
             info, note = inspected.get("element") or {}, inspected.get("note") or ""
             if action == "type" and not info:
                 info = (await self._command(c, "focused", expected_url=c.url)).get("element") or {}
@@ -713,14 +745,20 @@ class ComputerManager:
                 return {"text": "Not typed: passwords, codes and payment details are entered by the person. Ask them to take over the computer. "
                         f"URL: {c.url}", "images": []}
             if action == "click":
-                stopped = await self._press_guard(c, info, ctx)
+                # The name it was found by counts as one of its labels: a page may show a name its text does not carry.
+                # In a row, or beside a picture, it is judged with what the driver already read there.
+                read = " ".join([info.get("joined") or "", *(info.get("rows") or [])])
+                named = control and _bare(control["name"]) not in _bare(read)
+                stopped = await self._press_guard(c, {**info, "signals": [*(info.get("signals") or [info.get("label") or ""]), control["name"]]} if named else info, ctx)
                 if stopped:
                     return {"text": stopped, "images": []}
             command["expected"] = info
             if action == "type": command["text"] = args.get("text") or ""
         elif action == "key":
             command["key"] = args.get("key") or ""
-            info = (await self._command(c, "focused", expected_url=c.url)).get("element") or {}
+            presses = _presses(command["key"])
+            focus = await self._command(c, "focused", expected_url=c.url, **({"box": True} if presses == "enter" else {}))
+            info, box = focus.get("element") or {}, focus.get("box") or {}
             if info.get("opaque_frame"):
                 _needs_frame_person(owner, c.url)
                 return {"text": f"Not pressed: this embedded frame cannot be inspected. Ask the person to take over. URL: {c.url}",
@@ -730,15 +768,19 @@ class ComputerManager:
                 _needs_person(owner, c.url)
                 return {"text": "Not typed: passwords, codes and payment details are entered by the person. Ask them to take over the computer. "
                         f"URL: {c.url}", "images": []}
-            key = command["key"].lower().split("+")[-1]
-            if key in ("enter", "return", "numpadenter", "space", "spacebar"):
-                stopped = await self._press_guard(c, info, ctx, enter=key in ("enter", "return", "numpadenter"))
+            if presses:
+                sends = _sends(box, info, command["key"]) if presses == "enter" else []
+                stopped = await self._press_guard(c, {**info, "form_submits": [*(info.get("form_submits") or []), *sends]} if sends else info,
+                                                  ctx, enter=presses == "enter")
                 if stopped:
-                    return {"text": stopped, "images": []}
+                    return {"text": stopped + (NEW_LINE if sends and box.get("several") else ""), "images": []}
         elif action == "scroll":
             command.update(dx=args.get("dx", 0), dy=args.get("dy", 0))
         elif action == "wait":
-            command["seconds"] = min(10, max(0, float(args.get("seconds", 1))))
+            control = _group_control(args)
+            command["seconds"] = min(10, max(0, float(args.get("seconds", 5 if control else 1))))
+            if control:
+                command.update(control=control, until=args.get("until") or "appears")
         elif action == "read":
             problem = _read_problem(args)
             if problem:
@@ -753,8 +795,22 @@ class ComputerManager:
             command["expect"] = expect
         elif action not in ("screenshot", "back"):
             return {"text": f"Not run: unknown computer action {action}", "images": []}
+        if _quick_steps():
+            group = _group.get()
+            if action == "read":
+                if group and c.shot and command["screenshot"]:
+                    command["same_as"] = c.shot[0]
+            elif action not in ("verify", "screenshot"):
+                # The short wait only between two texts typed into fields; the driver asks the page too. Before a press,
+                # and before anything that depends on what the last step did, the whole wait stays.
+                command["quick"] = "step" if group and group.get("fields") else "last"
+                if group and not (group["last"] and group["picture"]):
+                    command["picture"] = "jpeg"
         try:
             reply = await self._command(c, action, **command)
+            if reply.get("same") and not (c.shot and c.shot[0] == reply["same"]):
+                command.pop("same_as")
+                reply = await self._command(c, action, **command)
         except sandbox.SandboxUnavailable:
             await self.stop(owner)
             raise
@@ -783,8 +839,12 @@ class ComputerManager:
                 await self._retreat(c)
                 return {"text": f"Not opened: {reason}", "images": []}
         c.url, c.title = new_url, reply.get("title") or ""
-        if reply.get("screenshot"):
+        pictured = bool(reply.get("screenshot") or reply.get("same"))
+        if reply.get("same"):
+            c.screenshot = c.shot[1]
+        elif pictured:
             c.screenshot = base64.b64decode(reply["screenshot"])
+            c.shot = (reply["shot"], c.screenshot) if reply.get("shot") else None
         detail = f"URL: {c.url} | Title: {c.title} | {action} completed."
         if note:
             detail += " " + note
@@ -792,9 +852,12 @@ class ComputerManager:
             detail += _read_text(reply)
         if ctx.turn_taint:
             ctx.turn_taint.mark("computer page")
-        result = {"text": detail, "images": [c.screenshot] if reply.get("screenshot") else []}
+        result = {"text": detail, "images": [c.screenshot] if pictured else []}
         if reply.get("point"):
             result["point"] = reply["point"]
+        waited = reply.get("waited")
+        if waited and not waited["met"]:
+            result.update(code="wait_not_met", text=f"URL: {c.url} | Not met after {waited['seconds']:g} s: {waited['why']}.")
         if action == "read":
             result["state"] = {key: reply[key] for key in ("snapshot", "elements", "diff", "query") if key in reply}
         if info:
@@ -910,12 +973,16 @@ class ComputerManager:
                 _needs_person(c.owner, c.url)
                 return {"text": "Not typed: passwords, codes and payment details are entered by the person. "
                         "Ask them to take over the computer. URL: desktop", "images": []}
-            last = key.split("+")[-1]
-            if action == "key" and last in ("enter", "return", "kp_enter", "space"):
+            presses = _presses(key)
+            if action == "key" and presses:
                 pressed = [_desktop_control(focused)] + ([_desktop_control(row) for row in focus.get("defaults") or []]
-                                                          if last != "space" else [])
+                                                          if presses == "enter" else [])
                 stopped = await self._press_guard(c, {**pressed[0], "form_submits": pressed[1:]}, ctx, enter=True,
                                                   place=_desktop_place(focused))
+                if stopped:
+                    return {"text": stopped, "images": []}
+            if action == "type":
+                stopped = await self._typed_press_guard(c, args.get("text"), focused, focus, ctx)
                 if stopped:
                     return {"text": stopped, "images": []}
         async with c.lock:
@@ -988,6 +1055,25 @@ class ComputerManager:
                 "images": [c.screenshot],
                 "state": {key: reply[key] for key in ("snapshot", "elements", "diff", "query", "window") if key in reply}}
 
+    async def _typed_press_guard(self, c: Computer, text, control: dict, focus: dict, ctx) -> str | None:
+        """A line break typed on the desktop is Enter: it presses the control it lands on, or the dialog's marked
+        button. A typed space presses a button that has the focus. What a text field already holds is its content, not
+        something either would press."""
+        presses = _typed_press(text)
+        if not presses:
+            return None
+        if control.get("tag") in ("text", "entry", "spin button", "combo box") and "mousepad" not in str(control.get("app") or "").lower() \
+                and re.search(r"\t[^\t]*[ \n\r]", text):
+            return "Not typed: a Tab in the text moves to another control, which the rest would press. Type into each field by itself."
+        pressed = [_desktop_control(row) for row in focus.get("defaults") or []] if presses == "enter" else []
+        if control.get("tag") not in DESKTOP_TEXT:
+            pressed.insert(0, _desktop_control(control))
+        if not pressed:
+            return None
+        stopped = await self._press_guard(c, {**pressed[0], "form_submits": pressed[1:]}, ctx, enter=True,
+                                          place=_desktop_place(control))
+        return f"{stopped} The {'line break' if presses == 'enter' else 'space'} in the text would have pressed it; nothing was typed." if stopped else None
+
     async def _desktop_ref(self, c: Computer, action: str, ref: str, args: dict, ctx) -> dict:
         """Click or type on a desktop control by its ref: the same guards as
         the web (buying, sending and posting stop; delete asks; password
@@ -1005,6 +1091,11 @@ class ComputerManager:
                 return {"text": stopped, "images": []}
         if action == "type" and (not isinstance(args.get("text"), str) or len(args["text"]) > 10000):
             return {"text": "Not run: give text of at most 10000 characters to type.", "images": [], "code": "bad_arguments"}
+        if action == "type" and _typed_press(args["text"]):
+            focus = await self._command(c, "desktop_focused", expected_url=c.url)
+            stopped = await self._typed_press_guard(c, args["text"], info, focus, ctx)
+            if stopped:
+                return {"text": stopped, "images": []}
         async with c.lock:
             if c.taken_over:
                 return {"text": "Not run: the person has control of the computer.", "images": []}
@@ -1228,6 +1319,7 @@ class ComputerManager:
                     await self._sync_rate(c)
 
     async def _press_guard(self, c: Computer, info: dict, ctx, enter: bool = False, place: str | None = None) -> str | None:
+        enter = enter or bool(info.get("sends_form"))
         controls = [info, *((info.get("form_submits") or []) if enter else [])]
         host = place or urlsplit(c.url).hostname or "this page"
 
@@ -1239,25 +1331,41 @@ class ComputerManager:
             return (f"Stopped before pressing '{shown}' on {host}: {why} "
                     "Everything up to it is ready; ask them to take over and press it.")
 
+        bought = _purchase(c, info, ctx, enter)
+        if bought:      # the money row of core/full_autonomy.py, which knows more of a shop's words than the line below
+            permissions.record_event({"decision": "deny", "source": "full-autonomy:money", "tool": "computer",
+                                      "bot_id": ctx.agent_id, "target": host, "label": bought})
+            return hand_over(bought, "it may spend money, which is done by the person.")
         for control in controls:
-            for label in _labels(control):
-                if PERSON_ACTION_WORDS.search(label):
-                    return hand_over(label[:160], "buying, sending and posting are done by the person.")
+            if label := _says(PERSON_ACTION_WORDS, control):
+                return hand_over(label[:160], "buying, sending and posting are done by the person.")
+        for control in controls:
+            if _reordered(control):
+                return hand_over((_labels(control) or ["a control"])[0][:160],
+                                 "the page shows its name in another order than it is written in, so only the person can read it.")
+        leaving, said = _leaves(info, ctx, enter)
+        if leaving == "send":
+            return hand_over(said, "buying, sending and posting are done by the person.")
         if not _reactions_allowed():
             for control in controls:
-                for label in _labels(control):
-                    if REACTION_WORDS.search(label):
-                        return hand_over(label[:160], "likes, follows and reactions are done by the person unless "
-                                                      "an admin allows them in Settings > Computer use.")
-        for control in controls:
-            for label in _labels(control):
-                if DELETE_WORDS.search(label):
-                    shown = label[:160]
-                    decision = await permissions.decide(surface=ctx.permission_surface, tool="computer_delete",
-                        target=None, arguments={"url": c.url, "label": shown},
-                        title=f"Let the computer press '{shown}' on {host}",
-                        description=f"Press '{shown}' on {c.url}", choices=DELETE_CHOICES, is_admin=ctx.is_admin)
-                    return None if decision.behavior == "allow" else f"Not pressed: {decision.reason} URL: {c.url}"
+                if label := _says(REACTION_WORDS, control):
+                    return hand_over(label[:160], "likes, follows and reactions are done by the person unless "
+                                                  "an admin allows them in Settings > Computer use.")
+        # A deletion is asked about first, as one: a yes to anything milder must not stand for it.
+        in_words = lambda one: _says(DELETE_WORDS, one) or _maybe(DELETE_WORDS, one)
+        gone = said if leaving == "delete" and not any(map(in_words, controls)) else ""
+        for control in sorted(controls, key=lambda one: not in_words(one)):
+            person = _maybe(PERSON_ACTION_WORDS, control) or not _reactions_allowed() and _maybe(REACTION_WORDS, control)
+            label = gone or in_words(control)
+            unread = control.get("cut") and not any(ch.isalnum() for name in _labels(control) for ch in name)
+            if label or person or unread:
+                shown = (label or person or (_labels(control) or ["a control"])[0])[:160]
+                why = "" if label or person else " It has too many parts for Kairos to read its whole name."
+                decision = await permissions.decide(surface=ctx.permission_surface, tool="computer_delete" if label else "computer_press",
+                    target=None, arguments={"url": c.url, "label": shown},
+                    title=f"Let the computer press '{shown}' on {host}",
+                    description=f"Press '{shown}' on {c.url}.{why}" if why else f"Press '{shown}' on {c.url}", choices=DELETE_CHOICES, is_admin=ctx.is_admin)
+                return None if decision.behavior == "allow" else f"Not pressed: {decision.reason} URL: {c.url}"
         return None
 
 
@@ -1271,9 +1379,207 @@ def _reactions_allowed() -> bool:
     return bool((settings.get_setting("computer_use") or {}).get("allow_reactions"))
 
 
+def _alone(info: dict, ctx) -> list[dict]:
+    """For a bot under full_autonomy, the control and its form's buttons with the names that count there as `labels`; else []."""
+    from core import full_autonomy
+    if not full_autonomy.on_for(getattr(ctx, "agent_id", None), getattr(ctx, "session_id", None)):
+        return []
+    def read(row: dict) -> list:
+        # A row, a card and a picture's name count when they are, or may be, the buying itself, not for a word in a sentence.
+        return [text for label in [*_names(row), *(row.get("own") or [])] for text in _readings(label) if text] + [
+            text for label in _others(row) for text in _readings(label)
+            if any(map(str.isalpha, text)) and (_acts(text) or _starts(text) or len(text.split()) <= 3 and not NEWS.search(text) and not FILE.search(text))]
+    return [{**row, "labels": read(row), "readable": any(ch.isalnum() for label in _labels(row) for ch in label)}
+            for row in (info, *(info.get("form_submits") or []))]
+
+
+def _purchase(c: Computer, info: dict, ctx, enter: bool) -> str:
+    """The control's name when a bot under full_autonomy may not press it because it buys, or may buy; else ""."""
+    from core import full_autonomy
+    control, *submits = _alone(info, ctx) or [None]
+    return full_autonomy.buys(control, submits, enter or bool(info.get("sends_form")), c.url, c.title) if control else ""
+
+
+def _leaves(info: dict, ctx, enter: bool) -> tuple[str, str]:
+    """What the lists above miss and a bot under full_autonomy leaves all the same: sending, and deleting for good, in the words
+    and languages of core/full_autonomy.py `leaves`."""
+    from core import full_autonomy
+    control, *submits = _alone(info, ctx) or [None]
+    if not control:
+        return "", ""
+    # A box that is pressed as a button is: its whole name counts, however long. A row's does when all of it is the step.
+    box = not info.get("opens") and not info.get("list")
+    control = {**control, "labels": [*control["labels"], *(text for label in _others(info) for text in _readings(label) if text and (box or full_autonomy.whole(text)))]}
+    return full_autonomy.leaves(control, submits, enter)
+
+
+# Letters that take up no room and that the word lists below must not trip over: every format mark (zero-width letters, soft
+# hyphens, direction marks), and the few empty letters Unicode files elsewhere.
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+# These two show the letters after them in another order than they are written in.
+REORDERS = re.compile("[\u202d\u202e]")
+# Letters of other alphabets that look like a Latin one: Greek capitals first (their small letters look like others), then
+# Cyrillic, Greek, small capitals and a few more.
+LOOK_ALIKES = {**str.maketrans("\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7", "abezhikmnoptyx"),
+    **str.maketrans("\u0430\u0432\u0435\u043a\u043c\u043d\u043e\u0440\u0441\u0442\u0443\u0445\u0455\u0456\u0458\u0501\u051b\u051d\u04cf\u04bb\u044c", "abekmhopctyxsijdqwlhb"),
+    **str.maketrans("\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0423\u0425\u0405\u0406\u0408\u0500\u051a\u051c\u04c0\u04ba\u042c", "abekmhopctyxsijdqwlhb"),
+    **str.maketrans("\u03b1\u03b2\u03b3\u03b5\u03b7\u03b9\u03ba\u03bd\u03bf\u03c1\u03c4\u03c5\u03c7\u03f2\u03f3", "abyenikvoptuxcj"),
+    **str.maketrans("\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22", "abcdefghijklmnoprstuvwyz"),
+    **str.maketrans("\u0251\u0261\u0131\u0237\u0578\u057d\u0585\u0570", "agijnuoh")}
+
+
+def _clean(label) -> str:
+    """A label as it is read on screen: without the letters nobody sees, full-width and styled letters as plain ones."""
+    text = "".join(ch for ch in unicodedata.normalize("NFKC", str(label)) if unicodedata.category(ch) != "Cf")
+    return UNSEEN.sub("", text).strip()
+
+
+def _names(info: dict) -> list[str]:
+    """The names that are the control's own: a word of the lists anywhere in them counts."""
+    return info.get("signals") or ([] if info.get("rows") else [info.get("label") or ""])
+
+
+def _others(info: dict) -> list[str]:
+    return [*(info.get("rows") or []), *(info.get("lines") or []), *(info.get("pictures") or []), info.get("joined") or ""]
+
+
 def _labels(info: dict) -> list[str]:
-    labels = info.get("signals") or [info.get("label") or ""]
-    return [str(label).strip() for label in labels if str(label).strip()]
+    return [text for text in map(_clean, [*_names(info), *(info.get("own") or []), *_others(info)]) if text]
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"\W+", "", _clean(text)).casefold()
+
+
+# A row, a card or a picture is named by what it shows ("Your order has shipped"), so a word of the lists counts there only when
+# the name is that action. WHOLE: nothing else is in it. BEGINS and SURE: it starts with, or has, words that say so plainly.
+_ACTION = "|".join(words.pattern.removeprefix(r"\b(?:").removesuffix(r")\b") for words in (PERSON_ACTION_WORDS, REACTION_WORDS, DELETE_WORDS))
+_WITH = (r"(?:now|today|here|this|it|all|the|an?|my|your|for|with|to|and|only|items?|orders?|account|messages?|reply|emails?|payment|purchase|"
+         r"cart|basket|files?|posts?|comments?|tickets?|permanently|forever|securely|usd|eur|gbp|dollars|euros|[&+$\u20ac\u00a3]?\s?\d[\d.,]*\s?[$\u20ac\u00a3k]?|[&+])")
+WHOLE = re.compile(rf"\W*(?:(?:yes|ok|okay|please|(?:click|tap|press)\s+to)\W+)?(?!order\W*\d)(?:{_ACTION})(?:\W+(?:{_ACTION}|{_WITH}))*\W*", re.I)
+BEGINS = re.compile(r"\W*(?:buy|pay|purchase|checkout|place\s+(?:\w+\s+)?order|donate|transfer|send|publish|repost|retweet|delete|remove)\b", re.I)
+SURE = re.compile(r"\b(?:(?:buy|pay|order|subscribe|donate|send|publish|post|delete)\s+now|place\s+(?:your\s+|my\s+|an\s+|the\s+)?order|delete\s+(?:my\s+|your\s+|this\s+)?account|"
+                  r"share\s+(?:this\s+|it\s+)?(?:with|on|to|via))\b", re.I)
+FIRM = re.compile(r"\b(?:buy|pay|purchase|checkout|check\s+out|place\s+order|order\s+now|subscribe|donate|transfer|send|publish|delete|remove)\b", re.I)
+# What a message or a file about a purchase is called; pressing it buys nothing.
+NEWS = re.compile(r"\b(?:confirm\w*|receipt|invoices?|history|status|details|updates?|reminder|summary|received|shipped|delivered|overdue|due)\W*$", re.I)
+
+
+def _whole(text: str) -> bool:
+    return len(text) <= 80 and len(text.split()) <= 8 and bool(WHOLE.fullmatch(text))
+
+
+# A row that starts with the action, but may as well be what it shows ("Reply to Sam", "Buy bitcoin", "Buy milk" on a to-do list):
+# it is asked about. TITLES are the words a name often begins with, "Star Wars", "Post Malone", "Share prices", unless it goes on
+# as a step does ("Post it to the group").
+_FIRST = r"\W*(?:(?:yes|ok|okay|please|(?:click|tap|press)\s+(?:here\s+)?to|(?:continue|review|agree|accept|save|proceed|go|next)(?:\W+(?:and|to|then))?)\W+)?"
+STARTS = re.compile(rf"{_FIRST}(?:{_ACTION})\b", re.I)
+TITLES = re.compile(r"\W*(?:(?:star|heart|like|post|share|comment)\b(?!\W+(?:it|this|that|these|to|on|with|via|a|an|the|my|your|our|now|publicly|reply)\b)|like\s+an?\b|order\s+of\b)", re.I)
+FILE = re.compile(r"\.(?:pdf|docx?|xlsx?|pptx?|txt|md|csv|jpe?g|png|gif|svg|webp|mp[34]|m4a|wav|mov|zip|html?|json|ics|eml)$", re.I)
+SHOWN = re.compile(r"\W*(?:order\b.*\b(?:confirmation|receipt|invoices?|history|status|details|updates?|summary|received|shipped|delivered)\W*$"
+                   rf"|(?:order|share|post|comment|like|star|heart|follow|forward)\b.*{FILE.pattern})", re.I)
+
+
+def _starts(text: str) -> bool:
+    return len(text) <= 160 and len(text.split()) <= 10 and bool(STARTS.match(text)) and not SHOWN.match(text)
+
+
+def _asks(text: str) -> bool:
+    """Whether a row by this name is asked about when the press lands beside its words."""
+    return _acts(text) or _starts(text) and not TITLES.match(text)
+
+
+def _acts(text: str) -> bool:
+    """Whether this name of a row, a card or a picture is an action rather than what it shows."""
+    count = len(text.split())
+    return bool(_whole(text) or count <= 12 and SURE.search(text)
+                or count <= 6 and BEGINS.match(text) and not re.search(r"\.\w{2,5}$", text))
+
+
+def _readings(label: str) -> list[str]:
+    """The ways a label may be read, for the word lists: as it shows, with its unseen letters as spaces, with accents and
+    look-alike letters as the Latin letters they resemble, and exactly as it is written."""
+    raw = unicodedata.normalize("NFKC", str(label))
+    spaced = UNSEEN.sub(" ", "".join(" " if unicodedata.category(ch) == "Cf" else ch for ch in raw)).strip()
+    clean = _clean(raw)
+    # The two marks of Japanese stay: with and without them are different letters, not one letter with an accent.
+    bare = unicodedata.normalize("NFC", "".join(ch for ch in unicodedata.normalize("NFKD", clean) if not unicodedata.combining(ch) or ch in "\u3099\u309a"))
+    return list(dict.fromkeys((clean, spaced, bare.translate(LOOK_ALIKES), str(label).strip())))
+
+
+def _find(words: re.Pattern, names: list, also=lambda text: True) -> str:
+    for label in names:
+        if any(words.search(text) and also(text) for text in _readings(label)):
+            return _clean(label) or "a control"
+    return ""
+
+
+def _says(words: re.Pattern, info: dict) -> str:
+    """The first name, as a person reads it, by which pressing this control does one of `words`; "" for none. In a name of the
+    very element pressed any of them counts, as it always has (`own`; scripts/test_computer_labels.py HistoryTests). A row of a list
+    counts by its whole name; a card also by one that says it plainly, or by a line of its own."""
+    card = not info.get("list")
+    return (_find(words, _names(info)) or _find(words, info.get("own") or []) or _find(words, info.get("rows") or [], _acts if card else _whole)
+            or _find(words, [info.get("joined") or ""], _whole)
+            or card and _find(words, info.get("lines") or [], lambda text: _whole(text) and bool(FIRM.search(text))) or "")
+
+
+def _maybe(words: re.Pattern, info: dict) -> str:
+    """The first name by which it may do so, and is asked about: a picture's beside its words that buys, sends or deletes (a star,
+    a heart, a tick or a share badge there is decoration), a row's that says it plainly."""
+    firmly = lambda text: _acts(text) and bool(FIRM.search(text))
+    return _find(words, info.get("pictures") or [], firmly) or _find(words, info.get("rows") or [], _asks) or _find(words, info.get("lines") or [], firmly)
+
+
+def _reordered(info: dict) -> bool:
+    """Whether the page shows a name of this control in another order than it is written in, so nothing here can read it."""
+    return bool(info.get("turned")) or any(REORDERS.search(str(label)) for label in [*_names(info), *(info.get("own") or []), *_others(info)])
+
+
+def _presses(key: str) -> str:
+    """"enter" or "space" when this key presses the focused control, however it is written: the browser takes the
+    characters themselves (" ", a line break) as well as their names. "" for any other key."""
+    last = key.lower().split("+")[-1]
+    if last in ("enter", "return", "numpadenter", "kp_enter", "iso_enter", "linefeed", "\n", "\r"):
+        return "enter"
+    return "space" if last in ("space", "spacebar", "kp_space", " ") else ""
+
+
+# A box people write messages in, by its name, and the button that sends what is in it. Enter there presses that button
+# for the check above, so whatever stops or lets through the button does the same for Enter.
+MESSAGE_BOX = re.compile(r"^\W*(?:(?:message|reply|comment)\b|(?:type|write|enter|send|add|leave|post|start|join)\b.{0,30}?"
+                         r"\b(?:messages?|reply|replies|comments?|chat|conversation|discussion)\b|chat\s+with\b|say\s+something\b)", re.I)
+NOT_MESSAGE_BOX = re.compile(r"\b(?:search|find|filter|subject|title)\b", re.I)
+SENDS = re.compile(r"^\W*(?:send|reply|post|comment)\b(?!\s+(?:feedback|history)\b)", re.I)
+NEW_LINE = " For a new line in the text, press Shift+Enter, or type the text with its line breaks."
+
+
+def _sends(box: dict, info: dict, key: str) -> list[dict]:
+    """The buttons Enter stands for in a message box that has no form to name them; [] for any other box."""
+    names = [_clean(name) for name in box.get("names") or []]
+    if not box or any(NOT_MESSAGE_BOX.search(name) for name in names):
+        return []
+    if box.get("several") and "shift" in key.lower().split("+")[:-1]:
+        return []       # a new line, not a message sent
+    if any(re.search(r"\bbody\b", name, re.I) for name in names) and not {"control", "ctrl", "meta", "cmd", "controlormeta"} & set(key.lower().split("+")[:-1]):
+        return []       # an email's text: Enter alone is a new line there
+    beside = [row for row in box.get("beside") or [] if _says(SENDS, row)]
+    if beside:
+        return beside[:3]
+    submits = info.get("form_submits") or []
+    if submits and all(_labels(row) for row in submits):
+        return []       # its form says itself what Enter presses
+    return [{"label": "Send", "signals": ["Send"]}] if any(MESSAGE_BOX.search(name) for name in names) else []
+
+
+DESKTOP_TEXT = {"text", "entry", "paragraph", "document text", "table cell", "spin button", "combo box"}
+
+
+def _typed_press(text) -> str:
+    """The key in typed text that can press a control: "enter" for a line break, "space" for a space, else ""."""
+    if not isinstance(text, str):
+        return ""
+    return "enter" if "\n" in text or "\r" in text else "space" if " " in text else ""
 
 
 def _private(info: dict) -> bool:
@@ -1304,10 +1610,75 @@ def _desktop_place(info: dict) -> str:
 
 
 def _step_label(step: dict) -> str:
-    target = step.get("ref") or (f"({step['x']}, {step['y']})" if "x" in step and "y" in step else "")
+    control = step.get("control")
+    target = f'{control["role"]} "{control["name"]}"' if control else step.get("ref") or (f"({step['x']}, {step['y']})" if "x" in step and "y" in step else "")
     detail = {"type": "", "key": step.get("key") or "", "scroll": f"dx {step.get('dx', 0)} dy {step.get('dy', 0)}",
-              "wait": f"{step.get('seconds', 1)}s"}.get(step["action"], "")
+              "wait": f"until {step.get('until') or 'appears'}" if control else f"{step.get('seconds', 1)}s"}.get(step["action"], "")
     return " ".join(part for part in (step["action"], str(target), str(detail)) if part)
+
+
+def _fills(step: dict) -> bool:
+    """A text typed into a field it names, not at a point or wherever the focus is."""
+    return step["action"] == "type" and bool(step.get("ref") or step.get("control")) and "x" not in step and "y" not in step
+
+
+def _quick_steps() -> bool:
+    """Leaner browser steps (host feature computer_quick_steps, off): inside a group one picture for the end of a step and
+    the start of the next when nothing happened between them, and a short check instead of the fixed wait between two texts
+    typed into fields of a page that does not listen for typing."""
+    try:
+        from core import host_features
+        return host_features.enabled("computer_quick_steps")
+    except Exception:
+        return False
+
+
+def _exact_without_picture(steps) -> bool:
+    """Token §3 (host feature skip_exact_screenshots, off): a batch whose every pointing step named an element by ref,
+    never by coordinates, is answered by the exact text read afterwards; the picture is left out. A step that points by
+    x and y, or a batch with none, still gets the picture, as before."""
+    try:
+        from core import host_features
+        if not host_features.enabled("skip_exact_screenshots"):
+            return False
+    except Exception:
+        return False
+    pointing = [s for s in steps if s.get("action") in ("click", "type")]
+    return bool(pointing) and all((s.get("ref") or s.get("control")) and "x" not in s and "y" not in s for s in pointing) \
+        and not any(s.get("action") == "scroll" for s in steps)
+
+
+def _named_controls() -> bool:
+    """Controls by role and exact name in grouped steps (host feature computer_named_controls, on by default)."""
+    try:
+        from core import host_features
+        return host_features.enabled("computer_named_controls")
+    except Exception:
+        return False
+
+
+def _group_control(args: dict) -> dict | None:
+    """The control a group's step names, already checked by _check_control; None for a single action."""
+    return args.get("control") if _group.get() and _named_controls() else None
+
+
+def _check_control(step: dict) -> str:
+    """What is wrong with a step's `control` and `until`, or ""."""
+    control, action = step.get("control"), step["action"]
+    if control is None:
+        return "until needs a control." if "until" in step else ""
+    if action not in ("click", "type", "wait"):
+        return "only click, type and wait take a control."
+    if (not isinstance(control, dict) or set(control) != {"role", "name"} or control["role"] not in CONTROL_ROLES
+            or not isinstance(control["name"], str) or not 0 < len(control["name"].strip()) <= 200):
+        return "control needs a role (" + ", ".join(CONTROL_ROLES) + ") and its exact name."
+    if any(key in step for key in ("ref", "x", "y")):
+        return "give a control or a ref or x and y, one of them."
+    if step.get("desktop"):
+        return "a control by name works on web pages only; use a ref on the desktop."
+    if "until" in step and (action != "wait" or step["until"] not in UNTIL):
+        return "until is for wait: " + ", ".join(UNTIL) + "."
+    return ""
 
 
 def _check_steps(steps) -> tuple[list, str]:
@@ -1317,21 +1688,25 @@ def _check_steps(steps) -> tuple[list, str]:
     if len(steps) > MAX_STEPS:
         return [], f"give at most {MAX_STEPS} steps."
     integer = lambda value: isinstance(value, int) and not isinstance(value, bool)
+    named = _named_controls()
     for index, step in enumerate(steps, 1):
         if not isinstance(step, dict):
             return [], f"step {index} is not an action."
         action = step.get("action")
         if action not in STEP_ACTIONS:
             return [], f"step {index}: steps can click, type, key, scroll or wait."
-        unknown = set(step) - STEP_KEYS
+        unknown = set(step) - STEP_KEYS - ({"control", "until"} if named else set())
         if unknown:
             return [], f"step {index}: unknown argument {sorted(unknown)[0]}."
+        problem = _check_control(step)
+        if problem:
+            return [], f"step {index}: {problem}"
         if "ref" in step and not isinstance(step["ref"], (str, int)):
             return [], f"step {index}: ref must be text, such as r3:2."
         if any(key in step and not integer(step[key]) for key in ("x", "y", "dx", "dy")):
             return [], f"step {index}: x, y, dx and dy are whole numbers."
-        if action == "click" and not (step.get("ref") or ("x" in step and "y" in step)):
-            return [], f"step {index}: a click needs a ref or x and y."
+        if action == "click" and not (step.get("ref") or step.get("control") or ("x" in step and "y" in step)):
+            return [], f"step {index}: a click needs a ref{', a control' if named else ''} or x and y."
         if action == "type" and (not isinstance(step.get("text"), str) or len(step["text"]) > 10000):
             return [], f"step {index}: type needs text of at most 10000 characters."
         if action == "key" and (not isinstance(step.get("key"), str) or not 0 < len(step["key"]) <= 80):

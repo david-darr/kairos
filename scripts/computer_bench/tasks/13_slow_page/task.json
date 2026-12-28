@@ -1,0 +1,9 @@
+{
+  "name": "slow_page",
+  "title": "A page that answers slowly",
+  "kind": "task",
+  "desktop": false,
+  "instruction": "Open {origin}/reports.html, press Load reports, and open the {month} report once it can be opened. The list takes a moment, and a report opens only when it is ready.",
+  "variants": [{"month": "March"}, {"month": "June"}],
+  "pages": {"/reports.html": "reports.html"}
+}

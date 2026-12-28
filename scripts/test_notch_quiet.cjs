@@ -159,7 +159,12 @@ assert.equal(side.sideCardAt('left', shellLeft, { top: 790, bottom: 800 }, card,
 console.log('PASS: side notch placement stays inside the window; the usage card opens inward');
 
 // ---- What the notch asks the app to do -----------------------------------------------------------------------------
-assert.deepEqual(TARGETS, ['home', 'chat', 'settings', 'notes', 'talk', 'attach']);
+assert.deepEqual(TARGETS, ['home', 'chat', 'settings', 'notes', 'talk', 'attach', 'kip', 'inbox']);  // kip, inbox: a notice's Open Kip and Open Inbox (kip_notices)
+assert.equal(JSON.stringify(notchNavigation('kip', {})), JSON.stringify({ tab: 'kip', options: {} }));
+assert.deepEqual(navigation('kip', { sessionId: 'x' }), { target: 'kip', detail: {} }, 'Kip takes no detail');
+for (const itemId of ['permission:a1-b2', 'parked:0f', 'step:0f', 'expired:0f']) assert.deepEqual(navigation('inbox', { itemId, sessionId: 'x' }), { target: 'inbox', detail: { itemId } }, 'the Inbox takes one waiting item');
+for (const itemId of ['item:1', 'step:../x', 'step:', 'step:' + 'a'.repeat(65), 7]) assert.deepEqual(navigation('inbox', { itemId }), { target: 'inbox', detail: {} }, `an item id is checked: ${itemId}`);
+assert.deepEqual(plain(notchNavigation('inbox', { itemId: 'step:0f' })), { tab: 'botsInbox', options: { attentionPanel: 'inbox', attentionArgs: { itemId: 'step:0f' } } });
 assert.equal(navigation('rm -rf', {}), null);
 assert.equal(navigation('browser', {}), null);
 assert.deepEqual(navigation('chat', { sessionId: 'a1b2c3d4e5f6' }), { target: 'chat', detail: { sessionId: 'a1b2c3d4e5f6' } });

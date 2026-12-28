@@ -39,6 +39,11 @@ export async function mount(host, { onCreated = () => {}, call = roomCall } = {}
   }, flush };
 }
 export async function openNewRoom(ctx = {}) {
+  // 2.4.0 as drawn (bots_redesign): New room is a page. A caller that waits for the room (onCreated) keeps the dialog.
+  if (document.documentElement?.classList?.contains('bots-v24') && !ctx.onCreated) {
+    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsNewRoom' } }));
+    return { close() {}, destroy() {} };
+  }
   const dialog = roomDialog('New room', ctx.opener, ctx.signal);
   try { dialog.own(await mount(dialog.content, { ...ctx, onCreated: async room => {
     dialog.close();

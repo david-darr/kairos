@@ -93,19 +93,21 @@ export async function askFolder({ sessionId, path, onRequest, signal }) {
   return outcome;
 }
 
-// The dashed slot. `kip` open, sage glow, the kinds it takes.
-export function dropPanel() {
+// The dashed slot. `kip` open, sage glow, the kinds it takes. The redesign (board Dark-drop) drops the kinds and
+// says the note in fewer words.
+export function dropPanel({ v2 = false } = {}) {
   const node = document.createElement('section');
   node.className = 'n-panel n-drop';
   node.dataset.kind = 'drop';
   node.setAttribute('aria-label', 'Drop files to start a chat');
   const slot = document.createElement('div'); slot.className = 'n-drop-slot';
-  const face = createMascot({ state: 'open', size: 54, spec: KAIROS_SPEC });
+  const face = createMascot({ state: 'open', size: v2 ? 48 : 54, spec: KAIROS_SPEC });
   const title = document.createElement('span'); title.className = 'n-panel-title'; title.textContent = 'Drop files to start a chat';
   const kinds = document.createElement('span'); kinds.className = 'n-drop-kinds';
   for (const kind of KINDS) { const chip = document.createElement('span'); chip.className = 'n-drop-kind'; chip.textContent = kind; kinds.append(chip); }
-  const note = document.createElement('span'); note.className = 'n-panel-detail'; note.textContent = 'Up to 25 MB a file. They go into a new chat; nothing is sent yet.';
-  slot.append(face, title, kinds, note);
+  const note = document.createElement('span'); note.className = 'n-panel-detail';
+  note.textContent = v2 ? 'Up to 25 MB a file. Nothing is sent yet.' : 'Up to 25 MB a file. They go into a new chat; nothing is sent yet.';
+  slot.append(...(v2 ? [face, title, note] : [face, title, kinds, note]));
   node.append(slot);
   return { key: 'drop', kind: 'drop', kip: 'open', glow: 'sage', node, dispose() {} };
 }

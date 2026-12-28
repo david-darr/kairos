@@ -4,20 +4,21 @@
 // chat composer's picker (mobileModelSheet.js renders the rows), saved through
 // the same route (POST /api/sessions/<id>/model), so the design composer's
 // sends and the chat itself both use it.
-import { api, el, toast } from './api.js';
+import { api, el, modelMark, toast } from './api.js';
 import { renderMobileCatalogMenu, mountMobileModelSheet, appendEndpointCatalogs } from './mobileModelSheet.js';
 import { getInFlight, subscribe } from './chatStream.js';
 import { menuKeys } from './popupKit.js';
 
 const EDITABLE = ['claude_cli', 'codex_cli', 'antigravity_cli', 'api'];
 
-export function mountDesignModelPicker(host, { getSession }) {
+// `subject` is what the model is for, in its labels; `chip` draws the button as the chat's own: the model's mark and its name.
+export function mountDesignModelPicker(host, { getSession, subject = 'design', chip = false }) {
   let sessionId = null, choice = { endpointId: null, model: null, effort: null }, endpoints = [], catalog = [];
   let unsubscribe = () => {}, generation = 0;
   const label = el('span', { class: 'design-model-label', text: 'Model' });
   const button = el('button', { type: 'button', class: 'btn quiet design-model-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
-    title: 'Model for this design', onclick: () => toggle() }, [label]);
-  const menu = el('div', { class: 'model-picker-menu design-model-menu rd-menu', role: 'dialog', 'aria-label': 'Model for this design', hidden: true });
+    title: `Model for this ${subject}`, onclick: () => toggle() }, [label]);
+  const menu = el('div', { class: 'model-picker-menu design-model-menu rd-menu', role: 'dialog', 'aria-label': `Model for this ${subject}`, hidden: true });
   const root = el('div', { class: 'design-model-picker' }, [button, menu]);
   host.append(root);
   const mobilePicker = mountMobileModelSheet({ trigger: button, menu });
@@ -31,9 +32,17 @@ export function mountDesignModelPicker(host, { getSession }) {
     const version = endpoint ? (known?.display_name || effective || 'CLI default') : '';
     label.textContent = !sessionId ? 'No chat' : endpoint ? [endpoint.name, version, choice.effort].filter(Boolean).join(' · ') : 'Choose model';
     button.title = sessionId ? `Model for this design's chat: ${label.textContent}` : 'Link a chat to choose its model';
+    if (chip) {
+      button.title = `Model for this ${subject}: ${label.textContent}`;
+      button.setAttribute('aria-label', button.title);
+      if (endpoint) label.textContent = version === 'CLI default' ? endpoint.name : version;
+      button.replaceChildren(...[endpoint && modelMark(endpoint.mark, endpoint.name), label].filter(Boolean));
+    }
     button.disabled = !sessionId || busy();
   }
   function paintMenu() {
+    // The rows are drawn again when the catalogs arrive: someone already in the open menu stays in it.
+    const inside = !menu.hidden && menu.contains(document.activeElement);
     renderMobileCatalogMenu(menu, {
       endpoints, endpointId: choice.endpointId, model: choice.model, effort: choice.effort, catalog,
       onConnection: id => save({ model_endpoint_id: id }),
@@ -43,6 +52,11 @@ export function mountDesignModelPicker(host, { getSession }) {
     });
     appendEndpointCatalogs(menu, otherCatalogs, (id, model) => save({ model_endpoint_id: id, model_override: model, effort: null }));
     menu.dispatchEvent(new Event('kairos:model-menu-updated'));
+    if (inside && !menu.contains(document.activeElement)) focusRow();
+  }
+  function focusRow() {
+    const items = [...menu.querySelectorAll('.model-picker-item')].filter(item => item.getClientRects().length);
+    (items.find(item => item.classList.contains('active')) || items[0])?.focus({ preventScroll: true });
   }
   async function load() {
     const ticket = ++generation;
@@ -77,7 +91,7 @@ export function mountDesignModelPicker(host, { getSession }) {
         otherCatalogs = await Promise.all(endpoints.filter(item => item.id !== choice.endpointId).map(async item => [item.id, await api(`/api/models/${item.id}/catalog`).catch(() => [])]));
       }
       paintLabel(); paintMenu();
-      if (body.model_override !== undefined || body.effort !== undefined) { close(); toast('Model updated for this design', 'success'); }
+      if (body.model_override !== undefined || body.effort !== undefined) { close(); toast(`Model updated for this ${subject}`, 'success'); }
     } catch { /* api shows the reason; the menu stays open. */ }
   }
   const outside = event => { if (!root.contains(event.target)) close(); };
@@ -89,8 +103,7 @@ export function mountDesignModelPicker(host, { getSession }) {
     if (!sessionId) return;
     paintMenu(); menu.hidden = false; menu.classList.remove('hidden'); button.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside, true);
-    const items = [...menu.querySelectorAll('.model-picker-item')].filter(item => item.getClientRects().length);
-    (items.find(item => item.classList.contains('active')) || items[0])?.focus({ preventScroll: true });
+    focusRow();
   }
   function close() {
     mobilePicker.close();

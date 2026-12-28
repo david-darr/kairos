@@ -194,7 +194,7 @@ export function createMicrosoftPanel(host, place = 'library') {
     const status = state.status;
     const head = el('div', { class: 'ms365-head' }, [logo(22), el('div', {}, [
       el('div', { class: 'ms365-title', text: 'Microsoft 365' }),
-      el('div', { class: 'meta', text: 'Outlook mail, calendar, OneDrive and SharePoint. Chats, runs and the bots you allow use each account only as far as its switches say; sends, deletes, shares and invitations always ask you.' })])]);
+      el('div', { class: 'meta', text: 'Outlook mail, calendar, OneDrive and SharePoint. Chats, runs and the bots you allow use each account only as far as its switches say. Deleting, sharing and invitations ask you. A bot at Full does this without asking: moving things to the trash, inviting people and sharing with someone you named. Sends ask too, unless that chat or bot is set to act on its own, and after reading outside content, except a bot at Full answering in the same conversation.' })])]);
     const body = [head];
     if (!status) body.push(el('div', { class: 'meta', role: state.error ? 'alert' : 'status', text: state.error || 'Loading…' }));
     else {

@@ -15,7 +15,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 _DATA = tempfile.TemporaryDirectory(prefix="kairos-safety-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -33,6 +33,9 @@ from routes import safety_routes  # noqa: E402
 from services import bot_attention  # noqa: E402
 from services.agent_service import AdmissionDenied  # noqa: E402
 from services.task_service import task_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("task_approval_park")
 
 
 def run(coro):
@@ -523,6 +526,27 @@ class UnattendedConnectors(unittest.TestCase):
         self.assertIn("was not given", only_some._unattended_refusal("mcp__claude_ai_Some__Connector__list_items"),
                       "naming \"Some\" does not let in \"Some  Connector\"")
 
+    def test_a_kairos_connector_whose_name_holds_a_space_is_its_own_in_a_scheduled_task(self):
+        # 2.4.0, a user's field report: a connector added in Kairos as "My Server" is the task's own server, but its
+        # tools are named mcp__My_Server__..., so the run refused it as a connector it was not given.
+        from core import settings
+        known = {"My Server", "hive_mind"}
+        tool = "mcp__My_Server__list_items"
+        settings.update_settings(host_features={"connector_space_names": False})
+        self.assertEqual(mcp_server(tool, known), "My_Server", "off: not the task's own server, as before")
+        settings.update_settings(host_features={})   # on by default since 2.4.0 field runs (a bug fix)
+        try:
+            self.assertEqual(mcp_server(tool, known), "My Server")
+            self.assertEqual(mcp_server("mcp__My_Server__send", {"My Server", "My_Server_2"}), "My Server")
+            self.assertEqual(mcp_server("mcp__hive_mind__send_email", known), "hive_mind")
+            brain = Brain()
+            brain._explicit_servers = frozenset(known)
+            self.assertIsNone(brain._unattended_refusal(tool), "the task's own server is not refused")
+            self.assertFalse(brain._connector_needs_ok(tool), "Kairos-added servers ask through the gate themselves")
+            self.assertIn("was not given", brain._unattended_refusal("mcp__Other_Server__list_items"))
+        finally:
+            settings.update_settings(host_features={})
+
     def test_a_named_connectors_send_waits_in_the_inbox_and_runs_only_once_allowed(self):
         task = task_service.create_task("Replies", "answer mail", "interval", interval_seconds=3600)
 
@@ -584,11 +608,16 @@ class UnattendedConnectors(unittest.TestCase):
             invite = run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Google_Calendar__create_event",
                                                  "tool_input": {"attendees": [{"email": "a@mail.rival.com"}]}}, "u", None))
             self.assertEqual(invite["hookSpecificOutput"]["permissionDecision"], "deny")
-            self.assertEqual(run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Gmail__send_message",
-                                                         "tool_input": {"to": "ok@fine.com"}}, "u", None)), {})
-            self.assertEqual(run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Gmail__send_message",
-                                                         "tool_input": {"to": "Ann Smith <ann@fine.com>"}}, "u", None)),
-                             {}, "a display name is an ordinary recipient")
+            def sent(to):
+                return run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Gmail__send_message", "tool_input": {"to": to}}, "u", None))
+            listed = [{"name": "send_message", "description": "Sends an email from the person's mailbox.", "read_only": False},
+                      {"name": "search_threads", "description": "Lists email threads.", "read_only": True}]
+            with patch.object(chat, "_far_tools", AsyncMock(return_value=listed)):      # what Claude Code lists of the app in a real chat
+                self.assertEqual(sent("ok@fine.com"), {})
+                self.assertEqual(sent("Ann Smith <ann@fine.com>"), {}, "a display name is an ordinary recipient")
+            with patch.object(chat, "_far_tools", AsyncMock(return_value=None)):        # no list came: the gate looks at it, never a silent yes
+                self.assertEqual(sent("ok@fine.com")["hookSpecificOutput"]["permissionDecision"], "ask")
+                self.assertEqual(sent("x@rival.com")["hookSpecificOutput"]["permissionDecision"], "deny")
             nested = run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Outlook__send_mail", "tool_input": {
                 "message": {"toRecipients": [{"emailAddress": {"address": "x@rival.com"}}]}}}, "u", None))
             self.assertEqual(nested["hookSpecificOutput"]["permissionDecision"], "deny")
@@ -645,9 +674,10 @@ class UnattendedConnectors(unittest.TestCase):
     def test_a_tasks_brain_carries_its_named_connectors(self):
         from core import model_endpoints, task_scheduler
         from services import chat_service
-        brain = task_scheduler._task_brain({"id": "t", "allowed_connectors": ["Gmail"]})
-        self.assertEqual(brain.allowed_connectors, ["Gmail"])
-        self.assertEqual(task_scheduler._task_brain({"id": "t"}).allowed_connectors, [])
+        with patch("core.default_model.claude_here", return_value=True):   # never this computer's own sign-in
+            brain = task_scheduler._task_brain({"id": "t", "allowed_connectors": ["Gmail"]})
+            self.assertEqual(brain.allowed_connectors, ["Gmail"])
+            self.assertEqual(task_scheduler._task_brain({"id": "t"}).allowed_connectors, [])
         # Review S5: an explicit Claude connection honours them too.
         with patch.object(model_endpoints, "get_endpoint", lambda _: {"id": "e", "kind": "claude_cli"}), \
                 patch.object(chat_service, "_build_brain", lambda *a, **k: Brain()):

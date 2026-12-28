@@ -139,11 +139,11 @@ def update(connector_id: str, fields: tuple, *, name=None, values=None, allowed_
     return record
 
 
-def set_settled(connector_id: str, tasks: list) -> None:
-    """The first start with guest chats has dealt with this connector, and found these tasks (core/channels/channel_made.py)."""
+def set_settled(connector_id: str, **found) -> None:
+    """What the first start with guest chats found out about this connector: its settled_ fields (core/channels/channel_made.py)."""
     data = _load()
     if connector_id in data:
-        data[connector_id].update(settled_at=time.time(), settled_tasks=tasks)
+        data[connector_id].update(found)
         _save(data)
 
 

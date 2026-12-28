@@ -93,9 +93,11 @@ module.exports = ({ state, now }) => {
     if (!owned(m[1])) return undefined;   // another fixture (the runtime's) may own this conversation
     const s = store(m[1]);
     if (m[2] === 'state') return { active_leaf_id: s.leaf, branch_revision: s.revision, last_read_message_id: s.read, pinned_message_id: s.pinned, queue: queueView(s), goal: s.goal,
-      model: { label: 'Fixture model' }, capabilities: { steer: false, queueing: true, images: true, speech: false }, turn: s.turn ? { id: s.turn.id } : null, context: { percent: s.context } };
+      model: { label: 'Fixture model' }, capabilities: { steer: false, queueing: true, images: true, speech: false }, turn: s.turn ? { id: s.turn.id } : null, context: { percent: s.context },
+      ...(state.botsModels?.chats?.[m[1]] || {}) };   // a bot that picks its model (bots-a-models-backend.cjs)
     if (m[2] === 'queue') return queueView(s);
-    if (m[2] === 'export') return { format: query.format || 'markdown', messages: path(s).map(x => ({ role: x.role, content: x.content })) };
+    if (m[2] === 'export' && query.format !== 'json') return { format: 'markdown', text: path(s).map(x => `**${x.role === 'user' ? 'You' : 'Bot'}**\n\n${x.content}\n`).join('\n') };
+    if (m[2] === 'export') return { format: 'json', messages: path(s).map(x => ({ role: x.role, content: x.content })) };
     const limit = Math.min(MAX_LIMIT, Math.max(1, Number(query.limit) || 50)), all = path(s).map(x => present(s, x));
     let start, end;
     if (query.around) { const at = all.findIndex(x => x.id === query.around); need(at >= 0, 404, 'message not found'); start = Math.max(0, at - Math.floor(limit / 2)); end = Math.min(all.length, start + limit); }
@@ -184,6 +186,7 @@ module.exports = ({ state, now }) => {
     if (what === 'regenerate') {
       need(!s.turn, 409, 'The bot is replying'); need(body.expected_revision === s.revision, 409, 'The conversation changed');
       const last = path(s).filter(x => x.role === 'assistant' && !x.kind).at(-1); need(last, 409, 'Nothing to regenerate');
+      if (body.model_key) r.log.push(['run-again', sid, body.model_key]);
       s.leaf = last.parent_id; s.revision++;
       return { turn_id: begin(sid, s, ''), branch_revision: s.revision };
     }

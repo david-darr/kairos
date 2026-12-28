@@ -73,8 +73,9 @@ CATALOG = {
                                 "One attachment from a chat: a picture comes back small; any other file by its name only."),
     "mac_messages_send": ("messages", "external", True,
                           _schema({"chat": _CHAT, "text": _string(2000, "The exact text to send. Text only.")}, ("chat", "text")),
-                          "Send a text message as the person, in an existing chat in Messages on their Mac. The person "
-                          "approves every message, seeing who it goes to and the exact text. No new chats, groups or attachments."),
+                          "Send a text message as the person, in an existing chat in Messages on their Mac. "
+                          "The person approves every message, except from a bot at Full, seeing who it goes to and the exact text. "
+                          "No new chats, groups or attachments."),
     "mac_photos_search": ("photos", "read", False,
                           _schema({"after": _DATE, "before": _DATE, "place": _string(120, "A place name."),
                                    "album": _string(200, "An album's id from mac_photos_albums."),
@@ -129,6 +130,17 @@ ASKING = frozenset(name for name, entry in CATALOG.items() if entry[2])
 DESCRIBE = {"mac_messages_send": ("chat", "chat"), "mac_files_create": ("folder", "folder")}
 if any({"to", "path", "url"} & set(_entry[3]["properties"]) for _entry in CATALOG.values()):
     raise RuntimeError("a Mac tool may not take an argument named to, path or url")
+
+
+# Presses on the iPhone are for the picture the person saw with the card: minutes later the same point is another button. Such a
+# step is not kept for a later yes (core/permissions.py), and a yes kept before does not let it through.
+ON_SCREEN = frozenset({"mac_iphone_tap", "mac_iphone_type", "mac_iphone_swipe", "mac_iphone_home"})
+STANDS = " The person's OK still stands: this exact step can be tried again, once."
+
+
+def named(facts: dict | None) -> str:
+    """Who or what the card named, as the Mac says it: a yes given later is for that chat or folder only."""
+    return " | ".join(str((facts or {}).get(key) or "") for key in ("name", "handle", "service")) if facts else ""
 
 
 def source_of(name: str) -> str:
@@ -296,12 +308,19 @@ async def run(name: str, args, ctx):
                 return approval
         answer = await mac_channel.call(account, name, clean, approval=approval)
     except mac_channel.MacUnavailable as error:
-        return f"Not run: {error}"
+        return f"Not run: {error}" + (STANDS if approval and error.not_sent and _hand_back(approval["id"]) else "")
     if name == "mac_iphone_start" and answer.get("ok"):
         mac_channel.set_iphone_session(account, True)
     if name == "mac_iphone_stop":
         mac_channel.set_iphone_session(account, False)
     return await _result(account, source, name, answer, ctx)
+
+
+def _hand_back(ident: str) -> bool:
+    """Nothing left for the Mac: a yes from the Inbox that let this step through (a chat's, a task's or a bot's) is not used up.
+    Whether it was one; the answer to a card still on the screen is for that moment only."""
+    from services import chat_card_inbox, parked_steps, task_park
+    return any(kept.give_back(ident) for kept in (chat_card_inbox, task_park, parked_steps))
 
 
 async def _ask(account: str, name: str, clean: dict, ctx):
@@ -317,13 +336,18 @@ async def _ask(account: str, name: str, clean: dict, ctx):
     decision = await permissions.decide(
         surface=ctx.permission_surface, tool=name, arguments=clean, target=source_of(name), title=title,
         description=description, choices=_once_or_deny(), is_admin=ctx.is_admin, force_prompt=True,
-        agent_id=getattr(ctx, "agent_id", None), bot_context={"invocation_id": getattr(ctx, "invocation_id", None)})
+        agent_id=getattr(ctx, "agent_id", None), bot_context={"invocation_id": getattr(ctx, "invocation_id", None),
+                                 "send_facts": facts if isinstance(facts, dict) else None, "about": named(facts)})
     if decision.behavior != "allow":
         return f"Not run: {decision.reason or 'not approved'}"
-    if not getattr(decision, "request_id", None):
-        # Only a person's answer to this card carries an id; anything else (a saved rule, a mode) is not an approval here.
+    if decision.kept and name in ON_SCREEN:
+        return "Not run: the OK came after the card had closed, and the iPhone's screen may have changed since. Look at it and ask again."
+    # A person's answer to this card carries an id, and so does their yes in the Inbox to this exact step, once its card ran out
+    # (`kept`: the gate has marked it as used). Anything else (a saved rule, a mode) is not an approval here.
+    ident = decision.request_id or decision.kept
+    if not ident:
         return "Not run: this needs your approval each time, and none was given."
-    return {"id": decision.request_id, "args_sha256": args_sha256(clean)}
+    return {"id": ident, "args_sha256": args_sha256(clean)}
 
 
 async def _result(account: str, source: str, name: str, answer: dict, ctx):

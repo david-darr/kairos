@@ -119,13 +119,13 @@
   /* Tool panels own their dock's keyboard and safe-area clearance. */
   .kairos-redesign .ms-sheet:has(.ms-sheet-body > .mf-tool) { padding-bottom: 0; }
   .kairos-redesign .ms-tab-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .kairos-redesign .ms-tab-tile { min-height: 84px !important; border-radius: 22px; background: var(--rd-ground); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 1px solid var(--rd-line-strong); font-size: 13px !important; }
+  .kairos-redesign .ms-tab-tile { min-height: 84px !important; border-radius: var(--k-r); background: var(--rd-ground); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 1px solid var(--rd-line-strong); font-size: 13px !important; }
   .kairos-redesign .ms-group-label { margin: 18px 0 10px; font: 500 11px var(--rd-font-ui); text-transform: uppercase; letter-spacing: .16em; color: var(--rd-ink-dim); }
   .kairos-redesign .ms-more-sheet .ms-profile-initial { width: 44px; height: 44px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); font: italic 600 22px var(--rd-font-title); }
 
   .kairos-redesign .ms-model-root { display: flex; flex-direction: column; gap: 12px; }
   .kairos-redesign .ms-model-root > input { width: 100%; min-height: 52px; border-radius: var(--rd-radius-pill); padding: 0 18px; border: 1px solid var(--rd-line-strong); background: var(--rd-ground); color: var(--rd-ink); }
-  .kairos-redesign .ms-model-menu { position: static; max-height: none; padding: 0; border-radius: 24px; box-shadow: none; background: var(--rd-surface-solid); }
+  .kairos-redesign .ms-model-menu { position: static; max-height: none; padding: 0; border-radius: var(--k-r); box-shadow: none; background: var(--rd-surface-solid); }
   .kairos-redesign .ms-model-menu .model-picker-item { display: flex; align-items: center; width: 100%; min-height: 54px; padding: 14px 16px; border-radius: 0; border-bottom: 1px solid var(--rd-line); color: var(--rd-ink); }
   .kairos-redesign .ms-model-menu .model-picker-item.active { background: var(--rd-ground); }
   .kairos-redesign .ms-model-menu .model-picker-item.active::after { content: ''; flex: 0 0 20px; width: 20px; height: 20px; margin-left: auto; box-sizing: border-box; border: 6px solid var(--rd-ink); border-radius: 50%; }
@@ -140,29 +140,29 @@
   .kairos-redesign .question-head h2 { flex: 1; font: 500 11px/1.5 var(--rd-font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-dim); }
   .kairos-redesign .question-pulse { background: var(--rd-ink); animation: none; }
   .kairos-redesign .question-item legend { font: 600 26px/1.2 var(--rd-font-title); margin-bottom: 12px; }
-  .kairos-redesign .question-option { min-height: 52px; padding: 10px 16px; border-radius: 18px; border-color: var(--rd-line-strong); background: var(--rd-ground); font-size: 15px; }
+  .kairos-redesign .question-option { min-height: 52px; padding: 10px 16px; border-radius: var(--k-r); border-color: var(--rd-line-strong); background: var(--rd-ground); font-size: 15px; }
   .kairos-redesign .question-option:has(input:checked) { border-color: var(--rd-ink); background: var(--rd-surface-solid); }
   .kairos-redesign .question-option input { width: 20px; height: 20px; min-width: 20px; min-height: 20px; accent-color: var(--rd-ink); }
   .kairos-redesign .question-description { color: var(--rd-ink-dim); }
-  .kairos-redesign .question-item input[type=text] { min-height: 52px; border: 1px dashed var(--rd-line-strong); border-radius: 18px; padding-inline: 16px; background: transparent; color: var(--rd-ink); font-size: 16px; }
+  .kairos-redesign .question-item input[type=text] { min-height: 52px; border: 1px dashed var(--rd-line-strong); border-radius: var(--k-r); padding-inline: 16px; background: transparent; color: var(--rd-ink); font-size: 16px; }
   .kairos-redesign .question-footer { background: var(--rd-surface-solid); }
   .kairos-redesign .question-actions .btn { min-height: 52px; border-radius: var(--rd-radius-pill); }
   .kairos-redesign .question-actions .primary { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign .permission-head .ms-sheet-close { margin-left: auto; }
   .kairos-redesign .permission-choices { display: flex; flex-direction: column; gap: 8px; }
-  .kairos-redesign .permission-choices .btn { flex: none; width: 100%; min-height: 52px; border-radius: 18px; text-align: left; background: var(--rd-ground); border-color: var(--rd-line-strong); color: var(--rd-ink); }
+  .kairos-redesign .permission-choices .btn { flex: none; width: 100%; min-height: 52px; border-radius: var(--k-r); text-align: left; background: var(--rd-ground); border-color: var(--rd-line-strong); color: var(--rd-ink); }
   .kairos-redesign .permission-choices .btn.primary { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign .permission-choices .btn.danger { color: var(--danger); }
-  .kairos-redesign :is(.permission-target, .permission-args pre) { border-radius: 18px; padding: 14px 16px; }
+  .kairos-redesign :is(.permission-target, .permission-args pre) { border-radius: var(--k-r); padding: 14px 16px; }
   .kairos-redesign .ms-sheet .bg-tasks-panel { padding: 0; background: var(--rd-surface-solid); }
   .kairos-redesign .bg-tasks-list { gap: 10px; }
-  .kairos-redesign .ms-sheet .bg-task-row { min-height: 90px; padding: 14px 16px; border-radius: 22px; background: var(--rd-ground); border-color: var(--rd-line-strong); color: var(--rd-ink); }
+  .kairos-redesign .ms-sheet .bg-task-row { min-height: 90px; padding: 14px 16px; border-radius: var(--k-r); background: var(--rd-ground); border-color: var(--rd-line-strong); color: var(--rd-ink); }
   .kairos-redesign .ms-sheet :is(.bg-task-top, .bg-task-elapsed, .bg-task-activity) { color: var(--rd-ink-dim); }
   .kairos-redesign .ms-sheet :is(.bg-task-status-running, .bg-task-status-waiting) { color: var(--rd-ink); }
 
   .kairos-redesign .ms-notifications h3 { font: 500 11px var(--rd-font-ui); text-transform: uppercase; letter-spacing: .16em; color: var(--rd-ink-dim); }
-  .kairos-redesign .ms-notification-row { width: 100%; padding: 14px 16px; min-height: 56px; border: 1px solid var(--rd-line-strong); border-radius: 22px; text-align: left; background: var(--rd-ground); color: var(--rd-ink); font: 400 15px/1.4 var(--rd-font-ui); margin-bottom: 8px; }
-  .kairos-redesign .ms-notification-live { padding: 16px; border-radius: 26px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
+  .kairos-redesign .ms-notification-row { width: 100%; padding: 14px 16px; min-height: 56px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); text-align: left; background: var(--rd-ground); color: var(--rd-ink); font: 400 15px/1.4 var(--rd-font-ui); margin-bottom: 8px; }
+  .kairos-redesign .ms-notification-live { padding: 16px; border-radius: var(--k-r); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign .ms-notification-live :is(h3, .ms-notification-row) { background: transparent; color: inherit; }
 
   .kairos-redesign .ms-header-row:has(.ms-root-title) { height: auto; grid-template-columns: minmax(0, 1fr) 46px; }
@@ -217,7 +217,7 @@
   .kairos-redesign .settings-mobile-page .settings-titlebar { padding-inline: 20px; justify-content: flex-start; }
   .kairos-redesign .settings-mobile-page .settings-titlebar .title { margin-left: 0; text-align: left; min-height: 46px; }
   .kairos-redesign .settings-mobile-title { font: italic 600 32px/46px var(--rd-font-title); }
-  .kairos-redesign .settings-mobile-back { width: 46px; height: 46px; min-width: 46px; margin-left: 0; border-radius: 999px; }
+  .kairos-redesign .settings-mobile-back { width: 46px; height: 46px; min-width: 46px; margin-left: 0; border-radius: var(--k-r); }
 }
 
 /* Mobile v2 board fidelity. Shell-owned surfaces only; page views own their content. */
@@ -267,7 +267,7 @@
   .kairos-redesign .ms-model-menu .model-connection-item.active { background: var(--rd-surface-solid); color: var(--rd-ink); font-weight: 500; box-shadow: 0 1px 3px rgba(var(--shade-rgb), .1); }
   .kairos-redesign .ms-model-menu .model-connection-item :is(.model-connection-sub, .model-mark),
   .kairos-redesign .ms-model-menu .model-connection-item::after { display: none; }
-  .kairos-redesign .ms-model-menu .model-catalog-list { border: 1px solid var(--rd-line); border-radius: 24px; overflow: hidden; max-height: none; }
+  .kairos-redesign .ms-model-menu .model-catalog-list { border: 1px solid var(--rd-line); border-radius: var(--k-r); overflow: hidden; max-height: none; }
   .kairos-redesign .ms-model-menu .model-catalog-item { display: grid; grid-template-columns: minmax(0, 1fr) 20px; gap: 2px 12px; text-align: left; min-height: 69px; }
   .kairos-redesign .ms-model-menu .model-catalog-name { grid-column: 1; font-size: 15px; font-weight: 500; }
   .kairos-redesign .ms-model-menu .model-catalog-desc { grid-column: 1; font-size: 13px; color: var(--rd-ink-dim); }
@@ -293,7 +293,7 @@
   .kairos-redesign .ms-notification-live .ms-notification-row { padding: 0; }
   .kairos-redesign .ms-notification-live small { color: inherit; opacity: .65; }
   .kairos-redesign .ms-notification-needs .ms-notification-row { border: 1px solid var(--rd-line-strong); background: var(--rd-ground); }
-  .kairos-redesign .ms-notification-earlier .ms-notification-list { padding: 2px 16px; border: 1px solid var(--rd-line); border-radius: 22px; background: var(--rd-ground); }
+  .kairos-redesign .ms-notification-earlier .ms-notification-list { padding: 2px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-ground); }
   .kairos-redesign .ms-notification-earlier .ms-notification-row { min-height: 44px; border-radius: 0; padding: 12px 0; border-bottom: 1px solid var(--rd-line); }
   .kairos-redesign .ms-notification-earlier .ms-notification-row:last-child { border-bottom: 0; }
   .kairos-redesign .ms-notification-dot { width: 10px; height: 10px; flex: 0 0 10px; border-radius: 50%; background: var(--success); }
@@ -335,7 +335,7 @@
   .kairos-redesign .ms-model-menu .model-add-item { justify-content: flex-start; padding: 0; background: transparent; color: var(--accent); font-size: 13px; }
   /* Notifications */
   .kairos-redesign .ms-notification-list { display: flex; flex-direction: column; gap: 8px; }
-  .kairos-redesign .ms-notification-needs .ms-notification-row { padding: 14px 16px; border-radius: 22px; }
+  .kairos-redesign .ms-notification-needs .ms-notification-row { padding: 14px 16px; border-radius: var(--k-r); }
   .kairos-redesign .ms-notification-earlier .ms-notification-list { gap: 0; }
   .kairos-redesign .ms-notification-earlier .ms-notification-copy { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .kairos-redesign .ms-notification-earlier .ms-notification-copy strong { font-size: 14px; font-weight: 400; }
@@ -357,5 +357,5 @@
   .kairos-redesign .ms-background-sheet .ms-sheet-titles { min-width: 0; }
   .kairos-redesign .ms-background-sheet .bg-tasks-summary { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--rd-ink-dim); }
   .kairos-redesign .ms-background-sheet .bg-tasks-list { display: flex; flex-direction: column; gap: 10px; }
-  .kairos-redesign .ms-background-sheet .bg-task-row { padding: 14px 16px; border-radius: 22px; background: var(--rd-ground); border-color: var(--rd-line); }
+  .kairos-redesign .ms-background-sheet .bg-task-row { padding: 14px 16px; border-radius: var(--k-r); background: var(--rd-ground); border-color: var(--rd-line); }
 }

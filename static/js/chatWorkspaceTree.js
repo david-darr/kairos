@@ -1,4 +1,5 @@
 import { el } from './api.js';
+import { windowOf, worthWindowing } from './virtualRows.js';
 
 // The workspace pane's file tree (chat workspace, 2026-12-03). The first half is pure (tested by
 // scripts/test_chat_workspace_tree.cjs): grouping, the common parent, status marks, tab and arrow-key rules.
@@ -109,25 +110,71 @@ export function diffRows(patch) {
 // The Markdown blocks (each `start-end` lines) that hold a line this chat added.
 export const blockIsNew = (start, end, added) => (added || []).some(line => line >= start && line <= end);
 
-const FOLDER_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
-const CARET = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+// The Workspace boards' icons (Designs/Chats, Code, 2026-12-16): a folder, a file, a formatted document. No arrows.
+const svg14 = body => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const FOLDER_ICON = svg14('<path d="M4 7h6l2 2h8v10H4z"/>');
+const FILE_ICON = svg14('<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>');
+const DOC_ICON = svg14('<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/>');
+// A repository's own letters (Changes: M, A, D) as the tree marks them.
+const REPO_MARK = { M: { mark: 'M', label: 'Changed since the last commit', cls: 'is-modified' }, A: { mark: 'A', label: 'Added since the last commit', cls: 'is-added' },
+  D: { mark: 'D', label: 'Deleted since the last commit', cls: 'is-deleted' } };
 
 // The tree. `load(path)` returns {entries}; `onOpen(path)` opens a file. Everything is a button in one roving-tabindex tree.
-export function createTree({ load, onOpen }) {
+// The Document view's list ("Documents"): the documents this chat changed first (the one being written, then the newest;
+// a deleted one is left out), then the documents open as tabs in the folder shown. Each file once.
+export function docRows(files, tabs, rootId) {
+  const rows = [], seen = new Set();
+  const add = (path, status = '', live = false) => {
+    if (!path || seen.has(path) || kindOf(path) !== 'doc') return;
+    seen.add(path); rows.push({ path, name: baseName(path), dir: dirName(path), status, live });
+  };
+  for (const row of changedRows(files)) if (row.status !== 'deleted') add(row.path, row.status, row.live);
+  for (const tab of tabs || []) if (tab && tab.root === rootId) add(tab.path);
+  return rows;
+}
+/** One row of that list, drawn as a row of the Files tree: the document icon, the name, its change mark. */
+export function docRowButton(row, selected) {
+  const button = el('button', { type: 'button', class: `cw-row cw-doc-row${selected ? ' on' : ''}`, role: 'option', tabindex: selected ? '0' : '-1',
+    'data-path': row.path, 'data-group': 'doc', 'aria-selected': String(!!selected), title: row.path, style: '--cw-depth:0' });
+  const icon = el('span', { class: 'cw-icon', 'aria-hidden': 'true' });
+  icon.innerHTML = DOC_ICON;
+  const mark = row.status ? statusMark(row.status, row.live) : null;
+  button.append(icon, el('span', { class: 'cw-name', text: row.name }));
+  if (mark?.mark) button.append(el('span', { class: `cw-status ${mark.cls}`, text: mark.mark, title: mark.label, 'aria-label': mark.label }));
+  return button;
+}
+
+/** A split's width inside its limits (a remembered one, a dragged one); anything that is not a number is the default. */
+export function splitWidth(value, { min, max, fallback }) {
+  const width = value == null || value === '' ? NaN : Number(value);
+  if (!Number.isFinite(width)) return Math.max(min, Math.min(max, fallback));
+  return Math.round(Math.max(min, Math.min(max, width)));
+}
+
+export function createTree({ load, onOpen, virtual = () => false }) {
   const element = el('div', { class: 'cw-tree', role: 'tree', 'aria-label': 'Files' });
-  const state = { changed: [], outside: [], rootLabel: 'Folder', start: '', open: new Set(), cache: new Map(), selected: null, errors: new Map() };
-  let token = 0;
+  const state = { changed: [], outside: [], rootLabel: 'Folder', start: '', open: new Set(), cache: new Map(), selected: null, errors: new Map(),
+    repo: new Map(), shownOnce: new Set() };
+  let token = 0, windowed = null, frame = 0, drawnAt = '';
+  function drawWindow() {
+    if (!windowed) return;
+    const w = windowOf({ count: windowed.length, scrollTop: element.scrollTop, viewHeight: element.clientHeight || 600 });
+    const key = `${w.start}|${w.end}|${windowed.length}`;
+    if (key === drawnAt && element.firstChild) return;
+    drawnAt = key;
+    const top = el('div', { class: 'cw-pad', 'aria-hidden': 'true', style: `height:${w.padTop}px` }), bottom = el('div', { class: 'cw-pad', 'aria-hidden': 'true', style: `height:${w.padBottom}px` });
+    element.replaceChildren(top, ...windowed.slice(w.start, w.end), bottom);
+  }
+  element.addEventListener('scroll', () => { if (windowed && !frame) frame = requestAnimationFrame(() => { frame = 0; drawWindow(); applyRoving(); }); });
 
   const rowButton = ({ path, name, directory, depth, mark, expanded, group, hint, attribution }) => {
     const button = el('button', { type: 'button', class: `cw-row${directory ? ' is-folder' : ''}`, role: 'treeitem', tabindex: '-1',
       'data-path': path, 'data-group': group, 'aria-level': String(depth + 1), style: `--cw-depth:${depth}`,
       'aria-selected': 'false', title: hint || path });
-    if (directory) {
-      button.setAttribute('aria-expanded', String(!!expanded));
-      const caret = el('span', { class: 'cw-caret', 'aria-hidden': 'true' }); caret.innerHTML = CARET;
-      const icon = el('span', { class: 'cw-icon', 'aria-hidden': 'true' }); icon.innerHTML = FOLDER_ICON;
-      button.append(caret, icon);
-    }
+    if (directory) button.setAttribute('aria-expanded', String(!!expanded));
+    const icon = el('span', { class: 'cw-icon', 'aria-hidden': 'true' });
+    icon.innerHTML = directory ? FOLDER_ICON : kindOf(path) === 'doc' ? DOC_ICON : FILE_ICON;
+    button.append(icon);
     button.append(el('span', { class: 'cw-name', text: name }));
     if (attribution) button.append(el('span', { class: 'cw-attribution', text: attribution }));
     if (mark?.mark) button.append(el('span', { class: `cw-status ${mark.cls}`, text: mark.mark, title: mark.label, 'aria-label': mark.label }));
@@ -141,10 +188,14 @@ export function createTree({ load, onOpen }) {
     if (state.errors.has(folder)) { into.append(el('div', { class: 'cw-note', role: 'presentation', style: `--cw-depth:${depth}`, text: state.errors.get(folder) })); return; }
     if (!list) { into.append(el('div', { class: 'cw-note', role: 'presentation', style: `--cw-depth:${depth}`, text: 'Loading…' })); return; }
     if (!list.entries.length) { into.append(el('div', { class: 'cw-note', role: 'presentation', style: `--cw-depth:${depth}`, text: 'Empty folder' })); return; }
+    const noted = new Map(state.changed.map(file => [file.path, file]));
     for (const entry of list.entries) {
+      // How the chat changed it, beside the file where it sits (a command in the shell, or not certain).
+      const how = entry.directory ? null : noted.get(entry.path);
+      const attribution = how?.uncertain ? 'changed during this reply (not certain)' : how?.via_shell ? 'via shell' : '';
       const expanded = entry.directory && state.open.has(entry.path);
-      into.append(rowButton({ path: entry.path, name: entry.name, directory: entry.directory, depth, group: 'folder', expanded,
-        mark: entry.changed ? statusMark(entry.changed) : null }));
+      const mark = entry.directory ? null : state.repo.has(entry.path) ? REPO_MARK[state.repo.get(entry.path)] : entry.changed ? statusMark(entry.changed) : null;
+      into.append(rowButton({ path: entry.path, name: entry.name, directory: entry.directory, depth, group: 'folder', expanded, mark, attribution }));
       if (expanded) paintFolder(into, entry.path, depth + 1);
     }
     if (list.truncated) into.append(el('div', { class: 'cw-note', role: 'presentation', style: `--cw-depth:${depth}`, text: 'More files than are shown' }));
@@ -154,37 +205,61 @@ export function createTree({ load, onOpen }) {
     const focused = element.contains(document.activeElement) ? document.activeElement.dataset.path + '|' + document.activeElement.dataset.group : null;
     const scroll = element.scrollTop;
     element.replaceChildren();
-    const rows = changedRows(state.changed);
-    if (rows.length) {
-      element.append(label('Changed in this chat'));
-      for (const row of rows) {
-        const attribution = row.uncertain ? 'changed during this reply (not certain)' : row.viaShell ? 'via shell' : '';
-        const mark = { ...statusMark(row.status, row.live) };
-        if (row.uncertain && !row.live) mark.label = mark.label.replace(' in this chat', '');
-        element.append(rowButton({ path: row.path, name: row.name, directory: false, depth: 0, group: 'changed', hint: row.path,
-          attribution, mark }));
-      }
-    }
+    // One tree (Chats spec, Code): the folder, with its changed files marked where they are. Files written outside it come last.
+    const nodes = [], sink = { append: (...more) => nodes.push(...more) };
+    paintFolder(sink, state.start, 0);
     if (state.outside.length) {
-      element.append(label('Outside this folder'));
-      for (const item of state.outside) element.append(el('div', { class: 'cw-outside', role: 'presentation', title: item.name, text: item.name.split(/[\\/]/).pop() }));
-      element.append(el('div', { class: 'cw-note', role: 'presentation', text: 'Written by a command outside this chat’s folder. Not opened here.' }));
+      sink.append(label('Outside this folder'));
+      for (const item of state.outside) sink.append(el('div', { class: 'cw-outside', role: 'presentation', title: item.name, text: item.name.split(/[\\/]/).pop() }));
+      sink.append(el('div', { class: 'cw-note', role: 'presentation', text: 'Written by a command outside this chat’s folder. Not opened here.' }));
     }
-    element.append(label(state.start ? `${state.rootLabel} · ${state.start}` : state.rootLabel));
-    paintFolder(element, state.start, 0);
+    // A repository with very many rows draws only those near the screen (workspace_large_repos; virtualRows.js); the rest is space.
+    windowed = virtual() && worthWindowing(nodes.length) ? nodes : null;
+    element.classList.toggle('is-virtual', !!windowed);
+    if (windowed) drawWindow(); else element.append(...nodes);
+    drawnAt = windowed ? drawnAt : '';
+    const keep = applyRoving(focused);
+    if (keep) keep.focus({ preventScroll: true });
+    element.scrollTop = scroll;
+    if (windowed) drawWindow();
+  }
+  // Selection marks and the one row in the tab order (the rows drawn now; a windowed tree draws a few dozen).
+  function applyRoving(focused = null) {
     for (const row of element.querySelectorAll('.cw-row')) {
       const on = row.dataset.path === state.selected && !row.classList.contains('is-folder');
       row.setAttribute('aria-selected', String(on)); row.classList.toggle('on', on);
     }
     const all = rowsInOrder();
     const keep = focused && all.find(row => row.dataset.path + '|' + row.dataset.group === focused);
-    const current = keep || all.find(row => row.getAttribute('aria-selected') === 'true') || all[0];
+    const current = keep || all.find(row => row.getAttribute('aria-selected') === 'true') || all.find(row => row.tabIndex === 0) || all[0];
     all.forEach(row => { row.tabIndex = row === current ? 0 : -1; });
-    if (keep) keep.focus({ preventScroll: true });
-    element.scrollTop = scroll;
+    return keep || null;
   }
 
   const rowsInOrder = () => [...element.querySelectorAll('.cw-row')];
+  // A folder read again after it failed once shows what is in it, not the old error.
+  async function readInto(folder) {
+    try { state.cache.set(folder, await load(folder)); state.errors.delete(folder); } catch { state.errors.set(folder, 'Could not read this folder'); }
+  }
+  async function openTo(paths) {
+    // Before the start folder is read there is nothing to check against: wait for it (setRoot calls again).
+    if (!state.cache.has(state.start)) { state.waiting = [...(state.waiting || []), ...paths]; return; }
+    const mine = token;
+    for (const path of paths) {
+      if (state.shownOnce.has(path)) continue;
+      state.shownOnce.add(path);
+      for (const folder of ancestors(path)) {
+        if (folder === state.start || (state.start && !folder.startsWith(state.start + '/'))) continue;
+        // Only a folder its parent lists (a deleted file's folder, or another root's path, is not read).
+        const parent = folder.includes('/') ? folder.slice(0, folder.lastIndexOf('/')) : '';
+        if (!state.cache.get(parent)?.entries?.some(entry => entry.directory && entry.path === folder)) break;
+        state.open.add(folder);
+        if (!state.cache.has(folder)) await readInto(folder);
+        if (mine !== token) return;
+      }
+    }
+    paint();
+  }
 
   async function expand(path) {
     state.open.add(path);
@@ -242,17 +317,24 @@ export function createTree({ load, onOpen }) {
     // The roots answer: its label and where the tree opens.
     async setRoot({ label: text, start, reset = false }) {
       state.rootLabel = text || 'Folder';
-      if (reset || state.start !== (start || '')) { state.start = start || ''; state.open.clear(); state.cache.clear(); state.errors.clear(); token++; }
+      if (reset || state.start !== (start || '')) { state.start = start || ''; state.open.clear(); state.cache.clear(); state.errors.clear(); state.waiting = []; token++; }
       await read(state.start);
+      const waiting = state.waiting || []; state.waiting = [];
+      if (waiting.length) await openTo(waiting);
     },
-    setChanges(files, outside) { state.changed = files || []; state.outside = outside || []; paint(); },
+    setChanges(files, outside) { state.changed = files || []; state.outside = outside || []; openTo(state.changed.map(file => file.path)); },
+    // The repository's uncommitted files ({path, status M|A|D}): marked in the tree, their folders opened once.
+    setRepo(files) { state.repo = new Map((files || []).map(file => [file.path, file.status])); openTo((files || []).map(file => file.path)); },
     // Re-read the folders that are open (after a write).
     async refresh() {
       const mine = ++token;
       const folders = [state.start, ...state.open];
       const results = await Promise.all(folders.map(path => load(path).then(list => [path, list], () => [path, null])));
       if (mine !== token) return;
-      for (const [path, list] of results) if (list) state.cache.set(path, list);
+      for (const [path, list] of results) {
+        if (list) { state.cache.set(path, list); state.errors.delete(path); }
+        else if (!state.cache.has(path)) state.errors.set(path, 'Could not read this folder');   // it was still loading: this took its place
+      }
       paint();
     },
     // Show the file in the folder: open every folder above it, then mark the row.
@@ -262,7 +344,7 @@ export function createTree({ load, onOpen }) {
       const inside = ancestors(path).filter(folder => folder !== state.start && (!state.start || folder.startsWith(state.start + '/')));
       for (const folder of inside) {
         state.open.add(folder);
-        if (!state.cache.has(folder)) { try { state.cache.set(folder, await load(folder)); } catch { state.errors.set(folder, 'Could not read this folder'); } }
+        if (!state.cache.has(folder)) await readInto(folder);
       }
       paint();
     },

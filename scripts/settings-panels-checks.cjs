@@ -57,6 +57,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
       if (key === 'POST /api/auth/recovery') { const refused = needProof(); if (refused) return refused; S.pendingRecovery = body.email; persist(); return reply({ ok: true }); }
       if (key === 'POST /api/auth/recovery/confirm') { if (body.code !== '1234567890' || !S.pendingRecovery) return reply({ detail: 'That code is invalid or expired. Start again if it has expired.' }, 400); S.recovery = S.pendingRecovery; S.pendingRecovery = null; persist(); return reply({ ok: true }); }
       if (key === 'DELETE /api/auth/recovery') { const refused = needProof(); if (refused) return refused; S.recovery = null; persist(); return reply({ ok: true }); }
+      // The Kairos voices (host feature pocket_voice): downloaded, and a choice saved, in this test only.
+      if (S.pocket && key === 'PUT /api/voice-engines/pocket/voice') { S.pocket = { ...S.pocket, voice: body.voice }; persist(); }
+      if (S.pocket && (key === 'GET /api/voice-engines' || key === 'PUT /api/voice-engines/pocket/voice')) { const j = await (await real('/api/voice-engines')).json(); return reply({ ...j, kairos: { ...j.kairos, pocket: S.pocket } }); }
+      if (S.pocket && key === 'GET /api/speech/status') { const j = await (await real(input, options)).json(); return reply({ ...j, optional: [...(j.optional || []).filter(o => o.name !== 'pocket'), { name: 'pocket', label: 'Kairos voices', kind: 'voice', description: '', size_mb: 147, downloaded: S.pocket.ready, pinned: true, missing_runtime: [], state: S.pocket.ready ? 'ready' : 'not_downloaded', status: S.pocket.ready ? 'Ready' : 'Not downloaded', ready: S.pocket.ready }] }); }
       // HD voice (an NVIDIA card in this test only): merged into the real fixture's Voice state.
       const voiceState = async () => ({ ...(await (await real('/api/voice-engines')).json()), hd: S.hd, quality: S.quality || 'standard', hd_voice: S.hdVoice || 'iris' });
       if (S.hd && key === 'GET /api/voice-engines') return reply(await voiceState());
@@ -97,6 +101,33 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     sources: [{ name: 'PyTorch 2.9.1 (CUDA 12.8)', licence: 'BSD-3-Clause', from: 'download.pytorch.org' }],
     voices: [{ id: 'iris', name: 'Iris', description: 'Warm female voice, cloned from a donated clip (CC0).' }, { id: 'ryan', name: 'Ryan', description: 'Male voice built into Qwen3-TTS.' }, { id: 'aiden', name: 'Aiden', description: 'Male voice built into Qwen3-TTS.' }] };
   const q = (selector) => JSON.stringify(selector);
+  // The eight Kairos voices (core/pocket_voice.py): a download row, then the picker with a sample each; choosing one saves it.
+  const POCKET = { ready: false, reason: 'The Kairos voices are not downloaded', voice: 'eve', voices: [['eve', 'Eve', 'Woman'], ['azelma', 'Azelma', 'Woman'], ['anna', 'Anna', 'Woman'], ['jane', 'Jane', 'Woman'],
+    ['george', 'George', 'Man'], ['michael', 'Michael', 'Man'], ['stuart', 'Stuart', 'Man'], ['javert', 'Javert', 'Man']].map(([id, name, kind]) => ({ id, name, kind })) };
+  const pocketChecks = async () => {
+    const { hostFeatures } = demoState;
+    demoState.hostFeatures = { ...hostFeatures, pocket_voice: false };
+    await reopen('speech'); await waitFor("!!document.querySelector('.speech-more')");
+    assert.equal(await js("!!document.querySelector('[data-optional=\"pocket\"], [data-voice-engine=\"pocket-voices\"]')"), false, 'Kairos voices: nothing shows while the feature is off');
+    demoState.hostFeatures = hostFeatures;   // a new Kairos: offered, not downloaded
+    await reopen('speech'); await waitFor("!!document.querySelector('[data-optional=\"pocket\"]')");
+    assert.equal(await js("document.querySelector('[data-speech-download=\"pocket\"]')?.textContent + '|' + !!document.querySelector('[data-voice-engine=\"pocket-voices\"]')"), 'Download · 147 MB|false', 'Kairos voices: a download with its size, no picker yet');
+    await stub({ pocket: { ...POCKET, ready: true, reason: '' } });
+    await reopen('speech'); await waitFor("!!document.querySelector('[data-pocket-voice=\"george\"]')");
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-pocket-voice]')].map(i => i.value + (i.checked ? '*' : ''))"), ['eve*', 'azelma', 'anna', 'jane', 'george', 'michael', 'stuart', 'javert'], 'Kairos voices: eight, Eve chosen');
+    assert.equal(await js("document.querySelectorAll('[data-pocket-preview]').length"), 8, 'Kairos voices: each has a sample button');
+    assert.ok(await js("document.querySelector('.speech-voice-choice').textContent.includes('Speaking as Eve on this computer.')"), 'Kairos Voice says who speaks');
+    if (process.env.KAIROS_POCKET_SHOT) {
+      await js("(document.querySelector('.speech-more').open = true, document.querySelector('[data-voice-engine=\"pocket-voices\"]').scrollIntoView({ block: 'center' }), true)"); await delay(500);
+      require('node:fs').writeFileSync(process.env.KAIROS_POCKET_SHOT, (await win.webContents.capturePage()).toPNG());
+    }
+    const from = await mark();
+    await js("document.querySelector('[data-pocket-voice=\"george\"]').click()");
+    await waitFor("document.querySelector('.speech-voice-choice')?.textContent.includes('Speaking as George on this computer.')");
+    assert.deepEqual(await saves(from), ['PUT /api/voice-engines/pocket/voice {"voice":"george"}'], 'Kairos voices: picking one saves it');
+    await stub({ pocket: null });
+    await reopen('speech'); await waitFor(`!!document.querySelector(${q('.speech-voice-choice [data-voice-choice="kairos"]')}) && !!document.querySelector('#speech-voice')`);
+  };
   const hdChecks = async () => {
     await stub({ hd: HD, quality: 'standard' });
     await reopen('speech'); await waitFor(`!!document.querySelector(${q('[data-voice-quality="hd"]')})`);
@@ -385,6 +416,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await js("document.querySelector('[data-voice-choice=\"kairos\"]').click()");
     countSaves('speech voice choice without a key (no saves)', await saves(picks), []);
     await hdChecks();
+    await pocketChecks();
     // Pronunciations (More options): nothing seeded; Add a word gives a word, a respelling and an advanced phoneme field.
     picks = await mark();
     await js("document.querySelector('[data-voice-engine=\"pronunciation-add\"]').click()");
@@ -586,6 +618,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
 
   // -- 7. Account ---------------------------------------------------------------------------------------------------
   {
+    // Two-step sign-in has its own group in Remote access and its own check (two-step-checks.cjs); this is Account
+    // without it, as before.
+    demoState.hostFeatures = { ...demoState.hostFeatures, two_step_signin: false };
     await open('account');
     assert.ok((await js("document.querySelector('.settings-window .set-body').textContent")).includes('Sign-in is off'), 'Account: with sign-in off the page says there is nothing to manage');
     await close();
@@ -663,6 +698,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     assert.equal(await js("[...document.querySelectorAll('.settings-window button')].filter(b => /revert|reset|cancel/i.test(b.textContent)).length"), 0, 'Account has no revert or reset control (a half-done enrolment is dropped on close)');
     await close();
     await stub({ auth: false, totp: false });
+    delete demoState.hostFeatures.two_step_signin;
   }
 
   // -- 8. Shortcuts -------------------------------------------------------------------------------------------------

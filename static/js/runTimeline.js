@@ -9,7 +9,7 @@ import { openComputerSteps } from "./computerSteps.js";
 
 const STEP_LABELS = {
   tool_started: "Started", tool_finished: "Finished", quota: "Quota", checkpoint: "Checkpoint",
-  stopped: "Stopped", failed: "Failed", truncated: "More steps",
+  model_pick: "Model", stopped: "Stopped", failed: "Failed", truncated: "More steps",
 };
 const SURFACES = { chat: "Chat", task: "Task", card: "Card", goal: "Goal", helper: "Helper", swarm: "Swarm", detached: "Background" };
 

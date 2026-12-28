@@ -325,11 +325,16 @@ class AuthTests(unittest.TestCase):
         return pyotp.TOTP(parse_qs(urlparse(uri).query)["secret"][0])
 
     def test_totp_enrollment_then_login_needs_the_code(self):
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"two_step_signin": False}))   # its recovery codes and remembered browsers: test_two_step_signin.py
         self.setup_admin()
+        wrong = {"password": "not-the-password"}
+        self.assertEqual(self.client.post("/api/auth/reauth", json=wrong).json()["detail"], "Check your password.", "no code to check")
         totp = self.enroll(self.client)
         self.assertEqual(self.client.post("/api/auth/totp/confirm", json={"code": "000000" if totp.now() != "000000" else "111111"}).status_code, 400)
         self.assertFalse(auth_manager.totp_enabled("david"), "a wrong code does not turn 2FA on")
         self.assertEqual(self.client.post("/api/auth/totp/confirm", json={"code": totp.now()}).json(), {"ok": True})
+        self.assertIn("authenticator code", self.client.post("/api/auth/reauth", json=wrong).json()["detail"])
         self.assertEqual(self.login("david", "first-password")[1].status_code, 401)
         self.assertEqual(self.login("david", "first-password", "123456" if totp.now() != "123456" else "654321")[1].status_code, 401)
         self.assertEqual(self.login("david", "first-password", totp.now())[1].status_code, 200)
@@ -447,7 +452,7 @@ class AuthTests(unittest.TestCase):
         self.assertIsNone(accounts.account_for_user("local"), "but a request can never sign in as it")
         self.assertFalse(auth_manager.is_admin("LOCAL"))
         self.assertFalse(auth_manager.has_machine_access("LOCAL"))
-        with patch.object(auth_module, "read_json", return_value={"users": {"LoCaL": {}}}):
+        with patch.object(auth_module, "read_store", return_value={"users": {"LoCaL": {}}}):
             with self.assertLogs("core.auth", level="CRITICAL"), self.assertRaisesRegex(RuntimeError, "reserved username"):
                 auth_module.AuthManager()
 

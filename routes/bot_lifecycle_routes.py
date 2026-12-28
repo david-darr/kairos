@@ -260,6 +260,22 @@ async def team_draft(draft_id: str, user: str = Depends(require_user)):
         return bot_team_drafts.public(await asyncio.to_thread(bot_team_drafts.get, draft_id, user))
 
 
+class DraftBots(BaseModel):
+    bots: list[dict] = Field(min_length=1, max_length=8)
+
+
+@router.patch("/team-drafts/{draft_id}")
+async def team_draft_edit(draft_id: str, body: DraftBots, user: str = Depends(require_user)):
+    """The person's own changes to a draft's bots before install (the Make page board; host feature bots_make_page).
+    The whole list: {key, ...changes} for a drafted bot, without a key for a new one, left out to remove it."""
+    from core import host_features
+    from services import bot_team_drafts
+    if not host_features.enabled("bots_make_page"):
+        raise HTTPException(404, "Not found")
+    with draft_guard():
+        return await asyncio.to_thread(bot_team_drafts.edit_bots, draft_id, user, body.bots)
+
+
 @router.post("/team-drafts/{draft_id}/install")
 async def team_draft_install(draft_id: str, user: str = Depends(require_user)):
     from services import bot_team_drafts

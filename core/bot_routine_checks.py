@@ -29,6 +29,16 @@ Pacing, per routine and per check kind:
 - A failing check backs off from 15 minutes, doubling to 4 hours, with jitter,
   and a success clears it. A check that is backing off is not asked again
   until its time, and the routine shows it as check trouble.
+
+2.4.0 Token §2 (host feature `scheduled_check_skip`, on by default): a check may name the
+revision of what it read (`data["revision"]`, an opaque string: a mailbox's
+newest id, a calendar's sync token). A scheduled occurrence whose every finding
+names the same revision the last successful model run was given is skipped as
+"unchanged_source", with no model call; the revisions are stored as the
+checkpoint only after that run succeeds and its sink took the result
+(`checkpoint()`), and forgotten when the routine is edited (`forget_checkpoint()`):
+new words have not seen the old mail. A finding without a
+revision is unproven and always runs, and so does a run the person started.
 """
 from __future__ import annotations
 
@@ -163,6 +173,8 @@ class CheckRound:
     errors: dict = field(default_factory=dict)
     summaries: dict = field(default_factory=dict)
     state: dict = field(default_factory=dict)   # per-kind pacing state to store back
+    revisions: dict = field(default_factory=dict)   # kind -> revision a finding named (Token §2)
+    skip_reason: Optional[str] = None               # "unchanged_source" when proven unchanged
 
     @property
     def nothing_ran(self) -> bool:
@@ -173,8 +185,30 @@ class CheckRound:
         return sorted(k for k, v in self.state.items() if v.get("failures"))
 
 
+def _revision(result: CheckResult) -> Optional[str]:
+    value = (result.data or {}).get("revision")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = str(value)
+    return value[:200] if isinstance(value, str) and value else None
+
+
+def checkpoint(state: dict, revisions: dict) -> dict:
+    """After a model run that a round warranted succeeded: remember what it was given, per kind."""
+    out = {k: dict(v) for k, v in (state or {}).items()}
+    for kind, revision in (revisions or {}).items():
+        if revision:
+            out.setdefault(kind, {})["run_revision"] = revision
+    return out
+
+
+def forget_checkpoint(state: dict) -> dict:
+    """The routine was edited: what its last run was given says nothing about the new one. Pacing is kept."""
+    return {k: {name: value for name, value in v.items() if name != "run_revision"} for k, v in (state or {}).items()}
+
+
 async def run_checks(routine_id: str, bot_id: str, owner: Optional[str], kinds: list, state: dict,
-                     now: Optional[float] = None, rng: Optional[random.Random] = None) -> CheckRound:
+                     now: Optional[float] = None, rng: Optional[random.Random] = None,
+                     skip_unchanged: bool = False) -> CheckRound:
     """Run a routine's checks, with the pacing rules. `state` is the routine's
     stored per-kind pacing state ({failures, backoff_until, last_ok_at,
     last_error}); the updated state is in the result for the caller to save."""
@@ -205,6 +239,14 @@ async def run_checks(routine_id: str, bot_id: str, owner: Optional[str], kinds: 
         if result.changed:
             round_.changed = True
             round_.summaries[kind] = result.summary[:MAX_SUMMARY]
+            revision = _revision(result)
+            if revision:
+                round_.revisions[kind] = revision
+    if skip_unchanged and round_.changed and round_.summaries and all(
+            round_.revisions.get(k) and round_.revisions[k] == (round_.state.get(k) or {}).get("run_revision")
+            for k in round_.summaries):
+        round_.changed = False
+        round_.skip_reason = "unchanged_source"
     return round_
 
 

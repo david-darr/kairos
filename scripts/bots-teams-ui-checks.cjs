@@ -8,7 +8,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   const call = (path, method, body) => js(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' },
     body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
   const delegation = { reach: {}, assignments: [], writes: [] };
-  const restore = await isolateBotsCheck({ js, demoState }, { botsDelegation: delegation });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsDelegation: delegation });
   const stamp = Date.now().toString(36), research = `Research ${stamp}`, ops = `Ops ${stamp}`;
   const made = [];
   const originalSize = win.getContentSize();

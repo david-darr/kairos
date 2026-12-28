@@ -8,7 +8,7 @@ export const CAMERA_WORDS = { still: 'Still', push: 'Push in', pull: 'Pull out',
 export const TRANSITION_WORDS = { cut: 'Cut', whip: 'Whip pan', zoom: 'Zoom', flip: 'Flip', dither: 'Dither', mosaic: 'Mosaic', wipe: 'Wipe' };
 export const INTO_WORDS = { cut: 'Cut', dissolve: 'Dissolve', match: 'Match cut', particles: 'Particle dissolve', zoomblur: 'Zoom blur', 'fade-black': 'Fade through black' };
 export const KIND_WORDS = { title: 'Title', statement: 'Statement', 'big-number': 'Big number', list: 'List', image: 'Image', quote: 'Quote', split: 'Split',
-  logo: 'Logo', end: 'End card', scene: '2D scene', stage: '3D stage', voxel: 'Blocky world', story: 'Story shot', shot: 'Film shot', world: '2.5D world' };
+  logo: 'Logo', end: 'End card', scene: '2D scene', stage: '3D stage', voxel: 'Blocky world', story: 'Story shot', shot: 'Film shot', world: '2.5D world', screen: 'Screen' };
 const FILM_ONLY = ['match', 'particles', 'zoomblur'];
 const mm = (a, b) => a === b ? `${a} mm` : `${a} to ${b} mm`;
 const round1 = v => Math.round(v * 10) / 10;

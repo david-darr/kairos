@@ -82,7 +82,8 @@ def _diff(before, after):
     return result
 
 
-def propose(chief_bot_id, kind, ops, reason="", *, session_id=None, turn_id=None, new_departments=()):
+def propose(chief_bot_id, kind, ops, reason="", *, session_id=None, turn_id=None, new_departments=(), outside=False):
+    """outside: the turn read outside content (core/full_autonomy.py only_proposes), so it waits for the person at Full too."""
     if kind not in KINDS or not isinstance(reason, str) or len(reason) > 500:
         raise HTTPException(400, "Invalid team proposal")
     if not isinstance(ops, list) or not 1 <= len(ops) <= 24 or len(new_departments) > 8:
@@ -140,12 +141,15 @@ def propose(chief_bot_id, kind, ops, reason="", *, session_id=None, turn_id=None
                                "diff": _diff(before, fields)})
         if creates > 8 or len(teams.service().list_agents()) + creates > 100:
             raise HTTPException(409, "The team setup would exceed the bot limit")
+        from services import key_asks
+        keys = key_asks.for_ops(normalized)
         row = {"id": uuid.uuid4().hex, "chief_bot_id": chief_bot_id, "kind": kind, "fingerprint": fingerprint,
                "owner_user": owner, "reason": reason, "ops": normalized, "new_departments": new_departments,
-               "state": "proposed", "created_at": time.time(), "applied_at": None, "session_id": session_id}
+               "state": "proposed", "created_at": time.time(), "applied_at": None, "session_id": session_id,
+               "outside": bool(outside), **({"costs": key_asks.costs(keys)} if keys else {})}
         _write(row)
-        # A deletion always waits for a person, even on Full.
-        if kind != "bot_deletion" and bot_chief.effective_level(chief_bot_id, session_id) == "full" and creates <= 4:
+        # A deletion always waits for a person, even on Full, and so does a bot put on an API key nobody chose.
+        if kind != "bot_deletion" and not outside and not keys and bot_chief.effective_level(chief_bot_id, session_id) == "full" and creates <= 4:
             if creates:
                 bot_chief.reserve(chief_bot_id, turn_id, "create_bot", creates)
             row = apply(row["id"], owner)
@@ -153,7 +157,8 @@ def propose(chief_bot_id, kind, ops, reason="", *, session_id=None, turn_id=None
             from core.session_manager import session_manager
             session_manager.append_message(session_id, "assistant", "Team setup applied" if row["state"] == "applied" else "Review team setup", extra={
                 "display_only": True, "kind": "card", "card_type": "team_setup", "receipt_id": row["id"],
-                "card": {"kind": "team_setup", "id": row["id"], "state": row["state"], "ops": row["ops"]}})
+                "card": {"kind": "team_setup", "id": row["id"], "state": row["state"], "ops": row["ops"],
+                         "reason": reason, "outside": row["outside"], "costs": row.get("costs", "")}})
         return row
 
 
@@ -359,4 +364,8 @@ def bulk_apply(team_id, fields, expected_revisions, user):
             row.update(status="applied", after_revision=bot["revision"])
         except ValueError as error:
             row.update(status="skipped", reason=str(error)[:200])
+    from services import bot_access_revoke
+    rechecked = bot_access_revoke.recheck_pending([r["bot_id"] for r in preview["bots"] if r["status"] == "applied"])
+    if rechecked:
+        preview["rechecked"] = rechecked   # removal_revokes_queued: pending cards checked again after the change
     return preview

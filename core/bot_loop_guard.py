@@ -10,7 +10,7 @@ from core.logs import scrub_credentials
 
 _THREADS = OrderedDict()
 _NOTE_OPEN = f"[Kairos loop guard {secrets.token_hex(16)}]"
-_SHELL = {"bash", "shell", "run_code", "exec_command", "commandexecution", "command_execution", "mcp__hive_mind__run_code"}
+_SHELL = {"bash", "shell", "run_code", "exec_command", "commandexecution", "command_execution", "run_command", "mcp__hive_mind__run_code"}
 _TASKS = set()
 
 

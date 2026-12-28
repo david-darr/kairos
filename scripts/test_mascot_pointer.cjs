@@ -31,7 +31,7 @@ for (const guard of ['reduced', 'noHover', 'hidden', 'mascotOff']) assert.equal(
 assert.equal(context.allowed({}), true);
 const mascot = () => {
   const gaze = { value: null, setAttribute: (_, v) => { gaze.value = v; }, removeAttribute: () => { gaze.value = null; } };
-  return { gaze, isConnected: true, querySelector: () => gaze, getBoundingClientRect: () => rect };
+  return { gaze, isConnected: true, querySelector: () => gaze, querySelectorAll: () => [gaze], getBoundingClientRect: () => rect };
 };
 const a = mascot(), b = mascot();
 context.follow(a, true); context.follow(b, true);

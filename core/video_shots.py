@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from core import (design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_narration, video_render, video_shotcache,
+from core import (design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_drawn, video_narration, video_render, video_screen, video_shotcache,
                   video_store)
 from core.atomic_io import read_json, write_json_atomic
 
@@ -126,6 +126,8 @@ def start_segment(video_id, aspect, beat_id):
     with content_lock.held():
         project = video_store.get(video_id)
         video_render._aspect(project, aspect)
+        if beat_id in {b["id"] for b in project["beats"] if b["kind"] == "screen"}:
+            video_screen.ready({"beats": [b if b["id"] == beat_id else {"kind": ""} for b in project["beats"]]})
         try:
             span = span_of(project, beat_id)
         except LookupError:
@@ -208,6 +210,9 @@ async def render_segment(project, aspect, beat_id, state):
             state["status"] = "narrating"      # a line's length sets its shot's place: speak first, as a render does
             project = await video_render._thread_done(video_narration.prepare, project["id"])
         video_render.adopt(state, project)
+    if beat_id in {b["id"] for b in video_drawn.missing(project, aspect)}:
+        state["status"] = "drawing the shot"
+        await video_drawn.ready({**project, "beats": [b if b["id"] == beat_id else {**b, "kind": ""} for b in project["beats"]]}, aspect)
     made = await video_shotcache.part(project, aspect, beat_id, state)
     span = span_of(project, beat_id)
     fps = video_store.fps(project)
@@ -223,6 +228,9 @@ async def render_segment(project, aspect, beat_id, state):
     finally:
         for leftover in (sound, temp):
             leftover.unlink(missing_ok=True)
+        if made.get("lease"):       # studio_cache_keys: the part was held while this job read it
+            from core import studio_leases
+            studio_leases.release(made["lease"])
     tier = (video_render._stage_info(project, made["meta"].get("layouts") or []) or {}).get("tier")
     meta = {"part": made["key"], "sound": heard, "beat": beat_id, "aspect": aspect, "version": project["version"],
             "seconds": round(span["count"] / fps, 4), "frames": span["count"], "first": span["first"], "made": time.time(),
@@ -252,12 +260,16 @@ def sound_key(project, missing=()) -> str:
     return hashlib.sha256(json.dumps([keep, sorted(missing)], sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()[:16]
 
 
-def preview_sound(video_id) -> dict:
+def preview_sound(video_id, solo=False) -> dict:
     """The saved version's soundtrack for the editor's preview: {url, key, seconds, version, missing, format}. Lines not
     spoken yet are silent and listed in `missing` (Narrate speaks them). Made once per sound key."""
     project = video_store.get(video_id)
     missing = video_narration.missing(project) if video_store.narrated(project) else []
+    from core import studio_audio_edit
+    solo = bool(solo) and studio_audio_edit.has_solo(project)      # only with a clip soloed and studio_audio_edit on
     key = sound_key(project, missing)
+    if solo:
+        key = hashlib.sha256((key + ":solo").encode()).hexdigest()[:16]
     where = video_store._folder(video_id) / "renders" / "preview"
     where.mkdir(parents=True, exist_ok=True)
     have = [p for p in (where / f"sound-{key}.m4a", where / f"sound-{key}.wav") if p.is_file()]
@@ -265,7 +277,7 @@ def preview_sound(video_id) -> dict:
         wav = where / f"sound-{key}.partial.wav"
         try:
             with video_narration.skipping_missing():
-                video_audio.write_wav(wav, project)
+                video_audio.write_wav(wav, project, solo=True) if solo else video_audio.write_wav(wav, project)
             if ffmpeg_tools.find():
                 made = where / f"sound-{key}.m4a"
                 part = where / f"sound-{key}.partial.m4a"
@@ -285,7 +297,7 @@ def preview_sound(video_id) -> dict:
                 old.unlink()
     made = have[0]
     return {"url": f"/api/videos/{video_id}/preview-sound/{made.name}", "key": key, "seconds": round(video_store.duration(project), 4),
-            "version": project["version"], "missing": missing, "format": made.suffix[1:]}
+            "version": project["version"], "missing": missing, "format": made.suffix[1:], **({"solo": True} if solo else {})}
 
 
 def preview_sound_file(video_id, name) -> Path:

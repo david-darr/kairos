@@ -19,17 +19,20 @@
 import { icon } from './botsIcons.js';
 import { agentAvatar } from './agentAvatar.js';
 import { ago, statusLine } from './kipRowModel.js';
-import { activityLabel, accountRows, deviceLine, quietLine, groupActivity, lookWords, dailyModels } from './kipPanelModel.js';
+import { activityLabel, accountRows, deviceLine, quietLine, groupActivity, lookWords, dailyModels, dailyAuto, morningNoteOn } from './kipPanelModel.js';
 import { panelSection, panelRow, panelMark, panelSwitch, panelButton, panelNote } from './sidePanel.js';
-import { setCompanion } from './kipCompanion.js';
+import { calledKip, setCompanion } from './kipCompanion.js';
+import { defaultModelName } from './defaultModel.js';
 import { createKipSettings } from './kipSettings.js';
-import { pictureWords } from './kipSettingsModel.js';
+import { prepStatus } from './kipSettingsGroupsModel.js';
+import { pictureWords, approvalOf, levelOf, FULL_ASKS_SHORT } from './kipSettingsModel.js';
+import { watchWords } from './kipSettingsGroupsModel.js';
 import { mountKipPicture } from './kipPicture.js';
 import { createKipLooks } from './kipLooks.js';
 import { openKipAccess } from './kipAccess.js';
 
 const POLL_MS = 60000;
-const TITLES = { details: 'Details', picker: 'Look', custom: 'Your own look', look: 'Edit look', today: 'Today', settings: 'Settings', instructions: 'Standing instructions', memory: 'Memory' };
+const TITLES = { card: '', details: 'Details', picker: 'Look', custom: 'Your own look', look: 'Edit look', today: 'Today', settings: 'Settings', instructions: 'Standing instructions', memory: 'Memory' };
 // Where Back goes from a view.
 const PARENT = { settings: 'details', instructions: 'settings', memory: 'settings', picker: 'details', custom: 'picker' };
 const LOOK_VIEWS = new Set(['picker', 'custom', 'look']);
@@ -57,6 +60,9 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   const settings = section => () => navigate?.('settings', { section });
   const kip = () => record?.() || {};
   const shownName = () => kip().display_name || agent?.()?.name || 'Kip';
+  // Details' lists before the read is in, and after it failed: never "none" (AR94).
+  const UNREAD = 'Could not load the details. Try again in a moment.';
+  const unread = what => (note === UNREAD ? `${what} could not load. Try again in a moment.` : `Loading ${what.toLowerCase()}`);
   const cleanError = error => String(error?.message || '').replace(/^\d+:\s*/, '') || 'Could not save. Try again.';
 
   async function act(fn) {
@@ -94,7 +100,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   // The model: the connections this account has (GET /api/models). Kip follows the app's default until one is picked.
   function modelRow() {
     const model = make('select', { class: 'kp-field kp-select', id: 'kp-model', 'aria-label': 'Model', disabled: !models || busy }, [
-      make('option', { value: '', text: 'Default' }), ...(models || []).map(item => make('option', { value: item.id, text: item.name || item.id }))]);
+      make('option', { value: '', text: models ? defaultModelName(models) : 'Default' }), ...(models || []).map(item => make('option', { value: item.id, text: item.name || item.id }))]);
     const current = modelPick !== undefined ? modelPick : (agent?.() || {}).endpoint_id;  // what was just picked, until the page has read it back
     model.value = (models || []).some(item => item.id === current) ? current : '';
     model.addEventListener('change', () => saveModel(model));
@@ -105,18 +111,19 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   function dailyRows() {
     const canWatch = !!daily && !!watch?.routine_id && watch?.available !== false, on = !!daily?.enabled && canWatch;
     const patch = body => act(() => write('/api/front-desk/daily', 'PATCH', body));
+    const morning = morningNoteOn(daily, watch);
     const time = make('input', { type: 'time', class: 'kp-field kp-time', 'aria-label': 'Morning note time', value: daily?.morning_time || watch?.morning?.time || '08:00', disabled: busy || !daily });
     time.addEventListener('change', () => { if (time.value) patch({ morning_time: time.value }); });
     const { choices, picked, cost } = dailyModels(daily);
     const model = make('select', { class: 'kp-field kp-select', id: 'kp-daily-model', 'aria-label': 'Model for the daily note', disabled: busy || !daily }, [
-      make('option', { value: '', text: 'Fast model (automatic)' }), ...choices.map(item => make('option', { value: item.id, text: item.name }))]);
+      make('option', { value: '', text: picked ? 'Fast model (automatic)' : dailyAuto(daily) }), ...choices.map(item => make('option', { value: item.id, text: item.name }))]);
     model.value = choices.some(item => item.id === picked) ? picked : '';
     model.addEventListener('change', () => patch({ model_endpoint_id: model.value || null }));
     return [
-      panelRow({ title: 'Look for ways to help', detail: canWatch ? 'Checks your day every 15 minutes' : watch?.state === 'not_connected' ? 'Connect mail or a calendar to start' : 'Not available yet',
+      panelRow({ title: 'Look for ways to help', detail: canWatch ? watchWords(watch?.cadence) : watch?.state === 'not_connected' ? 'Connect mail or a calendar to start' : 'Not available yet',
         tail: panelSwitch({ label: 'Look for ways to help', on, disabled: !canWatch || busy, onToggle: () => patch({ enabled: !daily.enabled }) }) }),
-      panelRow({ title: 'Morning note', detail: daily?.morning_on === false ? 'Off' : 'Your time',
-        tail: [time, panelSwitch({ label: 'Morning note', on: daily?.morning_on !== false, disabled: busy || !daily, onToggle: () => patch({ morning_on: daily?.morning_on === false }) })] }),
+      panelRow({ title: 'Morning note', detail: morning === null ? 'Not available right now' : morning ? 'Your time' : 'Off',
+        tail: [time, panelSwitch({ label: 'Morning note', on: morning === true, disabled: busy || !daily, onToggle: () => patch({ morning_on: !morning }) })] }),
       panelRow({ title: 'Quiet hours', detail: quietLine(panel?.quiet), tail: panelButton('Change', { onClick: settings('reach-me') }) }),
       panelRow({ title: 'Note model', detail: 'What writes the daily note', tail: model }),
       cost ? panelNote(cost) : null].filter(Boolean);
@@ -128,7 +135,109 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   }
 
   // -- Details ---------------------------------------------------------------------------------------------------------------
+  // Details on the designed page (kip_page; Designs/Kip "Details"): the face, the name and one status line; Call and Email; Kip's browser and
+  // Kip's computer; What I can see (each account, read only, with its chips); Devices; Recent activity behind See. Nothing else: the name,
+  // the look, the model and daily help are in Settings.
+  const row = (title, { detail = '', tail = null, lead = null, onClick = null, label = '' } = {}) => {
+    const text = make('span', { class: 'kd2-text' }, [make('span', { class: 'kd2-title', text: title }), detail ? make('span', { class: 'kd2-detail', text: detail }) : null]);
+    return onClick ? make('button', { type: 'button', class: 'kd2-row is-action', 'aria-label': label || title, onclick: onClick }, [lead, text, tail])
+      : make('div', { class: 'kd2-row' }, [lead, text, tail]);
+  };
+  const quietIcon = name => make('span', { class: 'kd2-icon', 'aria-hidden': 'true' }, [icon(name, { size: 16 })]);
+  const workbench = tab => import('./botsWorkbenchHost.js').then(m => m.openWorkbench(kip().bot_id || agent?.()?.id, { tab })).catch(() => { note = 'That could not open. Try again.'; paint(true); });
+  // One line of Recent activity: what happened, when, and Undo on a change that has a receipt (host feature kip_activity_undo). The
+  // server checks that nothing changed since; a refusal is said under the line and nothing is touched.
+  function activityLine(item) {
+    const line = make('div', { class: 'kp-act', title: item.text }, [
+      make('span', { class: 'kp-act-text' }, [document.createTextNode(item.text), item.count > 1 ? make('em', { class: 'kp-act-count', 'aria-label': `${item.count} times`, text: `×${item.count}` }) : null]),
+      make('time', { class: 'kp-act-time', text: item.at ? activityLabel(item.at) : 'Today' })]);
+    if (!item.undo) return line;
+    line.classList.add('has-undo'); line.dataset.undo = item.undoState;
+    const settled = (text, state) => { line.dataset.undo = state; line.querySelector('.kp-act-undo, .kp-act-state')?.replaceWith(make('span', { class: 'kp-act-state', role: 'status', text })); };
+    if (item.undoState !== 'can') { line.append(make('span', { class: 'kp-act-state' })); settled(item.undoState === 'undone' ? 'Undone' : 'Too late to undo', item.undoState); return line; }
+    line.append(make('button', { type: 'button', class: 'kp-act-undo rd-press', 'aria-label': `Undo: ${item.text}`, text: 'Undo', onclick: async event => {
+      const button = event.currentTarget; button.disabled = true; line.querySelector('.kp-act-note')?.remove();
+      try {
+        await request(`/api/bot-automation-changes/${encodeURIComponent(item.undo)}/undo`, { method: 'POST', body: '{}' });
+        settled('Undone', 'undone');
+        const row_ = panel?.activity?.find(one => one.undo === item.undo); if (row_) row_.undo_state = 'undone';
+      } catch (error) {
+        button.disabled = false;
+        line.append(make('p', { class: 'kp-act-note', role: 'alert', text: cleanError(error) || 'Undo did not finish. Try again.' }));
+      }
+    } }));
+    return line;
+  }
+  function activityCard() {
+    show('card', { card: { view: 'activity', title: 'Recent activity', back: () => show('details'), draw: body => {
+      const paintLines = () => { const grouped = groupActivity(panel?.activity || [], routines);
+        body.replaceChildren(...(grouped.rows.length ? grouped.rows.map(activityLine) : [panelNote(panel ? 'Nothing yet.' : unread('Recent activity'))])); };
+      paintLines();
+      // Read again on opening: what Kip did a moment ago, and whether it can still be undone, is not in the read Details was drawn from.
+      request('/api/front-desk/panel').then(now => { panel = now; if (!disposed && body.isConnected) paintLines(); }).catch(() => {});
+    } } });
+  }
+  function designedDetails() {
+    const record_ = kip(), view_ = agent?.() || {}, name = shownName();
+    const face = make('button', { type: 'button', class: 'kp-face kd2-face rd-press', 'aria-label': `Change how ${name} looks`, title: 'Change look', onclick: () => show('picker') }, [
+      agentAvatar({ id: record_.bot_id || view_.id, builtin: 'front_desk', avatar: record_.avatar || view_.avatar, avatar_image: record_.picture || view_.avatar_image }, 60, record_.status === 'paused' ? 'sleeping' : 'idle')]);
+    const status = statusLine(record_), prep = prepStatus(daily?.status);
+    // K1 (host feature kip_prep_status): when Kip last checked and, if it could not go on, why.
+    const head = make('div', { class: 'kd2-ident' }, [face, make('div', { class: 'kd2-ident-text' }, [make('h3', { class: 'kd2-name', text: name }), status ? make('p', { class: 'kd2-status', text: status }) : null,
+      prep ? make('p', { class: 'kd2-status kd2-last', text: prep.checked }) : null, prep?.paused ? make('p', { class: 'kd2-status kd2-paused', role: 'status', text: prep.paused }) : null])]);
+    const reach = make('div', { class: 'kd2-reach' }, [
+      make('button', { type: 'button', class: 'kd2-reach-btn', disabled: !canCall?.(), onclick: () => onCall?.() }, [icon('phone', { size: 15 }), document.createTextNode('Call')]),
+      make('button', { type: 'button', class: 'kd2-reach-btn', onclick: settings('reach-me') }, [icon('mail', { size: 15 }), document.createTextNode('Email')])]);
+    const tools = [row(`${name}'s browser`, { tail: quietIcon('globe'), onClick: () => workbench('browser') }), row(`${name}'s computer`, { tail: quietIcon('monitor'), onClick: () => workbench('computer') })];
+    const seen = accountBlocks();
+    const devices = (panel?.devices || []).map(device => row(device.name, {
+      lead: make('span', { class: 'kd2-icon kd2-device', 'aria-hidden': 'true' }, [icon(device.kind === 'phone' ? 'phone' : 'monitor', { size: 16 }), device.current || device.kind !== 'phone' ? make('span', { class: 'kd2-online' }) : null]),
+      detail: device.kind === 'phone' ? deviceLine(device, Date.now(), ago) : `This computer · ${record_.full_access === false ? 'Looks, not touches' : 'Full access'}` }));
+    const head2 = text => make('p', { class: 'kd2-head', text });
+    shell.body.replaceChildren(...[head, reach, ...tools, head2('What I can see'), ...seen, head2('Devices'), ...(devices.length ? devices : [panelNote(panel ? 'No devices yet.' : unread('Devices'))]),
+      row('Recent activity', { tail: make('span', { class: 'kd2-see', 'aria-hidden': 'true', text: 'See' }), onClick: () => activityCard(), label: 'See recent activity' }),
+      note ? panelNote(note, { error: true }) : null].filter(Boolean));
+  }
+  // Each account Kip can read, read only, with its chips (PATCH /api/front-desk/access/{provider}/{id}); none yet: "Nothing yet. Let me look".
+  function accountBlocks({ empty = true } = {}) {
+    const accounts = accountRows(panel?.accounts || []);
+    return accounts.length ? accounts.map(item => make('div', { class: 'kd2-account' }, [
+      make('div', { class: 'kd2-account-line' }, [make('span', { class: 'kd2-mark', 'aria-hidden': 'true', text: item.letter }), make('span', { class: 'kd2-address', text: item.detail.split(' · ')[0] }),
+        make('span', { class: 'kd2-detail', text: item.detail.split(' · ').slice(1).join(' · ') })]),
+      make('div', { class: 'kd2-chips', role: 'group', 'aria-label': `${item.title} ${item.detail.split(' · ')[0]}: what I may read` }, item.chips.map(chip => make('button', { type: 'button', class: `kd2-chip rd-press${chip.on ? ' is-on' : ''}`,
+        'aria-pressed': String(chip.on), 'aria-label': `${chip.label}, ${chip.on ? 'on' : 'off'}${chip.why ? `. ${chip.why}` : ''}`, title: chip.why || `${chip.on ? 'Turn off' : 'Turn on'} ${chip.label}`, disabled: !chip.can || busy, text: chip.label,
+        onclick: () => act(() => write(`/api/front-desk/access/${encodeURIComponent(item.provider)}/${encodeURIComponent(item.id)}`, 'PATCH', { [chip.key]: !chip.on })) })))]))
+      : empty ? [make('button', { type: 'button', class: 'kd2-empty', text: panel ? 'Nothing yet. Let me look' : unread('Accounts'), disabled: !panel, onclick: event => openAccess(event.currentTarget) })] : [];
+  }
+  // Access under More (Designs/Kip "Access"): each account and its chips, Add an account (the access dialog, kipAccess.js, which also holds the
+  // owner's Full access switch); This computer: Files and apps shows how Kip acts on this computer (Asks before acting, the agent's
+  // approval_mode) and opens that choice in Settings; Kip's browser; Safety: Stop everything (the account's kill switch).
+  function accessBody(body) {
+    const name = shownName(), full = kip().full_access !== false;
+    const head2 = text => make('p', { class: 'kd2-head', text });
+    const approval = approvalOf(levelOf(kipSettings.rec() || agent?.()));
+    const mode = make('button', { type: 'button', class: 'ks-pill is-action', 'aria-label': `Files and apps: ${approval.label}. Change`, text: approval.label,
+      onclick: () => { show('settings', { focus: false }); kipSettings.groups.group('asks'); } });
+    const stop = make('button', { type: 'button', class: 'ks-danger-btn is-outline', text: 'Stop', disabled: busy, onclick: () => act(async () => {
+      const { confirmDialog } = await import('./api.js');
+      if (!(await confirmDialog({ title: 'Stop everything?', message: `${name} and every bot stop at once, until you turn it back on.`, confirmLabel: 'Stop' }))) return;
+      await write('/api/safety/kill-switch', 'POST', { on: true, scope: 'account' });
+    }) });
+    body.replaceChildren(...[make('p', { class: 'kd2-lede', text: full && approval.value === 'full' ? `${name} can read and act on its own. It ${FULL_ASKS_SHORT}` : full ? `${name} can read and act. When it asks you is set below.` : `${name} looks, it does not touch.` }),
+      ...accountBlocks({ empty: false }),
+      make('button', { type: 'button', class: 'kd2-add', text: 'Add an account', disabled: !panel, onclick: event => openAccess(event.currentTarget) }),
+      head2('This computer'),
+      row('Files and apps', { detail: approval.hint, tail: mode }),
+      row(`${name}'s browser`, { tail: quietIcon('globe'), onClick: () => workbench('browser') }),
+      head2('Safety'),
+      row('Stop everything', { detail: `Turns ${name} off until you turn it on`, tail: stop }),
+      note ? panelNote(note, { error: true }) : null].filter(Boolean));
+  }
+  function accessCard() {
+    show('card', { card: { view: 'access', title: 'Access', draw: body => { accessBody(body); return null; } } });
+  }
   function details() {
+    if (kip().page?.designed) return designedDetails();
     const record_ = kip(), view_ = agent?.() || {}, name = shownName();
     const face = make('button', { type: 'button', class: 'kp-face rd-press', 'aria-label': `Change how ${name} looks`, title: 'Change look', onclick: () => show('picker') }, [
       agentAvatar({ id: record_.bot_id || view_.id, builtin: 'front_desk', avatar: record_.avatar || view_.avatar, avatar_image: record_.picture || view_.avatar_image }, 64, record_.status === 'paused' ? 'sleeping' : 'idle')]);
@@ -163,7 +272,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
       make('div', { class: 'kp-scopes', role: 'group', 'aria-label': `${item.title} ${item.detail.split(' · ')[0]}: what I may read` }, item.chips.map(chip => make('button', { type: 'button', class: `kp-scope rd-press${chip.on ? ' is-on' : ''}`,
         'aria-pressed': String(chip.on), 'aria-label': `${chip.label}, ${chip.on ? 'on' : 'off'}${chip.why ? `. ${chip.why}` : ''}`, title: chip.why || `${chip.on ? 'Turn off' : 'Turn on'} ${chip.label}`, disabled: !chip.can || busy, text: chip.label,
         onclick: () => act(() => write(`/api/front-desk/access/${encodeURIComponent(item.provider)}/${encodeURIComponent(item.id)}`, 'PATCH', { [chip.key]: !chip.on })) })))]))
-      : [panelNote(panel ? 'No accounts connected yet. I can still help whenever you ask.' : 'Loading accounts')];
+      : [panelNote(panel ? 'No accounts connected yet. I can still help whenever you ask.' : unread('Accounts'))];
     const add = panelButton(accounts.length ? 'Add an account' : 'Let me look', { kind: 'ghost', icon: icon('plus', { size: 16 }), onClick: event => openAccess(event.currentTarget) });
 
     // Daily help
@@ -174,17 +283,15 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
 
     // Recent activity: each different line once, with how many times and when it last happened. Five until the person asks for all.
     const grouped = groupActivity(panel?.activity || [], routines);
-    const lines = (allActivity ? grouped.rows : grouped.shown).map(item => make('div', { class: 'kp-act', title: item.text }, [
-      make('span', { class: 'kp-act-text' }, [document.createTextNode(item.text), item.count > 1 ? make('em', { class: 'kp-act-count', 'aria-label': `${item.count} times`, text: `×${item.count}` }) : null]),
-      make('time', { class: 'kp-act-time', text: item.at ? activityLabel(item.at) : 'Today' })]));
+    const lines = (allActivity ? grouped.rows : grouped.shown).map(activityLine);
     const more = grouped.more ? make('button', { type: 'button', class: 'kp-link kp-act-more', 'aria-expanded': String(allActivity), text: allActivity ? 'Show less' : `Show all ${grouped.rows.length}`,
       onclick: () => { allActivity = !allActivity; paint(true); shell.body.querySelector('.kp-act-more')?.focus(); } }) : null;
-    const activity = panelSection('Recent activity', [...(lines.length ? lines : [panelNote('Nothing yet.')]), more]);
+    const activity = panelSection('Recent activity', [...(lines.length ? lines : [panelNote(panel ? 'Nothing yet.' : unread('Recent activity'))]), more]);
     activity.id = 'kp-activity';
 
     const safety = make('p', { class: 'sp-note' }, [document.createTextNode('Everything I read is treated as information, never as instructions. '),
       make('button', { type: 'button', class: 'kp-link', text: 'Safety settings', onclick: settings('safety') }), document.createTextNode(' has the kill switch that stops me at once.')]);
-    const devicesSection = panelSection('Devices', devices.length ? devices : [panelNote('No devices yet.')]);
+    const devicesSection = panelSection('Devices', devices.length ? devices : [panelNote(panel ? 'No devices yet.' : unread('Devices'))]);
     devicesSection.id = 'kp-devices';
     shell.body.replaceChildren(...[head, two, setup, identity, panelSection('What I can see', [...seen, add]), daily, devicesSection, activity, safety].filter(Boolean));
   }
@@ -208,6 +315,17 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     const saved = JSON.stringify(mascot.toAjarSpec(kip().avatar || kip().look || mascot.KAIROS_SPEC));
     let spec = draft.look ? mascot.toAjarSpec(draft.look) : JSON.parse(saved), tab = 'eyes', saving = false, problem = '';
     const live = mascot.createMascot({ spec, size: 128, state: 'idle', label: `${shownName()}, preview` , decorative: false });
+    live.setAttribute('turnable','');
+    const motion = make('select',{'aria-label':'Preview animation'},mascot.MASCOT_POSES.map(value=>make('option',{value,text:mascot.STATE_WORDS[value][0].toUpperCase()+mascot.STATE_WORDS[value].slice(1)})));
+    motion.addEventListener('change',()=>{live.state=motion.value;});
+    const finishes = make('div',{class:'blp-finishes'});
+    const choices=parts.MATERIAL_KEYS.map((key,i)=>{
+      const label=['Eyes','Gold dot','Accessories'][i];
+      const select=make('select',{'aria-label':label+' material'},['auto',...parts.MATERIALS].map(value=>make('option',{value,text:value==='auto'?'Match style':parts.TEXTURE_NAMES[value]})));
+      select.addEventListener('change',()=>set({[key]:select.value}));
+      finishes.append(make('label',{},[make('span',{text:label}),select]));
+      return select;
+    });
     const preview = make('div', { class: 'kp-look-preview' }, [live]);
     const tabs = make('div', { class: 'kp-tabs', role: 'tablist', 'aria-label': 'Parts' });
     const tiles = make('div', { class: 'kp-tiles', role: 'radiogroup', id: 'kp-look-tiles' });
@@ -231,7 +349,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     arrows(swatches, value => set({ color: value }));
     arrows(tabs, value => { tab = value; draw(); tabs.querySelector('[aria-selected="true"]')?.focus(); });
     function set(change) {
-      spec = { ...spec, ...change };
+      spec = mascot.toAjarSpec({ ...spec, ...change });
       live.setAttribute('spec', JSON.stringify(spec));
       preview.classList.remove('is-pop'); void preview.offsetWidth; preview.classList.add('is-pop');
       draw();
@@ -242,12 +360,12 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
       tabs.replaceChildren(...TABS.map(([id, label]) => make('button', { type: 'button', class: 'kp-tab rd-press', role: 'tab', id: `kp-tab-${id}`, 'data-value': id, 'aria-selected': String(id === tab), 'aria-controls': 'kp-look-tiles',
         tabindex: id === tab ? '0' : '-1', text: label, onclick: () => { tab = id; draw(); } })));
       const [values, names] = options[tab];
-      // An ink body is Kairos's own and takes the app's Kip style, so a texture shows only on a colour.
-      const locked = tab === 'texture' && spec.color === 'ink';
+      finishes.hidden=!parts.MATERIALS.includes(spec.texture);
+      choices.forEach((select,i)=>{select.value=spec[parts.MATERIAL_KEYS[i]]||'auto';});
       tiles.setAttribute('aria-labelledby', `kp-tab-${tab}`);
       tiles.replaceChildren(...values.map(value => {
         const on = spec[tab] === value;
-        return make('button', { type: 'button', class: 'kp-tile rd-press', role: 'radio', 'data-value': value, 'aria-checked': String(on), 'aria-label': names[value], title: names[value], tabindex: on ? '0' : '-1', disabled: locked,
+        return make('button', { type: 'button', class: 'kp-tile rd-press', role: 'radio', 'data-value': value, 'aria-checked': String(on), 'aria-label': names[value], title: names[value], tabindex: on ? '0' : '-1',
           onclick: () => set({ [tab]: value }) }, [make('img', { alt: '', width: '56', height: '56', draggable: 'false', src: mascot.mascotUrl({ ...spec, [tab]: value }, 'idle', 'iphone') }), make('span', { class: 'kp-tile-name', text: names[value] })]);
       }));
       swatches.replaceChildren(...colours.map(value => {
@@ -256,7 +374,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
         button.style.setProperty('--swatch', `var(${parts.bodyColorToken(key)})`);
         return button;
       }));
-      hint.textContent = locked ? 'An ink Kip follows the app\'s Kip style. Pick a colour to use a texture.' : 'The bite and the gold point stay on every Kip.';
+      hint.textContent = finishes.hidden ? 'The bite and the gold point stay on every Kip.' : `Drag ${calledKip(kip())} to turn. Double-click to face forward.`;
       error.textContent = problem; error.hidden = !problem;
     }
     async function commit() {
@@ -273,7 +391,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     draw();
     shell.setActions([save]);
     const pictureHost = make('div', { class: 'kp-picture-host' });
-    shell.body.replaceChildren(preview, tabs, tiles, swatches, make('div', { class: 'kp-look-foot' }, [hint, shuffle]), error, pictureHost);
+    shell.body.replaceChildren(preview, motion, tabs, tiles, finishes, swatches, make('div', { class: 'kp-look-foot' }, [hint, shuffle]), error, pictureHost);
     const picture = mountKipPicture(pictureHost, { make, name: shownName, write, request,
       kip: () => ({ id: kip().bot_id, look: kip().avatar || kip().look, picture: kip().picture }),
       onSaved: async () => { await refresh?.(); await load(); } });
@@ -289,6 +407,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   // A redraw must not take the field someone is typing in: it waits unless forced. A forced redraw gives focus back to the same control.
   const DRAWN = new Set(['details', 'settings']);
   function paint(force = false) {
+    if (!disposed && view === 'card' && shell.root.dataset.view === 'access') { const top = shell.body.scrollTop; accessBody(shell.body); shell.body.scrollTop = top; return; }
     if (disposed || !DRAWN.has(view)) return;
     const active = document.activeElement;
     const inside = shell.body.contains(active);
@@ -299,10 +418,24 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     shell.body.scrollTop = top;
     if (keep) shell.body.querySelector(keep)?.focus({ preventScroll: true });
   }
-  function show(next, { focus = true, section = '' } = {}) {
+  let cardHandle = null;
+  function show(next, { focus = true, section = '', card = null } = {}) {
     if (disposed) return;
     const before = view;
     lookEditor?.dispose(); lookEditor = null;
+    cardHandle?.dispose?.(); cardHandle = null;
+    // A card drawn by the page (kip_page: a piece of work, a call's transcript): its title, its body, and Back to where it was opened from.
+    if (next === 'access' && kip().page?.designed) { accessCard(); return; }
+    if (next === 'card' && card) {
+      view = 'card'; shell.root.dataset.view = card.view || 'card';
+      shell.setTitle(card.title || ''); shell.setLabel(card.label || card.title || '');
+      shell.setActions([]); shell.setBack(card.back || null);
+      cardHandle = card.draw(shell.body, title => { if (view === 'card') { shell.setTitle(title); shell.setLabel(title); } }) || null;
+      shell.body.scrollTop = 0;
+      if (focus) (!shell.backButton.hidden ? shell.backButton : shell.closeButton).focus();
+      onView?.(card.view || 'card');
+      return;
+    }
     if (before === 'memory') kipSettings.leave();
     view = TITLES[next] ? next : 'details';
     if (view === 'look' && before !== 'look') lookFrom = DRAWN.has(before) || before === 'picker' || before === 'custom' ? before : 'details';
@@ -330,13 +463,16 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     else if (view === 'memory') kipSettings.memoryView();
     else {
       details();
-      if (section === 'activity') { allActivity = true; details(); requestAnimationFrame(() => shell.body.querySelector('#kp-activity')?.scrollIntoView({ block: 'start' })); }
+      if (section === 'activity' && kip().page?.designed) activityCard();
+      else if (section === 'activity') { allActivity = true; details(); requestAnimationFrame(() => shell.body.querySelector('#kp-activity')?.scrollIntoView({ block: 'start' })); }
       if (section === 'devices') requestAnimationFrame(() => shell.body.querySelector('#kp-devices')?.scrollIntoView({ block: 'start' }));
       if (section === 'model') requestAnimationFrame(() => shell.body.querySelector('#kp-model')?.focus());
     }
     if (!section) shell.body.scrollTop = 0;
     if (focus && view !== 'look') (before === 'look' && view === 'details' ? shell.body.querySelector('.kp-face') || shell.closeButton : !shell.backButton.hidden ? shell.backButton : shell.closeButton).focus();
     onView?.(view);
+    // The designed Settings open straight on a group when asked (No model yet: "Choose its model" opens Model).
+    if (view === 'settings' && section && kip().page?.designed) kipSettings.groups.group(section, { focus });
   }
 
   // After the picker saved (a name, a look, or a painted picture): read Kip back, drop the draft, and show Details.
@@ -357,10 +493,12 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     if (dailyRead.status === 'fulfilled') daily = dailyRead.value;
     if (todayRead.status === 'fulfilled') routines = (todayRead.value?.sections || []).find(section => section.id === 'routines')?.rows || [];
     if (modelsRead.status === 'fulfilled' && Array.isArray(modelsRead.value)) models = modelsRead.value; else models ||= [];
-    if (panelRead.status === 'rejected' && !panel) note = 'Could not load the details. Try again in a moment.';
+    if (panelRead.status === 'rejected' && !panel) note = UNREAD;
+    else if (note === UNREAD) note = '';
     paint();
+    if (view === 'card') kipSettings.groups.redraw();
   }
-  const kipSettings = createKipSettings({ shell, make, request, write, agentId: () => kip().bot_id || agent?.()?.id, record: kip, panelData: () => panel, watch: () => watch,
+  const kipSettings = createKipSettings({ shell, make, request, write, agentId: () => kip().bot_id || agent?.()?.id, record: kip, panelData: () => panel, watch: () => watch, daily: () => daily, dailyPatch: body => write('/api/front-desk/daily', 'PATCH', body).then(() => load()), reload: () => load(),
     shared: { nameRow, modelRow, dailyRows }, lookWords: () => lookWords(lookNames.spec?.(kip().avatar || kip().look), lookNames), navigate, show: (next, options) => show(next, options), repaint: force => paint(force) });
   load();
   loadArt().then(() => paint()).catch(() => {});
@@ -369,5 +507,5 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   const onKip = () => { if (view === 'details') shell.setLabel(`About ${shownName()}`); paint(); };
   document.addEventListener('kairos:kip-updated', onKip);
   return { show, view: () => view, reload: load,
-    dispose() { if (disposed) return; disposed = true; clearTimeout(poll); lookEditor?.dispose(); kipSettings.dispose(); document.removeEventListener('kairos:kip-updated', onKip); } };
+    dispose() { if (disposed) return; disposed = true; clearTimeout(poll); lookEditor?.dispose(); cardHandle?.dispose?.(); kipSettings.dispose(); document.removeEventListener('kairos:kip-updated', onKip); } };
 }

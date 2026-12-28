@@ -7,12 +7,16 @@
   [data-app-mode="bots"] :is(.bots-voice-note, .bots-live-settings) :is(button, input, select, summary, a) { min-height: 44px; }
 }
 /* The minimized call (botsCallBar.js, 2026-11-10): a night pill over every screen, the call screen's own tokens. */
-.call-pill { position: fixed; z-index: 1150; left: auto; top: auto; display: flex; align-items: center; gap: 6px; max-width: min(420px, calc(100vw - 24px)); padding: 6px; box-sizing: border-box;
+.call-pill { position: fixed; z-index: 1150; left: auto; top: auto; display: flex; align-items: center; gap: 6px; width: max-content; max-width: min(420px, calc(100vw - 24px)); padding: 6px; box-sizing: border-box;
   border: 1px solid var(--call-line); border-radius: 999px; background: linear-gradient(180deg, var(--call-ground-top), var(--call-ground-bottom)); background-color: var(--call-ground-bottom);
   color: var(--call-ink); font-family: var(--k-font-sans); box-shadow: 0 12px 34px color-mix(in srgb, var(--call-ground-bottom) 45%, transparent); touch-action: none; }
 .call-pill[hidden], .call-pill [hidden] { display: none !important; }
 /* Over a modal sheet such as Settings (its scrim is z-index 1500) the pill stays on top, off the sheet's panel (place()). */
 .call-pill[data-over-modal] { z-index: 1600; }
+/* Where a sheet leaves no room for the whole pill (callPillPlace.js): the face, the time and its keys, all still 44 px. */
+.call-pill[data-small] { padding: 0; gap: 2px; }
+.call-pill[data-small] .call-pill-name { display: none; }
+.call-pill[data-small] .call-pill-back { gap: 6px; padding-right: 8px !important; }
 .call-pill[data-dragging] { cursor: grabbing; opacity: .92; }
 .call-pill button { min-width: 44px; min-height: 44px; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .call-pill :focus-visible { outline: 2px solid var(--call-ink); outline-offset: 2px; }
@@ -31,5 +35,6 @@
 .call-pill-unread { flex: none; width: 44px; display: grid; place-items: center; border-radius: 50%; background: transparent; }
 .call-pill-unread::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--k-gold-hi); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 .call-pill-safe { position: absolute; width: 0; height: var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px)); visibility: hidden; pointer-events: none; }
+.call-pill-window { position: absolute; width: var(--window-controls-w, 0px); height: var(--window-buttons-h, 0px); visibility: hidden; pointer-events: none; }
 @media (max-width: 767px) { .call-pill { width: calc(100vw - 24px); max-width: none; } }
 @media (prefers-reduced-motion: reduce) { .call-pill-face { transition: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); } }

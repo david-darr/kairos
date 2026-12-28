@@ -6,8 +6,11 @@ import { storyModel, storyPose, voxelAsStory, classicBoxes, classicLabels, poseA
 import { LAYOUT as STORY, captionAt as storyWordAt, drawFrameParts, drawCaption as drawStoryCaption, edgeFlash, SPEAKER_COLOURS, CAPTION_FONT } from './story.js';
 import { pathAt } from './film.js';
 import { normalizeTracks, stateAt, drawOverlay, overlayBoxes, frameIndex } from './overlay.js';
+import { canShow, drawShow, showLayout, showPictures, showState } from './bookends.js';
+import { bandHeight, bandOf, drawLabel, drawScreen, normalizeRecording, pictureOf, screenLayout, screenState } from './screenshot.js';
+import { pictureAt } from './screen.js';
 import { worldModel, worldPose, onScreen, punchAt, INK } from './world.js';
-import { isWord, normalizeProject, dimensions, safeArea, captionBand, captionAt, fitText, frameTime, beatAt, transitionAt, beatLayout, cameraAt, beatElapsed, transitionTransform, visibleBox, compositionAt, revealElapsed, listMarker } from './layout.js';
+import { isWord, normalizeProject, dimensions, safeArea, captionBand, captionAt, fitText, frameTime, beatAt, transitionAt, beatLayout, cameraAt, beatElapsed, transitionTransform, visibleBox, compositionAt, revealElapsed, titleReveal, listMarker } from './layout.js';
 
 function lookTokens(canvas, supplied) {
   const doc = canvas.ownerDocument, root = getComputedStyle(doc.documentElement), probe = doc.createElement('span');
@@ -80,12 +83,13 @@ export function mount(canvas, input, options = {}) {
   const project = normalizeProject(input), { width: w, height: h, aspect } = dimensions(options.aspect || project.aspects[0]);
   canvas.width = w; canvas.height = h;
   const doc = canvas.ownerDocument, ctx = canvas.getContext('2d'), style = lookTokens(canvas, options.tokens), safe = safeArea(aspect, project.captioned);
+  style.plain = project.plain === true;
   // A style pack draws its copy beats in its own world (scene.js packCard); scenes and captions keep their own colours.
   const packLook = project.pack?.palette ? packCard(project.pack) : null;
   const cardStyle = packLook ? { ...style, bg: packLook.bg, backdrop: packLook.backdrop, text: packLook.text, dim: packLook.dim, accent: packLook.accent,
     second: packLook.second, surface: packLook.surface, onAccent: packLook.onAccent, rule: packLook.rule, pattern: 'flat', reportBg: packLook.worstBg,
     palette: [packLook.text, packLook.dim, packLook.accent] } : style;
-  const styleOf = beat => beat.kind === 'scene' || beat.kind === 'stage' || beat.kind === 'voxel' || beat.kind === 'story' || beat.kind === 'shot' || beat.kind === 'world' ? style : cardStyle;
+  const styleOf = beat => beat.kind === 'scene' || beat.kind === 'stage' || beat.kind === 'voxel' || beat.kind === 'story' || beat.kind === 'shot' || beat.kind === 'world' || beat.kind === 'screen' || beat.kind === 'drawn' ? style : cardStyle;
   // Pack B (stage.js): 3D studio shots. three.js draws them here; with the Blender renderer this page is the overlay
   // pass instead (options.layer 'overlay'): stage shots stay transparent, everything else draws as usual, transitions
   // into and out of a stage shot are cuts, and the 3D pose of every frame is reported for Blender (kdPose).
@@ -168,10 +172,31 @@ export function mount(canvas, input, options = {}) {
   // editor draws the nearest frame it already has while the exact one loads, and redraws when it arrives.
   const strict = options.strict === true, frames = new Map(), loading = new Map();
   const FRAME_CACHE = 360;
+  // A file kept at its own size (it says its fps) counts for as many 1280 x 720 frames as it is large, so the memory stays the same.
+  const room = name => recordings.has(name) ? Math.max(1, recordings.get(name).size[0] * recordings.get(name).size[1] / 921600) : media[name]?.fps ? Math.max(1, (media[name].width * media[name].height || 0) / 921600) : 1;
+  const weights = new Map();
+  // Screen recordings (screenshot.js): what the player page brought along, or else read once here. Their pictures load like a clip's frames.
+  const recordings = new Map(Object.entries(input?.recordings && typeof input.recordings === 'object' ? input.recordings : {}).map(([id, r]) => [id, normalizeRecording(r)]).filter(([, r]) => r));
+  let held = 0;
+  function keepFrame(key, name, img) {
+    frames.set(key, img); weights.set(key, room(name)); held += weights.get(key);
+    while (held > FRAME_CACHE && frames.size > 1) { const oldest = frames.keys().next().value; held -= weights.get(oldest); weights.delete(oldest); frames.delete(oldest); }
+  }
   const layers = Array.from({ length: 2 }, () => ({ bg: buffer(doc, w, h), fg: buffer(doc, w, h) }));
   let loaded = false, disposed = false;
+  // Fitting a beat's words asks for the same widths many times over. They are remembered for that one fit only, so a
+  // font that arrives later is measured afresh.
+  const remembering = () => {
+    const widths = new Map();
+    return (text, size, role) => {
+      const key = `${role}|${size}|${text}`;
+      let width = widths.get(key);
+      if (width === undefined) widths.set(key, width = measure(text, size, role));
+      return width;
+    };
+  };
   const plan = beat => {
-    if (!plans.has(beat.id)) plans.set(beat.id, beatLayout(beat, aspect, measure, { ...style, captioned: project.captioned, composition: compositionAt(project.beats, project.beats.indexOf(beat)) }));
+    if (!plans.has(beat.id)) plans.set(beat.id, beatLayout(beat, aspect, remembering(), { ...style, captioned: project.captioned, composition: project.plain ? 'center' : compositionAt(project.beats, project.beats.indexOf(beat)) }));
     return plans.get(beat.id);
   };
   const assetURL = name => {
@@ -189,14 +214,22 @@ export function mount(canvas, input, options = {}) {
     img.onerror = () => reject(new Error(`Motion image failed to load: ${name}`));
     img.src = assetURL(name);
   });
-  const frameURL = (name, n) => { const url = new URL(assetURL('media')); url.pathname += `/${name}/${n}.jpg`; return url.href; };
+  const frameURL = (name, n) => { const url = new URL(assetURL(name.startsWith('rec-') ? 'recording' : 'media')); url.pathname += `/${name}/${n}.jpg`; return url.href; };
+  // A drawn shot without its pictures stays an empty place: a preview says why, a render does not begin with one (core/video_drawn.py).
+  const drawnShots = new Set(project.beats.map(b => b.drawn?.[aspect]).filter(Boolean));
+  const loadRecordings = () => Promise.all([...new Set(project.beats.flatMap(b => b.show ? b.show.recordings : [b.screen?.recording, b.drawn?.[aspect]]).filter(id => id && !recordings.has(id)))].map(async id => {
+    const url = new URL(assetURL('recording')); url.pathname += `/${id}`;
+    // The closed render window refuses pictures that are not there; for a drawn shot that is the empty place, not a broken film.
+    const answer = await fetch(url.href).catch(error => { if (drawnShots.has(id)) return {}; throw error; }), body = answer.ok ? normalizeRecording(await answer.json()) : null;
+    if (body) recordings.set(id, body); else if (strict && !drawnShots.has(id)) throw new Error(`The recording ${id} could not be read.`);
+  }));
   function loadFrame(name, n) {
     const key = `${name}:${n}`;
     if (frames.has(key)) return Promise.resolve(frames.get(key));
     if (loading.has(key)) return loading.get(key);
     const job = new Promise((resolve, reject) => {
       const img = new Image(); img.crossOrigin = 'anonymous';
-      img.onload = () => { loading.delete(key); frames.set(key, img); if (frames.size > FRAME_CACHE) frames.delete(frames.keys().next().value); resolve(img); options.onFrame?.(); };
+      img.onload = () => { loading.delete(key); keepFrame(key, name, img); resolve(img); options.onFrame?.(); };
       img.onerror = () => { loading.delete(key); reject(new Error(`Video frame failed to load: ${name} ${n}`)); };
       img.src = frameURL(name, n);
     });
@@ -204,19 +237,36 @@ export function mount(canvas, input, options = {}) {
     return job;
   }
   const videoClipsAt = t => overlays.filter(c => c.kind === 'video' && c.video && t >= c.start && t < c.end);
+  // The picture of a drawn shot `seconds` after it began; the last one holds.
+  const drawnPicture = (rec, seconds) => pictureAt(rec, clamp(seconds, 0, rec.seconds - 1e-4));
+  // The recordings' pictures on screen at t (two while one shot hands over to the next), and a few after them.
+  function picturesAt(t, ahead = 0) {
+    const tr = transitionAt(project, t), beats = tr ? [project.beats[tr.from], project.beats[tr.to]] : [beatAt(project, t)], out = new Map();
+    for (const b of beats) {
+      const recs = showing(b);
+      if (recs) for (let k = 0; k <= ahead; k++) for (const [i, n] of showPictures(b.show, recs, beatElapsed(b, t) + k / project.fps)) out.set(`${recs[i].id}:${n}`, [recs[i].id, n]);
+      const rec = b.kind === 'screen' && recordings.get(b.screen.recording);
+      const drawn = b.kind === 'drawn' && recordings.get(b.drawn[aspect]);
+      if (drawn) for (let k = 0; k <= ahead; k++) { const n = drawnPicture(drawn, beatElapsed(b, t) + k / project.fps); out.set(`${b.drawn[aspect]}:${n}`, [b.drawn[aspect], n]); }
+      if (rec) for (let k = 0; k <= ahead; k++) { const n = pictureOf(b.screen, rec, beatElapsed(b, t) + k / project.fps); out.set(`${b.screen.recording}:${n}`, [b.screen.recording, n]); }
+    }
+    return [...out.values()];
+  }
+  const has = ([name, n]) => frames.has(`${name}:${n}`);
   // Load the exact frames time t needs (and a few after it, not awaited).
   async function prepare(time) {
     const t = Math.min(Math.max(0, Number(time) || 0), project.duration);
     const clips = videoClipsAt(t);
     for (const c of clips) for (let k = 1; k <= 6; k++) loadFrame(c.video, Math.min(c.frames - 1, frameIndex(c, t) + k)).catch(() => {});
-    await Promise.all(clips.map(c => loadFrame(c.video, frameIndex(c, t))));
+    for (const [name, n] of picturesAt(t, 6)) loadFrame(name, n).catch(() => {});
+    await Promise.all([...clips.map(c => loadFrame(c.video, frameIndex(c, t))), ...picturesAt(t).map(([name, n]) => loadFrame(name, n))]);
   }
   // Draw at once when every frame t needs is loaded (always, without video clips); else load them, then draw.
   function drawWhenReady(time) {
     const t = Math.min(Math.max(0, Number(time) || 0), project.duration);
-    if (videoClipsAt(t).every(c => frames.has(`${c.video}:${frameIndex(c, t)}`))) {
+    if (videoClipsAt(t).every(c => frames.has(`${c.video}:${frameIndex(c, t)}`)) && picturesAt(t).every(has)) {
       drawFrame(time);
-      if (videoClipsAt(t).length) prepare(t).catch(() => {});
+      if (videoClipsAt(t).length || picturesAt(t).length) prepare(t).catch(() => {});
       return Promise.resolve();
     }
     return prepare(t).then(() => drawFrame(time));
@@ -229,11 +279,30 @@ export function mount(canvas, input, options = {}) {
     for (let d = 1; d <= 45; d++) { const near = frames.get(`${clip.video}:${n - d}`) || frames.get(`${clip.video}:${n + d}`); if (near) return near; }
     return null;
   }
+  function screenPicture(name, n) {
+    const exact = frames.get(`${name}:${n}`);
+    if (exact) return exact;
+    if (strict) throw new Error(`Picture ${n} of ${name} was not ready; await prepare(t) before drawFrame(t).`);
+    loadFrame(name, n).catch(() => {});
+    for (let d = 1; d <= 45; d++) { const near = frames.get(`${name}:${n - d}`) || frames.get(`${name}:${n + d}`); if (near) return near; }
+    return null;
+  }
+  // The recordings a title or an end card shows, or null: then it is the plain card.
+  const showing = beat => {
+    if (!beat.show) return null;
+    const recs = beat.show.recordings.map(id => recordings.has(id) ? { ...recordings.get(id), id } : null);
+    return recs.every(Boolean) && canShow(beat.show.style, recs) ? recs : null;
+  };
+  const showAt = (beat, recs, seconds) => showState(beat.show, beat, recs, seconds, beat.end - beat.start, { w, h, foot: beat.captions.length ? band.y : h, measure });
+  const opens = new Map(), scratches = new Map();
+  const remember = (key, find) => { if (!opens.has(key)) opens.set(key, find()); return opens.get(key); };
+  const scratch = (sw, sh) => { const key = `${sw}x${sh}`; if (!scratches.has(key)) scratches.set(key, buffer(doc, sw, sh)); const c = scratches.get(key).getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, sw, sh); return c; };
+  const screenAt = (beat, seconds) => screenState(project, beat, recordings.get(beat.screen.recording) || null, seconds, beat.start + seconds, w, h, measure);
   const ready = (async () => {
     // Explicit loads activate @font-face rules before fonts.ready can resolve early.
     await Promise.all([doc.fonts.load(font(style, 96, 'title')), doc.fonts.load(font(style, 48, 'body')),
       ...[...new Set([...project.beats.map(b => b.image), ...overlays.map(c => c.image)].filter(Boolean))].map(loadImage)]);
-    await doc.fonts.ready;
+    await Promise.all([doc.fonts.ready, loadRecordings()]);
     if (hasStage && !overlay) {
       const { StageRenderer } = await import('./stage3d.js');
       stage3d = new StageRenderer(w, h, { ss: options.ss || 2 });
@@ -269,6 +338,8 @@ export function mount(canvas, input, options = {}) {
     loaded = true; drawFrame(0);
   })();
 
+  // The dark ground on a picture is there for the words over it; in a film with its own direction one without words is shown as it is.
+  const dimmed = beat => !project.plain || plan(beat).some(b => b.kind === 'text');
   function background(g, beat, p) {
     const style = styleOf(beat);
     const seconds = p * (beat.end - beat.start);
@@ -278,6 +349,17 @@ export function mount(canvas, input, options = {}) {
       return;
     }
     if (beat.kind === 'story') { storyBackground(g, beat, seconds); return; }
+    if (beat.kind === 'screen') {
+      const rec = recordings.get(beat.screen.recording) || null, state = screenAt(beat, seconds);
+      drawScreen(g, state, beat, rec, rec && screenPicture(beat.screen.recording, state.picture), { w, h, style, font }); return;
+    }
+    if (beat.kind === 'drawn') {
+      const rec = recordings.get(beat.drawn[aspect]), img = rec && screenPicture(beat.drawn[aspect], drawnPicture(rec, seconds));
+      if (img) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h); } else { g.fillStyle = '#111111'; g.fillRect(0, 0, w, h); }
+      return;
+    }
+    const recs = showing(beat);
+    if (recs) { drawShow(g, beat.show, showAt(beat, recs, seconds), recs, { w, h, style, font, pictureOf: (i, n) => screenPicture(recs[i].id, n), image: images.get(beat.image) || null, scratch, remember }); return; }
     if (beat.kind === 'world') { if (!overlay) g.drawImage(world3d.render(modelOf(beat), poseOf(beat, seconds)), 0, 0); return; }
     if (classicOf(beat)) { if (!overlay) g.drawImage(classic3d.render(modelOf(beat), poseOf(beat, seconds)), 0, 0); return; }
     if (beat.kind === 'voxel') { if (!overlay) g.drawImage(voxel3d.render(modelOf(beat), poseOf(beat, seconds)), 0, 0); return; }
@@ -285,18 +367,18 @@ export function mount(canvas, input, options = {}) {
     // A Pack A scene draws its own layered setting, props and cast (scene.js); the look keeps the type.
     if (beat.kind === 'scene') { drawScene(g, beat, project, w, h, groundLine(h, band, project.captioned), seconds, p); return; }
     if (packLook) drawCardSky(g, packLook, w, h, safe.y + safe.h);
-    else {
+    else if (!project.plain) {
       const gradient = g.createLinearGradient(0, 0, w, h);
       gradient.addColorStop(0, style.bg); gradient.addColorStop(1, style.backdrop);
       g.fillStyle = gradient; g.fillRect(0, 0, w, h);
     }
-    const camera = cameraAt(beat.camera, p, hash(beat.id) % 100);
+    const camera = cameraAt(beat.camera, p, hash(beat.id) % 100, beat.push);
     g.save(); g.translate(camera.dx * w, camera.dy * h);
     zoomAbout(g, w / 2, h / 2, camera.scale, () => {
       if (packLook) drawCardWorld(g, packLook, w, h, safe.y + safe.h, seconds);
       else {
       g.save(); g.translate(Math.sin(seconds * .21) * 22, Math.sin(seconds * .17) * 22); g.globalAlpha = .06; g.fillStyle = style.accent; g.strokeStyle = style.second; g.lineWidth = 2;
-      if (style.pattern === 'dots' || style.pattern === 'confetti') {
+      if (project.plain) { /* the ground as it was chosen */ } else if (style.pattern === 'dots' || style.pattern === 'confetti') {
         for (let y = -44; y < h + 44; y += 44) for (let x = -44; x < w + 44; x += 44) { g.beginPath(); g.arc(x, y, style.radius > 10 ? 1.5 : 2.5, 0, Math.PI * 2); g.fill(); }
       } else if (['grain', 'noise'].includes(style.pattern)) {
         const random = seededRandom(beat.id);
@@ -310,7 +392,7 @@ export function mount(canvas, input, options = {}) {
           }
           g.stroke();
         }
-      } else if (style.pattern !== 'flat') {
+      } else if (style.pattern !== 'flat' && !project.plain) {
         g.beginPath();
         for (let x = -h; x < w + h; x += 96) { g.moveTo(x, 0); g.lineTo(x + (style.pattern === 'stripes' ? h : 0), h); }
         if (style.pattern !== 'stripes') for (let y = 0; y < h; y += 96) { g.moveTo(0, y); g.lineTo(w, y); }
@@ -327,7 +409,7 @@ export function mount(canvas, input, options = {}) {
           };
           if (beat.kind === 'logo' || beat.kind === 'split') windowReveal(g, p * (beat.end - beat.start) / .45, box, paint);
           else paint();
-          if (beat.kind === 'split') {
+          if (beat.kind === 'split' && !project.plain) {
             g.strokeStyle = style.accent; g.lineWidth = 3; g.strokeRect(box.x + 2, box.y + 2, box.w - 4, box.h - 4);
           }
         } else {
@@ -337,7 +419,7 @@ export function mount(canvas, input, options = {}) {
       }
     });
     g.restore();
-    if (beat.kind === 'image') scrim(g, w, h, style.bg, .55);
+    if (beat.kind === 'image' && dimmed(beat)) scrim(g, w, h, style.bg, .55);
   }
   function treatment(g, img, box, kind, name, style) {
     const cols = Math.ceil(box.w / 9), rows = Math.ceil(box.h / 9), key = `${name}:${cols}:${rows}`;
@@ -404,8 +486,9 @@ export function mount(canvas, input, options = {}) {
   }
   function textState(box, beat, t) {
     const local = revealElapsed(beat, t, beat === project.beats[0]), quarter = 60 / project.bpm;
-    const words = box.lines.flatMap(line => line.split(' ')), span = Math.min((beat.end - beat.start) * .48, project.bar * .75);
+    const words = box.lines.flatMap(line => line.split(' ')), span = titleReveal(beat, project.bar).span;
     const subdivisions = 2 ** Math.max(0, Math.ceil(Math.log2((words.length + box.delay * 2) * quarter / Math.max(.02, span))));
+    if (project.plain) return { local, step: 0, delay: 0, length: .3, words };       // all at once: how words come is the film's to choose
     const step = quarter / subdivisions, delay = box.delay * step * 2;
     return { local, step, delay, length: Math.min(.38, Math.max(.05, (beat.end - beat.start) * .18)), words };
   }
@@ -484,6 +567,7 @@ export function mount(canvas, input, options = {}) {
   function foreground(g, beat, t) {
     const style = styleOf(beat);
     if (beat.kind === 'shot') { drawWordmark(g, beat, t); return; }
+    if (beat.kind === 'screen' || beat.kind === 'drawn' || showing(beat)) return;     // its words are part of the picture
     if (beat.kind === 'story') {
       const c = storyCaption(beat, t);
       if (c) drawStoryCaption(g, c, c.colour, (text, size) => { measureCtx.font = `400 ${size}px ${CAPTION_FONT}`; return measureCtx.measureText(text).width; });
@@ -492,14 +576,14 @@ export function mount(canvas, input, options = {}) {
     if (beat.kind === 'world') drawBursts(g, beat, beatElapsed(beat, t));
     if (beat.kind === 'stage' || (beat.kind === 'voxel' && !classicOf(beat))) drawLabels(g, beat, beatElapsed(beat, t));
     else if (beat.kind === 'voxel') drawClassicLabels(g, beat, beatElapsed(beat, t));
-    if (beat.kind === 'image') {
+    if (beat.kind === 'image' && dimmed(beat)) {
       g.fillStyle = style.bg; g.fillRect(safe.x, safe.y + safe.h * .50, safe.w, safe.h * .50);
     }
     if (beat.kind === 'quote') {
       const title = plan(beat).find(b => b.role === 'title');
       // The mark is a large accent set against the quote's own size (condensed display fonts draw it small).
       const mark = title ? Math.round((title.size || 120) * 1.8) : 0;
-      if (title) drawQuoteMark(g, style, title.x, Math.max(safe.y, title.y - mark * .62), mark);
+      if (title && !project.plain) drawQuoteMark(g, style, title.x, Math.max(safe.y, title.y - mark * .62), mark);
     }
     let highlighted = false;
     for (const box of plan(beat).filter(b => b.kind === 'text')) {
@@ -524,8 +608,8 @@ export function mount(canvas, input, options = {}) {
         for (const word of line.split(' ')) {
           const index = wordIndex++, start = state.delay + index * state.step, k = pop(state.local, start, state.length);
           if (state.local < start) { x += measure(word + ' ', box.size, box.role); continue; }
-          const y = y0 + row * box.lineHeight + box.size * .88 + box.size * .40 * (1 - k);
-          const highlight = !highlighted && box.role !== 'body' && (box.role === 'number' || index === state.words.length - 1);
+          const y = y0 + row * box.lineHeight + box.size * .88 + (project.plain ? 0 : box.size * .40 * (1 - k));
+          const highlight = !project.plain && !highlighted && box.role !== 'body' && (box.role === 'number' || index === state.words.length - 1);
           if (highlight) highlighted = true;
           g.fillStyle = highlight ? readable(style.accent, style.bg, style.palette) : ink;
           g.globalAlpha = expoOut((state.local - start) / state.length);
@@ -534,10 +618,11 @@ export function mount(canvas, input, options = {}) {
         }
       });
       g.restore();
-      if (box.role !== 'body' && beat.kind !== 'scene' && beat.kind !== 'stage' && beat.kind !== 'voxel' && beat.kind !== 'world') {
+      if (!project.plain && box.role !== 'body' && beat.kind !== 'scene' && beat.kind !== 'stage' && beat.kind !== 'voxel' && beat.kind !== 'world') {
         g.fillStyle = style.rule || style.accent;   // the rule is decoration: a pack's prop colour even where it would not read as text
         const k = expoOut(state.local / state.length);
-        g.fillRect(box.x, Math.min(safe.y + safe.h - 8, box.y + box.h + 8), Math.min(box.w * .24, 240) * k, 6);
+        const ruleW = Math.min(box.w * .24, 240) * k;   // under the words: centred text grows its rule from the middle
+        g.fillRect(box.x + (box.align === 'center' ? (box.w - ruleW) / 2 : 0), Math.min(safe.y + safe.h - 8, box.y + box.h + 8), ruleW, 6);
       }
       if (beat.kind === 'list' && box.role === 'body') {
         const marker = listMarker(box);
@@ -609,16 +694,21 @@ export function mount(canvas, input, options = {}) {
   }
   // Captions burn in from the script's measured parts, in a band below the beat's copy, over every transition.
   const band = captionBand(aspect), captionFits = new Map();
-  const [capMin, capMax] = aspect === '16:9' ? [44, 62] : [46, 64], capPad = 20;
+  const [capMin, capMax] = aspect === '16:9' ? [44, 62] : [46, 64], CAP_PAD = 20;
   const upper = project.pack?.captionCase === 'upper';
+  // Over a recording the captions stand just above its chapter band.
+  const raised = (t, height) => { const b = beatAt(project, frameTime(project, t)); return b.kind === 'screen' && bandOf(project, b, t, recordings.get(b.screen.recording) || null) ? h - bandHeight(w, h) - 33 - height : null; };
   function caption(t) {
     let part = project.captioned ? captionAt(project, t) : null;
     if (!part) return null;
     if (upper) part = { ...part, text: part.text.toUpperCase() };
-    if (!captionFits.has(part.text)) captionFits.set(part.text, fitText(part.text, { w: band.w - capPad * 2, h: band.h - capPad * 2 }, { min: capMin, max: capMax, measure: (v, size) => measure(v, size, 'body') }));
-    const fit = captionFits.get(part.text), lineW = Math.max(...fit.lines.map(line => measure(line, fit.size, 'body')));
-    const boxW = Math.min(band.w, lineW + capPad * 2), boxH = fit.lines.length * fit.lineHeight + capPad * 2;
-    return { part, fit, x: band.x + (band.w - boxW) / 2, y: band.y + (band.h - boxH) / 2, w: boxW, h: boxH,
+    if (!captionFits.has(part.text)) captionFits.set(part.text, fitText(part.text, { w: band.w - CAP_PAD * 2, h: band.h - CAP_PAD * 2 }, { min: capMin, max: capMax, measure: (v, size) => measure(v, size, 'body') }));
+    const over = raised(t, 0) !== null;
+    if (over && !captionFits.has('screen:' + part.text)) captionFits.set('screen:' + part.text, fitText(part.text, { w: band.w - 54, h: band.h }, { min: 36, max: aspect === '9:16' ? 54 : 42, measure: (v, size) => measure(v, size, 'body') }));
+    const capPad = over ? 13 : CAP_PAD, side = over ? 27 : CAP_PAD;
+    const fit = captionFits.get((over ? 'screen:' : '') + part.text), lineW = Math.max(...fit.lines.map(line => measure(line, fit.size, 'body')));
+    const boxW = Math.min(band.w, lineW + side * 2), boxH = fit.lines.length * fit.lineHeight + capPad * 2;
+    return { part, fit, x: band.x + (band.w - boxW) / 2, y: raised(t, boxH) ?? band.y + (band.h - boxH) / 2, w: boxW, h: boxH, pad: capPad, over,
       color: readable(style.text, style.bg, style.palette) };
   }
   // The word being said at t, as its place in the fitted lines ({row, piece, index}), or null. Between two words the
@@ -647,7 +737,7 @@ export function mount(canvas, input, options = {}) {
     const size = Math.floor(Math.min(max, max * (band.w - 48) / Math.max(1, measure(text, max, 'title')), (band.h - 8) / 1.12));
     const width = measure(text, size, 'title'), edge = size * .1;
     return { part, chunk, text, size, k: .82 + .18 * backOut(range(t, chunk.start - .02, chunk.start + .12)), colour: /[\d!]/.test(text) ? '#ffd84a' : '#ffffff',
-      x: w / 2 - width / 2 - edge, y: band.y + (band.h - size * 1.12) / 2, w: width + edge * 2, h: size * 1.12 };
+      x: w / 2 - width / 2 - edge, y: raised(t, size * 1.12) ?? band.y + (band.h - size * 1.12) / 2, w: width + edge * 2, h: size * 1.12 };
   }
   function drawPunch(p) {
     const cx = p.x + p.w / 2, base = p.y + p.size * .93;
@@ -662,11 +752,14 @@ export function mount(canvas, input, options = {}) {
     if (project.captionStyle === 'punch') { const p = punch(t); if (p !== undefined) { if (p) drawPunch(p); return; } }
     const c = caption(t);
     if (!c) return;
-    ctx.save(); ctx.globalAlpha = .9; card(ctx, c.x, c.y, c.w, c.h, style.bg, Math.min(style.radius, 24), style.bg); ctx.globalAlpha = 1;
+    ctx.save();
+    if (c.over) { ctx.globalAlpha = .86; ctx.fillStyle = style.bg; ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, 18); ctx.fill(); }     // over a recording: a plain small box
+    else { ctx.globalAlpha = .9; card(ctx, c.x, c.y, c.w, c.h, style.bg, Math.min(style.radius, 24), style.bg); }
+    ctx.globalAlpha = 1;
     ctx.font = font(style, c.fit.size, 'body'); ctx.fillStyle = c.color; ctx.textBaseline = 'alphabetic';
     const word = project.captionStyle !== 'line' ? currentWord(c, t) : null;
     c.fit.lines.forEach((line, row) => {
-      const baseline = c.y + capPad + row * c.fit.lineHeight + c.fit.size * .88;
+      const baseline = c.y + c.pad + row * c.fit.lineHeight + c.fit.size * .88;
       if (!word || word.row !== row) { ctx.textAlign = 'center'; ctx.fillText(line, c.x + c.w / 2, baseline); return; }
       // The lit word's line in three pieces, left to right from the centred line's left edge.
       const pieces = line.split(' '), before = pieces.slice(0, word.piece).join(' '), lit = pieces[word.piece], after = pieces.slice(word.piece + 1).join(' ');
@@ -685,8 +778,23 @@ export function mount(canvas, input, options = {}) {
     ctx.restore();
   }
   const overlayEnv = { w, h, style, measure, font, images, frame: frameFor };
+  // "Sample data" over a still of Kairos with made-up data, as over a recording of it (screenshot.js, bookends.js): in the lower
+  // corner, or the upper one where the shot has words there.
+  const madeUp = new Set(project.samples);
+  function sampleLabel(t) {
+    if (!madeUp.size) return null;
+    const { beat, transition: tr } = active(t), beats = tr ? [project.beats[tr.from], project.beats[tr.to]] : [beat];
+    const shows = b => madeUp.has(b.drawn?.[aspect]) || madeUp.has(b.image) && (b.show || plan(b).some(x => x.kind === 'image'));
+    if (!beats.some(shows) && !overlays.some(c => c.kind === 'image' && madeUp.has(c.image) && t >= c.start && t < c.end)) return null;
+    if (beats.some(b => showing(b)?.some(r => r.sample) || recordings.get(b.screen?.recording)?.sample)) return null;       // it has its label
+    const size = h > w * 1.2 ? 30 : 25, box = { w: measure('Sample data', size, 'body') + size * 1.65, h: size * 2 }, foot = beat.captions.length ? band.y : h;
+    const low = { ...box, x: w - box.w - 48, y: foot - box.h - (foot < h ? 12 : 30) };
+    const taken = beats.some(b => b.kind !== 'drawn' && b.kind !== 'screen' && !b.show && plan(b).some(x => x.kind === 'text' && x.x < low.x + low.w && x.x + x.w > low.x && x.y < low.y + low.h && x.y + x.h > low.y));
+    return { text: 'Sample data', size, ...low, ...(taken ? { y: 48 } : {}) };
+  }
   function drawOverlays(t) {
     for (const clip of overlays) drawOverlay(ctx, clip, stateAt(clip, t), overlayEnv, t);
+    const label = sampleLabel(t); if (label) drawLabel(ctx, label, style, font);
   }
   // A film shot handing off to the next beat. Two shots join in three.js (film3d.js handOff: dissolve, match, particles,
   // zoomblur, fade-black), each still moving on its own clock; a shot next to any other kind of beat cross-fades in 2D
@@ -748,6 +856,10 @@ export function mount(canvas, input, options = {}) {
         if (!tr) result.push({ beat: b.id, kind: 'shot', environment: b.shot.environment, subject: b.shot.subject.kind, into_next: b.shot.into_next, path: pathAt(b, t - b.start), tier: film3d?.tier || null });
         continue;
       }
+      const recs = showing(b);
+      if (recs) { if (!tr) result.push(...showLayout(b.show, showAt(b, recs, beatElapsed(b, t)), b, style)); continue; }
+      if (b.kind === 'screen') { if (!tr) result.push(...screenLayout(screenAt(b, beatElapsed(b, t)), b, style)); continue; }
+      if (b.kind === 'drawn') { if (!tr) result.push({ beat: b.id, kind: 'drawn', pictures: recordings.has(b.drawn[aspect]) }); continue; }
       if (tr?.kind === 'flip' && incoming !== (tr.p >= .5)) continue;
       if (tr?.kind === 'zoom' && (incoming ? inOut(tr.p) === 0 : inOut(tr.p) === 1)) continue;
       const transform = tr ? transitionTransform(tr.kind, tr.p, incoming, w, h) : { sx: 1, sy: 1, dx: 0, dy: 0 };
@@ -755,7 +867,7 @@ export function mount(canvas, input, options = {}) {
         const state = box.kind === 'text' ? textState(box, b, t) : null;
         if (state && state.local <= state.delay) continue;
         const clip = box.kind === 'text' ? safe : { x: 0, y: 0, w, h };
-        const camera = cameraAt(b.camera, clamp(beatElapsed(b, t) / (b.end - b.start)), hash(b.id) % 100);
+        const camera = cameraAt(b.camera, clamp(beatElapsed(b, t) / (b.end - b.start)), hash(b.id) % 100, b.push);
         const tf = box.kind === 'image' ? { sx: transform.sx * camera.scale, sy: transform.sy * camera.scale,
           dx: transform.dx + camera.dx * w * transform.sx, dy: transform.dy + camera.dy * h * transform.sy } : transform;
         const visible = visibleBox(box, tf, clip, w, h);
@@ -826,6 +938,7 @@ export function mount(canvas, input, options = {}) {
       }
     }
     result.push(...overlayBoxes(overlays, t, w, h, measure, style));
+    const label = sampleLabel(t); if (label) result.push({ beat: beat.id, kind: 'text', role: 'label', text: label.text, fontSize: label.size, opacity: 1, color: '#c9bba8', bg: '#2a221c', x: label.x, y: label.y, w: label.w, h: label.h });
     // A world shot: every figure's box, and one summary element (the camera, the tier, how many figures are in frame)
     // that the 2.5D World rule check reads (core/video_world.py).
     if (!tr && beat.kind === 'world') {
@@ -870,7 +983,9 @@ export function mount(canvas, input, options = {}) {
     return Promise.all(missing.map(loadImage)).catch(() => {});
   }
   const three = () => stage3d || voxel3d || classic3d || film3d || world3d;
-  return { ready, duration: project.duration, drawFrame, drawWhenReady, layout, pose, stageModels, dispose, prepare, setTracks, stageInfo: () => three() && { ...three().info, lost: (stage3d?.lost || 0) + (voxel3d?.lost || 0) + (classic3d?.lost || 0) + (film3d?.lost || 0) + (world3d?.lost || 0) },
+  // The drawn shots whose pictures are not there yet, by beat.
+  const undrawn = () => project.beats.filter(b => b.kind === 'drawn' && !recordings.has(b.drawn[aspect])).map(b => b.id);
+  return { ready, undrawn, duration: project.duration, drawFrame, drawWhenReady, layout, pose, stageModels, dispose, prepare, setTracks, stageInfo: () => three() && { ...three().info, lost: (stage3d?.lost || 0) + (voxel3d?.lost || 0) + (classic3d?.lost || 0) + (film3d?.lost || 0) + (world3d?.lost || 0) },
     // The film renderer's tier and a measured frame of one shot (film3d.js), for estimates and the checks.
     filmInfo: () => film3d && { ...film3d.info }, filmMeasure: (id, seconds = 1, runs = 5) => film3d && film3d.measure(project.beats.find(b => b.id === id && b.kind === 'shot'), seconds, runs),
     info: { duration: project.duration, fps: project.fps, width: w, height: h, aspect, layer: overlay ? 'overlay' : 'full', captionStyle: project.captionStyle, format: hasStory ? 'story-short' : 'beats',

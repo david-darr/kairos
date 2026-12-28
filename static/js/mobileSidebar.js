@@ -26,10 +26,10 @@ import { rowModel } from './kipRowModel.js';
 const NO_BUTTON = [
   '.ms-conversation:not(.ms-launch-chat)', '.ms-live-chat', '.mf-session', '.settings-mobile-page', '.library-editor',
   '.vault-phone-detail', '.bots-shell', '.design-focus', '#chat-sessions.open', '.agent-conversations-home.is-open',
-  '#view-content .artifact-panel', '.bots-panel-aside', '.bots-attn:not([hidden])',
+  '#view-content .artifact-panel', '.bots-panel-aside', '.bots-attn:not([hidden])', '.bv-page-back', '#content > .bl-card.is-over',
 ].join(', ');
 // Each pushed page's way back, innermost first (a bot's drill-down page before the bot itself).
-const BACK = ['.settings-mobile-back', '.library-editor-back', '.vault-phone-back', '.mf-back', '.bots-back', '.bots-head-back', '.ms-chat-back'];
+const BACK = ['.settings-mobile-back', '.library-editor-back', '.vault-phone-back', '.mf-back', '.bots-back', '.bots-head-back', '.bv-page-back', '.ms-chat-back'];
 const glyph = paths => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const GLYPHS = {
   menu: glyph('<path d="M4 8h16M4 16h11"/>'),

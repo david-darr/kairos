@@ -171,6 +171,25 @@ class InboxProjection(AttentionCase):
         again = web.post(f"{BASE}/inbox/permission:perm1/respond", json={"action": "allow", "expected_revision": row["revision"]})
         self.assertIn(again.status_code, (404, 409), "a second answer is unavailable, never a silent success")
 
+    def test_a_question_of_an_app_s_page_makes_no_row_and_no_notice(self):
+        """It is for the person who sees the page: whoever left the page to answer it here would end it."""
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
+        chat = session_manager.create_session("Plain, answered by the bot", owner_user="david")["id"]
+        self.addCleanup(session_manager.delete_session, chat)
+        for ident, sid, own in (("page1", self.session, object()), ("page2", chat, object()), ("turn1", self.session, None), ("turn2", chat, None)):
+            request = permissions.Request(id=ident, surface="chat:" + sid, tool="save", target=None, arguments={}, title=f"Save {ident}",
+                                          description="", choices=permissions._default_choices("save", None), own=own)
+            request.answer = loop.create_future()
+            permissions._pending[ident] = request
+            self.addCleanup(permissions._pending.pop, ident, None)
+        with patch("core.chat_bot.attached", side_effect=lambda session: self.bot["id"] if session.get("id") == chat else None):
+            rows = [r["id"] for r in web.get(f"{BASE}/inbox").json()["rows"]]
+            self.assertEqual(sorted(rows), ["permission:turn1", "permission:turn2"])
+            told = str(bot_attention.notifications("david")["rows"])
+        self.assertIn("Save turn1", told)
+        self.assertNotIn("Save page", told)
+
 
 class ReadVersusDone(AttentionCase):
     def test_read_keeps_it_open_and_done_never_approves(self):
@@ -539,6 +558,39 @@ class DevicePush(AttentionCase):
         with patch("core.mobile_activity.enqueue_bot") as enqueue:
             bot_push.on_event({**event, "ts": time.time() + 1, "item_id": self.question("Another")["id"]})
         enqueue.assert_not_called()
+
+    def pushed(self, event):
+        with patch("core.mobile_activity.enqueue_bot") as enqueue:
+            bot_push.on_event({"ts": time.time(), "message": "m", "agent_id": self.bot["id"], **event})
+        return [call.args[0] for call in enqueue.call_args_list]
+
+    def test_a_failed_reply_is_sent_as_a_failure_never_as_a_result(self):
+        self.assertEqual(self.pushed({"type": "bot.turn_failed", "session_id": self.session, "turn_id": "t1"}), ["failed"])
+        self.assertEqual(self.pushed({"type": "bot.turn_done", "session_id": self.session, "turn_id": "t2"}), ["bot_results"])
+
+    def test_a_bot_that_needs_the_person_to_sign_in_needs_the_person(self):
+        self.assertEqual(self.pushed({"type": "bot.help", "session_id": self.session, "help_id": "h1", "message": "Sign in to example.com"}),
+                         ["bot_needs_you"])
+
+    def report(self, problem):
+        """What notify() puts on the bus for a report, and what a phone is sent for it."""
+        item = agent_service.add_item(self.bot["id"], "report", "A title", "Body", **({"problem": True} if problem else {}))
+        seen = []
+        with patch("core.events.emit", side_effect=lambda kind, message, **data: seen.append({"type": kind, "message": message, **data})):
+            agent_service.notify(item)
+        return item, self.pushed(next(e for e in seen if e["type"] == "agent.inbox"))
+
+    def test_a_report_that_something_could_not_be_done_is_a_problem_everywhere(self):
+        item, pushed = self.report(problem=True)
+        self.assertEqual(pushed, ["failed"])
+        feed = web.get(f"{BASE}/notifications").json()["rows"]
+        self.assertEqual([(r["kind"], r["inbox_id"]) for r in feed], [("incident", "item:" + item["id"])])
+        self.assertEqual(self.row("item:" + item["id"])["kind"], "report", "in the Inbox it stays the report it is")
+        self.assertEqual(self.report(problem=False)[1], ["bot_results"], "an ordinary report is a result, as before")
+
+    def test_a_problem_report_the_feed_reads_back_later_is_still_a_problem(self):
+        agent_service.add_item(self.bot["id"], "report", "A title", "Body", problem=True)
+        self.assertEqual([r["kind"] for r in web.get(f"{BASE}/notifications").json()["rows"]], ["incident"])
 
     def test_start_is_idempotent(self):
         from core import events

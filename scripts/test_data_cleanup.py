@@ -38,7 +38,7 @@ result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loa
 raise SystemExit(not result.wasSuccessful())
 '''
                 process = subprocess.run([sys.executable, '-c', code], cwd=REPO,
-                                         capture_output=True, text=True, timeout=180)
+                                         capture_output=True, text=True, timeout=600)  # about 90 s alone, over 180 beside a full check
                 self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
                 roots = [json.loads(line.removeprefix('TEST_DATA_ROOT='))
                          for line in process.stdout.splitlines() if line.startswith('TEST_DATA_ROOT=')]

@@ -3,6 +3,9 @@
 //
 //   perRunDir(base)            `${base}-${pid}`; first removes the folders earlier runs left (`${base}-<pid>` whose
 //                              process is gone). With { removeAtExit: true } (a profile) it also removes its own at exit.
+//   sweepOldRuns(output)       for a suite whose output is data/ui-review/<kind>-<Date.now()>: removes that kind's old
+//                              folders, keeping the newest 10 and anything from the last 6 hours (each holds pictures
+//                              and a browser profile, about 28 MB; by 2026-12-23 they filled over 100 GB).
 //   freePortsSync(n)           n distinct free loopback ports, none next to another (a port reserved as "port + 1",
 //                              electron/browser-browse.js kairosPorts, never lands on another), known before any URL
 //                              is built from them. Works under plain Node and in Electron's main process.
@@ -33,6 +36,22 @@ function perRunDir(base, { removeAtExit = false } = {}) {
   return dir;
 }
 
+function sweepOldRuns(output, { keep = 10, maxAgeMs = 6 * 3600e3, limit = 60, now = Date.now(), home = path.resolve(__dirname, '..', 'data', 'ui-review') } = {}) {
+  const parent = path.dirname(output), own = path.basename(output), kind = own.match(/^(.+)-\d{13}$/)?.[1];
+  if (!kind || path.resolve(parent) !== path.resolve(home)) return 0;   // a folder the person chose is never swept
+  let entries = [];
+  try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch { return 0; }
+  const runs = entries.filter(e => e.isDirectory() && e.name !== own)   // a link is not a directory here
+    .map(e => ({ name: e.name, match: e.name.match(/^(.+)-(\d{13})$/) }))
+    .filter(e => e.match && e.match[1] === kind)
+    .map(e => ({ name: e.name, at: Number(e.match[2]) })).sort((a, b) => b.at - a.at);
+  let removed = 0;
+  for (const run of runs.slice(keep).filter(r => now - r.at > maxAgeMs).slice(-limit)) {   // the oldest first to go
+    try { fs.rmSync(path.join(parent, run.name), { recursive: true, force: true, maxRetries: 2 }); removed++; } catch { /* in use; next run */ }
+  }
+  return removed;
+}
+
 const PORTS_CHILD = `const net = require('node:net'); const n = Number(process.argv[1]); const servers = [], ports = [];
 for (let i = 0; i < n; i++) { const s = net.createServer(); servers.push(s);
   s.listen(0, '127.0.0.1', () => { ports.push(s.address().port); if (ports.length === n) { process.stdout.write(JSON.stringify(ports)); servers.forEach(x => x.close()); } }); }`;
@@ -50,4 +69,4 @@ function freePortsSync(count) {
   return chosen;
 }
 
-module.exports = { perRunDir, freePortsSync };
+module.exports = { perRunDir, sweepOldRuns, freePortsSync };

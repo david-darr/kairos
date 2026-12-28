@@ -59,7 +59,7 @@ export function switchModes(machineAccess, desktop = false) {
 export function modeForTab(tabId) {
   if (tabId === 'browse') return 'browse';
   if (tabId === 'forgeShell' || FORGE_NAV.some(item => item.id === tabId)) return 'forge';
-  if (tabId === 'botsShell' || tabId === 'botsAutomations' || Object.hasOwn(BOTS_TEAM_TABS, tabId) || BOTS_NAV.some(item => item.id === tabId)) return 'bots';
+  if (tabId === 'botsShell' || tabId === 'botsAutomations' || tabId === 'botsMake' || tabId === 'botsMakeDefaults' || tabId === 'botsArchived' || tabId === 'botsTemplates' || tabId === 'botsInbox' || tabId === 'botsSettings' || tabId === 'botsNewRoom' || Object.hasOwn(BOTS_TEAM_TABS, tabId) || BOTS_NAV.some(item => item.id === tabId)) return 'bots';
   return 'kairos';
 }
 

@@ -58,6 +58,13 @@ const A = '0123456789ab', B = 'abcdef012345';
     ['/bots/a1b2c3d4e5/settings/memory', 'botsShell', { agentId: 'a1b2c3d4e5', panel: 'memory' }],
     ['/bots/a1b2c3d4e5/settings/overview', 'botsShell', { agentId: 'a1b2c3d4e5', panel: 'overview' }],
     ['/bots/automations', 'botsAutomations', {}],
+    ['/bots/new', 'botsMake', {}],
+    ['/bots/new/defaults', 'botsMakeDefaults', {}],
+    ['/bots/archived', 'botsArchived', {}],
+    ['/bots/templates', 'botsTemplates', {}],
+    ['/bots/inbox', 'botsInbox', {}],
+    ['/bots/settings', 'botsSettings', {}],
+    ['/bots/rooms/new', 'botsNewRoom', {}],
     ['/bots/rooms/r1', 'botsRoom', { roomId: 'r1' }],
     ['/bots/rooms/r1/threads/th2', 'botsRoom', { roomId: 'r1', threadId: 'th2' }],
     ['/bots/rooms/r1/threads/th2?message=m3', 'botsRoom', { roomId: 'r1', threadId: 'th2', messageId: 'm3' }],
@@ -285,6 +292,18 @@ const A = '0123456789ab', B = 'abcdef012345';
     assert.equal(tabs.open('//evil.example'), null);
     assert.equal(tabs.navigate('https://evil.example/'), null);
     assert.ok(changes.length > 3);
+  });
+
+  check('a tab that is not open goes on to the chat made from it, and nothing else does', () => {
+    const tabs = fresh(), home = tabs.navigate('/'), notes = tabs.open('/notes');
+    assert.equal(tabs.readdress(notes.id, '/notes', `/chats/${A}`), null, 'the open tab is where the person is');
+    assert.equal(tabs.readdress(home.id, '/calendar', `/chats/${A}`), null, 'it has gone somewhere else since');
+    assert.equal(tabs.readdress('none', '/', `/chats/${A}`), null, 'closed');
+    assert.equal(tabs.readdress(home.id, '/', 'https://evil.example/'), null);
+    assert.equal(tabs.readdress(home.id, '/', '/notes'), null, 'one address, one tab');
+    assert.deepEqual(tabs.list().map(t => t.route), ['/', '/notes']);
+    assert.equal(tabs.readdress(home.id, '/', `/chats/${A}`, { title: 'Kiln' }).title, 'Kiln');
+    assert.deepEqual([tabs.list().map(t => t.route), tabs.active().id], [[`/chats/${A}`, '/notes'], notes.id]);
   });
 
   check('close picks the most recently used and never closes the last tab', () => {

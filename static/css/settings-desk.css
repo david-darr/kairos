@@ -25,7 +25,7 @@
   /* -- the list ------------------------------------------------------------------------------ */
   /* A little wider than before (1100px to 1200px) so the page keeps its three-column Appearance board beside the roomier list. */
   .kairos-redesign .settings-window { width: 1200px; }
-  .kairos-redesign .settings-window .settings-nav { width: clamp(236px, 26%, 296px); padding: 26px 14px 28px 22px; overflow-y: auto; }
+  .kairos-redesign .settings-window .settings-nav { width: clamp(236px, 28%, 296px); padding: 26px 14px 28px 22px; overflow-y: auto; container: settings-list / inline-size; }
   .kairos-redesign .settings-window .rd-settings-title { margin-bottom: 16px; }
   .kairos-redesign .settings-window .settings-search-wrap { margin: 0 0 4px; }
   .kairos-redesign .settings-window .settings-search-icon {
@@ -70,11 +70,13 @@
   .kairos-redesign .settings-window .settings-nav .settings-nav-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -3px; }
   .kairos-redesign .settings-window .settings-nav-icon { display: grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; color: var(--rd-gold); }
   .kairos-redesign .settings-window .settings-nav-icon svg { display: block; width: 19px; height: 19px; opacity: 1; }
-  /* A long name wraps to a second line rather than being cut off (Channels and connectors, Models and connections). */
-  .kairos-redesign .settings-window .settings-nav-label { flex: 1 1 auto; min-width: min-content; text-align: left; line-height: 1.25; overflow-wrap: break-word; }
+  /* A long name wraps to a second line rather than being cut off (Channels and connectors, Models and connections).
+     It gives way before the value beside it does; the row's chevron is never pushed out. */
+  .kairos-redesign .settings-window .settings-nav-label { flex: 1 1000 auto; min-width: min-content; text-align: left; line-height: 1.25; overflow-wrap: break-word; }
   .kairos-redesign .settings-window .settings-nav-value {
-    display: block; flex: 0 0 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--rd-ink-faint);
+    display: block; flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--rd-ink-faint);
   }
+  @container settings-list (max-width: 220px) { .kairos-redesign .settings-window .settings-nav-value { display: none; } }   /* the smallest window: a letter of it says nothing */
   /* A row with no value yet (Appearance and Your account always carry the span, so a change can be written into it) takes no room. */
   .kairos-redesign .settings-window .settings-nav-value:empty { display: none; }
   /* The chevron, drawn with two borders so it follows the text colour in both looks. */

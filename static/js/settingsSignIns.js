@@ -111,5 +111,6 @@ function signInRow(r, count, refresh) {
     api(`${base(r)}/usage`).then((reading) => { usage.textContent = usageText(reading); }).catch(() => {});
   }
   return row({ title: r.name, description: account(r), control: controls, below: [usage, rename], cls: "sign-in-row",
-    attrs: { "data-sign-in": r.id, "data-sign-in-kind": r.kind } });
+    // Its connections, so a connection's "Signed out" chip can run this row's own Sign in (fieldConnectionChips.js).
+    attrs: { "data-sign-in": r.id, "data-sign-in-kind": r.kind, "data-endpoint-ids": (r.endpoint_ids || []).join(" ") } });
 }

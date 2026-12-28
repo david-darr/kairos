@@ -1,5 +1,5 @@
-"""Allow a phone tab to reach only its own unambiguous HTTP handlers, and tell the public address which tab a person
-made would answer a request (user_tab_answering; core/remote_tunnel.py)."""
+"""Allow a phone tab to reach only its own unambiguous HTTP handlers, and tell the public address which custom tab a
+request belongs to (owning_tab; core/remote_tunnel.py)."""
 import asyncio
 from dataclasses import dataclass
 import re
@@ -109,6 +109,32 @@ def _permitted(scope, catalog: list[_Route], slug: str) -> bool:
         if route.matcher.matches(scope)[0] == Match.FULL:
             return route.slug == slug and route.api and _unambiguous(catalog, route, scope["method"])
     return False
+
+
+def _app_areas(catalog: list[_Route]) -> set[str]:
+    """The first names under /api/ that Kairos's own routes use ("system", "settings"...): never a custom tab's."""
+    return {route.segments[2] for route in catalog
+            if route.slug is None and len(route.segments) > 2 and route.segments[1] == "api" and route.segments[2]}
+
+
+def owning_tab(app, scope) -> str | None:
+    """The custom tab whose own declared route would answer this HTTP request, or None. Judged against the routes the
+    app really has mounted, never by a name in the address: the first full match must be a route that tab declared,
+    which no other route could answer, under a first name (/api/<name>/...) that no route of Kairos's own uses. So a
+    tab cannot open one of Kairos's areas by declaring a route in it, and an undeclared path or method is nobody's.
+    Inspects only: no handler runs, and whether the tab is on, approved and this account's is the caller's check."""
+    if scope.get("type") != "http" or not hasattr(getattr(app, "state", None), "custom_tab_routes") or not _canonical_path(scope):
+        return None
+    parts = scope["path"].split("/")
+    if len(parts) < 3 or parts[1] != "api" or not parts[2]:
+        return None
+    catalog = route_catalog(app)
+    if parts[2].lower() in {area.lower() for area in _app_areas(catalog)}:
+        return None
+    for route in catalog:
+        if route.matcher.matches(scope)[0] == Match.FULL:
+            return route.slug if route.slug and route.api and _unambiguous(catalog, route, scope["method"]) else None
+    return None
 
 
 def _tab_folder_answering(app, scope, made: set[str]) -> str | None:

@@ -62,6 +62,8 @@ class Telegram(Connector):
                        text=message.get("text") or message.get("caption") or "",
                        replying_to=(replied.get("text") or "") if ours else "",
                        attachments=[a for a in attachments if a],
+                       private=message["chat"].get("type") == "private"      # and the words their own: not forwarded or another bot's
+                       and not any(message.get(key) for key in ("forward_origin", "forward_date", "via_bot")),
                        message_id=str(message.get("message_id", "")),
                        thread_id=str(message.get("message_thread_id") or replied.get("message_id") or message.get("message_id", "")),
                        sent_at=datetime.fromtimestamp(message["date"], timezone.utc).isoformat() if message.get("date") else None,

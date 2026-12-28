@@ -12,6 +12,9 @@ import time
 import uuid
 from pathlib import Path
 
+# No suite may ever reach the live push relay (core/phone_push.py DEFAULT_RELAY); one that tests it names its own.
+os.environ.setdefault("KAIROS_DEFAULT_PUSH_RELAY", "off")
+
 
 class TemporaryDirectory:
     def __init__(self, prefix=".tab-test-", dir=None, ignore_cleanup_errors=False):

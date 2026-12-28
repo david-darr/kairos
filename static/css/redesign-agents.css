@@ -43,7 +43,7 @@
 .kairos-redesign .swarm-view .swarm-field > span { font-size: 11px; }
 
 /* -- Rail rows: hairline for the current chat, no stacked card chrome -------- */
-.kairos-redesign .agents-messenger .agents-rail-item { box-shadow: none; background: transparent; border-color: transparent; border-radius: 18px; }
+.kairos-redesign .agents-messenger .agents-rail-item { box-shadow: none; background: transparent; border-color: transparent; border-radius: var(--k-r); }
 .kairos-redesign .agents-messenger .agents-rail-item:hover { background: var(--rd-surface-2); border-color: var(--rd-line); }
 .kairos-redesign .agents-messenger .agents-rail-item[aria-current=page] {
   background: var(--rd-surface-solid); border-color: var(--rd-line-strong); box-shadow: var(--rd-shadow);
@@ -185,11 +185,11 @@
   /* Options menu: scales in from the button (menus and pickers, 160ms). The list actions sit above the Ecosystem map tools (z-index 4). */
   .kairos-redesign[data-view=agents] .agents-phone-menu:not([hidden]) {
     position: absolute; z-index: 40; top: 54px; right: 0; display: flex; flex-direction: column; min-width: 220px; padding: 6px;
-    border: 1px solid var(--rd-line); border-radius: 22px; background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
     transform-origin: top right;
   }
   .kairos-redesign[data-view=agents] .agents-phone-menu-item {
-    display: flex; align-items: center; min-height: 46px; padding: 10px 14px; border: 0; border-radius: 16px; background: transparent;
+    display: flex; align-items: center; min-height: 46px; padding: 10px 14px; border: 0; border-radius: var(--k-r); background: transparent;
     color: var(--rd-ink); font: 400 15px var(--rd-font-ui); text-align: left; cursor: pointer;
   }
   .kairos-redesign[data-view=agents] .agents-phone-menu-item:is(:hover, :focus-visible) { background: var(--rd-surface-2); outline: none; }
@@ -256,7 +256,7 @@
   .kairos-redesign[data-view=agents] .agents-working-chip[data-state=needs_you] .agents-working-dot { background: var(--k-gold); }
   .kairos-redesign[data-view=agents] .agents-working-chip[data-state=working] .agents-working-dot { background: var(--success); }
   .kairos-redesign[data-view=agents] .agents-working-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--rd-ink-dim); }
-  .kairos-redesign[data-view=agents] .agents-working-chip:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: 18px; }
+  .kairos-redesign[data-view=agents] .agents-working-chip:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: var(--k-r); }
 
   /* Inbox card and the all-caught-up card: 26px cards. */
   .kairos-redesign[data-view=agents] :is(.agents-inbox-card, .agents-clear-card, .agents-next-card) {
@@ -307,7 +307,7 @@
   .kairos-redesign[data-view=agents] .agents-messenger .agents-row-menu { display: none; }
   .kairos-redesign[data-view=agents] .agents-messenger .agents-team-avatar { width: 44px; height: 44px; flex: none; }
   .kairos-redesign[data-view=agents] .agents-messenger .agents-team-avatar .agent-avatar { width: 28px !important; height: 28px !important; }
-  .kairos-redesign[data-view=agents] .agents-messenger .agents-rail-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: 18px; }
+  .kairos-redesign[data-view=agents] .agents-messenger .agents-rail-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: var(--k-r); }
   .kairos-redesign[data-view=agents] :is(.agents-rail-no-match, .agents-team-error) { margin: 12px 0 0; font-size: 13px; color: var(--rd-ink-dim); text-align: center; }
   .kairos-redesign[data-view=agents] .agents-rail-lists .rd-empty-state { padding: 24px 0; }
   .kairos-redesign[data-view=agents] .agents-rail-lists .rd-empty-state h2 { font: italic 600 26px/1.2 var(--rd-font-title); margin: 12px 0 6px; }
@@ -357,10 +357,10 @@
   .kairos-redesign[data-view=agents] .agents-messenger .agent-call-open.is-call-active { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: var(--rd-primary-bg); }
   .kairos-redesign[data-view=agents] .agents-messenger .is-messages .agent-more[aria-expanded=true], .kairos-redesign[data-view=agents] .agents-messenger .agent-more[aria-expanded=true] { background: var(--rd-surface-2); }
   .kairos-redesign[data-view=agents] .agent-more-menu:not([hidden]) {
-    top: 54px; right: 0; min-width: 230px; padding: 6px; border: 1px solid var(--rd-line); border-radius: 22px; background: var(--rd-surface-solid);
+    top: 54px; right: 0; min-width: 230px; padding: 6px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid);
     box-shadow: var(--rd-shadow); animation: rd-menu var(--rd-dur-menu) var(--rd-ease) backwards; transform-origin: top right;
   }
-  .kairos-redesign[data-view=agents] .agent-more-menu .agent-more-item { min-height: 46px; border-radius: 16px; font: 400 15px var(--rd-font-ui); color: var(--rd-ink); }
+  .kairos-redesign[data-view=agents] .agent-more-menu .agent-more-item { min-height: 46px; border-radius: var(--k-r); font: 400 15px var(--rd-font-ui); color: var(--rd-ink); }
   .kairos-redesign[data-view=agents] .agent-more-menu .agent-more-item:is(:hover, :focus-visible) { background: var(--rd-surface-2); }
 
   /* The bot card, compact so more of the conversation shows: Kip 52, serif italic name 24, role, pills. */
@@ -374,7 +374,7 @@
     display: grid; grid-template-columns: 52px minmax(0, 1fr); grid-template-rows: auto auto 28px; column-gap: 12px; align-items: center; width: 100%;
     min-height: 52px; max-width: none; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--rd-ink); text-align: left; cursor: pointer;
   }
-  .kairos-redesign[data-view=agents] .agent-dm-card .agent-profile-face:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 4px; border-radius: 18px; }
+  .kairos-redesign[data-view=agents] .agent-dm-card .agent-profile-face:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 4px; border-radius: var(--k-r); }
   .kairos-redesign[data-view=agents] .agent-dm-card .agent-profile-face .agent-avatar { grid-row: 1 / 4; grid-column: 1; width: 52px !important; height: 52px !important; }
   .kairos-redesign[data-view=agents] .agent-dm-card .agent-profile-face h2 { grid-column: 2; grid-row: 1; align-self: end; max-width: none; margin: 0; font: italic 600 24px/1 var(--rd-font-title); color: var(--rd-ink); }
   .kairos-redesign[data-view=agents] .agent-dm-card .agent-dm-role { grid-column: 2; grid-row: 2; display: block; margin-top: 2px; font: 400 13px/1.3 var(--rd-font-ui); color: var(--rd-ink-dim); }
@@ -399,7 +399,7 @@
 
   /* Waiting-for-your-response cards inside the thread (the board's bubble). */
   .kairos-redesign[data-view=agents] .agent-conversation-page .agent-approval-card {
-    gap: 10px; max-width: 84%; padding: 14px 16px; box-sizing: border-box; border: 1px solid var(--rd-line-strong); border-radius: 22px;
+    gap: 10px; max-width: 84%; padding: 14px 16px; box-sizing: border-box; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
     background: var(--rd-surface-solid); box-shadow: none; animation: none;
   }
   .kairos-redesign[data-view=agents] .agent-approval-card .agent-blocked-status { order: -1; font-size: 11px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); }
@@ -420,7 +420,7 @@
   .kairos-redesign[data-view=agents] .is-messages .agent-composer-row { padding-top: 0; }
   .kairos-redesign[data-view=agents] .is-messages .side-chat-composer {
     display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px 44px; align-items: center; gap: 4px; padding: 8px; box-sizing: border-box;
-    border: 1px solid var(--rd-line); border-radius: 30px; background: var(--rd-surface-solid); box-shadow: 0 10px 30px rgba(var(--shade-rgb), .1);
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); box-shadow: 0 10px 30px rgba(var(--shade-rgb), .1);
   }
   .kairos-redesign[data-view=agents] .is-messages .side-chat-composer .agent-composer-add { grid-row: 1; grid-column: 1; }
   .kairos-redesign[data-view=agents] .is-messages .side-chat-composer .side-chat-input-top { grid-row: 1; grid-column: 2; }
@@ -456,13 +456,13 @@
   }
   .kairos-redesign[data-view=agents] .agents-view :is(.agent-inbox-actions, .agent-inbox-compose) .btn.primary { border-color: var(--rd-primary-bg); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign[data-view=agents] .agents-view .agent-inbox-item { border-top-color: var(--rd-surface-2); }
-  .kairos-redesign[data-view=agents] .agents-view :is(.agent-assignment-card, .agent-routine-preview) { border-radius: 18px; }
+  .kairos-redesign[data-view=agents] .agents-view :is(.agent-assignment-card, .agent-routine-preview) { border-radius: var(--k-r); }
   .kairos-redesign[data-view=agents] .agents-view .disclosure-panel { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-card); background: var(--rd-surface-solid); }
   .kairos-redesign[data-view=agents] .agent-ecosystem { border-radius: var(--rd-radius-card); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .05); }
   .kairos-redesign[data-view=agents] .agent-ecosystem .ecosystem-header h2 { font: italic 600 26px/1.2 var(--rd-font-title); }
   .kairos-redesign[data-view=agents] .agent-ecosystem :is(.ecosystem-control, .ecosystem-more > summary) { border-radius: var(--rd-radius-pill); }
   .kairos-redesign[data-view=agents] .agents-messenger .swarm-view h1 { font: italic 600 30px/1.1 var(--rd-font-title); }
-  .kairos-redesign[data-view=agents] .agents-messenger .swarm-composer { border-radius: 30px; }
+  .kairos-redesign[data-view=agents] .agents-messenger .swarm-composer { border-radius: var(--k-r); }
   .kairos-redesign[data-view=agents] .agents-messenger .swarm-message { border-radius: 22px 22px 22px 6px; }
   .kairos-redesign[data-view=agents] .agents-messenger :is(.swarm-view, .swarm-layout > section) { background: transparent; }
 }

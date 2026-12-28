@@ -21,6 +21,9 @@ table{border-collapse:collapse} td,th{padding:6px 10px;text-align:center;vertica
 import * as M from '/static/js/mascot.js';
 import { initAppearance, updateAppearance } from '/static/js/appearance.js';
 window.M = M;
+// The review's success poses stay up until the check of how success ends: on a busy computer 1.8 s passed before they were looked at.
+window.holdSuccess = true;
+document.addEventListener('mascot-settled', event => { if (window.holdSuccess) event.preventDefault(); });
 const q = new URLSearchParams(location.search);
 await initAppearance('mascot-review');
 updateAppearance(q.get('color') ? { mode: 'color', color: q.get('color'), halftone: false } : { mode: 'default', halftone: false });
@@ -110,6 +113,44 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(out, `ajar-parts-${name}.png`), (await win.webContents.capturePage()).toPNG());
       await js(`document.querySelectorAll('.panel').forEach(p => { p.style.display = ''; })`);
     }
+    await check('a copied Kip is the drawing its markup makes, with its own clip ids', async () => {
+      // 2026-12-22: the markup is parsed once and copied (mascot.js printed()); each kind below is drawn twice, so the second is a copy of a copy's source.
+      const bad = await js(`(async () => {
+        const spec = extra => ({ shape: 'round', color: 'ink', eyes: 'determined', glasses: 'none', extra: 'none', texture: 'flat', ...extra });
+        const kinds = [...M.AJAR_SHAPES.map(shape => ({ shape })), ...M.EYES.map(eyes => ({ eyes })), ...M.GLASSES.map(glasses => ({ glasses })), ...M.EXTRAS.map(extra => ({ extra })), ...M.KIP_COLORS.map(color => ({ color })), { texture: 'grain' }];
+        const wrong = [], ids = new Set();
+        for (const kind of kinds) for (const state of ['idle', 'walk', 'thinking']) for (let turn = 0; turn < 2; turn++) {
+          const node = M.createMascot({ spec: spec(kind), state, size: 72 }); document.body.append(node);
+          const clip = node._clip, plain = document.createElement('div'), drawn = { state, clipId: clip, style: M.liveStyle(node.spec), grid: M.pixelGrid?.(72) ?? 0, frame: '' };
+          plain.innerHTML = state === 'walk' ? M.ajarMarkup(node.spec, drawn) : M.layeredMarkup(node.spec, drawn);
+          if (!node.innerHTML || node.innerHTML !== plain.innerHTML) wrong.push(JSON.stringify(kind) + ' ' + state + ' ' + turn);
+          for (const named of node.querySelectorAll('[id]')) { if (ids.has(named.id)) wrong.push('id twice: ' + named.id); ids.add(named.id); }
+          node.remove();
+        }
+        return wrong; })()`);
+      assert.deepEqual(bad, []);
+    });
+    await check('the layers of a live Kip lie on each other, so his mouth, glasses and front wear are on his face', async () => {
+      // 2026-12-23: the layer with the mouth, glasses and front wear was left in the flow, a whole Kip below him.
+      const off = await js(`(() => {
+        const spec = extra => ({ shape: 'round', color: 'ink', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat', ...extra });
+        const kinds = [...M.MASCOT_POSES.map(state => [{}, state]), ...M.GLASSES.map(glasses => [{ glasses }, 'idle']), ...M.EXTRAS.map(extra => [{ extra }, 'idle'])], wrong = [];
+        for (const [kind, state] of kinds) {
+          const node = M.createMascot({ spec: spec(kind), state, size: 72 }); document.body.append(node); node.drawNow?.();
+          const top = node.getBoundingClientRect().top;
+          for (const layer of node.querySelectorAll('.kip-layers .ajar')) { const by = Math.round(layer.getBoundingClientRect().top - top); if (Math.abs(by) > 12) wrong.push(JSON.stringify(kind) + ' ' + state + ' ' + layer.dataset.layer + ' ' + by); }
+          node.remove();
+        }
+        return wrong; })()`);
+      assert.deepEqual(off, []);
+    });
+    await check('a Kip that waits holds its size, and is drawn whole when asked', async () => {
+      const seen = await js(`(() => { const [now, later] = [false, true].map(later => { const n = window.M.createMascot({ state: 'idle', size: 34, later }); document.body.append(n); return n; });
+        const box = n => { const r = n.getBoundingClientRect(); return [r.width, r.height]; }, plain = n => n.innerHTML.replaceAll(n._clip, 'clip');
+        const before = [later.childElementCount, ...box(later)]; later.setAttribute('state', 'working'); later.setAttribute('state', 'idle'); const still = later.childElementCount; later.drawNow();
+        const result = { before, now: box(now), still, same: plain(later) === plain(now), label: later.getAttribute('aria-hidden') }; now.remove(); later.remove(); return result; })()`);
+      assert.deepEqual(seen, { before: [0, 34, 34], now: [34, 34], still: 0, same: true, label: 'true' });
+    });
     await check('every state renders at every size', async () => {
       const missing = await js(`window.M.MASCOT_STATES.flatMap(s => [16, 28, 72, 176].map(size => {
         const node = [...document.querySelectorAll('kairos-mascot')].find(n => n.getAttribute('state') === s && n.getAttribute('size') === String(size));
@@ -129,11 +170,14 @@ app.whenReady().then(async () => {
       assert.equal(await js("(() => { const draw = size => { const n = window.M.createMascot({ state: 'idle', size }); document.body.append(n); const finish = n.querySelector('svg').dataset.finish; n.remove(); return finish; }; return draw(16) + ' ' + draw(96); })()"), 'flat flat', 'the default Soft light style draws flat at every size');
     });
     await check('every shape draws in every finish and pose, and its SVG path is the geometry the pixel sampler uses', async () => {
-      const bad = await js(`window.M.AJAR_SHAPES.flatMap(shape => ['flat', 'halftone', 'pixel'].flatMap(finish => ['idle', 'needs', 'sleeping'].map(state => {
+      const bad = await js(`window.M.AJAR_SHAPES.flatMap(shape => ['flat', 'pixel'].flatMap(finish => // Halftone is retired: it draws as Classic (flat)
+         ['idle', 'needs', 'sleeping'].map(state => {
         const node = document.querySelector('.shape-fig[data-shape=' + shape + '][data-finish=' + finish + '][data-pose=' + state + '] svg.ajar');
         const box = node?.querySelector('.aj-body')?.getBoundingClientRect();
-        return node && node.dataset.shape === shape && node.dataset.finish === finish && box.width > 40 ? null : shape + ' ' + finish + ' ' + state; }))).filter(Boolean)`);
+        // Capsule, the narrowest shape (2026-12-18), is 38 px wide in Pixel at this size; every other shape is wider.
+        return node && node.dataset.shape === shape && node.dataset.finish === finish && box.width > 36 ? null : shape + ' ' + finish + ' ' + state + ' ' + Math.round(box?.width) + 'px'; }))).filter(Boolean)`);
       assert.deepEqual(bad, []);
+      
       const off = await js(`(() => { const out = [];
         for (const shape of window.M.AJAR_SHAPES) {
           const svg = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + window.M.SHAPE_PATHS[shape] + '</svg>', 'image/svg+xml').documentElement;
@@ -160,8 +204,11 @@ app.whenReady().then(async () => {
       assert.equal(await js("document.querySelector('#grid td:last-child kairos-mascot').getAttribute('aria-hidden')"), 'true', 'decorative mascots are hidden from assistive tech');
     });
     await check('no SVG filter but the flat finish soft shadow, no canvas per instance', async () => {
-      assert.equal(await js("document.querySelectorAll('kairos-mascot canvas').length"), 0);
-      assert.equal(await js("[...document.querySelectorAll('kairos-mascot svg.ajar')].filter(svg => svg.querySelectorAll('filter').length !== (svg.dataset.finish === 'flat' ? 1 : 0)).length"), 0, 'one filter in a flat face, none in any other finish');
+      // The 3D materials (2026-12-18) draw through one shared WebGL renderer into a plain canvas per face (kipStage.js); every
+      // 2D style stays SVG with no canvas.
+      assert.equal(await js("[...document.querySelectorAll('kairos-mascot canvas')].filter(c => !/^(soft3d|fluffy|clay|glass|plush)$/.test(c.closest('kairos-mascot').querySelector('svg.ajar')?.dataset.finish || '')).length"), 0, 'a canvas only in a 3D face');
+      assert.equal(await js("document.querySelectorAll('kairos-mascot canvas.kip-model').length === document.querySelectorAll('kairos-mascot canvas').length"), true, 'the only canvas is the 3D picture');
+      assert.equal(await js("[...document.querySelectorAll('kairos-mascot svg.ajar')].filter(svg => svg.querySelectorAll('filter').length !== (/^(flat|soft3d|fluffy|clay|glass|plush)$/.test(svg.dataset.finish) ? 1 : 0)).length"), 0, 'one filter in a flat face and in a 3D face (its flat fallback), none in any other finish');
       assert.equal(await js("[...document.images].some(i => (decodeURIComponent(i.src).match(/<filter/g) || []).length > 1 || decodeURIComponent(i.src).includes('feTurbulence'))"), false);
     });
     await check('motion runs, and reduced motion leaves none', async () => {
@@ -178,6 +225,7 @@ app.whenReady().then(async () => {
       assert.equal(new Set(poses).size, 8);
     });
     await check('success plays once, then settles to idle', async () => {
+      await js('window.holdSuccess = false; true');
       await js("window.settled = 0; window.mx = window.M.createMascot({ state: 'success' }); window.mx.addEventListener('mascot-settled', () => window.settled++); document.body.append(window.mx)");
       await waitFor("window.mx.getAttribute('state') === 'idle'");
       assert.equal(await js('window.settled'), 1);
@@ -187,10 +235,53 @@ app.whenReady().then(async () => {
       await waitFor("window.far.hasAttribute('data-offscreen')");
       assert.ok(await js("window.far.getAnimations({ subtree: true }).every(a => a.playState === 'paused')"));
     });
+    await check('the quiet clock moves Kip as the browser alone would', async () => {
+      // Two of him, born together: one on kipClock.js, one let go, so mascot.css plays it. Same places at every moment.
+      const live = await js(`(async () => {
+        const { stopKip } = await import('/static/js/kipClock.js');
+        document.querySelectorAll('.panel').forEach(n => { n.style.display = 'none'; });   // the review's hundreds of faces
+        const host = window.pair = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;z-index:99;display:flex;gap:16px;padding:16px;background:var(--bg-panel-solid)';
+        const [timed, alone] = [0, 1].map(() => window.M.createMascot({ state: 'idle', size: 176 })); host.append(timed, alone); document.body.append(host);
+        const until = async test => { for (let i = 0; i < 200 && !test(); i++) await new Promise(r => setTimeout(r, 25)); return test(); };
+        const held = await until(() => [timed, alone].every(k => k.querySelectorAll('[data-kip-held]').length === 4));
+        stopKip(alone);
+        let closed = 88; const names = ['kip-breathe', 'kip-bob', 'kip-glance', 'kip-blink'], worst = {}, moved = {}, sums = {}; let count = 0;
+        const part = (kip, name) => { const m = new DOMMatrix(getComputedStyle(kip.querySelector('.' + name)).transform); return [m.e, m.f, m.a * 88, m.d * 88]; };
+        for (const end = performance.now() + 14000; performance.now() < end; count++) {
+          await new Promise(requestAnimationFrame);
+          for (const name of names) {
+            const a = part(timed, name); if (name === 'kip-blink') closed = Math.min(closed, a[3]); const b = part(alone, name), off = Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+            worst[name] = Math.max(worst[name] || 0, off); sums[name] = (sums[name] || 0) + off;
+            const range = moved[name] ||= b.map(v => [v, v]); b.forEach((v, i) => { range[i][0] = Math.min(range[i][0], v); range[i][1] = Math.max(range[i][1], v); });
+          }
+        }
+        return { held, count, closed, worst, mean: Object.fromEntries(names.map(n => [n, sums[n] / count])), moved: Object.fromEntries(names.map(n => [n, Math.max(...moved[n].map(([a, b]) => b - a))])),
+          alone: alone.querySelectorAll('[data-kip-held]').length };
+      })()`);
+      console.log('kip clock against the browser, px at 176: ' + JSON.stringify(live));
+      assert.ok(live.held && live.alone === 0 && live.count > 200, 'one timed, one not');
+      for (const name of ['kip-breathe', 'kip-bob']) { assert.ok(live.moved[name] > .5, name + ' moves'); assert.ok(live.worst[name] < .5, `${name} is never half a pixel off (${live.worst[name]})`); }
+      assert.ok(live.moved['kip-glance'] > 3 && live.mean['kip-glance'] < .2, `the glance keeps up (${live.mean['kip-glance']})`);
+      // A blink crosses 81 px of eyelid in 138 ms and is drawn 60 times a second: a frame behind is 9 px while it lasts, .8 over the loop.
+      assert.ok(live.closed < 30, `a blink closes the eyes (${live.closed} of 88)`); assert.ok(live.mean['kip-blink'] < 2, `the blink keeps up (${live.mean['kip-blink']})`);
+      const shots = [];
+      for (let i = 0; i < 6; i++) { shots.push((await win.webContents.capturePage({ x: 0, y: 0, width: 400, height: 208 })).toPNG()); await delay(700); }
+      shots.forEach((png, i) => fs.writeFileSync(path.join(out, `kip-clock-${i}.png`), png));
+      // Another pose is played by the browser again; back at rest the clock takes over; off screen it lets go.
+      await js("window.pair.firstChild.state = 'thinking'"); assert.equal(await js("window.pair.firstChild.querySelectorAll('[data-kip-held]').length"), 0);
+      assert.ok(await js("window.pair.firstChild.getAnimations({ subtree: true }).some(a => a.playState === 'running')"), 'thinking runs');
+      await js("window.pair.firstChild.state = 'idle'"); await waitFor("window.pair.firstChild.querySelectorAll('[data-kip-held]').length === 4");
+      await js("window.pair.style.display = 'none'"); await waitFor("window.pair.firstChild.querySelectorAll('[data-kip-held]').length === 0");
+      await js("window.pair.style.display = 'flex'"); await waitFor("window.pair.firstChild.querySelectorAll('[data-kip-held]').length === 4");
+      await js("window.pair.style.top = '9000px'"); await waitFor("window.pair.firstChild.querySelectorAll('[data-kip-held]').length === 0");
+      await js("window.pair.remove(); document.querySelectorAll('.panel').forEach(n => { n.style.display = ''; })");
+    });
     await check('a voice level drives the speaking pose', async () => {
       await js("window.sp = window.M.createMascot({ state: 'speaking', size: 120 }); document.body.append(window.sp)");
       const quiet = await js("window.sp.querySelector('.aj-eye').getBoundingClientRect().height");
-      await js("window.sp.style.setProperty('--level', '1')"); await delay(300);
+      // Its 120 ms move begins only with the next picture, which a busy computer may draw later than any fixed wait.
+      await js("window.sp.style.setProperty('--level', '1')");
+      await waitFor(`window.sp.querySelector('.aj-eye').getBoundingClientRect().height < ${quiet} * .8`);
       const loud = await js("window.sp.querySelector('.aj-eye').getBoundingClientRect().height");
       assert.ok(loud < quiet * .8, `eyes squash with the level (${quiet} -> ${loud})`);
     });

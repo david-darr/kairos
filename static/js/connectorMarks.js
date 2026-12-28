@@ -7,7 +7,8 @@
 //   3. a logo bundled in the app: the single-colour marks in static/img/model-marks/ (LobeHub, MIT; see the NOTICE
 //      there) for the products Simple Icons lacks (Microsoft), tinted with the product's colour;
 //   4. a built-in glyph for a connector that is no brand (a folder for Local files);
-//   5. otherwise the product's initial on its colour, or a neutral plug for a connector with no colour.
+//   5. otherwise the product's initial on its colour, or a neutral plug for a connector with no colour (appMark: the initial
+//      on the theme's own ground).
 // Nothing is loaded from another site. The product data comes from core/connector_products.py (mark, color, icon).
 import { el } from './api.js';
 import { connectorIcon, connectorIconKey } from './connectorIcons.js';
@@ -59,12 +60,15 @@ export function connectorMark(info = {}, size = 18) {
   }
   const glyph = [info.mark, info.product, info.name].map(connectorIconKey).map(k => GLYPHS[k]).find(Boolean);
   if (glyph) { node.classList.add('is-neutral', 'is-glyph'); node.innerHTML = glyph; return node; }
-  if (!color) { node.classList.add('is-neutral'); node.innerHTML = PLUG; return node; }
+  if (!color && !info.initial) { node.classList.add('is-neutral'); node.innerHTML = PLUG; return node; }
   node.classList.add('is-initial');
-  node.style.setProperty('--cm-color', color);
+  if (color) node.style.setProperty('--cm-color', color); else node.classList.add('is-neutral');
   node.textContent = (name.trim()[0] || '?').toUpperCase();
   return node;
 }
+
+/** A connected app's mark where its name stands beside it: one without a colour has its initial on the theme's own ground. */
+export const appMark = (app, size) => connectorMark({ ...app, initial: true }, size);
 
 // Marks for what Kairos does itself (the chat's work strip, chatWorkStrip.js): drawn here, nothing fetched. One per kind of
 // step: Terminal, Files (edited and read), Search, Web, Browser, Computer, Memory, Skills.

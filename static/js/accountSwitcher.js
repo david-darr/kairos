@@ -16,8 +16,11 @@
 // computer's keeps running. "+" also offers "Sign in to another Kairos". Inside a remote account's window this page is
 // that other computer's; its switcher shows "This computer" and its own account only, and "+" opens this computer's own
 // accounts screen (the others, signing in, setting up here) so that page never sees them or a password for them.
+import { forgetChatDrafts } from './chatDrafts.js';
+import { forgetPanes } from './makesPaneStore.js';
 import { api, el, toast, confirmDialog } from './api.js';
 import { callInProgress, endOngoingCall } from './agentCall.js';
+import { CALL_WORDS, unsavedWords, pageHolds, letPageGo } from './pageLeave.js';
 
 const HEADERS = { 'Content-Type': 'application/json', 'X-Kairos-Switch': '1' };
 const CHANNEL = 'kairos-account';
@@ -76,12 +79,14 @@ async function send(path, body, method = 'POST') {
 }
 
 // Everything this page holds of the account that was open goes before the next one loads. `forget`: an account that
-// signed out (or '*' for every one): its saved window tabs (chat titles, bot names) go too; a switch keeps them.
+// signed out (or '*' for every one): its saved window tabs (chat titles, bot names), unsent chat messages and open makes go too; a switch keeps them.
 export async function leaveAccount({ forget = null } = {}) {
   leaving = true;
   try {
     const prefix = forget === '*' ? 'kairos:tabs:' : typeof forget === 'string' && forget ? `kairos:tabs:${forget}:` : null;
     if (prefix) for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
+    forgetChatDrafts(forget);
+    forgetPanes(forget);
   } catch { /* storage blocked */ }
   try { navigator.serviceWorker?.controller?.postMessage({ type: 'kairos:clear-notifications' }); } catch { /* no worker */ }
   try { sessionStorage.clear(); } catch { /* storage blocked */ }
@@ -89,28 +94,61 @@ export async function leaveAccount({ forget = null } = {}) {
   try { for (const key of Object.keys(localStorage)) if (key.startsWith('kairos.notNow.v1')) localStorage.removeItem(key); } catch { /* storage blocked */ }
   try { indexedDB.deleteDatabase('kairos-faces'); } catch { /* no IndexedDB */ }
   try { const channel = new BroadcastChannel(CHANNEL); channel.postMessage({ type: 'switched' }); channel.close(); } catch { /* old browser */ }
+  // The account is gone, so nothing may keep its page here: a call still on ends, and no question can hold it back.
+  letPageGo();
   // The app's start page, not this address: a chat or bot link of the old account must not reopen under the new one.
   location.replace('/');
 }
 
-// Another window of this app switched accounts: this one's page belongs to the old account, so it goes too.
+// What this account's other windows and tabs would lose: each answers for itself. One that does not answer in time (a tab the
+// browser put to sleep) is not waited for.
+const ANSWER_MS = 300;
+let asked = null;   // this page's own question: it hears it too, and does not answer it
+async function othersHold() {
+  const found = { call: false, unsaved: false };
+  let channel;
+  try { channel = new BroadcastChannel(CHANNEL); } catch { return found; }   // old browser
+  const id = asked = `${Date.now()}-${Math.random()}`;
+  channel.onmessage = ({ data }) => { if (data?.type === 'holds' && data.id === id) { found.call ||= !!data.holds?.call; found.unsaved ||= !!data.holds?.unsaved; } };
+  channel.postMessage({ type: 'leaving?', id });
+  await new Promise(resolve => setTimeout(resolve, ANSWER_MS));
+  channel.close();
+  return found;
+}
+
+// Another window of this app switched accounts: this one's page belongs to the old account, so it goes too. Before that it
+// says what it would lose (othersHold).
 export function followOtherWindows() {
   if (typeof BroadcastChannel === 'undefined') return;
   const channel = new BroadcastChannel(CHANNEL);
   channel.onmessage = event => {
+    if (event.data?.type === 'leaving?') { if (event.data.id !== asked) channel.postMessage({ type: 'holds', id: event.data.id, holds: pageHolds() }); return; }
     if (event.data?.type !== 'switched' || leaving) return;
     leaving = true;
+    letPageGo();
     if (document.documentElement.classList.contains('single-chat-window')) window.close();
     setTimeout(() => location.replace('/'), 50);
   };
 }
 
-async function askToEndCall(name) {
-  if (!callInProgress()) return true;
-  const ok = await confirmDialog({ title: 'End the call?', message: `Switching to ${name} ends the call you are on.`, confirmLabel: 'End call and switch', danger: true });
-  if (ok) endOngoingCall();
-  return ok;
+// Asked once, before the server is told anything: a call that is on ends, and files in Forge that are not saved are lost,
+// here and in this account's other windows, which go with it. A second press while it asks does nothing.
+let askingToLeave = false;
+async function askToLeave({ call = CALL_WORDS, label }) {
+  if (askingToLeave) return false;
+  askingToLeave = true;
+  try {
+    const others = await othersHold();
+    const onCall = callInProgress(), { unsaved } = pageHolds(), anyCall = onCall || others.call;
+    if (!anyCall && !unsaved && !others.unsaved) return true;
+    const ok = await confirmDialog({ title: anyCall ? 'End the call?' : 'Leave without saving?',
+      message: [anyCall && call, (unsaved || others.unsaved) && unsavedWords(unsaved, others.unsaved)].filter(Boolean).join(' '),
+      confirmLabel: anyCall ? `End call and ${label.toLowerCase()}` : label, danger: true });
+    if (ok && onCall) endOngoingCall();   // while still signed in, so the server hears that it ended
+    return ok;
+  } finally { askingToLeave = false; }
 }
+const askToSwitch = name => askToLeave({ call: `Switching to ${name} ends the call you are on.`, label: 'Switch' });
 
 // A small sheet that asks an account's PIN; resolves to the PIN, or null when cancelled.
 function askPin(name, message = '') {
@@ -142,7 +180,7 @@ export async function switchAccount(username, { fromSignIn = false } = {}) {
   const target = device.accounts.find(account => account.username === username);
   if (!target) return false;
   if (target.active && !fromSignIn) return false;
-  if (!fromSignIn && !await askToEndCall(username)) return false;
+  if (!fromSignIn && !await askToSwitch(username)) return false;
   let pin, note = '';
   for (;;) {
     if (target.pin && pin === undefined) {
@@ -157,13 +195,22 @@ export async function switchAccount(username, { fromSignIn = false } = {}) {
       note = code === 'pin_wrong' ? `That PIN is not right. ${answer.data.tries_left} ${answer.data.tries_left === 1 ? 'try' : 'tries'} left before a short wait.` : '';
       continue;
     }
-    if (code === 'password_required') { await addAccount({ username, reason: answer.data.detail }); return false; }
+    if (code === 'password_required') { await addAccount({ username, reason: answer.data.detail, asked: !fromSignIn }); return false; }
     toast(answer.data.detail || 'That account could not be opened.', 'error');
     return false;
   }
 }
 
+// Log Out: the open account, on this device.
+export async function logOut(forget = null) {
+  if (!await askToLeave({ label: 'Sign out' })) return;
+  await api('/api/auth/logout', { method: 'POST' });
+  await leaveAccount({ forget });
+}
+
 export async function signOutAccount(username) {
+  const open = device.accounts.find(account => account.username === username)?.active !== false;
+  if (open && !await askToLeave({ label: 'Sign out' })) return;
   const answer = await send('/api/auth/sign-out-account', { username });
   if (!answer.ok) { toast(answer.data.detail || 'That account could not be signed out.', 'error'); return; }
   if (answer.data.was_open) await leaveAccount({ forget: username });
@@ -173,18 +220,20 @@ export async function signOutAccount(username) {
 }
 
 export async function signOutAll() {
+  if (!await askToLeave({ label: 'Sign out' })) return;
   const answer = await send('/api/auth/logout-all');
   if (!answer.ok) { toast(answer.data.detail || 'Could not sign out.', 'error'); return; }
   await leaveAccount({ forget: '*' });
 }
 
-// Signs one more account in on this device (its password, and its two-step code when it has one).
-export async function addAccount({ username = '', reason = '' } = {}) {
+// Signs one more account in on this device (its password, and its two-step code when it has one). `asked`: the question about
+// a call and unsaved files was answered on the way here (switchAccount).
+export async function addAccount({ username = '', reason = '', asked = false } = {}) {
   if (device.accounts.length >= device.max && !username) {
     toast(`This device already has ${device.max} accounts signed in. Sign out of one first.`, 'error');
     return;
   }
-  if (!await askToEndCall(username || 'another account')) return;
+  if (!asked && !await askToSwitch(username || 'another account')) return;
   const overlay = document.getElementById('onboarding-overlay');
   const auth = await import('./auth.js');
   overlay.classList.remove('hidden');
@@ -312,8 +361,8 @@ export function signInRemote({ address = '', username = '', reason = '' } = {}) 
     const addressInput = el('input', { name: 'address', type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', value: address });
     const userInput = el('input', { name: 'username', type: 'text', autocomplete: 'username', spellcheck: 'false', value: username });
     const passwordInput = el('input', { name: 'password', type: 'password', autocomplete: 'current-password' });
-    const codeInput = el('input', { name: 'code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', class: 'acct-pin-input' });
-    const codeField = field('Two-step code', codeInput);
+    const codeInput = el('input', { name: 'code', type: 'text', autocomplete: 'one-time-code', spellcheck: 'false', maxlength: '9', class: 'acct-pin-input' });
+    const codeField = field('Two-step code', codeInput, 'From your authenticator app, or a recovery code.');
     codeField.hidden = true;
     const error = el('div', { class: 'acct-pin-error', role: 'alert', text: reason });
     const submit = el('button', { type: 'submit', class: 'btn primary', text: 'Sign In' });

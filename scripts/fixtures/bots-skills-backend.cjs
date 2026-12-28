@@ -59,7 +59,11 @@ module.exports = ({ state, now }) => {
     const library = [...wanted].map(n => store().library[n]).filter(e => e && !e.retired && !shadow.has(e.name))
       .map(e => ({ ...libraryView(e), assigned_via: store().assignments.every.includes(e.name) ? 'every' : 'bot' })).filter(e => e.effective_enabled);
     return { skills: own.sort((a, b) => a.name.localeCompare(b.name)).map(e => row(view(e))), library: library.map(row),
-      requests: b.requests.filter(r => ['open', 'held'].includes(r.status)).map(r => card(r, id)), notes: [], settings: { ...b.settings } };
+      requests: b.requests.filter(r => ['open', 'held'].includes(r.status)).map(r => card(r, id)), notes: [], settings: { ...b.settings },
+      // Sharing with every bot (host feature know_how): the key is there only while it is on.
+      ...(state.knowHow && state.knowHow.on !== false ? { pending_shares: (state.knowHow.shares || []).filter(r => r.bot_id === id) } : {}),
+      // Sharing by the bot's level (host feature skill_sharing_by_level; bots-skill-shares-backend.cjs).
+      ...(state.skillShares ? { shares: Object.entries(state.skillShares.cards || {}).filter(([key, c]) => key.startsWith(id + '/') && c.state !== 'private').map(([, c]) => ({ name: c.name, state: c.state, shared_at: c.shared_at, shared_by: c.shared_by, at: c.shared_at })) } : {}) };
   }
 
   function land(results, candidate, install) {
@@ -130,9 +134,20 @@ module.exports = ({ state, now }) => {
     },
   };
 
+  const SHARED = { every: { reaches: 'every_bot', message: 'Shared with every bot.' },
+    library: { reaches: 'library', message: 'In the library. No bot has it yet: assign it to a bot, or share it with every bot.' } };
   function handle(route, method, body, query) {
     const s = store();
     let m;
+    if (state.knowHow && method === 'POST' && (m = route.match(/^\/api\/bots\/([^/]+)\/skills\/([^/]+)\/share$/))) {
+      (state.knowHow.shared ||= []).push({ bot_id: m[1], name: m[2], audience: body.audience });
+      return { status: 'published', assigned: [], ...SHARED[body.audience] };
+    }
+    if (state.knowHow && method === 'POST' && (m = route.match(/^\/api\/bots\/shares\/([^/]+)\/(approve|deny)$/))) {
+      (state.knowHow.answered ||= []).push({ id: m[1], action: m[2] });
+      state.knowHow.shares = (state.knowHow.shares || []).filter(r => r.id !== m[1]);
+      return m[2] === 'approve' ? { status: 'published', ...SHARED.every } : { status: 'denied' };
+    }
     if (route === '/api/bots/skills-library') {
       if (method === 'GET') {
         const q = (query.query || '').toLowerCase(), tag = query.tag || '';

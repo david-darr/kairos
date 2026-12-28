@@ -4,7 +4,8 @@ What lives here is the account's own choice and state, nothing that sends:
 - the order bots try to **message** you (in the app, Telegram, Discord DM, WhatsApp, iMessage, Signal, SMS),
 - the order bots try to **call** you (a real phone call, an in-app ring, a Discord voice channel, a Telegram voice
   message as the call stand-in on Telegram),
-- quiet hours (messages wait until they end; calls are refused),
+- quiet hours (messages wait until they end; calls are refused); with host feature kip_quiet_hours also the days they
+  apply to and what still gets through (2.4.0 Kip spec, Quiet hours),
 - a per-bot override (its own order, or never),
 - the one STOP across every channel: a reply of STOP (or a common variant) anywhere pauses every proactive message and
   call from this account's bots until it is turned back on here, or the person replies START.
@@ -36,6 +37,9 @@ CALL_LABELS = {"phone": "Phone call", "app": "Ring in the Kairos app", "discord"
                "telegram": "Telegram voice message"}
 DEFAULT_CALL = ["phone", "app", "discord", "telegram"]
 KEEP_LOG = 50
+QUIET_DAYS = (0, 1, 2, 3, 4, 5, 6)                     # Monday to Sunday, the window's starting day
+THROUGH = ("reminders", "needs", "calls")              # "Still gets through": Reminders I set, Things that need me, Calls
+THROUGH_DEFAULT = {"reminders": True, "needs": False, "calls": False}
 KEEP_STOPS = 20
 
 # Whole-message replies only, any case, trailing punctuation ignored. Chat apps get the plain words; texts also get the
@@ -104,6 +108,17 @@ def _clean_time(value, what: str) -> str:
     return text
 
 
+def _days(value) -> list:
+    if not isinstance(value, list):
+        return list(QUIET_DAYS)
+    return sorted({d for d in value if isinstance(d, int) and not isinstance(d, bool) and d in QUIET_DAYS})
+
+
+def _through(value) -> dict:
+    value = value if isinstance(value, dict) else {}
+    return {name: bool(value.get(name, THROUGH_DEFAULT[name])) for name in THROUGH}
+
+
 def load(account: Optional[str] = None) -> dict:
     """The account's Reach me, with defaults for anything not chosen yet."""
     stored = read_json(_file(account, create=False), {})
@@ -112,7 +127,8 @@ def load(account: Optional[str] = None) -> dict:
     return {
         "message": list(stored["message"]) if isinstance(stored.get("message"), list) else list(MESSAGE_CHANNELS),
         "call": list(stored["call"]) if isinstance(stored.get("call"), list) else _migrated_call(account),
-        "quiet": {"enabled": bool(quiet.get("enabled")), "start": quiet.get("start") or "22:00", "end": quiet.get("end") or "07:00"},
+        "quiet": {"enabled": bool(quiet.get("enabled")), "start": quiet.get("start") or "22:00", "end": quiet.get("end") or "07:00",
+                  "days": _days(quiet.get("days")), "through": _through(quiet.get("through"))},
         "bots": dict(stored.get("bots") or {}) if isinstance(stored.get("bots"), dict) else {},
         "paused": stored.get("paused") if isinstance(stored.get("paused"), dict) else None,
         "stops": list(stored.get("stops") or [])[-KEEP_STOPS:],
@@ -137,9 +153,16 @@ def save(patch: dict, account: Optional[str] = None) -> dict:
             data["call"] = _clean_order(patch["call"], CALL_CHANNELS, "call you")
         if "quiet" in patch:
             quiet = patch["quiet"] if isinstance(patch["quiet"], dict) else {}
+            days = quiet.get("days", data["quiet"]["days"])
+            if not isinstance(days, list) or any(not isinstance(d, int) or isinstance(d, bool) or d not in QUIET_DAYS for d in days):
+                raise ValueError("Quiet hours days must be numbers from 0 (Monday) to 6 (Sunday).")
+            through = quiet.get("through", data["quiet"]["through"])
+            if not isinstance(through, dict) or set(through) - set(THROUGH) or any(not isinstance(v, bool) for v in through.values()):
+                raise ValueError("Still gets through takes reminders, needs and calls, each on or off.")
             data["quiet"] = {"enabled": bool(quiet.get("enabled")),
                              "start": _clean_time(quiet.get("start", data["quiet"]["start"]), "start"),
-                             "end": _clean_time(quiet.get("end", data["quiet"]["end"]), "end")}
+                             "end": _clean_time(quiet.get("end", data["quiet"]["end"]), "end"),
+                             "days": _days(days), "through": _through({**data["quiet"]["through"], **through})}
             if data["quiet"]["enabled"] and data["quiet"]["start"] == data["quiet"]["end"]:
                 raise ValueError("Quiet hours need a different start and end.")
         if "bots" in patch:
@@ -204,7 +227,24 @@ def _record(account: str, action: str, channel: str, by: str) -> dict:
         data["paused"] = {"at": entry["at"], "channel": channel, "by": by} if action == "stop" else None
         data["stops"] = (data["stops"] + [entry])[-KEEP_STOPS:]
         _write(account, data)
-        return entry
+    if action == "stop":
+        _cancel_kip(account)
+    return entry
+
+
+def _cancel_kip(account: str) -> None:
+    """STOP cancels Kip's contacts still queued (2.4.0 Kip §3, host feature kip_contact_intents): nothing queued goes
+    out after an opt-out, and nothing falls back to another way or a call. Never stops the STOP itself."""
+    from core import host_features
+    if not host_features.enabled("kip_contact_intents"):
+        return
+    try:
+        from services import kip_contact
+        with accounts.as_account(account):
+            kip_contact.cancel_for(stop=True)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("Kip's queued contacts could not be cancelled on STOP", exc_info=True)
 
 
 def pause(channel: str, by: str = "reply", account: Optional[str] = None) -> dict:
@@ -255,9 +295,13 @@ def owner_of(account: str) -> str:
         return SINGLE_USER
 
 
-def quiet_until(account: Optional[str] = None, now: Optional[float] = None) -> Optional[float]:
-    """When quiet hours end, as a unix time, if it is quiet hours now in the person's own time zone; else None."""
-    from core import bot_outbound
+def quiet_until(account: Optional[str] = None, now: Optional[float] = None, kind: Optional[str] = None) -> Optional[float]:
+    """When quiet hours end, as a unix time, if it is quiet hours now in the person's own time zone; else None.
+
+    With host feature kip_quiet_hours: only on the chosen days (the day a window starts; 22:00 to 07:00 on Friday
+    still holds Saturday 06:00), and `kind` ("reminders", "needs" or "calls") that the person lets through is never
+    held. Off: every day, nothing gets through, as before."""
+    from core import bot_outbound, host_features
     account = account or accounts.effective_account()
     quiet = load(account)["quiet"]
     if not quiet["enabled"]:
@@ -272,6 +316,12 @@ def quiet_until(account: Optional[str] = None, now: Optional[float] = None) -> O
     inside = start <= minutes < end if start < end else (minutes >= start or minutes < end)
     if not inside:
         return None
+    if host_features.enabled("kip_quiet_hours"):
+        if kind in THROUGH and quiet["through"][kind]:
+            return None
+        began = moment.date() if (start < end or minutes >= start) else moment.date() - timedelta(days=1)
+        if began.weekday() not in quiet["days"]:
+            return None
     day = moment.date() if minutes < end else moment.date() + timedelta(days=1)
     ends = datetime(day.year, day.month, day.day, end_h, end_m, tzinfo=zone)
     return ends.timestamp()

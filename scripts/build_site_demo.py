@@ -30,18 +30,20 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 STATIC, DEMO, OUT = REPO / "static", REPO / "demo", REPO / "docs" / "demo"
 # The CLI's Kip sheets are not part of the site; nor are the Design looks' fonts (13 MB), since the demo has no designs.
-LEFT_OUT = ("usage-overlay.html", "browse-window.html", "js/browseWindow.js", "css/usage-overlay.css", "img/mascot/", "fonts/looks/")
+LEFT_OUT = ("usage-overlay.html", "browse-window.html", "js/browseWindow.js", "css/usage-overlay.css", "css/notch-v2.css", "img/mascot/", "fonts/looks/")
 # The hero and the lazy PDF viewer/worker keep their own module files.
 # The site also draws the mascot (Kairos Mascot build spec, 2026-10-22).
-KEPT_JS = ("js/dither.js", "js/mascot.js", "js/kip.js", "js/kipParts.js", "js/vendor/pdf.mjs", "js/vendor/pdf.worker.mjs")
+KEPT_JS = ("js/dither.js", "js/mascot.js", "js/kip.js", "js/kipParts.js", "js/kipMaterials.js", "js/kipMesh.js", "js/kipStage.js", "js/kipSoftware.js", "js/vendor/pdf.mjs", "js/vendor/pdf.worker.mjs")
 DEMO_STYLE = """<style>
-  .demo-badge { position: fixed; z-index: 10200; right: 14px; bottom: 14px; padding: 6px 12px; border-radius: 999px;
+  .demo-badge { position: fixed; z-index: 10200; right: 8px; bottom: 5px; padding: 4px 10px; border-radius: 999px;
     background: #2A1F18; color: #F3EADB; font: 500 11px/1.4 Jost, "Segoe UI", sans-serif; pointer-events: none; opacity: .92; }
-  /* Back to the website: a small pill in the top centre, above the app's own header row. */
+  .demo-note { position: fixed; z-index: 10201; left: 50%; bottom: 92px; transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px)); padding: 10px 16px;
+    border-radius: 12px; background: #2A1F18; color: #F3EADB; border: 1px solid #E7BA6C66; font: 500 13px/1.4 Jost, "Segoe UI", sans-serif; }
+  /* Back to the website: a small pill in the top centre, above the app's own header row, in the site's own night and gold (docs/style.css). */
   .demo-back { position: fixed; z-index: 10200; top: 5px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center;
-    height: 20px; padding: 0 11px; border-radius: 999px; background: #12142A; color: #E7BA6C; border: 1px solid #E7BA6C66;
+    height: 20px; padding: 0 11px; border-radius: 999px; background: #2A1F18; color: #D9B260; border: 1px solid #D9B26066;
     font: 500 11px/1 Jost, "Segoe UI", sans-serif; letter-spacing: .02em; text-decoration: none; white-space: nowrap; }
-  .demo-back:hover, .demo-back:focus-visible { background: #1B1E3F; border-color: #E7BA6C; color: #FFE5AB; outline: none; }
+  .demo-back:hover, .demo-back:focus-visible { background: #3A2A20; border-color: #D9B260; color: #F3EADB; outline: none; }
   .demo-back .short { display: none; }
   @media (max-width: 600px) { .demo-back { top: 2px; height: 16px; padding: 0 9px; font-size: 10px; } .demo-back .long { display: none; } .demo-back .short { display: inline; } }
 </style>"""
@@ -70,6 +72,11 @@ def sources():
     for path in sorted((REPO / "tabs").rglob("*")):
         if path.is_file() and (path.suffix == ".js" or path.name in ("view.css", "tab.json")):
             files[path.relative_to(REPO).as_posix()] = path
+    # Kip and the bots: demo/bots over the UI checks' sample backends, bundled into bots.js.
+    for path in sorted((DEMO / "bots").glob("*.js")) + sorted((REPO / "scripts" / "fixtures").glob("bots-*-backend.cjs")):
+        files[path.relative_to(REPO).as_posix()] = path
+    for name in ("bots-teams.json", "bots-ready.json"):
+        files.setdefault("static/data/" + name, STATIC / "data" / name)
     files["scripts/build_site_demo.py"] = Path(__file__).resolve()
     return files
 
@@ -90,7 +97,7 @@ def index_html():
     page = page.replace(module, '<script src="app.js"></script>')
     charset = '<meta charset="utf-8">'
     assert charset in page
-    page = page.replace(charset, charset + '\n<script src="fixtures.js"></script>\n<script src="shim.js"></script>\n' + DEMO_STYLE, 1)
+    page = page.replace(charset, charset + '\n<script src="fixtures.js"></script>\n<script src="bots.js"></script>\n<script src="shim.js"></script>\n' + DEMO_STYLE, 1)
     page = page.replace('"/static/', '"static/')
     assert '"/' not in page.replace('"//', ""), "static/index.html has an absolute path the demo can't serve"
     return page.replace("<title>Kairos</title>", "<title>Kairos demo</title>")
@@ -153,7 +160,35 @@ def bundle(target):
     code = code.replace('./vendor/pdf.mjs', './static/js/vendor/pdf.mjs')
     # Stylesheet CSS variables resolve against static/css/, not the page.
     code = code.replace("url('/static/", "url('${new URL(\"static/\",document.baseURI).href}")
+    code = code.replace('`/static/vendor/simple-icons/', '`${new URL("static/",document.baseURI).href}vendor/simple-icons/')
     target.write_text(re.sub(r"""(["'`(])/static/""", r"\1static/", code), encoding="utf-8")
+
+
+def bundle_bots(target):
+    """demo/bots and the sample backends as one plain script. The few Node calls they make get browser stand-ins."""
+    stage = REPO / "data" / ("demo-bots-" + uuid.uuid4().hex)
+    try:
+        for folder in ("demo/bots", "scripts/fixtures", "static/data"):
+            (stage / folder).mkdir(parents=True)
+        for name in ("bots-teams.json", "bots-ready.json"):
+            shutil.copy2(STATIC / "data" / name, stage / "static" / "data" / name)
+        for path in (DEMO / "bots").glob("*.js"):
+            shutil.copy2(path, stage / "demo" / "bots" / path.name)
+        for path in (REPO / "scripts" / "fixtures").glob("bots-*-backend.cjs"):
+            source = re.sub(r"require\('node:(fs|path|crypto)'\)", r"require('../../demo/bots/node-shims.js').\1", path.read_text(encoding="utf-8"))
+            source = source.replace("__dirname", "''")
+            (stage / "scripts" / "fixtures" / path.name).write_text(source, encoding="utf-8")
+        system = {"win32": "win32", "darwin": "darwin"}.get(sys.platform, "linux")
+        arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+        package = esbuild().parent / "@esbuild" / (system + "-" + arch)
+        binary = package / ("esbuild.exe" if system == "win32" else "bin/esbuild")
+        found = subprocess.run([str(binary), str(stage / "demo" / "bots" / "index.js"), "--bundle", "--format=iife", "--minify",
+                                "--legal-comments=none", "--target=es2022", "--log-level=error",
+                                "--inject:" + str(stage / "demo" / "bots" / "inject.js"), "--outfile=" + str(target)], cwd=REPO)
+        if found.returncode:
+            sys.exit("bundling the demo's bots failed")
+    finally:
+        shutil.rmtree(stage)
 
 
 def build():
@@ -163,7 +198,7 @@ def build():
     OUT.mkdir(parents=True)
     for name, path in files.items():
         if (name.startswith("static/js/") and path.suffix in (".js", ".mjs") and name[len("static/"):] not in KEPT_JS
-                or name.startswith("scripts/") or name == "static/index.html"
+                or name.startswith(("scripts/", "demo/bots/")) or name == "static/index.html"
                 or name.startswith("tabs/") and path.name != "view.css"):
             continue  # bundled into app.js, rewritten as the demo's index.html, or not part of the site
         target = OUT / (name[len("demo/"):] if name.startswith("demo/") else name)
@@ -174,6 +209,7 @@ def build():
         else:
             shutil.copy2(path, target)
     bundle(OUT / "app.js")
+    bundle_bots(OUT / "bots.js")
     (OUT / "index.html").write_text(index_html(), encoding="utf-8")
     built = digest({p.relative_to(OUT).as_posix(): p for p in sorted(OUT.rglob("*")) if p.is_file()})
     manifest = {"sources": digest(files), "built": built}

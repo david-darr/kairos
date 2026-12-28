@@ -118,7 +118,7 @@
 .lib-mood .kc-select { --kc-select-w: auto; }
 .lib-mood .custom-select-btn {
   height: auto; min-height: 0; padding: 0 4px 2px; border: 0; border-bottom: 1px solid var(--rd-gold); border-radius: 0; background: none;
-  font-family: var(--rd-font-title); font-style: italic; font-size: inherit; color: var(--rd-gold-hi, var(--rd-gold));
+  font-family: var(--rd-font-title); font-style: italic; font-size: inherit; color: var(--rd-gold-ink, var(--rd-gold));
 }
 .lib-mood .custom-select-btn:hover { background: none; color: var(--rd-gold); }
 /* Fading to the mood: the other kinds step back. */
@@ -249,7 +249,7 @@
 .makes-filters { margin-bottom: 16px; }
 .makes-filters .makes-filter { margin: 0; }
 .makes-card-owner { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--rd-ink-dim); }
-.makes-purge.danger { color: var(--k-danger); }
+.makes-purge.danger { color: var(--danger); }
 .makes-grid.is-list { grid-template-columns: 1fr; gap: 6px; }
 .makes-grid.is-list .makes-card { flex-direction: row; min-height: 0; }
 .makes-grid.is-list .makes-card-open { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 14px; padding: 8px; }

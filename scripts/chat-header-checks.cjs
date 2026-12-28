@@ -15,7 +15,7 @@ module.exports = async ({ js, ok, eq, press }, label, rowTop) => {
       italic: style.fontStyle, font: style.fontFamily, size: style.fontSize,
       switches: switches.length, direct: row.nextElementSibling === control && control.parentElement === header,
       switch: box(control), role: control.getAttribute('role'), names: tabs.map(n => n.textContent),
-      tabs: tabs.map(box), buttons: buttons.map(box), round: buttons.every(n => parseFloat(getComputedStyle(n).borderRadius) >= 23),
+      tabs: tabs.map(box), buttons: buttons.map(box), round: buttons.every(n => parseFloat(getComputedStyle(n).borderRadius) === 12),   // 2.4.0 visual pass: the one corner (--k-r)
       hit: [...buttons, ...tabs].every(hit), width: innerWidth, menu: box(document.querySelector('.ms-menu-btn')),
       overflow: header.scrollWidth > header.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth + 1 };
   })()`);
@@ -29,7 +29,7 @@ module.exports = async ({ js, ok, eq, press }, label, rowTop) => {
     `${label}: the menu button leads the title row: ${JSON.stringify([r.menu, r.title])}`);
   ok(Math.abs(r.title.l - (r.row.l + 52)) <= 1 && r.buttons.length > 0 && r.buttons.length <= 2 && r.round &&
     r.buttons.every((b, i) => Math.abs(b.w - 46) <= 1 && Math.abs(b.h - 46) <= 1 && b.t >= r.row.t - 1 && b.b <= r.row.b + 1 && b.l >= (i ? r.buttons[i - 1].r : r.title.r) && b.r <= r.row.r + 1),
-    `${label}: title beside the menu button and at most two round 46px actions right, without overlap`);
+    `${label}: title beside the menu button and at most two 46px actions with the 12 px corner right, without overlap`);
   eq([r.switches, r.direct, r.role, r.names], [1, true, 'tablist', ['New', 'Chats']], `${label}: one original switch directly follows the title row inside the header`);
   ok(Math.abs(r.switch.t - r.row.b - 18) <= 1 && r.switch.b <= r.header.b + 1 && r.switch.l >= r.header.l && r.switch.r <= r.header.r &&
     r.tabs.length === 2 && r.tabs.every(b => b.w >= 44 && b.h >= 44 && b.t >= r.switch.t && b.b <= r.switch.b) && r.tabs[0].r <= r.tabs[1].l && r.hit && !r.overflow,

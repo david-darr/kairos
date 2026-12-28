@@ -460,6 +460,59 @@ class AppsAndSignIn(Base):
         self.assertIn("Connect it again", caught.exception.detail)
         self.assertFalse(social_auth.connected(self.tt["id"], "tiktok"))
 
+    def test_a_renewal_that_comes_back_after_the_channel_was_connected_again_leaves_it_alone(self):
+        self.connect_tiktok()
+        real = social_auth.send
+        for fails in (False, True):
+            social_auth._mark(self.tt["id"], expires_at=time.time() - 10, refresh_token=social_auth._seal(MOCK.tt_refresh))
+            MOCK.tt_refresh_fails = fails
+
+            async def slow(*args, **kwargs):
+                response = await real(*args, **kwargs)
+                social_auth._mark(self.tt["id"], access_token=social_auth._seal("tt-access-again"), refresh_token=social_auth._seal("tt-refresh-again"))
+                return response
+            with patch.object(social_auth, "send", slow):
+                self.assertEqual(run(social_auth.token(self.tt["id"], "tiktok")), "tt-access-again")
+            conn = social_auth._load()["connections"][str(self.tt["id"])]
+            self.assertEqual((social_auth._open(conn["refresh_token"]), conn.get("error")), ("tt-refresh-again", None))
+
+    def test_a_refusal_that_comes_after_another_kairos_renewed_the_sign_in_leaves_it_alone(self):
+        self.connect_tiktok()
+        social_auth._mark(self.tt["id"], expires_at=time.time() - 10)
+        real, other = social_auth.send, []
+
+        async def second(*args, **kwargs):
+            if not other:       # the other Kairos asks with the same tokens, gets its answer first and keeps it
+                other.append(1)
+                social_auth._refresh_locks.clear()      # it has locks of its own
+                other.append(await social_auth.token(self.tt["id"], "tiktok"))
+            return await real(*args, **kwargs)
+        with patch.object(social_auth, "send", second):
+            self.assertEqual(run(social_auth.token(self.tt["id"], "tiktok")), "tt-access-2")
+        conn = social_auth._load()["connections"][str(self.tt["id"])]
+        self.assertEqual((other[1], MOCK.tt_rotations, social_auth._open(conn["refresh_token"]), conn.get("error")), ("tt-access-2", 1, "tt-refresh-2", None))
+
+    def test_a_refusal_another_kairos_got_first_does_not_lose_the_good_answer_and_a_disconnected_channel_gets_none(self):
+        real = social_auth.send
+        for change, expected in ((lambda: social_auth.mark_error(self.tt["id"], "Connect it again."), "tt-access-2"), (lambda: social_auth.disconnect_local(self.tt["id"]), None)):
+            self.connect_tiktok()
+            social_auth._mark(self.tt["id"], expires_at=time.time() - 10)
+
+            async def slow(*args, **kwargs):
+                response = await real(*args, **kwargs)
+                change()
+                return response
+            with patch.object(social_auth, "send", slow):
+                if expected:
+                    self.assertEqual(run(social_auth.token(self.tt["id"], "tiktok")), expected)
+                    conn = social_auth._load()["connections"][str(self.tt["id"])]
+                    self.assertEqual((social_auth._open(conn["refresh_token"]), conn.get("error")), ("tt-refresh-2", None))
+                    MOCK.tt_access, MOCK.tt_refresh, MOCK.tt_rotations = "tt-access-1", "tt-refresh-1", 0
+                else:
+                    with self.assertRaisesRegex(StudioError, "Connect this channel"):
+                        run(social_auth.token(self.tt["id"], "tiktok"))
+                    self.assertIsNone(social_auth.connection(self.tt["id"]))
+
     def test_an_invalid_access_token_is_refreshed_once(self):
         self.connect_tiktok()
         MOCK.tt_access = "tt-access-server-side-changed"   # TikTok no longer takes the stored one

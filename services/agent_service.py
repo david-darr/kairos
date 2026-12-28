@@ -33,7 +33,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Iterator, Optional
 
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import put_in_place, read_store, write_json_atomic
 from core.constants import DATA_DIR
 from services import bot_memory, bot_memory_entries, bot_memory_store, bot_record
 
@@ -98,19 +98,19 @@ AVATAR_CATALOGUE = {"form": AVATAR_FORMS, "finish": AVATAR_FINISHES,
 # bot changes shape. The old v1 forms "scallop" and "hexagon" (AVATAR_FORMS) are NOT
 # mapped to the new Scallop and Hex (David, 2026-11-16): they keep their seed shape.
 LEGACY_SEED_SHAPES = ("round", "squircle", "tall")
-AJAR_SHAPES = LEGACY_SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
+AJAR_SHAPES = LEGACY_SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost", "pebble", "capsule", "star", "cloud", "diamond", "sprout", "mochi", "shield", "cat", "octopus")
 AJAR_ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
-AJAR_FINISHES = ("flat", "halftone")
+AJAR_FINISHES = ("flat",)
 AJAR_COLORS = tuple(color.upper() for color in COLORS)
 # Look spec v4 (Kip companion update K0, 2026-12-03; static/js/kipParts.js mirrors this): the look is
 # drawn from parts, {version: 4, character, shape, color, eyes, glasses, extra, texture}. The bite and
 # the gold point are Kairos's signature and are not parts, so no field can turn them off. The three
 # muted colours and Kairos's own ink body are Kip's (the front desk), never a bot's: a bot's colour is
 # also its chip colour (COLORS).
-AJAR_EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small")
-AJAR_GLASSES = ("none", "round", "half", "frames", "visor")
-AJAR_EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig")
-AJAR_TEXTURES = ("flat", "halftone", "pixel", "engraved", "grain")
+AJAR_EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small", "determined", "curious", "robotic")
+AJAR_GLASSES = ("none", "round", "half", "frames", "visor", "shades", "monocle", "square")
+AJAR_EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig", "beanie", "crown", "headphones", "wizard", "halo", "bowtie", "cape", "backpack")
+AJAR_TEXTURES = ("flat", "pixel", "soft3d", "fluffy", "clay", "glass", "sketch", "plush", "neon", "paper", "retro", "mono")
 KIP_EXTRA_COLORS = ("#A9C9C2", "#C9A08A", "#A7A3C9")
 KIP_COLORS = AJAR_COLORS + KIP_EXTRA_COLORS
 _LEGACY_SHAPES = {"round": "round", "squircle": "squircle", "pill": "tall", "bean": "tall"}
@@ -169,7 +169,15 @@ def ajar_from_legacy(avatar: Optional[dict], agent_id: str = "", color: Optional
             "acc": "spectacles" if "glasses" in accessories else "none", "finish": "flat"}
 
 
+def _classic_fallback(value: dict) -> dict:
+    key = "texture" if value.get("version") == 4 else "finish"
+    if value.get(key) in ("halftone", "grain", "engraved"):
+        return {**value, key: "flat"}
+    return value
+
+
 def _validate_ajar(value: dict, kip: bool = False) -> dict:
+    value = _classic_fallback(value)
     version = value.get("version")
     if version == 4:
         return _validate_kip_look(value, kip)
@@ -196,7 +204,9 @@ def _validate_kip_look(value: dict, kip: bool) -> dict:
     (so the iPhone app and older readers keep working); one that cannot (new eyes, glasses with an
     extra, a new texture, Kip's colours) is stored as v4. Unknown or extra fields, including anything
     that would hide the bite or the point, are refused."""
-    allowed = {"version", "character", "shape", "color", "eyes", "glasses", "extra", "texture"}
+    finishes = ("eyeFinish", "pointFinish", "trimFinish")
+    materials = ("soft3d", "fluffy", "clay", "plush", "glass")
+    allowed = {"version", "character", "shape", "color", "eyes", "glasses", "extra", "texture", *finishes}
     if set(value) - allowed or not {"version", "shape", "color"}.issubset(value):
         raise ValueError("avatar needs version, shape and color, with supported mascot fields only")
     if value.get("character", "ajar") != "ajar":
@@ -210,6 +220,11 @@ def _validate_kip_look(value: dict, kip: bool) -> dict:
         clean[key] = value.get(key, default)
         if not isinstance(clean[key], str) or clean[key] not in offered:
             raise ValueError(f"unknown avatar {key}")
+    for field in finishes:
+        if field in value:
+            if clean["texture"] not in materials or value[field] not in materials:
+                raise ValueError("unknown avatar material")
+            clean[field] = value[field]
     color = value["color"]
     if color == "ink" and kip:
         clean_color = "ink"
@@ -231,6 +246,7 @@ def avatar_as_v4(avatar: Optional[dict]) -> Optional[dict]:
     the other accessories extras, the finish the texture)."""
     if not is_ajar(avatar):
         return None
+    avatar = _classic_fallback(avatar)
     if avatar.get("version") == 4:
         return dict(avatar)
     acc = avatar.get("acc", "none")
@@ -355,7 +371,8 @@ class AgentService:
         self._file = file or agents_file()
         self._dir = _dir_for(self._file)
         self._inbox_file = INBOX_FILE or os.path.join(self._dir, "inbox.json")
-        self._agents: dict = read_json(self._file, {})
+        self._agents: dict = read_store(self._file, {})
+        self._inbox: list = read_store(self._inbox_file, [])     # both before the changes below save anything
         # Bots redesign (2026-10-28): the copy of the file as it was before the
         # first Bots-mode change, taken before any of the migrations below writes.
         if bot_record.pending(self._agents):
@@ -378,7 +395,6 @@ class AgentService:
         # redesign, 2026-10-28; services/bot_record.py). One write in all.
         if bot_record.upgrade_all(self._agents, self._mirror_soul) or stale or dirty:
             self._save()
-        self._inbox: list = read_json(self._inbox_file, [])
         # Each asyncio task carries its own work (Agents 2.0, 2026-10-13):
         # an agent's card and goal can overlap, so its identity cannot be a
         # shared slot. No run context means an ordinary, unattached chat item.
@@ -552,6 +568,8 @@ class AgentService:
                     changes.get("endpoint_id", agent.get("endpoint_id")),
                     changes.get("model_override", agent.get("model_override")),
                     changes.get("model_effort", agent.get("model_effort")))
+                from services import bot_model_choice
+                bot_model_choice.guard_default(agent, changes)
             # A normal profile edit must not erase a hand edit before the
             # person has resolved it (Agents 2.0 unit 4-0, 2026-10-13).
             if "soul" in changes and not self.read_soul(agent_id)["in_sync"]:
@@ -710,7 +728,7 @@ class AgentService:
         temporary = f"{path}.tmp"
         with open(temporary, "wb") as f:
             f.write(soul.encode("utf-8"))
-        os.replace(temporary, path)
+        put_in_place(temporary, path)
 
     def read_soul(self, agent_id: str) -> dict:
         agent = self._require(agent_id)
@@ -896,6 +914,8 @@ class AgentService:
             return f"Invalid memory topic name. Available topics: {', '.join(names()) or 'none'}."
         try:
             return bot_memory.read_file(agent_id, path)["text"]
+        except bot_memory_store.NotebookBusy as busy:
+            return str(busy)
         except bot_memory_store.NotebookError:
             return f"No memory topic named {topic!r}. Available topics: {', '.join(names()) or 'none'}."
 
@@ -956,19 +976,31 @@ class AgentService:
         return next((i for i in self._inbox if i["id"] == item_id), None)
 
     def add_item(self, agent_id: str, kind: str, title: str, body: str = "", team_id: Optional[str] = None,
-                 routine_id: Optional[str] = None) -> dict:
+                 routine_id: Optional[str] = None, topic: Optional[str] = None, joined=None,
+                 for_person: Optional[tuple] = None, problem: bool = False) -> dict:
         """team_id: the item is about a team the agent is on (phase 5), not
         about whatever card the agent itself may be running right now.
         routine_id: the routine (task id) a report comes from. A routine that runs again while its last report
         is still unopened updates that report (newest text and time, run_count + 1) instead of adding a row
         (2026-11-17: a 5-minute routine filled the inbox). Opening a report files it done, so an opened one is
-        never merged into. A merged item has run_count > 1: its caller should not announce it a second time."""
+        never merged into. A merged item has run_count > 1: its caller should not announce it a second time.
+        topic: the same for a report that comes from no routine (a room's held posts, services/bot_room_quiet.py);
+        joined(item) then writes the body from the open report, so nothing it said is lost.
+        for_person: (user, the body as that user reads it in the Bots Inbox), when it says what nobody else should read.
+        problem: a report that something could not be done: its notifications say a problem, never a result."""
         if kind not in INBOX_KINDS:
             raise ValueError(f"kind must be one of {INBOX_KINDS}")
         self._require(agent_id)
         if routine_id and kind == "report":
-            merged = self._merge_report(agent_id, routine_id, title, body)
+            merged = self._merge_report(agent_id, "routine_id", routine_id, title, body)
             if merged is not None:
+                return merged
+        if topic and kind == "report":
+            merged = self._merge_report(agent_id, "topic", topic, title, body, joined)
+            if merged is not None:
+                if for_person:
+                    merged["for_person"] = for_person
+                    self._save_inbox()
                 return merged
         current = self._current.get() or {}
         if team_id or current.get("agent_id") != agent_id or not current.get("active"):
@@ -978,8 +1010,14 @@ class AgentService:
                 "task_id": current.get("task_id"), "answer": None}
         if team_id:
             item["team_id"] = team_id
+        if for_person:
+            item["for_person"] = for_person
+        if problem:
+            item["problem"] = True
         if routine_id and kind == "report":
             item.update(routine_id=routine_id, run_count=1)
+        elif topic and kind == "report":
+            item.update(topic=topic, run_count=1)
         self._inbox.append(item)
         self._save_inbox()
         if current:
@@ -988,8 +1026,8 @@ class AgentService:
         mirror_question(item)
         return item
 
-    def _merge_report(self, agent_id: str, routine_id: str, title: str, body: str) -> Optional[dict]:
-        """The routine's open report nobody has filed, brought up to date; None when there is no such report.
+    def _merge_report(self, agent_id: str, field: str, value: str, title: str, body: str, joined=None) -> Optional[dict]:
+        """The open report of the same routine (or topic) nobody has filed, brought up to date; None when there is no such report.
         Taken under the inbox lock that filing a report holds, and re-checked inside it, so a run never lands its
         text on a row the person has just closed. Reading a report does not stop the merge: it goes unread again."""
         from core import bot_attention_store
@@ -997,11 +1035,13 @@ class AgentService:
         with bot_attention._RESPOND_LOCK:
             for item in self._inbox:
                 if (item["kind"] == "report" and item["status"] == "open" and item["agent_id"] == agent_id
-                        and item.get("routine_id") == routine_id):
+                        and item.get(field) == value):
                     ident = "item:" + item["id"]
                     if bot_attention_store.filed_by_anyone(ident):
                         continue
                     now = time.time()
+                    if joined is not None:
+                        body = joined(item)
                     item.update(title=title[:200], body=body, created_at=now,
                                 run_count=int(item.get("run_count") or 1) + 1)
                     self._save_inbox()
@@ -1146,6 +1186,8 @@ class AgentService:
             resumed = {t["requester"]["run_id"] for t in task_service.list_tasks()
                        if (t.get("requester") or {}).get("agent_id") == agent_id
                        and (t.get("batch_resumed_at") or 0) >= midnight}
+            decisions = sum(1 for t in task_service.list_tasks() if (t.get("requester") or {}).get("agent_id") == agent_id
+                            for at in t.get("decision_turns") or () if at >= midnight)    # agent_handoff._tell_decisions
             questions = sum(1 for item in self._inbox if (item.get("bot_delivered_at") or 0) >= midnight
                             and (card := task_service.get_task(item.get("card_id")))
                             and (card.get("requester") or {}).get("agent_id") == agent_id)
@@ -1154,7 +1196,7 @@ class AgentService:
                 from core.session_manager_store import find_runs
                 from services.front_desk_proactive import JOB
                 notes = sum(row["started_at"] >= midnight for row in find_runs(agent_id=agent_id, purpose=JOB, limit=10))
-            return completed + len(unfinished) + reserved + len(resumed) + questions + notes
+            return completed + len(unfinished) + reserved + len(resumed) + decisions + questions + notes
 
     def can_run(self, agent_id: str, work_id: Optional[str] = None) -> tuple[bool, str]:
         """Informative only; run() makes this decision while reserving a slot. work_id: the card about to start, so a
@@ -1221,6 +1263,10 @@ class AgentService:
                             if quiet else "Always report what you found, even if it is little.]"))
         else:
             parts.append(work)
+        from services import know_how_lookup   # a run's saved how-tos, after its work (know_how_lookup, off)
+        found = know_how_lookup.block(owner, work, bot_id=agent["id"])
+        if found:
+            parts.append(found.strip())
         prompt = BackgroundPrompt("\n\n".join(parts))
         prompt.scope, prompt.work = scope, work
         prompt.taint, prompt.taint_sources = prepared.taint, list(prepared.taint_sources)
@@ -1282,7 +1328,7 @@ class AgentService:
         how = "Reply to this message to answer." if item["kind"] == "question" else "Reply to this message to answer it."
         self._announce(item["agent_id"], "agent.inbox", verb, item["title"], item.get("body") or "",
                        f"{how} {code_for(self.get(item['agent_id']), item['id'])}", skip_channel=skip_channel,
-                       item_id=item["id"], item_kind=item["kind"])
+                       item_id=item["id"], item_kind=item["kind"], **({"problem": True} if item.get("problem") else {}))
         from services.hook_service import hook_service
         hook_service.emit("agent.inbox", {"source": "agent", "agent_id": item["agent_id"],
                                           "agent": (self.get(item["agent_id"]) or {}).get("name", ""),
@@ -1316,7 +1362,7 @@ class AgentService:
 
     # -- answering (the app's inbox and channel replies share these) ----------
 
-    def answer_item(self, item_id: str, choice: str, text: str = "") -> str:
+    def answer_item(self, item_id: str, choice: str, text: str = "", *, by_person: bool = True) -> str:
         """Answer a question or report: reply or dismiss. Returns what
         happens next, in words. KeyError for an unknown item, ValueError for
         one already answered or a bad choice."""
@@ -1335,7 +1381,14 @@ class AgentService:
             return "dismissed"
         if item.get("team_id") and item["kind"] == "question":
             return self._answer_team(item, text)
+        held = self._held_back(item)
+        if held:
+            raise ValueError(held)
         self.resolve(item_id, "answered", text)
+        if by_person and item.get("card_id"):
+            from core import bot_assignments
+            from services.task_service import task_service
+            bot_assignments.renew((task_service.get_task(item["card_id"]) or {}).get("assignment_id") or "")
         if item.get("escalates_item_id"):
             from core.untrusted import wrap_untrusted
             original = self.get_item(item["escalates_item_id"])
@@ -1351,6 +1404,24 @@ class AgentService:
         if item["kind"] == "report":
             return "it will see your reply on its next run"
         return self._continue(item)
+
+    def _held_back(self, item: dict) -> Optional[str]:
+        """Why the goal or routine that asked could not carry on with an answer now; the question then stays open."""
+        original = self.get_item(item["escalates_item_id"]) if item.get("escalates_item_id") else None
+        if original and original["status"] == "open":
+            return self._held_back(original)
+        if item.get("resume"):      # a routine's question is stored as a report (core/bot_routine_runner.py _post)
+            from core import bot_routine_resume
+            task = bot_routine_resume.starts(item)
+        elif item["kind"] != "question" or item.get("card_id"):
+            return None     # a plain report starts nothing; a card goes back on the board and waits there
+        else:
+            from services.task_service import task_service
+            task = task_service.get_task(item.get("task_id") or "")
+        if not task:
+            return None
+        from core import task_scheduler
+        return task_scheduler.held_back(task, "The question keeps waiting.")
 
     def _answer_team(self, item: dict, text: str) -> str:
         """A team's question, answered: the answer goes to the team as an
@@ -1399,23 +1470,25 @@ class AgentService:
             if task_scheduler.agent_may_run(goal):
                 task_scheduler.start_in_background(goal, "answer")
                 return "the goal is checking again now"
+            return f"it did not carry on ({self.can_run(goal['agent_id'], goal['id'])[1]}); it will see your answer on its next run"
         return "noted"
 
     def review(self, card_id: str, text: str) -> str:
         """A result answered from a channel: an approval word approves it,
         anything else sends it back with that note (which, as in the app,
         also lands in the agent's memory as a correction)."""
+        from services import bot_room_review
         from services.task_service import task_service
         card = task_service.get_task(card_id)
         if card is None or card.get("status") != "review" or not card.get("agent_id"):
             raise ValueError("that result is no longer waiting for review")
         words = " ".join((text or "").lower().strip(" .!").split())
         if words in APPROVALS:
-            task_service.set_card_status(card_id, "done")
+            bot_room_review.move_card(card_id, "done")
             return "approved"
         if not words:
             raise ValueError("say 'approve' or what should change")
-        task_service.set_card_status(card_id, "ready", note=text.strip())
+        bot_room_review.move_card(card_id, "ready", note=text.strip())
         return "sent back with your note; it will redo it"
 
     def resolve_code(self, text: str) -> Optional[tuple[str, dict]]:
@@ -1436,12 +1509,11 @@ class AgentService:
     # -- chats ------------------------------------------------------------------
 
     def chat_endpoint(self, agent: dict) -> Optional[str]:
-        """The model a chat with this agent uses: its own, else the first
-        Claude connection."""
+        """The connection a chat with this agent uses: its own, else the default (core/default_model.py)."""
         if agent.get("endpoint_id"):
             return agent["endpoint_id"]
-        from core import model_endpoints
-        return next((e["id"] for e in model_endpoints.list_endpoints() if e["kind"] == "claude_cli"), None)
+        from core import default_model
+        return (default_model.standing() or {}).get("id")
 
     def make_agent_chat(self, session_id: str, agent: dict, attended: bool = True) -> dict:
         """Turn a session into a chat with this agent, unless it already is
@@ -1546,21 +1618,34 @@ OUTSIDE_ASKS = ("Once you have read outside content such as an email or a web pa
                 "otherwise go ahead. Phoning someone always asks.")
 
 
-def _approval_sentence(mode: str, unattended: bool, outbound: dict, access: str = "normal") -> str:
+def _asks_first(outbound: dict) -> bool:
+    return (outbound or {}).get("policy") != "allow" and (outbound or {}).get("always_ask") is True
+
+
+def _approval_sentence(mode: str, unattended: bool, outbound: dict, access: str = "normal",
+                       autonomous: bool = False) -> str:
     """The prompt's account of what may be done without asking, built from core/bot_policy.approval_facts so the
     words and the gate read one table."""
     from core import bot_policy
     cap = int((outbound or {}).get("daily_cap") or 25)
-    facts = bot_policy.approval_facts(mode, unattended, (outbound or {}).get("policy") or "ask", access)
+    facts = bot_policy.approval_facts(mode, unattended, (outbound or {}).get("policy") or "ask", access, autonomous)
+    if facts.get("autonomous"):
+        from core import full_autonomy
+        asked = " The person told you to ask before each outside message; Kairos asks them." if _asks_first(outbound) else ""
+        return full_autonomy.PROMPT + asked + (full_autonomy.UNATTENDED if unattended else "")
     head = f"You work at the {_LEVEL_NAMES[mode]} level. "
     if facts["read_and_draft"]:
         text = ("This run can only read and save drafts, whatever your level. Sending, changing things, running "
                 "commands and deleting are refused, so do not try them: report what you would have done.")
+        if facts["own_notes"]:
+            text += " You can still write in your own notebook."
     elif mode == "full":
         text = ("Authorized actions go ahead without asking, so take care with anything that sends, deletes or "
                 "spends, and report what you did. One exception: once you have read outside content such as an "
                 "email or a web page, sending email, posting to a room, handing work to a bot outside your team and "
                 "a few other steps ask first, even here. Phoning someone always asks.")
+        if _asks_first(outbound):
+            text += " The person also told you to ask before each outside message."
     elif mode == "auto" and facts["reviewer"]:
         sends = f"Sends go ahead up to {cap} a day, then ask." if facts["send"] == "allowance" else "Sends ask."
         text = ("A reviewer lets safe steps go ahead and asks the person about anything it doubts. Reading, saving "
@@ -1574,6 +1659,8 @@ def _approval_sentence(mode: str, unattended: bool, outbound: dict, access: str 
             go.append("changes to Kairos's own data and edits in your own folders")
         if facts["send"] == "allowance":
             go.append(f"sends, up to {cap} a day")
+        if facts["own_notes"] and not facts["own_data_and_folders"]:
+            go.append("notes in your own notebook")
         go.append("messages that only reach the person")
         ask = ["edits outside your folders" if facts["own_data_and_folders"] else "changes", "running commands",
                "deletions"]
@@ -1600,12 +1687,13 @@ def approval_rule(agent: dict, session_id: Optional[str] = None, unattended: boo
                   access: str = "normal") -> str:
     """The sentence that tells a bot how much it may do without asking: the approval level in force for this
     bot and conversation (core/bot_policy.py effective_policy), so the prompt says what the gate will do."""
-    mode = None
+    mode, autonomous = None, False
     try:
-        from core import bot_policy
+        from core import bot_policy, full_autonomy
         policy = bot_policy.effective_policy(agent["id"], session_id)
         if policy.source != "missing":
             mode = policy.mode
+            autonomous = full_autonomy.applies(agent["id"], policy)
     except Exception:
         logger.exception("could not read the approval level of %s", agent.get("id"))
     if mode is None:  # a bot that is not on the roster (a draft or a test fixture): its own record, as stored
@@ -1613,7 +1701,11 @@ def approval_rule(agent: dict, session_id: Optional[str] = None, unattended: boo
         mode = stored if stored in _LEVEL_NAMES else "full"
     if mode not in _LEVEL_NAMES:
         mode = "ask"
-    return _approval_sentence(mode, unattended, agent.get("outbound") or {}, access)
+    said = _approval_sentence(mode, unattended, agent.get("outbound") or {}, access, autonomous)
+    if access == "read-and-draft":
+        return said     # everything but reading and drafts is refused already
+    from services import bot_outward
+    return said + bot_outward.told(agent["id"]) if agent.get("id") else said
 
 
 def code_for(agent: Optional[dict], ident: str) -> str:
@@ -1638,6 +1730,10 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
     # Soul takes this one standing-instruction slot; old agents still see
     # their original instructions (Agents 2.0 unit 4-0, 2026-10-13).
     standing = agent.get("soul") or agent.get("instructions")
+    from core import full_autonomy
+    autonomous = not team and access != "read-and-draft" and full_autonomy.on_for(agent.get("id"), session_id)
+    if standing and autonomous and agent.get("builtin") == "front_desk":
+        standing = full_autonomy.kip_words(standing)
     if standing:
         parts.append({"id": "soul", "label": "Standing instructions", "sep": "\n",
                       "text": f"How to work: {standing}"})
@@ -1649,8 +1745,10 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
         rules = ("In this Swarm company you work only with the company's tools. Use report_blocker to ask for "
                  "something only the person can give. Your reviewer's notes are kept for you.]")
     else:
-        rules = ("Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
-                 "need a decision from the person. " + approval_rule(agent, session_id, unattended, access) + "]")
+        ask = full_autonomy.ASK_LINE if autonomous else (
+            "Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
+            "need a decision from the person. ")
+        rules = (ask + approval_rule(agent, session_id, unattended, access) + "]")
     parts.append({"id": "rules", "label": "Tool rules", "sep": "\n", "text": rules})
     # Expiry affects every prompt surface, never the hand-edited file
     # itself; malformed expiry stays permanent (Agents 2.0, 2026-10-13).

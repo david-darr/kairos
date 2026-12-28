@@ -23,6 +23,16 @@ const approval = (extra = {}) => ({ id: 'c1', kind: 'approval', status: 'pending
   const M = await load('botsAutomationChangeCard.js');
   const { ICONS } = await load('botsIcons.js');
 
+  await check('a step set aside never says the bot waits, and never goes before a request it does wait on', () => {
+    const parked = approval({ id: 'step-1', parked: true }), asked = approval({ id: 'c9' });
+    assert.equal(C.firstWaiting([parked, asked]), asked);
+    assert.equal(C.firstWaiting([parked]), parked);
+    assert.equal(C.waitingWords([parked], 'Pia'), 'One step needs your OK');
+    assert.equal(C.waitingWords([parked, { ...parked, id: 'step-2' }], 'Pia'), '2 steps need your OK');
+    assert.equal(C.waitingWords([parked, asked], 'Pia'), 'Pia is waiting on your answer');
+    assert.equal(C.waitingWords([{ ...parked, status: 'allowed' }], 'Pia'), '');
+  });
+
   await check('six questions: tabs move, Next jumps to the next unanswered one, Back returns', () => {
     const qs = six(), state = C.newQuestionState(qs);
     assert.equal(state.index, 0);
@@ -90,6 +100,10 @@ const approval = (extra = {}) => ({ id: 'c1', kind: 'approval', status: 'pending
     assert.equal(C.shownInChat(approval({ status: 'denied' })), true);
     assert.equal(C.shownInChat(approval({ status: 'unavailable', outcome: null })), true);
     assert.equal(C.shownInChat({ kind: 'question', status: 'answered', outcome: { answers: {} } }), true);
+    const lapsed = approval({ status: 'unavailable', settled_at: 100 });
+    assert.equal(C.shownInChat(lapsed, 90), true, 'said once, at the end of the conversation');
+    assert.equal(C.shownInChat(lapsed, 101), false, 'and gone once a newer message is there');
+    assert.equal(C.shownInChat(approval(), 101), true, 'a waiting one never leaves');
   });
   await check('settled rows say what happened, and an action that did not run says so', () => {
     assert.equal(C.settledText(approval({ status: 'allowed', outcome: { scope: 'once' } })), 'Allowed once');

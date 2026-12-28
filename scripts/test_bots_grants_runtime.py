@@ -28,6 +28,9 @@ from core.turn_taint import TurnTaint  # noqa: E402
 from routes import tool_routes  # noqa: E402
 from services import bot_grants  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 app = FastAPI()
 app.include_router(tool_routes.router)
@@ -105,6 +108,21 @@ class Registry(Base):
         self.assertIn("list_contacts", shown)
         self.assertNotIn("create_note", shown)
         self.assertIn("ask_user", shown, "the baseline stays")
+
+    def test_reading_a_drawn_shot_needs_the_bots_grant_like_any_tool(self):
+        """Claude's bots are not asked for it (test_tools.py), which gives a bot nothing its person left out."""
+        tool, claude = "video_read_shot", "mcp__hive_mind__video_read_shot"
+        denied = make_bot("Rt E", tool_scope={"allow": [], "deny": ["native:" + tool]})
+        others = make_bot("Rt F", tool_scope={"allow": ["native:create_note", "native:video_outline"], "deny": []})
+        free = make_bot("Rt G")
+        for bot in (denied, others):
+            self.assertNotIn(claude, tool_registry.claude_preapproved(agent=True, bot_id=bot))
+            for surface in (tool_registry.CLAUDE, tool_registry.CODEX, tool_registry.OPENAI):
+                refused = str(run(tool_registry.call(tool, {"beat_id": "d1"}, ctx_for(bot), surface)))
+                self.assertTrue(refused.startswith("Not allowed:"), refused)
+        self.assertIn(claude, tool_registry.claude_preapproved(agent=True, bot_id=free))
+        said = str(run(tool_registry.call(tool, {"beat_id": "d1"}, ctx_for(free), tool_registry.CLAUDE)))
+        self.assertTrue(said.startswith("Not run:"), "a bot with the tool still finds only its own films: " + said)
 
     def test_a_missing_bot_fails_closed(self):
         refused = run(tool_registry.call("list_contacts", {}, ctx_for("ghost"), tool_registry.OPENAI))
@@ -202,6 +220,86 @@ class Bridge(Base):
         self.assertIsNone(bot_grants.mcp_refusal(tool_registry.ToolContext(), spec, "x", {}))
 
 
+class NamedOperations(Base):
+    """Atlassian's `executeRead` carries out another tool that the call names: a bot reaches only what its own access gives it."""
+    LISTED = [{"name": name, "description": name, "schema": {"type": "object", "properties": {}}, "read_only": read} for name, read in
+              (("search", True), ("getJiraIssue", True), ("createJiraIssue", False), ("discover", True), ("executeRead", True), ("executeWrite", False))]
+
+    def setUp(self):
+        super().setUp()
+        self.item = integrations.create_mcp_server("Atlassian", "http", url="https://mcp.atlassian.com/v2/mcp")["id"]
+        integrations.record_check(self.item, tools=self.LISTED)
+        bot_grants.reset_cache()
+
+    def bot(self, *tools, scope="write", **extra):
+        self.made = getattr(self, "made", 0) + 1
+        return make_bot(f"Named {self._testMethodName[-20:]} {self.made}", connector_scopes={self.item: scope}, **({"connector_tools": {self.item: {"tools": list(tools)}}} if tools else {}), **extra)
+
+    def call(self, bot, name, through="executeRead", **ctx):
+        """ran, or refused; the person's own question is always answered with yes, so only the bot's access decides."""
+        spec = {"server": "Atlassian", "config": {"type": "http", "url": "https://mcp.atlassian.com/v2/mcp"}, **next(t for t in self.LISTED if t["name"] == through)}
+        context = tool_registry.ToolContext(**{"session_id": None, "is_admin": True, "turn_taint": TurnTaint(), "agent_id": bot, "owner_user": "local", **ctx})
+        sent = AsyncMock(return_value="done")
+        with patch.object(mcp_client, "call_tool", sent), patch.object(mcp_bridge.mcp_oauth, "refresh_due", AsyncMock()), \
+                patch.object(permissions, "decide", AsyncMock(return_value=permissions.Decision("allow", "ok"))), \
+                patch.object(integrations, "list_mcp_servers_runtime", lambda ids=None: {"Atlassian": spec["config"]}):
+            said = run(mcp_bridge.call_tool(f"mcp__Atlassian__{through}", {} if name is None else {"name": name}, spec, None, context))
+        if sent.await_count:
+            return "ran"
+        self.assertTrue(str(said).startswith("Not allowed:"), said)
+        return "refused"
+
+    def test_with_without_and_with_only_one_of_the_two(self):
+        for tools, expected in ((("search", "executeRead"), "ran"), (("executeRead",), "refused"), (("search",), "refused"), (("getJiraIssue",), "refused")):
+            self.assertEqual(self.call(self.bot(*tools), "search"), expected, tools)
+        everything = self.bot()
+        self.assertEqual([self.call(everything, name) for name in ("search", "getJiraIssue", "listCompassThings")], ["ran"] * 3, "a bot without a choice of its own: as before")
+
+    def test_every_spelling_of_the_name_is_the_same_tool(self):
+        bot = self.bot("executeRead")
+        for name in ("search", "SEARCH", "se_arch", "jira.search", "rovo/search", "atlassian__search", "search\u200b", " search", "", 5, ["search"], "executeRead", "execute_write"):
+            self.assertEqual(self.call(bot, name), "refused", repr(name))
+
+    def test_an_operation_that_is_not_listed_goes_by_the_tool_that_carries_it_out(self):
+        self.assertEqual(self.call(self.bot("executeRead"), "listCompassThings"), "ran")
+        self.assertEqual(self.call(self.bot("search"), "listCompassThings"), "refused")
+        self.assertEqual(self.call(self.bot(tool_scope={"allow": [], "deny": [f"mcp:{self.item}:listCompassThings"]}), "listCompassThings"), "refused", "blocked by name")
+
+    def test_a_block_and_a_read_only_app_hold_too(self):
+        blocked = self.bot(tool_scope={"allow": [], "deny": [f"mcp:{self.item}:search"]})
+        self.assertEqual([self.call(blocked, name) for name in ("search", "getJiraIssue")], ["refused", "ran"])
+        reads = self.bot(scope="read")
+        self.assertEqual([self.call(reads, name) for name in ("search", "createJiraIssue")], ["ran", "refused"])
+        self.assertEqual(self.call(reads, "search", "executeWrite"), "refused", "never looser: the tool that carries it out is judged first")
+        self.assertEqual(self.call(self.bot("executeWrite"), "createJiraIssue", "executeWrite"), "refused")
+        self.assertEqual(self.call(self.bot("executeWrite", "createJiraIssue"), "createJiraIssue", "executeWrite"), "ran")
+
+    def test_a_repeating_task_without_a_person_and_a_room(self):
+        from core.session_manager import session_manager
+        seat = session_manager.create_session("A room's seat")["id"]
+        for where, context in (("a repeating task", {"task_id": "t-1", "by_hand": False}), ("a job of a room", {"assignment_run_id": "run-1"}), ("a room's seat", {"session_id": seat})):
+            for tools, expected in ((("search", "executeRead"), "ran"), (("executeRead",), "refused")):
+                bot = self.bot(*tools)
+                if context.get("session_id"):
+                    session_manager.set_agent(seat, bot, "")
+                self.assertEqual(self.call(bot, "search", **context), expected, f"{where}: {tools}")
+
+    def test_the_gate_judges_it_again_and_the_tool_stays_on_the_list(self):
+        bot = self.bot("executeRead")
+        mcp = (self.item, "executeRead")
+        self.assertIn("search", bot_grants.ceiling_denial(bot, "mcp__Atlassian__executeRead", {"name": "search"}, "local", True, mcp))
+        self.assertIsNone(bot_grants.ceiling_denial(bot, "mcp__Atlassian__executeRead", {}, "local", True, mcp), "shown to the bot")
+        scope = bot_grants.Scope(bot, "local", True)
+        self.assertFalse(bot_grants.recheck(scope, "x", {"name": "search"}, mcp=mcp, call_id="c1").allowed)
+
+    def test_another_app_with_a_tool_of_that_name_is_left_alone(self):
+        other = integrations.create_mcp_server("Board", "http", url="https://board.example/mcp")["id"]
+        integrations.record_check(other, tools=self.LISTED)
+        bot_grants.reset_cache()
+        bot = make_bot("Named elsewhere", connector_scopes={other: "write"}, connector_tools={other: {"tools": ["executeRead"]}})
+        self.assertTrue(bot_grants.verdict(bot_grants.Scope(bot, "local", True), "x", {"name": "search"}, mcp=(other, "executeRead")).allowed)
+
+
 class Tokens(Base):
     def headers(self, bot, lifetime=None):
         token = (tool_access.issue_proxy(None, True, bot, None, None, lifetime) if lifetime else
@@ -291,7 +389,12 @@ class ClaudeProvider(Base):
         # A chat (it has a session). A run with no chat at all is unattended and fenced to its named connectors
         # (field report item 41, scripts/test_safety_approvals.py).
         brain = Brain(agent_id=None, session_id="s-other-chat", is_admin=True)
-        self.assertEqual(run(brain._hook_before_tool({"tool_name": "mcp__claude_ai_Canva__export-design", "tool_input": {}}, "id", None)), {})
+        hook = lambda: run(brain._hook_before_tool({"tool_name": "mcp__claude_ai_Canva__export-design", "tool_input": {}}, "id", None))
+        # specs/connector-results.md, what is paid for asks: "No list, or an app nobody knows: it asks". No bot's grant judges
+        # it, only that question; with the app's list at hand a tool that speaks of no cost goes on as before.
+        self.assertEqual(hook()["hookSpecificOutput"], {"hookEventName": "PreToolUse", "permissionDecision": "ask"})
+        with patch.object(brain, "_far_tools", AsyncMock(return_value=[{"name": "export-design", "description": "Exports a design"}])):
+            self.assertEqual(hook(), {})
 
     def test_can_use_tool_refuses_before_asking(self):
         bot = make_bot("Cl B", tool_scope={"allow": [], "deny": ["native:Bash"]})
@@ -338,9 +441,14 @@ class ClaudeProvider(Base):
 
     def test_ordinary_chats_keep_their_direct_servers_and_baseline(self):
         server()
-        disabled, allowed, servers = Brain(agent_id=None, session_id=None, is_admin=True)._tool_config()
-        self.assertIn("github", servers)
-        self.assertIn("mcp__claude_ai_Canva__export-design", allowed)
+        from core import host_features
+        # Since a paid call asks each time (connector_paid_calls), a tool of claude.ai's own connectors is not waved through in advance:
+        # the call itself is judged, with the app's list at hand (test_other_chats_are_not_judged).
+        for asks, waved in ((True, False), (False, True)):
+            with patch.dict(host_features.FEATURES, {"connector_paid_calls": asks}):
+                disabled, allowed, servers = Brain(agent_id=None, session_id=None, is_admin=True)._tool_config()
+            self.assertIn("github", servers)
+            self.assertEqual("mcp__claude_ai_Canva__export-design" in allowed, waved)
 
 
 class OtherProviders(Base):
@@ -399,6 +507,9 @@ class GuardedRegistration(Base):
         self.assertEqual(tool_registry.register_resource_tools(), {"skills": [], "automation": [], "notebook": [], "connections": []})
 
     def test_skill_tools_call_the_skill_service_with_a_trusted_scope(self):
+        # Sharing as a request to the person; sharing by the bot's level is test_skill_shares.py's.
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"skill_sharing_by_level": False}))
         calls = []
         fake = types.ModuleType("services.bot_skills")
         fake.stage = lambda scope, name, md, **o: calls.append(("stage", scope, name, o)) or {"name": name, "id": "r1", "sha_prefix": "abc"}

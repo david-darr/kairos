@@ -51,6 +51,7 @@ class FakeAPIs:
     def __init__(self):
         self.requests = []
         self.fail = set()          # hosts that answer 500
+        self.silent = set()        # hosts that take the request and never answer
         self.wa_closed = False     # Meta refuses free text: more than 24 hours since the person wrote
         self.transport = httpx.MockTransport(self.handle)
 
@@ -59,6 +60,8 @@ class FakeAPIs:
         self.requests.append({"url": url, "body": request.content, "headers": dict(request.headers)})
         if request.url.host in self.fail:
             return httpx.Response(500, text="down")
+        if request.url.host in self.silent:
+            raise httpx.ReadTimeout("late", request=request)
         if "graph.facebook.com" in url:
             body = json.loads(request.content)
             if self.wa_closed and body.get("type") == "text":
@@ -263,6 +266,22 @@ class CallOrder(ReachCase):
 class NamedWay(ReachCase):
     """`via` (2026-11-11): the person named a way in their own words ("call me on Discord"). It goes first; their
     order follows only when it is not set up or fails, and the result says so. Same limits, quiet hours and STOP."""
+
+    async def test_a_way_that_gave_no_answer_ends_the_walk(self):
+        """AJ1: the message may be there, so no other way gets it too and the outbox leaves it."""
+        from core import outbox
+        self.order(message=["telegram", "whatsapp"])
+        self.api.silent.add("api.telegram.org")
+        said = await self.message()
+        self.assertTrue(said.startswith("Not confirmed:") and "Do not send it again" in said, said)
+        self.assertEqual((len(self.api.to("telegram")), len(self.api.to("graph.facebook"))), (1, 0))
+        with accounts.as_account(A1):
+            await outbox.send_due(time.time() + 3 * 3600)
+        self.assertEqual(len(self.api.requests), 1, "never tried again by itself")
+        self.order(message=["telegram", "app", "whatsapp"])
+        said = await self.message()
+        self.assertIn("left in the app; Telegram may have it too", said)
+        self.assertEqual((len(self.feed), len(self.api.to("graph.facebook"))), (1, 0))
 
     def discord(self, outcome="They joined #voice. The call is open now, so carry on there.", ready=True):
         from services import discord_voice as dv
@@ -615,33 +634,71 @@ class TaskAlerts(ReachCase):
                          "another account's owner cannot borrow this task to reach anyone")
         self.assertFalse(self.api.to("sendMessage"))
 
-    async def test_a_turn_that_read_outside_content_asks_the_owner_and_a_no_sends_nothing(self):
-        from core import permissions
+    def after_an_email(self, **fields):
         from core.turn_taint import TurnTaint
-        self.order(message=["telegram"])
         taint = TurnTaint()
-        taint.mark("a web page")
-        with patch.object(permissions, "background_owner", lambda surface: ("ana", "task")), \
-                patch.object(permissions, "_background_waiting", lambda *a, **k: None), \
-                patch.object(permissions, "_record_background", lambda *a, **k: None):
-            asking = asyncio.create_task(phone_tools.tool_task_message({"message": "Click this."}, self.ctx(turn_taint=taint)))
-            for _ in range(100):
-                waiting = [r for r in permissions._pending.values() if r.tool == "task_message_me"]
-                if waiting:
-                    break
-                await asyncio.sleep(0.02)
-            self.assertTrue(waiting, "it waits for the owner instead of sending")
-            self.assertEqual(waiting[0].surface, f"task:{self.task['id']}")
-            permissions.answer(waiting[0].id, "reject", "ana")
-            result = await asyncio.wait_for(asking, 5)
+        taint.mark("an email")
+        return self.ctx(turn_taint=taint, **fields)
+
+    async def test_after_reading_an_email_it_still_goes_out_through_the_gate_without_a_question(self):
+        """Until 2026-12-27 this asked first. A bot's message_me never did, and both reach only the owner."""
+        from core import permissions
+        self.order(message=["telegram"])
+        asked, real = [], permissions.decide
+
+        async def gate(**call):
+            asked.append((call["surface"], call["tool"]))
+            return await real(**call)
+
+        with patch.object(permissions, "decide", gate):
+            result = await asyncio.wait_for(phone_tools.tool_task_message({"message": "The invoice came."}, self.after_an_email()), 10)
+        self.assertTrue(result.startswith("Sent to the person: Telegram"), result)
+        self.assertEqual(asked, [(f"task:{self.task['id']}", "task_message_me")], "the one gate still judges it")
+        self.assertFalse([r for r in permissions._pending.values() if r.tool == "task_message_me"], "nothing waits")
+        sent = [r for r in self.api.to("sendMessage") if b"The invoice came." in r["body"]]
+        self.assertEqual(len(sent), 1)
+        self.assertIn("Watch the build", sent[0]["body"].decode("utf-8"), "signed with the task's name, never as Kairos")
+
+    async def test_the_kill_switch_still_stops_it(self):
+        from core import safety_controls
+        self.order(message=["telegram"])
+        with patch.object(safety_controls, "halted", lambda *a, **k: "Everything is stopped."):
+            result = await phone_tools.tool_task_message({"message": "x"}, self.after_an_email())
         self.assertTrue(result.startswith("Not sent"), result)
         self.assertFalse(self.api.to("sendMessage"))
 
+    async def test_every_other_sending_tool_of_a_task_still_asks(self):
+        """With nobody to ask, a tool that asks is refused; one that did not ask would be allowed."""
+        from core import permissions, tool_registry
+        others = sorted(name for name, spec in tool_registry._REGISTRY.items()
+                        if spec.effect == tool_registry.EXTERNAL and name != "task_message_me")
+        self.assertIn("send_email", others)
+        self.assertIn("message_me", others)
+        with patch.object(permissions, "background_owner", lambda surface: None):
+            for tainted in (True, False):
+                for name in others:
+                    decision = await asyncio.wait_for(permissions.decide(
+                        surface=f"task:{self.task['id']}", tool=name, arguments={"message": "x"}, is_admin=True,
+                        force_prompt=tainted), 10)
+                    self.assertEqual(decision.behavior, "deny", (name, tainted))
+        self.assertEqual(permissions.TASK_SELF_ONLY_TOOLS, {"task_message_me"})
+
     async def test_limits_quiet_hours_and_stop_hold_as_for_a_bot(self):
         self.order(message=["telegram"])
+        from datetime import datetime, timezone
+        now, clock = time.time(), lambda at: datetime.fromtimestamp(at, timezone.utc).strftime("%H:%M")
+        for made in (self.ctx, self.after_an_email):
+            reach_me.save({"quiet": {"enabled": True, "start": clock(now - 3600), "end": clock(now + 3600)}}, A1)
+            result = await phone_tools.tool_task_message({"message": "Later."}, made())
+            self.assertTrue(result.startswith("Queued. It is the person's quiet hours"), result)
+            reach_me.save({"quiet": {"enabled": False, "start": "22:00", "end": "07:00"}}, A1)
+            with patch.object(phone_calls, "_reserve", side_effect=phone_calls.PhoneRefused("That is today's limit of texts to you.")):
+                result = await phone_tools.tool_task_message({"message": "x"}, made())
+            self.assertEqual(result, "Not sent: That is today's limit of messages to you.")
         reach_me.pause("telegram", "test", A1)
-        result = await phone_tools.tool_task_message({"message": "x"}, self.ctx())
-        self.assertTrue(result.startswith("Not sent"), result)
+        for made in (self.ctx, self.after_an_email):
+            result = await phone_tools.tool_task_message({"message": "x"}, made())
+            self.assertTrue(result.startswith("Not sent"), result)
         self.assertFalse(self.api.to("sendMessage"))
 
     def test_it_is_listed_and_run_only_in_a_plain_tasks_run(self):
@@ -676,6 +733,46 @@ class QuietHours(ReachCase):
         self.assertIsNone(reach_me.quiet_until(A1, at(12)))
         reach_me.save({"quiet": {"enabled": False, "start": "22:00", "end": "07:00"}}, A1)
         self.assertIsNone(reach_me.quiet_until(A1, at(23)))
+
+    def test_days_and_what_gets_through_only_with_kip_quiet_hours(self):
+        from datetime import datetime, timezone
+        from core import host_features
+        at = lambda d, h: datetime(2026, 11, d, h, 0, tzinfo=timezone.utc).timestamp()   # the 13th is a Friday
+        self.assertEqual(datetime(2026, 11, 13).weekday(), 4)
+        self.assertEqual(reach_me.load(A1)["quiet"]["days"], [0, 1, 2, 3, 4, 5, 6])
+        self.assertEqual(reach_me.load(A1)["quiet"]["through"], {"reminders": True, "needs": False, "calls": False})
+        reach_me.save({"quiet": {"enabled": True, "start": "22:00", "end": "07:00", "days": [0, 1, 2, 3, 4],
+                                 "through": {"calls": True}}}, A1)
+        self.assertEqual(reach_me.load(A1)["quiet"]["through"], {"reminders": True, "needs": False, "calls": True})
+        # Off: every day, nothing through, exactly as before.
+        with patch.object(host_features, "enabled", side_effect=lambda name: False):
+            self.assertTrue(reach_me.quiet_until(A1, at(14, 23)))
+            self.assertTrue(reach_me.quiet_until(A1, at(13, 23), kind="calls"))
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "kip_quiet_hours"):
+            self.assertTrue(reach_me.quiet_until(A1, at(13, 23)), "Friday night is chosen")
+            self.assertTrue(reach_me.quiet_until(A1, at(14, 6)), "Saturday 06:00 is still Friday's window")
+            self.assertIsNone(reach_me.quiet_until(A1, at(14, 23)), "Saturday is not chosen")
+            self.assertIsNone(reach_me.quiet_until(A1, at(15, 3)), "nor is Saturday night")
+            self.assertIsNone(reach_me.quiet_until(A1, at(16, 3)), "Monday 03:00 is Sunday's window, not chosen")
+            self.assertTrue(reach_me.quiet_until(A1, at(17, 3)), "Tuesday 03:00 is Monday's window")
+            self.assertIsNone(reach_me.quiet_until(A1, at(13, 23), kind="calls"), "calls get through")
+            self.assertIsNone(reach_me.quiet_until(A1, at(13, 23), kind="reminders"))
+            self.assertTrue(reach_me.quiet_until(A1, at(13, 23), kind="needs"))
+        for bad in ({"days": [7]}, {"days": [True]}, {"days": "weekdays"}, {"through": {"mail": True}}, {"through": {"calls": "yes"}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                reach_me.save({"quiet": {"enabled": True, **bad}}, A1)
+
+    async def test_calls_get_through_quiet_hours_when_let_through(self):
+        from core import host_features
+        self.order(call=["app"])
+        self.window()
+        reach_me.save({"quiet": {**reach_me.load(A1)["quiet"], "through": {"calls": True}}}, A1)
+        with patch("services.rings.ring_user", AsyncMock(return_value="rang")) as ring:
+            with patch.object(host_features, "enabled", side_effect=lambda name: False):
+                self.assertIn("quiet hours", await self.call(), "off: calls are still refused")
+            with patch.object(host_features, "enabled", side_effect=lambda name: name == "kip_quiet_hours"):
+                self.assertNotIn("quiet hours", await self.call())
+            ring.assert_called()
 
     async def test_messages_wait_until_quiet_hours_end_and_calls_and_texts_are_refused(self):
         self.order(message=["telegram"], call=["app"])

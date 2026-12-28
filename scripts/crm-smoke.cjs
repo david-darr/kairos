@@ -8,6 +8,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'data', 'ui-review', 'crm-' + Date.now());
+require('./run-isolation.cjs').sweepOldRuns(output);
 const fixture = require('../demo/fixtures.js')({ state: { empty: false } }).fixture;
 const errors = [], outside = [], writes = [];
 const now = Date.now() / 1000;
@@ -25,7 +26,9 @@ const liveRuns = {}, liveClients = new Set();
 const liveBroadcast = packet => { for (const client of liveClients) client.write(`data: ${JSON.stringify(packet)}\n\n`); };
 const replyState = () => ({ ...reply, can_send: true,
   target: { to: 'customer@example.com', subject: 'Re: Proposal', account: 'work@example.com' } });
+let openRequests = 0, lastRequest = 0;   // for settled(): the page's own requests, live streams left out
 const server = http.createServer(async (req, res) => {
+  if (!req.url.startsWith('/api/chat/live/events')) { openRequests++; lastRequest = Date.now(); res.on('close', () => { openRequests--; lastRequest = Date.now(); }); }
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) {
     if (url.pathname === '/api/chat/live/events') {
@@ -37,8 +40,9 @@ const server = http.createServer(async (req, res) => {
     let value;
     if (url.pathname === '/api/chat/live/snapshot') value = { type: 'snapshot', runs: structuredClone(liveRuns) };
     else if (url.pathname === '/api/system/custom-tabs') value = [{ id: 'crm', label: 'CRM', icon_svg: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>', user_tab: false, format: 'folder', view_url: '/tab-files/crm/view.js', style_url: '/tab-files/crm/view.css' }];
-    else if (url.pathname === '/api/tab-crm/connections') value = { connections: [{ kind: 'email', id: 'email1', label: 'Work inbox' }], models: [{ id: 'model1', name: 'Claude', kind: 'claude_cli' }] };
+    else if (url.pathname === '/api/tab-crm/connections') value = { connections: [{ kind: 'email', id: 'email1', label: 'Work inbox' }], models: [{ id: 'model1', name: 'Claude', kind: 'claude_cli' }, { id: 'model2', name: 'ChatGPT', kind: 'codex_cli' }, { id: 'model3', name: 'Antigravity', kind: 'antigravity_cli' }] };
     else if (url.pathname === '/api/tab-crm/models/model1') value = [{ id: 'claude-haiku-5-5', name: 'Haiku 5.5' }, { id: 'claude-sonnet-5', name: 'Sonnet 5' }];
+    else if (url.pathname === '/api/tab-crm/models/model3') value = [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }];
     else if (url.pathname === '/api/agents') value = [];
     else if (url.pathname === '/api/tab-crm/messages/message1') value = { subject: 'Proposal', sender: 'customer@example.com', account: 'work@example.com',
       sent_at: new Date().toISOString(), body: 'Please send the revised proposal by Friday.\n<script>steal()</script><img src="https://example.com/tracker">', url: null };
@@ -119,7 +123,14 @@ app.whenReady().then(async () => {
     for (let n = 0; n < 80; n++) { if (await js(condition)) return; await delay(50); }
     throw new Error('Timed out: ' + condition);
   };
-  const click = async (text) => { await js(`[...document.querySelectorAll('.crm-view button')].find(b=>b.textContent===${JSON.stringify(text)}).click()`); await delay(120); };
+  // A click's answer is on the page: nothing asked for in the last 120 ms, and the page has drawn since. A fixed wait
+  // failed on a busy PC.
+  const settled = async () => {
+    await delay(120);
+    for (let n = 0; n < 80 && (openRequests > 0 || Date.now() - lastRequest < 120); n++) await delay(50);
+    await js('new Promise(done => setTimeout(done, 30))');
+  };
+  const click = async (text) => { await js(`[...document.querySelectorAll('.crm-view button')].find(b=>b.textContent===${JSON.stringify(text)}).click()`); await settled(); };
   const capture = async (name) => { await delay(250); fs.writeFileSync(path.join(output, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
   const overflow = () => js(`document.querySelector('.crm-view').scrollWidth > document.querySelector('.crm-view').clientWidth + 2`);
   try {
@@ -137,6 +148,7 @@ app.whenReady().then(async () => {
     await wait("!!document.querySelector('.crm-detail')");
     await capture('desktop-detail');
     await click('Open source');
+    await wait("window.__crmOriginalLinks.length>0");   // the answer comes after the click returns
     assert.equal(await js("window.__crmOriginalLinks[0]"), 'https://mail.google.com/mail/u/?authuser=work%40example.com#all/11b9d7d41d395e91');
     assert.equal(await js("!!document.querySelector('.crm-source-modal')"), false, 'Open source launches original webmail, not the captured-text dialog');
     // Plain web mode reserves the new tab during the click and removes its
@@ -144,6 +156,7 @@ app.whenReady().then(async () => {
     await js("window.__crmNative=window.jarvis; window.jarvis=undefined; window.__crmOldOpen=window.open; window.__crmWebTab={opener:window,location:{replace:url=>window.__crmWebUrl=url},close:()=>{window.__crmWebClosed=true}}; window.open=()=>window.__crmWebTab; void 0;");
     await click('Open source');
     assert.equal(await js("window.__crmWebTab.opener===null"), true, 'webmail cannot navigate the original app through its opener');
+    await wait("!!window.__crmWebUrl");   // the answer comes after the click returns
     assert.equal(await js("window.__crmWebUrl"), 'https://mail.google.com/mail/u/?authuser=work%40example.com#all/11b9d7d41d395e91');
     await js("window.open=window.__crmOldOpen; window.jarvis=window.__crmNative; void 0;");
     await click('View captured text');
@@ -162,6 +175,7 @@ app.whenReady().then(async () => {
     await delay(5500);
     assert.ok(await js("document.querySelector('.crm-completion').textContent.includes('daily Sent-mail check')"));
     await click('View completion email');
+    await wait("window.__crmOriginalLinks.length>1");   // the answer comes after the click returns
     assert.equal(await js("window.__crmOriginalLinks.at(-1)"), 'https://mail.google.com/mail/u/0/#all/123');
     await capture('desktop-daily-completed');
     await js("[...document.querySelectorAll('.crm-detail button')].find(b=>b.textContent==='View completion email').scrollIntoView({block:'center'})");
@@ -187,6 +201,7 @@ app.whenReady().then(async () => {
     await js("document.querySelector('[data-work=chat]').open=true");
     await wait("document.querySelectorAll('.crm-chat .msg').length===1");
     assert.ok(await js("document.querySelector('.crm-chat .msg.user').textContent.includes('Context for this chat')"));
+    await wait("!!document.querySelector('.crm-chat .session-chat-models .custom-select')");   // the answer comes after the click returns
     assert.ok(await js("!!document.querySelector('.crm-chat .session-chat-models .custom-select') && [...document.querySelectorAll('.crm-chat button')].some((b)=>b.textContent==='Open in Chats')"));
     await js("{ const t=document.querySelector('.crm-chat textarea'); t.value='Make me a plan'; t.dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('.crm-chat .side-chat-send').click(); }");
     await wait("[...document.querySelectorAll('.crm-chat .msg.assistant')].some((m)=>m.textContent.includes('Here is a plan'))");
@@ -268,9 +283,41 @@ app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.custom-select-item')].some((o)=>o.textContent==='Haiku 5.5')");
     await js("[...document.querySelectorAll('.custom-select-item')].find((o)=>o.textContent==='Haiku 5.5').click()");
     await wait(`${modelButton}.textContent.includes('Haiku 5.5')`);
+    // Every sign-in is offered for reading, Codex and Antigravity too. Look at Antigravity, then go back.
+    const readerButton = "[...document.querySelectorAll('.crm-settings .custom-select-btn')].find((b)=>/Claude|Antigravity/.test(b.textContent))";
+    const chooseReader = async (name) => {
+      await js(`${readerButton}.click()`);
+      await wait(`[...document.querySelectorAll('.custom-select-item')].some((o)=>o.textContent==='${name}')`);
+      if (name === 'Antigravity') {
+        assert.deepEqual(await js("[...document.querySelectorAll('.custom-select-item')].map((o)=>o.textContent).filter((t)=>/Claude|ChatGPT|Antigravity/.test(t))"), ['Claude', 'ChatGPT', 'Antigravity'], 'every sign-in is offered');
+        await capture('desktop-readers');
+      }
+      await js(`[...document.querySelectorAll('.custom-select-item')].find((o)=>o.textContent==='${name}').click()`);
+      await wait(`${modelButton} && !${modelButton}.disabled`);
+    };
+    const pickModel = async (name) => {
+      await js(`${modelButton}.click()`);
+      await wait(`[...document.querySelectorAll('.custom-select-item')].some((o)=>o.textContent==='${name}')`);
+      await js(`[...document.querySelectorAll('.custom-select-item')].find((o)=>o.textContent==='${name}').click()`);
+      await wait(`${modelButton}.textContent.includes('${name}')`);
+    };
+    await chooseReader('Antigravity');
+    await pickModel('Gemini 3 Pro');
+    await capture('desktop-antigravity');
+    await chooseReader('Claude');
+    await pickModel('Haiku 5.5');
     await click('At set times');
     await wait("!!document.querySelector('.crm-schedule-times input[type=time]')");
     await click('Sat'); await click('Sun');
+    // What is chosen looks chosen: the schedule's kind and each day.
+    const drawn = (selector) => js(`[...document.querySelectorAll('.crm-settings ${selector}')].map((n)=>({text:n.textContent,on:n.getAttribute('aria-pressed'),ground:getComputedStyle(n).backgroundColor,ink:getComputedStyle(n).color}))`);
+    for (const [selector, chosen] of [['.segmented-tab', ['At set times']], ['.tab-build-chip', ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']]]) {
+      const all = await drawn(selector), on = all.filter((n) => n.on === 'true'), off = all.filter((n) => n.on === 'false');
+      assert.deepEqual(on.map((n) => n.text), chosen, `${selector}: the page says which are chosen`);
+      assert.ok(off.length, `${selector}: and which are not`);
+      for (const a of on) for (const b of off) assert.notEqual(a.ground, b.ground, `${a.text} is drawn apart from ${b.text}`);
+    }
+    assert.ok(!(await js("document.querySelector('.crm-settings').textContent")).includes('Codex CLI is not offered'), 'nothing says that Codex cannot read: it is in the list');
     await click('Add time');
     await js("const t=document.querySelectorAll('.crm-schedule-times input[type=time]')[1]; t.value='17:00'; t.dispatchEvent(new Event('input',{bubbles:true}))");
     await wait("document.querySelector('.crm-settings [aria-live=polite]').textContent.includes('9:00 AM and 5:00 PM on weekdays')");
@@ -285,6 +332,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(saved.fields.schedule_days, [0, 1, 2, 3, 4]);
     win.setContentSize(390, 844); await delay(200);
     await capture('mobile-sources');
+    await js("document.querySelector('.crm-settings .tab-build-chips').scrollIntoView({block:'center'})");
+    await capture('mobile-schedule');
     await js("[...document.querySelectorAll('.crm-check')].find(l=>l.textContent.includes('Check Sent mail daily')).scrollIntoView({block:'center'})");
     await capture('mobile-daily-settings');
     assert.equal(await overflow(), false, 'Sources fit a phone');

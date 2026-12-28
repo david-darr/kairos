@@ -222,7 +222,7 @@ async function turn(sessionId, body, live) {
   return true;
 }
 
-async function run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base }) {
+async function run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base, liveFinish, demoState }) {
   const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
   const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${JSON.stringify(mode)} }))`); await delay(250); };
   const pane = '.makes-pane', active = `${pane} .artifact-tab-panel:not([hidden])`;
@@ -239,6 +239,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
     .flatMap(wc => { try { return wc.mainFrame.framesInSubtree.map(f => f.url || '(no address yet)'); } catch { return ['(unreadable)']; } }));
   const inFrame = async (id, code) => { const frame = frameOf(id); if (!frame) throw new Error('no frame for ' + id); return frame.executeJavaScript(code); };
   const ready = () => waitFor(`document.querySelector('${active} .makes-view')?.dataset.ready === 'true'`, 15000);
+  // The Makes side card as drawn names a revision as its kind does: an app "v2 of 3", a document "r2 of 3" (makesSideCardModel.js stepWords).
   const label = () => js(`document.querySelector('${active} .makes-step-label')?.textContent || ''`);
   const stepperShown = () => js(`document.querySelector('${active} .makes-stepper')?.hidden === false`);
   const input = () => js("document.getElementById('chat-input')?.value || ''");
@@ -452,10 +453,13 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         assert.equal(await js(`document.querySelector('${pane}').dataset.count`), '1', `another chat's make does not open here (${where})`);
 
         // makes-documents: a document has Preview/Code; a diagram is a picture; code has only its source.
-        assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), false, `a document has Preview and Code (${where})`);
-        await click(`${active} [aria-label="Code"]`);
+        // As its board draws it the header has one row, so Source is at the foot; there the switch shows, with the way back.
+        assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), true, `the page has no second row (${where})`);
+        await click('.makes-pane .msc-source');
         await waitFor(`!!document.querySelector('${active} .makes-code:not([hidden]) .artifact-source')`);
-        assert.ok(await js(`document.querySelector('${active} .makes-code .artifact-source').textContent.includes('# Launch checklist')`), `the Markdown source shows under Code (${where})`);
+        assert.ok(await js(`document.querySelector('${active} .makes-code .artifact-source').textContent.includes('# Launch checklist')`), `the Markdown source shows under Source (${where})`);
+        assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), false, `the source has the switch, with the way back (${where})`);
+        assert.equal(await js(`document.querySelector('${active} .makes-copy').getClientRects().length`), 1, `and it can be copied (${where})`);
         await click(`${active} [aria-label="Preview"]`);
         await waitFor(`!document.querySelector('${active} .makes-view').hidden`);
         if (width === 1440) { await capture(`makes-b-document-${look}`); shots.push(`makes-b-document-${look}`); }
@@ -507,8 +511,21 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         // Try fixing: the error goes to the chat as a make_error reference, and the fix lands as v3.
         await waitFor("!document.querySelector('#chat-send')?.disabled", 10000).catch(() => {});
         await clearInput(); await clearChips();
+        // Pressed while a reply runs (the chat's Send is Stop then), it waits in the queue and the reply goes on.
+        demoState.liveHoldIds = ['s1'];
+        await js("(() => { const n = document.getElementById('chat-input'); n.value = 'One more thing'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('chat-send').click(); return true; })()");
+        await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'", 6000);
+        // The button turns before the message itself arrives here: counted only once it has.
+        for (let i = 0; i < 200 && !(writes.filter(w => w.path === '/api/chat/live').at(-1)?.body || '').includes('One more thing'); i++) await delay(25);
+        const stops = writes.filter(w => w.path === '/api/chat/live/stop').length;
         posts = sent();
         await click(`${active} .makes-try-fix`);
+        await waitFor("document.querySelectorAll('.chat-queue-item').length === 1", 4000);
+        await delay(200);
+        assert.equal(sent(), posts, `Try fixing sends nothing into a running reply (${where})`);
+        assert.equal(await js("document.getElementById('chat-send').dataset.mode"), 'stop', `the reply still runs (${where})`);
+        assert.equal(writes.filter(w => w.path === '/api/chat/live/stop').length, stops, `and nothing stopped it (${where})`);
+        demoState.liveHoldIds = []; liveFinish('s1');
         for (let i = 0; i < 100 && sent() === posts; i++) await delay(50);
         const fixPost = writes.filter(w => w.path === '/api/chat/live').at(-1);
         const body = JSON.parse(fixPost.body);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, navigate, win, demoState, base }) => {
-  const restore = await isolateBotsCheck({ js, demoState }, { botsFdBot: undefined });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsFdBot: undefined });
   const call = (route, method = 'GET', body) => js(`fetch(${JSON.stringify(route)}, {method:${JSON.stringify(method)},
     headers:{'Content-Type':'application/json'}, body:${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))}})
     .then(async r => ({status:r.status, body:await r.json()}))`);
@@ -40,12 +40,14 @@ module.exports = async ({ js, waitFor, navigate, win, demoState, base }) => {
     const idle = await call('/api/front-desk/companion');
     assert.deepEqual([idle.status, idle.body.display_name, idle.body.named, idle.body.look.color, idle.body.bot_id], [200, 'Your Kip', false, 'ink', bot.id]);
     assert.equal((await call('/api/front-desk/companion', 'POST', { owner: 'someone' })).status, 422, 'the owner is never in the body');
-    const renamed = await call('/api/front-desk/companion', 'POST', { name: '  Pip ', look: { version: 4, character: 'ajar', shape: 'dome', color: '#A9C9C2', eyes: 'wide', glasses: 'half', extra: 'wings', texture: 'grain' } });
+    const renamed = await call('/api/front-desk/companion', 'POST', { name: '  Pip ', look: { version: 4, character: 'ajar', shape: 'dome', color: '#A9C9C2', eyes: 'wide', glasses: 'half', extra: 'wings', texture: 'pixel' } });
     assert.deepEqual([renamed.status, renamed.body.name, renamed.body.named, renamed.body.subtitle, renamed.body.look.extra], [200, 'Pip', true, 'Your Kip', 'wings']);
     await refresh();
     await waitFor(`(() => { const desk = document.querySelector('.bots-rail-desk[data-agent-id="${bot.id}"]'); const spec = desk && desk.querySelector('[data-avatar-spec]'); return !!spec && JSON.parse(spec.dataset.avatarSpec).extra === 'wings'; })()`);
     assert.deepEqual(await js(`(() => { const spec = JSON.parse(document.querySelector('.bots-rail-desk[data-agent-id="${bot.id}"] [data-avatar-spec]').dataset.avatarSpec); return [spec.color, spec.shape, spec.eyes, spec.glasses, spec.texture]; })()`),
-      ['#A9C9C2', 'dome', 'wide', 'half', 'grain'], 'Kip draws its saved look, not the fixed ink one');
+      ['#A9C9C2', 'dome', 'wide', 'half', 'pixel'], 'Kip draws its saved look, not the fixed ink one');
+    // 2026-12-18, Codex's Kip and bot looks (8d9acf40): Grain is retired (saved looks read as flat), so the saved look here
+    // uses Pixel, a style that is still offered.
     assert.equal((await call('/api/front-desk/companion', 'POST', { look: { version: 4, character: 'ajar', shape: 'round', color: 'ink', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' } })).status, 200);
     await refresh();
     await waitFor(`JSON.parse(document.querySelector('.bots-rail-desk[data-agent-id="${bot.id}"] [data-avatar-spec]').dataset.avatarSpec).color === 'ink'`);

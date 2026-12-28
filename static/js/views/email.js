@@ -84,6 +84,14 @@ export async function render(container) {
   await refresh(list, emailInput);
 }
 
+/** When it was last checked, what to do with no model connected, and the API key it runs on when nothing else is there. */
+function triageLine(data) {
+  const checked = data.generated_at
+    ? `Last checked ${new Date(data.generated_at * 1000).toLocaleString()} · ${data.scanned} unread scanned`
+    : data.connect ? "Nothing checked yet." : "Runs automatically each morning at 5:50. Nothing checked yet.";
+  return [checked, data.connect, data.key && `It runs on ${data.key}, an API key, which costs money each time.`].filter(Boolean).join(data.generated_at ? " · " : " ");
+}
+
 // "Show the messages it deems important, daily" (David's ask 2026-09-06).
 // Reads the stored result of the 05:50 Triage Email task rather than scoring
 // on every tab open — that keeps a model call off the page load, and "daily"
@@ -105,15 +113,13 @@ async function refreshTriage(host) {
       toast(res.summary || "Triage complete", "success");
       await refreshTriage(host);
     } catch (e) {
-      toast(`Triage failed: ${e.message}`, "error");
+      toast(/^409: /.test(e.message) ? e.message.slice(5) : `Triage failed: ${e.message}`, "error");
       runBtn.disabled = false;
       runBtn.textContent = "Refresh now";
     }
   }});
 
-  const when = data.generated_at
-    ? `Last checked ${new Date(data.generated_at * 1000).toLocaleString()} · ${data.scanned} unread scanned`
-    : "Runs automatically each morning at 5:50. Nothing checked yet.";
+  const when = triageLine(data);
 
   const body = [];
   if (data.generated_at) body.push(workspaceStats([

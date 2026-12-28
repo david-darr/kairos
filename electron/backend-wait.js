@@ -8,6 +8,8 @@
 // - an update under way: it waits as long as the progress keeps changing, and gives up only when it has
 //   not changed for stallMs (a real stall). The few seconds after the update, while the app itself starts,
 //   count against the same limit from the last change.
+// - a file held by another program (status "blocked", core/start_stores.py): the backend starts nothing and goes on
+//   looking, so this waits with it for as long as that takes; the limits begin again when the file is free.
 // Pure, so scripts/test_backend_wait.cjs drives it with a fake clock and fake answers.
 
 const UPDATE_HEADLINE = "Updating your data for this version. This can take a few minutes. Don't close Kairos.";
@@ -18,24 +20,32 @@ function describe(state) {
   return `${state.detail || "Working"}${counted}`;
 }
 
-async function waitForBackend({ fetchImpl, baseUrl, timeoutMs, stallMs, onWaiting, onUpdating, sleep, now }) {
-  const started = now();
+const BLOCKED_HEADLINE = "Kairos can't start yet";
+
+async function waitForBackend({ fetchImpl, baseUrl, timeoutMs, stallMs, onWaiting, onUpdating, onBlocked, sleep, now }) {
+  let started = now();
   let lastChange = started;
   let lastKey = null;
   let updating = false;
   let lastState = null;
   for (;;) {
     let state = null;
+    let blocked = null;
     try {
       const res = await fetchImpl(`${baseUrl}/api/health`);
       if (res.ok) return { ok: true, updated: updating };
       if (res.status === 503) {
         const body = await res.json().catch(() => null);
         if (body && body.status === "updating") state = body;
+        if (body && body.status === "blocked") blocked = body;
       }
     } catch (_) { /* not up yet */ }
     const at = now();
-    if (state) {
+    if (blocked) {
+      started = at;
+      lastChange = at;
+      if (onBlocked) onBlocked(blocked);
+    } else if (state) {
       updating = true;
       lastState = state;
       const key = JSON.stringify([state.phase, state.detail, state.done, state.total]);
@@ -51,4 +61,4 @@ async function waitForBackend({ fetchImpl, baseUrl, timeoutMs, stallMs, onWaitin
   }
 }
 
-module.exports = { waitForBackend, describe, UPDATE_HEADLINE };
+module.exports = { waitForBackend, describe, UPDATE_HEADLINE, BLOCKED_HEADLINE };

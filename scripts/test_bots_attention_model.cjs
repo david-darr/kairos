@@ -11,6 +11,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+// The model's imports reach phone-only helpers that read matchMedia at load; there is no window here.
+globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
 const load = file => import(pathToFileURL(path.join(__dirname, '..', 'static', file)).href);
 const passed = [];
 const check = (name, fn) => { fn(); passed.push(name); };
@@ -135,6 +137,16 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.equal(M.entryLine({ source: 'kairos-runtime', data: { type: 'runtime.error' } }).tone, 'bad');
     assert.equal(M.entryLine({}).title, 'Event');
     assert.ok(!Object.values(M.SOURCE_LABELS).some(label => /provider|native|trace/i.test(label)), 'no row is labelled as a provider trace');
+  });
+
+  check("a report's lines stay apart when the Inbox gives them one line", () => {
+    const body = '6 images made\n- Saved to Story tiles\n\n* 1 skipped: no source photo';
+    assert.deepEqual(M.reportLines(body), ['6 images made', 'Saved to Story tiles', '1 skipped: no source photo']);
+    assert.equal(M.reportOneLine({ body, snippet: '6 images made - Saved' }), '6 images made · Saved to Story tiles · 1 skipped: no source photo');
+    assert.equal(M.reportOneLine({ body: 'All done.\nNothing failed' }), 'All done. Nothing failed', 'a finished sentence needs no mark');
+    assert.equal(M.reportOneLine({ snippet: 'Only the short words' }), 'Only the short words');
+    assert.equal(M.reportOneLine({}), '');
+    const long = M.reportOneLine({ body: 'word '.repeat(200) }); assert.ok(long.length <= 240 && long.endsWith('…'));
   });
 
   check('every kind has a plain label and none uses an em-dash', () => {

@@ -89,6 +89,8 @@ const stubs = {
   './botsAppBridge.js': 'export const resolveTheme = () => ({}); export const watchTheme = () => ({ disconnect() {} });',
   './makesBridge.js': "export const SANDBOX = 'allow-scripts allow-forms'; export const frameUrl = (id, n, c) => `/api/makes/${id}/frame?v=${n}&channel=${c}`; export const newChannel = () => 'chan1234'; export const newNonce = () => 'n'.repeat(32); export const createMakesBridge = () => ({ destroy() {}, post() {}, handle() {} });",
   './makesPane.js': 'export const fadeIn = () => {};',
+  './chatDeliverableModel.js': fs.readFileSync(path.join(root, 'static/js/chatDeliverableModel.js'), 'utf8'),
+  './makesSideCardModel.js': 'export const stepWords = (n, latest) => `v${n} of ${latest}`;',
 };
 const source = fs.readFileSync(viewerPath, 'utf8').replace(/from '(\.\/[A-Za-z]+\.js)';/g, (whole, name) => {
   assert.ok(stubs[name], `a stub for ${name}`);
@@ -156,6 +158,14 @@ function preloadBridge() {
     await make.refresh({ version: 3 });
     await settle();
     assert.equal(frames().length, 0, `and v3 waits again (${label})`);
+    // The side card's gold Run (makesSideCard.js) is the same click: the version on show, and only that one.
+    make.run();
+    assert.equal(frames().length, 1, `Run in the header mounts v3 (${label})`);
+    assert.ok(frames()[0].src.includes('v=3'), `the frame shows v3 (${label})`);
+    setMake(4);
+    await make.refresh({ version: 4 });
+    await settle();
+    assert.equal(frames().length, 0, `v4 waits for its own click (${label})`);
     make.dispose();
   }
 

@@ -88,6 +88,41 @@ test("the token is kept by the system keychain, and a locked keychain is not a s
   assert.deepEqual(accounts.loadToken(io, "r_0123456789ab"), { missing: true });
 });
 
+// The real files, but one of them refused, as while a virus scanner or another process has it open: for `times` tries.
+const refusing = (name, times) => ({ ...fs, readFileSync(file, ...more) {
+  if (String(file).endsWith(name) && times-- > 0) throw Object.assign(new Error("in use"), { code: "EBUSY" });
+  return fs.readFileSync(file, ...more);
+} });
+
+test("only a file that is not there is empty: a refused one is tried again, and never saved over", () => {
+  const dir = temp(), id = "r_0123456789ab";
+  const kept = accounts.writeStore(fs, dir, { accounts: [row(id)], active: id });
+  assert.deepEqual(accounts.readStore(refusing(accounts.STORE_FILE, 2), dir), kept, "refused for a moment");
+  assert.equal(accounts.readStore(refusing(accounts.STORE_FILE, Infinity), dir).unread, true, "it stays refused: said, never taken for empty");
+  const io = { fs, safeStorage: fakeSafe(), userData: dir };
+  accounts.saveToken(io, id, TOKEN);
+  assert.deepEqual(accounts.loadToken({ ...io, fs: refusing(".bin", 2) }, id), { token: TOKEN });
+  assert.deepEqual(accounts.loadToken({ ...io, fs: refusing(".bin", Infinity) }, id), { locked: true }, "a refused token is not a signed-out account");
+  const since = Date.now();
+  for (let i = 0; i < 20; i += 1) accounts.loadToken({ ...io, fs: refusing(".bin", Infinity) }, id);
+  assert.ok(Date.now() - since < 400, "one that stays refused does not hold up every request");
+
+  const { createRemoteWindows } = require("../electron/remote-windows.js");
+  const ses = { webRequest: { onBeforeSendHeaders() {}, onCompleted() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} };
+  let refused = true;
+  const some = { ...fs, readFileSync(file, ...more) { return (refused ? refusing(accounts.STORE_FILE, Infinity) : fs).readFileSync(file, ...more); } };
+  const open = () => createRemoteWindows({ app: { getPath: () => dir, getVersion: () => "1" }, BrowserWindow: class {}, session: { fromPartition: () => ses },
+    ipcMain: { handle() {}, on() {} }, shell: {}, fs: some, safeStorage: fakeSafe(), windowOptions: () => ({}), getMainWindow: () => null, startLocal() {}, isQuitting: () => false, onChange() {} });
+  const remote = open();
+  assert.deepEqual(remote.accounts(), []);
+  remote.setLocalOn();
+  assert.deepEqual(accounts.readStore(fs, dir), kept, "a save while it is refused leaves the file alone");
+  refused = false;
+  assert.equal(remote.accounts()[0].id, id, "and it is back as soon as it can be read");
+  remote.setLocalOn();
+  assert.deepEqual(accounts.readStore(fs, dir), kept);
+});
+
 test("the header rule's patterns name the host's https origin and its wss twin only", () => {
   assert.deepEqual(accounts.headerFilter(ORIGIN), { urls: ["https://pc.tail1234.ts.net:8422/*", "wss://pc.tail1234.ts.net:8422/*"] });
   assert.deepEqual(accounts.headerFilter(TUNNEL), { urls: ["https://david.kairos-agents.com/*", "wss://david.kairos-agents.com/*"] });
@@ -154,6 +189,14 @@ test("signing in: the first address that answers, every refusal said plainly, an
   assert.equal(calls[0].url, `${ORIGIN}${accounts.SIGN_IN_PATH}`);
   assert.equal(calls[0].redirect, "error", "a redirect is never followed with a password");
   assert.deepEqual(calls[1].body, { username: "david", password: "pw", totp_code: "123456", device_name: "Studio Mac", device_model: "Kairos desktop", app_version: "2.3.0" });
+  // A recovery code typed in the code's place goes as one; an older Kairos there, which knows none, is said plainly.
+  calls.length = 0;
+  result = await accounts.signIn(fetchWith([reply(200, good)]), [ORIGIN], { ...form, totpCode: " abcd-2345 " });
+  assert.equal(result.ok, true);
+  assert.deepEqual([calls[0].body.totp_code, calls[0].body.recovery_code], [null, "abcd-2345"]);
+  result = await accounts.signIn(fetchWith([reply(401, { code: "totp_required", detail: "Enter the two-step code." })]), [ORIGIN], { ...form, totpCode: "ABCD-2345" });
+  assert.deepEqual([result.code, /takes only the code from your authenticator app/.test(result.reason)], ["totp_wrong", true]);
+  calls.length = 0;
   result = await accounts.signIn(fetchWith([reply(404, {}), reply(200, good)]), [ORIGIN, TUNNEL], form);
   assert.equal(result.origin, TUNNEL, "a 404 is not a Kairos with remote accounts: try the next");
   for (const [status, body, code] of [[401, { code: "totp_required", detail: "Enter the two-step code." }, "totp_required"],
@@ -284,7 +327,7 @@ test("the shell page is a local file in the package and builds every word as tex
 test("one isOnHost() answers for every view, and a remote account is not the host", async () => {
   for (const file of ["chatWorkspacePane.js", "googleCalendar.js", "googleWorkspace.js"]) {
     const text = read(`static/js/${file}`);
-    assert.match(text, /import \{ isOnHost \} from '\.\/hostCheck\.js';/, file);
+    assert.match(text, /import \{ isOnHost(?:, \w+)* \} from '\.\/hostCheck\.js';/, file);
     assert.ok(!text.includes("['127.0.0.1', 'localhost', '::1']"), `${file} no longer decides on its own`);
   }
   for (const file of ["connectorsClaude.js", "kipAccess.js", "views/forgeShell.js", "views/settings.js", "settingsSignIns.js", "app.js"]) {
@@ -306,6 +349,17 @@ test("one isOnHost() answers for every view, and a remote account is not the hos
   assert.equal(check.desktopOnlyHere(), false);
   assert.equal(check.hostName(), "your computer");
   delete global.window;
+});
+
+test("a request refused for being away from the Kairos computer is known by the server's own sentences", async () => {
+  const check = await import(require("node:url").pathToFileURL(path.join(ROOT, "static", "js", "hostCheck.js")).href);
+  const server = read("core/route_access.py") + read("core/phone_devices.py");
+  const said = [...server.matchAll(/^DESKTOP_ONLY_MESSAGE\w* = "([^"]+)"/gm)].map(found => found[1]);
+  assert.equal(said.length, 3);
+  assert.deepEqual([...check.AWAY_ANSWERS].sort(), said.sort());
+  for (const text of said) assert.equal(check.refusedAway(new Error(`403: ${text}`)), true);
+  assert.equal(check.refusedAway(new Error("403: Only admins can preview a running app.")), false);
+  assert.equal(check.refusedAway(null), false);
 });
 
 

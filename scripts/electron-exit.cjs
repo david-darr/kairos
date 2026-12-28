@@ -18,4 +18,11 @@ function exitAfterFlush(code) {
   process.stderr.write('', done);
 }
 
+// Electron answers an uncaught error in the main process with an error box that waits for a click, so an unattended run
+// hung until its time limit (2026-12-22). A suite prints it and fails at once instead.
+process.on('uncaughtException', (error) => {
+  console.error('FAIL (uncaught exception): ' + ((error && error.stack) || error));
+  exitAfterFlush(1);
+});
+
 module.exports = { exitAfterFlush };

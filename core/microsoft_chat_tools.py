@@ -8,7 +8,8 @@ the person turned on for it (calendar read or write, files read or write). Bots 
 name in Access, with the account named (core/bot_tool_catalog.py OPT_IN, services/bot_grants.py). Every change asks
 through core/permissions.py with the caller's own admin flag; deleting, sharing, making a link, removing a share and
 invitations (ALWAYS_ASK) ask a person every time in a run or a bot, and in a chat once the turn read outside content.
-An update to an event that already has attendees counts as an invitation: Outlook mails them the change.
+An update to an event that already has attendees counts as an invitation: Outlook mails them the change. Deleting a meeting
+the person organised cancels it for its guests, so it asks under a name of its own, at Full too.
 """
 from __future__ import annotations
 
@@ -53,6 +54,14 @@ def handler_asks(tool: str, args) -> bool:
     return tool == "microsoft_calendar" and args.get("action") == "update" and bool(args.get("event_id"))
 
 
+def _guests_of(event: dict) -> list[str]:
+    """The other people of an event: everyone on it but the one who called it."""
+    address = lambda who: str(((who or {}).get("emailAddress") or {}).get("address") or "")  # noqa: E731
+    host = address(event.get("organizer")).lower()
+    rows = event.get("attendees")
+    return [address(guest) for guest in (rows if isinstance(rows, list) else []) if not host or address(guest).lower() != host]
+
+
 def _emails(value) -> list[str]:
     if isinstance(value, list):
         items = value
@@ -89,38 +98,70 @@ async def execute(area: str, args: dict, ctx: ToolContext) -> str:
         except email_attachments.AttachmentRefused as problem:
             return f"Not run: {problem}"
     if not reading:
-        always = always_ask_name(f"microsoft_{area}", args)
-        if always is None and area == "calendar" and action == "update" and args.get("event_id"):
+        always, asked_with = always_ask_name(f"microsoft_{area}", args), args
+        guests = []
+        if area == "calendar" and action == "update" and args.get("event_id"):
             try:   # an existing meeting's attendees hear about any change: that is an invitation too
                 current = await graph.calendar_event(account, str(args.get("event_id")))
+                there = _guests_of(current)
                 if current.get("attendees"):
-                    always = "microsoft_calendar_invite"
+                    always, asked_with = "microsoft_calendar_invite", {**args, "guests": there}
+                if isinstance(args.get("event"), dict) and "attendees" in args["event"]:
+                    # Outlook takes the list as the whole of it: whoever is not on it any more is told the meeting is cancelled.
+                    stay = {address.lower() for address in _guests_of(graph._event_body(args["event"]))}
+                    guests = [address for address in there if address.lower() not in stay]
+                    always = "microsoft_calendar_cancel" if guests else always
             except graph.MicrosoftError as problem:
                 return f"Not run: {problem}"
+        if area == "calendar" and action == "delete":
+            try:   # Outlook tells the guests of a meeting the person organised that it is cancelled, and that cannot be taken back
+                current = await graph.calendar_event(account, str(args.get("event_id") or ""))
+            except graph.MicrosoftError as problem:
+                return f"Not run: {problem}"
+            if current.get("isOrganizer") is not False:
+                guests = [str((guest.get("emailAddress") or {}).get("address") or "") for guest in current.get("attendees") or []]
+            always = "microsoft_calendar_cancel" if guests else always
         who = graph.label(account)
+        from core import full_autonomy
+        alone = full_autonomy.on_for(ctx.agent_id, ctx.session_id)      # at Full the gate says why it asks
+        from core import unconfirmed
+        # Whoever hears of it: the guests of the meeting as it is, and those the change names.
+        people = sorted({*(asked_with.get("guests") or []), *guests, *(_guests_of(graph._event_body(args["event"])) if isinstance(args.get("event"), dict) else [])})
+        again = unconfirmed.held(owner, "microsoft", area, action, args, people)
         decision = await permissions.decide(
-            surface=ctx.permission_surface, tool=always or f"microsoft_{area}_{action}", arguments=args,
+            surface=ctx.permission_surface, tool=always or f"microsoft_{area}_{action}", arguments=asked_with,
             title=f"Microsoft 365 {area}: {action} ({who})",
-            description=f"This changes {who}'s Microsoft {'calendar' if area == 'calendar' else 'files'}."
-                        + (" Deleting, sharing, links and invitations always ask you." if always else "")
-                        + _detail(area, action, args),
+            description=(f"Check first: {again}\n" if again else "") + f"This changes {who}'s Microsoft {'calendar' if area == 'calendar' else 'files'}."
+                        + (" Deleting, sharing, links and invitations always ask you." if always and not alone else "")
+                        + full_autonomy.cancels_for(guests) + _detail(area, action, args),
             is_admin=ctx.is_admin,
-            force_prompt=bool(always and unattended) or bool(ctx.turn_taint and ctx.turn_taint.tainted))
+            force_prompt=bool(always and unattended) or bool(ctx.turn_taint and ctx.turn_taint.tainted) or bool(again),
+            bot_context={"hold": again} if again else None)
+        if decision.behavior != "allow" and again:
+            return f"Not run: {decision.reason or 'not approved'} It was held: {again} Tell the person; do not make it another way."
         if decision.behavior != "allow":
             return f"Not run: {decision.reason or 'not approved'}" + (
-                " Deleting, sharing, links and invitations always need a person's OK." if always else "")
+                " Deleting, sharing, links and invitations always need a person's OK." if always and not alone else "")
         from core import safety_controls
         held = safety_controls.halted(owner)   # the kill switch may have been turned on while the card waited
         if held:
             return f"Not run: {held}"
         if area == "calendar":   # the blocked list may have changed while an invitation's card waited (review N5)
             try:
-                safety_controls.check_recipients(safety_controls.recipients_in(args), user=owner, what="send")
+                safety_controls.check_recipients(safety_controls.recipients_in(asked_with), user=owner, what="send")
             except safety_controls.Blocked as problem:
                 return f"Not run: {problem}"
     try:
         result = await _run(area, action, args, account, owner)
+        if not reading:
+            unconfirmed.settled(owner, "microsoft", area, action, args, people)
     except graph.MicrosoftError as problem:
+        if problem.reason == "not_confirmed" and not reading:       # never "Not run": that would invite a second try
+            unconfirmed.note(owner, "microsoft", area, action, args, people)
+            what, where = ("event", "calendar") if area == "calendar" else ("change", "file")
+            return (f"Not confirmed: Microsoft took too long to answer. The {what} may still have been made"
+                    + (" and its guests told" if area == "calendar" and (always or "").endswith(("_invite", "_cancel")) else "")
+                    + f". Look at the {where} before you try again, and tell the person.")
         return f"Not run: {problem}"
     except ValueError as problem:   # safety_controls.Blocked: a blocked recipient
         return f"Not run: {problem}"

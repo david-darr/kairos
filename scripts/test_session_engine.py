@@ -256,19 +256,39 @@ class AutoCompactTests(ChatCase):
             await job["task"]
         return reply
 
-    async def test_near_a_full_window_the_summary_is_written_from_the_chat_before_the_message(self):
-        self.fill(90)
+    async def test_with_room_for_the_reply_the_summary_is_written_from_the_chat_before_the_message(self):
+        self.fill(86)   # over the line, and the reply's room (an eighth of the window) still fits
         self.assertEqual(await self.send(), "Nothing open.")
         self.assertEqual(self.compacted, [2], "folded through the 8 messages held before the new one, minus the tail")
         self.assertEqual(self.kept, chat_service.COMPACTION_TAIL_KEEP, "short messages: the usual six are kept")
+        self.assertFalse(session_manager.get_session(self.sid).get("compactions"), "the message went ahead without it")
         # The next message finds it ready and applies it with no model call; nothing is added to the chat.
-        session_manager.set_context_state(self.sid, {"used_tokens": 7372, "percent": 90, "capacity_tokens": 8192})
+        session_manager.set_context_state(self.sid, {"used_tokens": 7045, "percent": 86, "capacity_tokens": 8192})
         shown = [m["content"] for m in session_manager.get_session(self.sid)["messages"]]
         self.assertTrue(await chat_service._compact_if_nearly_full(self.sid))
         session = session_manager.get_session(self.sid)
         self.assertEqual([m["content"] for m in session["messages"]], shown, "the transcript is exactly as it was")
         self.assertEqual(len(session["compactions"]), 1)
         self.assertEqual(self.compacted, [2], "no second summary")
+
+    async def test_without_room_for_the_reply_the_message_waits_and_the_next_fold_takes_only_what_is_new(self):
+        """F146: at 90% of 8,192 tokens about 800 are left, less than the reply's room (compaction_fit_estimate)."""
+        self.fill(90)
+        self.assertEqual(await self.send(), "Nothing open.")
+        session = session_manager.get_session(self.sid)
+        self.assertEqual([c["through_index"] for c in session["compactions"]], [2], "applied before this message went in")
+        self.assertEqual([m["content"] for m in session["messages"][8:]], ["next", "Nothing open."], "no notice in the chat")
+        # This turn's own request was measured small, so nothing folds again until one is measured over the line.
+        self.assertFalse(await chat_service._compact_if_nearly_full(self.sid))
+        self.assertEqual(self.compacted, [2])
+        session_manager.set_context_state(self.sid, {"used_tokens": 7372, "percent": 90, "capacity_tokens": 8192})
+        self.assertTrue(await chat_service._compact_if_nearly_full(self.sid))
+        self.assertEqual(self.compacted, [2, 4], "from the last fold to the six newest: never the same messages twice")
+        self.assertIsNone(session_manager.get_session(self.sid)["context_state"], "the reading from before the fold is gone")
+        # Measured full once more with nothing said since: there is nothing to fold, so no summary is paid for.
+        session_manager.set_context_state(self.sid, {"used_tokens": 7372, "percent": 90, "capacity_tokens": 8192})
+        self.assertFalse(await chat_service._compact_if_nearly_full(self.sid))
+        self.assertEqual(self.compacted, [2, 4])
 
     async def test_long_recent_messages_are_not_all_kept(self):
         """Found live: six long kept messages left an 8,192-token chat at 96%

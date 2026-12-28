@@ -70,7 +70,7 @@
   .kairos-redesign .ms-drawer-nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
   .kairos-redesign .ms-drawer-row {
     position: relative; display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 12px;
-    border: 0; border-radius: 16px; background: transparent; color: var(--rd-ink);
+    border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink);
     font: 500 16px/1.2 var(--rd-font-ui); text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
   .kairos-redesign .ms-drawer-row[hidden] { display: none; }
@@ -94,7 +94,7 @@
   .kairos-redesign .ms-drawer-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--rd-line); }
   .kairos-redesign .ms-drawer-profile {
     flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 6px;
-    border: 0; border-radius: 16px; background: transparent; color: var(--rd-ink); font: 500 15px var(--rd-font-ui); text-align: left; cursor: pointer;
+    border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font: 500 15px var(--rd-font-ui); text-align: left; cursor: pointer;
   }
   .kairos-redesign .ms-drawer-avatar {
     flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;

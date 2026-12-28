@@ -14,9 +14,9 @@ group.add_argument('--app-group')
 group.add_argument('--without-app-groups', action='store_true')
 args = parser.parse_args()
 if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', args.bundle_id):
-    parser.error('Use a reverse-domain bundle identifier, such as com.david.kairos')
+    parser.error('Use a reverse-domain bundle identifier, such as com.example.kairos')
 if args.app_group and not re.fullmatch(r'group\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', args.app_group):
-    parser.error('Use a group identifier, such as group.com.david.kairos')
+    parser.error('Use a group identifier, such as group.com.example.kairos')
 project = Path(__file__).resolve().parent / 'KairosMobile.xcodeproj/project.pbxproj'
 text = project.read_text(encoding='utf-8')
 text = re.sub(r'PRODUCT_BUNDLE_IDENTIFIER = "([^"]+)";',

@@ -260,7 +260,12 @@ export function mountSlashSuggestions(input, inputTop, ctx) {
     list.hidden = false; input.setAttribute('aria-expanded', 'true');
     input.setAttribute('aria-activedescendant', `${list.id}-option-${active}`);
   };
-  const update = () => {
+  // True until something is typed: words put back (chatDrafts.js) may be there before this is, and open no list, also not
+  // when the commands refresh.
+  let restored = true;
+  const update = event => {
+    if (event) restored = !!event.detail?.restored;
+    if (restored) { hide(); return; }
     const match = /^\/([^\s/]*)$/.exec(input.value);
     if (!match || input.selectionStart !== input.selectionEnd) { hide(); return; }
     results = visibleCommands(ctx).filter(([name]) => name.startsWith(match[1].toLowerCase())); active = 0;

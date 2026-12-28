@@ -53,7 +53,12 @@ _channels: dict = {}          # account id -> Channel
 
 
 class MacUnavailable(Exception):
-    """A call that cannot reach the Mac, or that the Mac did not finish; the text is for the model and the person."""
+    """A call that cannot reach the Mac, or that the Mac did not finish; the text is for the model and the person.
+    `not_sent`: it is certain that nothing left for the Mac, so an approval it carried has not been used."""
+
+    def __init__(self, text: str, *, not_sent: bool = False):
+        super().__init__(text)
+        self.not_sent = not_sent
 
 
 class Channel:
@@ -87,9 +92,9 @@ class Channel:
     async def request(self, source: str, message: dict, timeout: float) -> dict:
         async with self.locks[source]:
             if self.closed:
-                raise MacUnavailable(OFFLINE)
+                raise MacUnavailable(OFFLINE, not_sent=True)
             if message["type"] == "call" and message["tool"] not in self.tools():
-                raise MacUnavailable(_off_text(self, source))
+                raise MacUnavailable(_off_text(self, source), not_sent=True)
             call_id = uuid.uuid4().hex
             future = self.loop.create_future()
             self.pending[call_id] = (future, source)
@@ -198,7 +203,7 @@ async def call(account: str, name: str, args: dict, approval: dict | None = None
             raise MacUnavailable("This needs your approval first, so it was not sent to your Mac.")
     channel = _channel(account)
     if channel is None:
-        raise MacUnavailable(OFFLINE)
+        raise MacUnavailable(OFFLINE, not_sent=True)
     source = mac_tools.source_of(name)
     message = {"type": "call", "tool": name, "args": args, "approval": approval if name in ASKING else None}
     answer = await _on_channel_loop(channel, lambda: channel.request(source, message, mac_tools.timeout_of(name)))

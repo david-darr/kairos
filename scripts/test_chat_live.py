@@ -17,7 +17,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 fixture_path = Path(__file__).resolve().parents[1] / "data" / f"test-chat-live-{os.getpid()}"
-fixture_path.mkdir(mode=0o777)
+shutil.rmtree(fixture_path, ignore_errors=True)   # of an ended run whose process number came round again
+fixture_path.mkdir(mode=0o777, parents=True)
 os.environ["JARVIS_DATA_DIR"] = str(fixture_path)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -30,6 +31,7 @@ from services import chat_live, chat_service
 
 app = FastAPI()
 app.include_router(chat_routes.router)
+SECRET = "What the note itself says"   # the text read for the model: never part of a live packet
 ENDPOINT = {"id": "local-test", "name": "Test model", "kind": "local", "model": "test"}
 
 
@@ -98,6 +100,18 @@ class LiveChatTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.fail(f"live turn did not reach the expected state: {chat_live.snapshot()}")
 
+    async def test_a_window_that_lost_the_answer_asks_whether_its_message_was_taken(self):
+        ask = lambda number, chat=None: self.client.get("/api/chat/live/taken", params={"session_id": chat or self.session_id, "request_id": number})
+        self.assertEqual((await ask("sent-0001")).json(), {"taken": False})
+        sent = await self.client.post("/api/chat/live", json={"session_id": self.session_id, "message": "Hello", "request_id": "sent-0001"})
+        self.assertEqual(sent.status_code, 200)
+        self.assertEqual((await ask("sent-0001")).json(), {"taken": True})      # while it runs
+        self.assertEqual((await ask("sent-0002")).json(), {"taken": False})     # the same words, sent with another number, are another message
+        self.brain.continue_reply.set()
+        await chat_live._tasks.get(self.session_id, asyncio.sleep(0))
+        self.assertEqual((await ask("sent-0001")).json(), {"taken": True})      # and when it is over
+        self.assertEqual((await ask("sent-0001", "f" * 12)).status_code, 404)
+
     async def test_two_viewers_and_departure_do_not_stop_reply(self):
         first, initial = chat_live.subscribe()
         second, _ = chat_live.subscribe()
@@ -117,6 +131,59 @@ class LiveChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session_manager.get_session(self.session_id)["messages"][-1]["content"],
                          "First half and second half")
         chat_live.unsubscribe(second)
+
+    async def test_a_rename_reaches_the_turn_that_is_working_and_the_one_that_just_ended(self):
+        from core.middleware import require_user
+        from routes import session_routes
+        web = FastAPI()
+        web.include_router(session_routes.router)
+        web.dependency_overrides[require_user] = lambda: "local"
+        title = lambda: chat_live.snapshot()["runs"][self.session_id]["sessionTitle"]
+        viewer, _ = chat_live.subscribe()
+        chat_live.start(self.session_id, "Plan the launch for Friday", [], True, "", [])
+        self.assertEqual(title(), "Plan the launch for Friday", "a new chat's first turn has the name its first message gives it")
+        await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["text"] == "First half")
+        self.assertEqual(session_manager.get_session(self.session_id)["title"], title())
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://test") as client:
+            path = f"{session_routes.router.prefix}/{self.session_id}"
+            self.assertEqual((await client.patch(path, json={"title": "Launch plan"})).status_code, 200)
+            self.assertEqual(title(), "Launch plan")
+            told = [p for p in list(viewer._queue) if p.get("changes", {}).get("sessionTitle")]
+            self.assertEqual([p["changes"] for p in told], [{"sessionTitle": "Launch plan"}], "every open window is told")
+            await client.patch(path, json={"title": "Launch plan"})
+            self.assertEqual(len([p for p in list(viewer._queue) if p.get("changes", {}).get("sessionTitle")]), 1, "the same name says nothing")
+            self.brain.continue_reply.set()
+            await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["status"] == "done")
+            await client.patch(path, json={"title": "Launch, final"})
+        run = chat_live.snapshot()["runs"][self.session_id]
+        self.assertEqual((run["sessionTitle"], run["status"], run["text"]), ("Launch, final", "done", "First half and second half"))
+        chat_live.unsubscribe(viewer)
+
+    async def test_a_bots_thread_renamed_tells_its_turn_too(self):
+        from services import bot_threads
+        with patch.object(chat_live, "renamed") as told, patch.object(bot_threads, "_row", return_value={}):
+            session = session_manager.get_session(self.session_id)
+            with patch.object(bot_threads, "require_thread", return_value=session, create=True):
+                bot_threads.update_thread({"id": session.get("agent_id")}, self.session_id, {"title": "New name"})
+        told.assert_called_once_with(self.session_id)
+
+    async def test_a_window_that_did_not_send_the_message_gets_its_chips(self):
+        """The bubble there is drawn from the live turn: without the chips it showed their raw "@note: …" line."""
+        viewer, _ = chat_live.subscribe()
+        chips = [{"kind": "note", "id": "Plan.md", "session_id": None, "label": "Plan"}]
+        chat_live.start(self.session_id, "Read it\n\n@note: Plan", [], True, SECRET, chips)
+        started = next(p for p in list(viewer._queue) if p["type"] == "started")
+        self.assertEqual(started["run"]["references"], chips)
+        self.assertEqual(chat_live.snapshot()["runs"][self.session_id]["references"], chips, "a window opened meanwhile")
+        self.assertNotIn(SECRET, json.dumps(started["run"]))
+        self.brain.continue_reply.set()
+        await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["status"] == "done")
+        await self.wait_for(lambda: not chat_service.is_busy(self.session_id))
+        saved = next(m for m in session_manager.get_session(self.session_id)["messages"] if m["role"] == "user")
+        self.assertEqual(saved["references"], chips, "the same as is saved with the message")
+        chat_live.start(self.session_id, "No chips", [], True, "", [])
+        self.assertNotIn("references", chat_live.snapshot()["runs"][self.session_id])
+        chat_live.unsubscribe(viewer)
 
     async def test_closing_event_feed_only_unsubscribes_viewer(self):
         response = await chat_routes.live_chat_events(user="local")

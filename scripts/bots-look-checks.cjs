@@ -171,7 +171,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     // -- Appearance change repaints ------------------------------------------------
     const paint = () => js(`(() => { const host = document.getElementById('bots-look-scratch'); const body = host.querySelector('.bots-card-body');
       return { card: getComputedStyle(body).backgroundColor, ink: getComputedStyle(host.querySelector('.bots-row-title')).color, app: getComputedStyle(host).backgroundColor }; })()`);
-    await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))`);
+    await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))`);
     await delay(150);
     const light = await paint();
     await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#1f1d24' }))`);

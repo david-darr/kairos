@@ -41,13 +41,15 @@
    fold's resting tab and the notice below. */
 *{box-sizing:border-box} /* content-box padding once pushed the card past the window's left edge */
 html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;user-select:none}
+/* The app's scrollbar (style.css, which this window does not load), in the card's own ink. */
+*::-webkit-scrollbar{width:12px;height:12px}*::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent}*::-webkit-scrollbar-button{display:none;width:0;height:0}*::-webkit-scrollbar-thumb{min-height:40px;border-radius:999px;border:4px solid transparent;background-clip:padding-box;background-color:color-mix(in srgb,currentColor 18%,transparent)}*:hover::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,currentColor 30%,transparent)}*::-webkit-scrollbar-thumb:hover,*::-webkit-scrollbar-thumb:active{border-width:3px;background-color:color-mix(in srgb,currentColor 55%,transparent)}
 body{font-family:var(--k-font-sans);color:var(--n-text)}
 #root{position:relative;width:100%;height:100%}
 
 /* The usage card, opened by a reading in the notch and placed by static/js/usage-overlay.js (placeCard).
    The 246 width matches the upstream spec. */
-#card{position:absolute;width:246px;max-width:calc(100% - 16px);background:var(--n-card);border-radius:16px;padding:16px;
-  overflow-wrap:anywhere;max-height:calc(100% - 16px);overflow-x:hidden;overflow-y:auto;scrollbar-width:thin; /* actions stay reachable in a tall card */
+#card{position:absolute;width:246px;max-width:calc(100% - 16px);background:var(--n-card);border-radius:var(--k-r);padding:16px;
+  overflow-wrap:anywhere;max-height:calc(100% - 16px);overflow-x:hidden;overflow-y:auto; /* actions stay reachable in a tall card */
   display:none}
 #card.show{display:block}
 .c-head .mark{display:inline-block;width:16px;height:16px;color:var(--n-text);margin-right:2px}
@@ -74,7 +76,7 @@ body.folded #rest{opacity:1;transition:opacity var(--rd-dur-fade) var(--rd-ease)
 
 /* A transient message on the page itself (CodeNotch styles its own elsewhere) */
 #notice{position:absolute;left:10px;right:100px;bottom:10px;margin-left:auto;max-width:246px;
-  background:var(--n-card);border:1px solid var(--n-line);border-radius:10px;padding:8px 10px;font-size:11px;color:var(--n-text-dim);
+  background:var(--n-card);border:1px solid var(--n-line);border-radius:var(--k-r);padding:8px 10px;font-size:11px;color:var(--n-text-dim);
   opacity:0;transition:opacity var(--rd-dur-fade) var(--rd-ease);pointer-events:none}
 #notice.show{opacity:1}
 body[data-edge="left"] #notice{left:100px;right:10px;margin-left:0;margin-right:auto}
@@ -144,19 +146,19 @@ body[data-edge="top-centre"] #notch-shell.expanded{border-radius:0 0 30px 30px;b
 .n-word{cursor:default;white-space:nowrap;max-width:210px;overflow:hidden;text-overflow:ellipsis}
 .n-word-more{flex:none;font-variant-numeric:tabular-nums}
 .n-row{display:flex;gap:10px}
-.n-now{flex:0 0 330px;min-width:0;display:flex;align-items:center;gap:16px;padding:16px;border-radius:22px;background:var(--n-tile)}
+.n-now{flex:0 0 330px;min-width:0;display:flex;align-items:center;gap:16px;padding:16px;border-radius:var(--k-r);background:var(--n-tile)}
 .n-lines{display:flex;flex-direction:column;gap:6px;min-width:0}
 .n-lines span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .n-quiet{font-size:12px;opacity:.4}
 .n-quiet:empty{display:none}
 .n-current{font-size:16px;font-weight:500}
-.n-chips{flex:1;min-width:0;padding:14px;border-radius:22px;background:var(--n-tile);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:center}
+.n-chips{flex:1;min-width:0;padding:14px;border-radius:var(--k-r);background:var(--n-tile);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-content:center}
 .n-chip{--tint:var(--n-watch);display:flex;align-items:center;gap:8px;min-width:0;padding:8px 12px;border-radius:999px;font-size:13px;white-space:nowrap;
   background:color-mix(in srgb,var(--tint) 14%,transparent);color:color-mix(in srgb,var(--tint) 45%,var(--n-text))}
 .n-chip[data-tone="rest"]{background:color-mix(in srgb,var(--n-text) 6%,transparent);color:color-mix(in srgb,var(--n-text) 50%,transparent)}
 .n-chip-text{overflow:hidden;text-overflow:ellipsis}
 .n-empty{grid-column:1 / -1;font-size:13px;color:color-mix(in srgb,var(--n-text) 50%,transparent)}
-.n-rail{flex:0 0 40px;padding:8px 0;border-radius:22px;background:var(--n-tile);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.n-rail{flex:0 0 40px;padding:8px 0;border-radius:var(--k-r);background:var(--n-tile);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
 .n-rail[hidden]{display:none}
 .n-rail .n-dim{opacity:.4}
 
@@ -195,7 +197,7 @@ body[data-edge="top-centre"].notch-reduced #notch-shell *{animation:none!importa
 @media(prefers-reduced-motion:reduce){.n-current.n-shimmer{animation:none}.n-glow-layer{transition-duration:var(--rd-dur-tap)}}
 
 /* Rail mode: a panel takes the left card's place and the chips fold to the rail */
-.n-takeover{flex:1;min-width:0;border-radius:22px;background:var(--n-tile);overflow:hidden;--kip-eye:var(--n-tile)}
+.n-takeover{flex:1;min-width:0;border-radius:var(--k-r);background:var(--n-tile);overflow:hidden;--kip-eye:var(--n-tile)}
 .n-takeover[hidden],.n-row.n-rail-mode :is(.n-now,.n-chips){display:none}
 
 .n-panel{display:flex;align-items:center;gap:16px;min-height:132px;padding:16px 18px}
@@ -224,7 +226,7 @@ body[data-edge="top-centre"].notch-reduced #notch-shell *{animation:none!importa
 .n-options .n-act{max-width:220px;background:color-mix(in srgb,var(--n-text) 6%,transparent)}
 .n-options .n-act[aria-pressed="true"]{background:var(--n-text);border-color:var(--n-text);color:var(--n-shell)}
 .n-options .n-opt-other{border-style:dashed}
-.n-other{height:36px;padding:0 12px;border-radius:12px;border:1px solid color-mix(in srgb,var(--n-text) 25%,transparent);background:transparent;color:var(--n-text);font:inherit;font-size:13px}
+.n-other{height:36px;padding:0 12px;border-radius:var(--k-r);border:1px solid color-mix(in srgb,var(--n-text) 25%,transparent);background:transparent;color:var(--n-text);font:inherit;font-size:13px}
 .n-other[hidden]{display:none}
 .n-other:focus-visible{outline:2px solid var(--n-watch);outline-offset:1px}
 button.n-chip{border:0;font:inherit;cursor:pointer;text-align:left}
@@ -242,7 +244,7 @@ body.notch-light #notch-shell.expanded .n-panel-note[data-tone="good"]{color:var
    static/js/notchComposer.js). */
 .n-drop{padding:14px}
 .n-drop-slot{flex:1;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;
-  border-radius:20px;border:1.5px dashed color-mix(in srgb,var(--n-watch) 55%,transparent)}
+  border-radius:var(--k-r);border:1.5px dashed color-mix(in srgb,var(--n-watch) 55%,transparent)}
 .n-drop-slot kairos-mascot{width:54px;height:54px}
 .n-drop-kinds{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
 .n-drop-kind{padding:3px 10px;border-radius:999px;font-size:11px;background:color-mix(in srgb,var(--n-text) 8%,transparent);color:color-mix(in srgb,var(--n-text) 72%,transparent)}
@@ -299,7 +301,7 @@ body.notch-light #notch-shell.expanded .n-panel-note[data-tone="good"]{color:var
 #notch-panel[data-layout="quiet"] .n-row{display:none}
 #notch-panel[data-layout="quiet"] .nq-view{display:grid;grid-template-columns:300px minmax(0,1fr) 112px;gap:10px}
 #notch-panel[data-layout="quiet"] .nq-view.nq-no-mid{grid-template-columns:minmax(0,1fr) 112px}
-.nq-tile{border-radius:22px;background:var(--n-tile)}
+.nq-tile{border-radius:var(--k-r);background:var(--n-tile)}
 .nq-label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:color-mix(in srgb,var(--n-text) 45%,transparent)}
 .nq-sub{font-size:12px;color:color-mix(in srgb,var(--n-text) 60%,transparent)}
 .nq-kip-tile{display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:18px;min-width:0}
@@ -310,13 +312,13 @@ body.notch-light #notch-shell.expanded .n-panel-note[data-tone="good"]{color:var
 .nq-kip #notch-kip-large,body:is([data-edge="left"],[data-edge="right"]) #notch-kip-large{width:64px;height:64px;margin:-4px}
 .nq-counts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;font-size:11px;color:color-mix(in srgb,var(--n-text) 60%,transparent)}
 .nq-counts b{display:block;font-size:20px;font-weight:500;color:var(--n-text)}
-.nq-line{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px;border-radius:16px;background:color-mix(in srgb,var(--n-text) 5%,transparent)}
+.nq-line{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px;border-radius:var(--k-r);background:color-mix(in srgb,var(--n-text) 5%,transparent)}
 .nq-line-text{flex:1 1 auto;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nq-line .nq-sub{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .nq-dot{flex:none;width:12px;height:12px;border-radius:999px;background:var(--dot)}
 .nq-mid{display:flex;flex-direction:column;gap:10px;min-width:0}
 .nq-next{display:flex;align-items:center;gap:14px;padding:14px 16px}
-.nq-next-mark{flex:none;width:40px;height:40px;border-radius:12px;background:color-mix(in srgb,var(--n-watch) 14%,transparent);color:var(--n-watch);display:flex;align-items:center;justify-content:center}
+.nq-next-mark{flex:none;width:40px;height:40px;border-radius:var(--k-r);background:color-mix(in srgb,var(--n-watch) 14%,transparent);color:var(--n-watch);display:flex;align-items:center;justify-content:center}
 .nq-next-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .nq-next-title{font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nq-next-copy .nq-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -378,7 +380,7 @@ body:is([data-edge="left"],[data-edge="right"]) #notch-shell #notch-cluster:not(
 body:is([data-edge="left"],[data-edge="right"]) #notch-shell.expanded > #notch-panel{display:flex;flex-direction:column;gap:10px;width:380px;padding:14px}
 body:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-top{flex-wrap:wrap;row-gap:10px}
 body:is([data-edge="left"],[data-edge="right"]) #notch-panel .ns-new{display:flex;order:2;margin-left:auto}
-body:is([data-edge="left"],[data-edge="right"]) #notch-panel #notch-readings{order:3;flex:1 1 100%;margin-left:0;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:16px;background:var(--n-tile)}
+body:is([data-edge="left"],[data-edge="right"]) #notch-panel #notch-readings{order:3;flex:1 1 100%;margin-left:0;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:var(--k-r);background:var(--n-tile)}
 body:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-row{flex-direction:column;gap:10px}
 body:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-now{flex:none;padding:16px}
 body:is([data-edge="left"],[data-edge="right"]) #notch-panel .n-chips{grid-template-columns:minmax(0,1fr);padding:12px;gap:8px}

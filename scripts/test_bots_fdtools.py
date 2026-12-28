@@ -26,6 +26,8 @@ ARGS = {
     "fd_suggest": {"title": "Read notes", "source": {"app": "mail", "ref": "m1"}},
     "fd_save_draft": {"to": "a@example.com", "subject": "Hello", "body": "Draft words"},
     "fd_chips": {"options": ["Tomorrow", "Next week"]},
+    "fd_remind": {"what": "The press kit", "when": (__import__("datetime").datetime.utcnow()
+                  + __import__("datetime").timedelta(days=1)).strftime("%Y-%m-%d 15:00")},
 }
 
 
@@ -67,7 +69,8 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.draft.called)
 
     async def test_every_tool_clean_call_uses_real_broker(self):
-        with patch.object(permissions, "decide", wraps=permissions.decide) as gate:
+        from services import kip_reminders   # fd_remind's host feature (kip_reminders) is off by default
+        with patch.object(permissions, "decide", wraps=permissions.decide) as gate, patch.object(kip_reminders, "enabled", return_value=True):
             for spec in tools.TOOLS:
                 with self.subTest(tool=spec["name"]):
                     self.ctx.turn_taint.reset()
@@ -91,12 +94,16 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.start.called or self.suggestions.called or self.draft.called)
 
     async def test_tainted_routing_and_start_only_suggest(self):
+        """Without full_autonomy. With it the work starts and keeps the mark: test_full_autonomy_words.py."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         self.ctx.turn_taint.mark("mail")
-        with patch("services.agent_handoff.assign") as assign, patch("services.forge_sessions.forge_sessions.create") as forge:
+        with patch("services.agent_handoff.assign") as assign, patch("services.agent_handoff.assign_typed") as typed, \
+                patch("services.forge_sessions.forge_sessions.create") as forge:
             for name in ("fd_route", "fd_start_task", "fd_make", "fd_forge_propose"):
                 result = json.loads(await self.call(name))
                 self.assertIn("suggestion", result)
-            self.assertFalse(assign.called or forge.called or self.start.called)
+            self.assertFalse(assign.called or typed.called or forge.called or self.start.called)
         self.assertEqual(self.suggestions.call_count, 4)
         self.assertEqual(self.suggestions.call_args_list[0].args[0], "Hand this to Writer?")
 
@@ -104,6 +111,7 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
         result = await self.call("fd_route")
         self.assertIn("Assigned to Writer", result)
         assigned = next(c for c in task_service.list_tasks() if c.get("agent_id") == self.peer["id"])
+        self.assertIn(assigned["id"], result, "the reply text is unchanged for the model")
         self.assertEqual(assigned["requester"]["session_id"], self.sid)
         self.assertEqual(assigned["assignment_chain"], [self.bot["id"], self.peer["id"]])
         self.assertIn("Constraints:\nShort", assigned["prompt"])
@@ -172,15 +180,19 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
             session = session_manager.create_session(f"Research {i}", owner_user="david")
             session_manager.append_message(session["id"], "assistant", "x" * 200)
         foreign = session_manager.create_session("Research private", owner_user="other")
-        output = await self.call("fd_find_chat")
-        self.assertIn("<<<UNTRUSTED-", output)
-        self.assertTrue(self.ctx.turn_taint.tainted)
-        payload = json.loads(output.splitlines()[2])
-        self.assertEqual(len(payload), routing.FIND_CHAT_LIMIT)
-        self.assertEqual(routing.FIND_CHAT_LIMIT, 10)
-        self.assertTrue(all(len(hit["preview"]) == 120 for hit in payload))
-        self.assertNotIn(foreign["id"], output)
-        self.assertNotIn("private", output)
+        # Up to 10 chats whether or not Kip's full access is on (2.3.3 raised it for everyone).
+        from services import kip_full_access
+        for full in (True, False):
+            with patch.object(kip_full_access, "enabled", return_value=full):
+                output = await self.call("fd_find_chat")
+            self.assertIn("<<<UNTRUSTED-", output)
+            self.assertTrue(self.ctx.turn_taint.tainted)
+            payload = json.loads(output.splitlines()[2])
+            self.assertEqual(len(payload), routing.FIND_CHAT_LIMIT, f"full access {full}")
+            self.assertEqual(routing.FIND_CHAT_LIMIT, 10)
+            self.assertTrue(all(len(hit["preview"]) == 120 for hit in payload))
+            self.assertNotIn(foreign["id"], output)
+            self.assertNotIn("private", output)
 
     async def find(self, query):
         output = await self.call("fd_find_chat", {"query": query})
@@ -196,10 +208,16 @@ class FrontDeskToolsCase(unittest.IsolatedAsyncioTestCase):
         answered = session_manager.create_session("Another chat", owner_user="david")
         session_manager.append_message(answered["id"], "user", "Hello")
         session_manager.append_message(answered["id"], "assistant", "The budget review is due Friday.")
-        self.assertEqual(await self.find("budget review"), ["Review of the Q3 budget", "New chat"],
-                         "title matches first, then a first message; never the assistant's words")
-        self.assertEqual(await self.find("Q3, Budget!"), ["Review of the Q3 budget", "New chat"])
-        self.assertEqual(await self.find("budget holiday"), [], "every word, not any")
+        from services import kip_full_access
+        with patch.object(kip_full_access, "enabled", return_value=False):
+            self.assertEqual(await self.find("budget review"), ["Review of the Q3 budget", "New chat"],
+                             "title matches first, then a first message; never the assistant's words")
+            self.assertEqual(await self.find("Q3, Budget!"), ["Review of the Q3 budget", "New chat"])
+            self.assertEqual(await self.find("budget holiday"), [], "every word, not any")
+        with patch.object(kip_full_access, "enabled", return_value=True):
+            self.assertEqual(await self.find("budget review"), ["Review of the Q3 budget", "New chat", "Another chat"],
+                             "full access: then anything said in the chat")
+            self.assertEqual(await self.find("budget holiday"), [])
 
     async def test_find_chat_counts_a_chat_with_no_owner_as_the_default_accounts_only(self):
         from core import auth

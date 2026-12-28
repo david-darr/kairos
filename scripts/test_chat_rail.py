@@ -18,6 +18,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 fixture_path = ROOT / "data" / f"test-chat-rail-{os.getpid()}"
+shutil.rmtree(fixture_path, ignore_errors=True)   # of an ended run whose process number came round again
 fixture_path.mkdir(parents=True, exist_ok=True)
 os.environ["JARVIS_DATA_DIR"] = str(fixture_path)
 os.environ.pop("AUTH_ENABLED", None)

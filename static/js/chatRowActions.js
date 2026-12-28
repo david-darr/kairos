@@ -2,6 +2,7 @@
 // (chatHistoryPopout.js) and the sidebar's Recent and Active lists (sidebarNav.js), 2026-12-09. Each action reuses the chat
 // list's own routes, confirmations and rename (views/chat.js); showConversationMenu adds Open and Open in new window.
 import { api } from './api.js';
+import { ARCHIVE_ICONS, archiveChats, archiveIsOn } from './chatArchive.js';
 import { showConversationMenu } from './redesignConversations.js';
 import { canSplit, openSideChat, sideChatSessionId } from './sideChat.js';
 
@@ -12,8 +13,9 @@ import { canSplit, openSideChat, sideChatSessionId } from './sideChat.js';
  * @param {() => any} o.reload       reads the list again and redraws it
  * @param {() => (object[]|Promise<object[]>)} o.projects  the projects, for Move to Project
  * @param {() => void} [o.beforeSide]  runs before Open side by side (the popout closes unless Keep open)
+ * @param {(() => void)|null} [o.select]  starts choosing several chats at once (the Chats card, while chats can be archived)
  */
-export function chatRowActions({ session, row, reload, projects, beforeSide = () => {} }) {
+export function chatRowActions({ session, row, reload, projects, beforeSide = () => {}, select = null }) {
   const forge = !!(session?.is_forge || session?.forge);
   return [
     { label: 'Rename', icon: '✎', run: async () => {
@@ -52,6 +54,9 @@ export function chatRowActions({ session, row, reload, projects, beforeSide = ()
     ...(!forge && canSplit() && ['chat', 'home'].includes(document.documentElement.dataset.view) && sideChatSessionId() !== session.id
       && document.querySelector('#chat-messages')?.dataset.sessionId !== session.id
       ? [{ label: 'Open side by side', icon: '◫', run: () => { beforeSide(); openSideChat(session.id); } }] : []),
+    ...(select && archiveIsOn() ? [{ label: 'Select', svg: ARCHIVE_ICONS.select, run: select }] : []),
+    // Archive asks nothing; its notice has Undo (chatArchive.js). Forge keeps its own sessions.
+    ...(!forge && archiveIsOn() ? [{ label: 'Archive', svg: ARCHIVE_ICONS.archive, run: () => archiveChats([session]) }] : []),
     { label: 'Delete', icon: '×', danger: true, run: async () => {
       const chat = await import('./views/chat.js');
       // Resolves true once the chat is gone and the list has been read again (the sidebar then moves focus on).

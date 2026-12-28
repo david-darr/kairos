@@ -62,13 +62,17 @@ function watchText(bar, input) {
 }
 
 // Send or Stop. The icon is swapped only when the mode really changes: a new <svg> restarts its pop-in (redesign-chat.css), and this
-// runs on every streamed chunk in Chats.
+// runs on every streamed chunk in Chats. Only a swapped one pops in (.is-swapped): on a new page the arrow is there with the bar, and so
+// it is where the same bar goes to another conversation (sendMoved): Stop there and Send here is no reply that ended.
+const movedTo = new WeakSet();
+export const sendMoved = send => { if (send) movedTo.add(send); };
 export function paintSend(send, busy) {
   if (!send) return;
   const mode = busy ? 'stop' : 'send';
-  const changed = send.dataset.mode !== mode || !send.firstChild;
+  const moved = movedTo.delete(send), before = moved ? '' : send.dataset.mode, changed = send.dataset.mode !== mode || !send.firstChild;
   send.dataset.mode = mode;
   send.title = busy ? 'Stop' : 'Send';
   send.setAttribute('aria-label', busy ? 'Stop response' : 'Send message');
-  if (changed) { send.replaceChildren(); send.insertAdjacentHTML('beforeend', busy ? BAR_ICONS.stop : BAR_ICONS.send); }
+  if (changed) { send.classList.toggle('is-swapped', !!before); send.replaceChildren(); send.insertAdjacentHTML('beforeend', busy ? BAR_ICONS.stop : BAR_ICONS.send); }
+  else if (moved) send.classList.remove('is-swapped');
 }

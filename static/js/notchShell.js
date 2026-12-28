@@ -5,9 +5,11 @@ import { shortReading, PROVIDERS, SIGN_IN } from './quotaReadings.js';
 import { kipStyleOf } from './kipStyle.js';
 import { chatRows, taskRows } from './notchSteps.js';
 import { createGlow } from './notchGlow.js';
-import { approvalPanel, cliPanel, questionPanel, errorPanel, recoveringPanel, donePanel, createTakeover } from './notchPanels.js';
+import { approvalPanel, cliPanel, questionPanel, errorPanel, recoveringPanel, donePanel, replyPanel, noticePanel, createTakeover } from './notchPanels.js';
 import { watchDrags, dropPanel } from './notchDrop.js';
 import { createComposer } from './notchComposer.js';
+import { providerOf } from './notchComposerBar.js';
+import { createNotchCall } from './notchCall.js';
 import { ICONS } from './notchIcons.js';
 import { modelLogo, logoRing } from './notchModelMarks.js';
 import { createQuietView, createQuietData, layoutFor, workingAgents } from './notchQuiet.js';
@@ -54,6 +56,10 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   // Their SVG arcs have no size or hiding rules in the shell's stylesheet.
   for (const id of ['tail', 'move', 'orb', 'pill']) document.getElementById(id)?.remove();
   const shell = build('section'); shell.id = 'notch-shell'; shell.setAttribute('aria-label', 'Kairos notch');
+  // What the host offers the notch (GET /api/notch/features, host features notch_redesign, notch_actions,
+  // notch_calls, kip_notices; on by default). Off, the notch is the 2.3 notch unchanged.
+  const flags = { redesign: false, actions: false, calls: false, notices: false };
+  const v2 = () => flags.redesign;
   const kip = (size, id) => { const face = createMascot({ state: 'idle', size, spec: KAIROS_SPEC }); face.id = id; return face; };
 
   // Collapsed: Kip on its halo, then either the usage rings and agent dots
@@ -67,12 +73,15 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   const signal = build('span'); signal.id = 'notch-signal';
   const cluster = build('span'); cluster.id = 'notch-cluster';
   bar.append(halo, usage, status, signal, cluster);
+  // A call in the notch (host feature notch_calls, with "Show calls in the notch" on): its own collapsed row and panel.
+  const call = createNotchCall({ bridge, onChange: () => renderActivity(), setFocus: on => bridge.setFocus?.(!!on) });
+  bar.append(call.bar);
 
   // Expanded: the status row, then the Kip card (or a panel in its place),
   // the agent chips and the rail.
   const panel = build('div'); panel.id = 'notch-panel';
   const top = build('div', 'n-top');
-  const side = createSideNotch({ shell, bridge, onNewChat: () => openComposer() });
+  const side = createSideNotch({ shell, bridge, onNewChat: () => openComposer(), v2 });
   const button = (id, label, icon, tab) => {
     const b = build('button', 'n-ic'); if (id) b.id = id; b.setAttribute('aria-label', label); b.innerHTML = icon;
     b.addEventListener('click', e => { e.stopPropagation(); bridge.openApp?.(tab); }); return b;
@@ -88,6 +97,16 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   const lines = build('div', 'n-lines');
   const before = build('span', 'n-quiet'), current = build('span', 'n-current'), after = build('span', 'n-quiet');
   lines.append(before, current, after); now.append(bigKip, lines);
+  // Stop on Kip's card (host feature notch_actions; board Dark-agents): stops the chat turn the card shows, through
+  // the app's own POST /api/chat/live/stop. Only a real pointer click stops it.
+  const stop = build('button', 'n-ic n-stop'); stop.type = 'button'; stop.setAttribute('aria-label', 'Stop'); stop.title = 'Stop this reply';
+  stop.innerHTML = ICONS.stop; stop.hidden = true; now.append(stop);
+  let stepsChat = null;
+  stop.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!event.isTrusted || event.detail === 0 || !stepsChat) return;
+    chatStream.stopTurn(stepsChat);   // the feed says when the turn is stopping, and when it is not after all
+  });
   const takeoverSlot = build('div', 'n-takeover'); takeoverSlot.id = 'notch-takeover'; takeoverSlot.hidden = true;
   const takeoverHost = build('div', 'n-takeover-host');
   takeoverSlot.append(takeoverHost);
@@ -96,8 +115,8 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   row.append(now, takeoverSlot, chips, rail);
   // With fewer than two agents at work and nothing in flight the quiet view takes the row's place; the side panel adds Up next and the quick actions.
   const quietData = createQuietData(() => { renderQuiet(); side.update(quietData.data.events); });
-  const quiet = createQuietView({ bridge, bigKip, onNewChat: () => openComposer() });
-  panel.append(top, row, quiet.node, side.next, side.actions);
+  const quiet = createQuietView({ bridge, bigKip, onNewChat: () => openComposer(), v2 });
+  panel.append(top, side.usage, row, quiet.node, side.next, side.actions);
   shell.append(bar, panel);
   document.getElementById('root').append(shell);
 
@@ -110,6 +129,7 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     const from = shell.getBoundingClientRect();
     expanded = value; shell.classList.toggle('expanded', value);
     shell.setAttribute('aria-expanded', String(value));
+    call.setExpanded(value);
     side.place(); if (value) quietData.refresh(); // Throttled to once a minute; a collapsed notch does not read it.
     shell.getAnimations().forEach(animation => animation.cancel());
     let morph;
@@ -134,7 +154,8 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   function hot(x, y) {
     if (document.body.classList.contains('notch-offline')) return false;
     return hit(x, y, document.body.classList.contains('folded') ? document.getElementById('rest') : shell)
-      || (expanded && card.classList.contains('show') && hit(x, y, card));
+      || (expanded && card.classList.contains('show') && hit(x, y, card))
+      || (expanded && !!composer.menu && hit(x, y, composer.menu));
   }
   // A panel being typed into keeps the notch open when the pointer leaves.
   const sticky = () => !!takeover.panel?.sticky?.() || drags.dragging || composer.open;
@@ -155,15 +176,20 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   // live: session -> the turn as the step list and panels need it.
   // tasks: session -> its background items (bg_tasks). pairs: terminal pairings.
   const live = new Map(), tasks = new Map(), pairs = new Map(), dismissed = new Set(), cleared = new Set();
-  let recent = null, quotas = [], hostFailures = 0, identity = { admin: false, signedIn: false }, preferred = null;
+  let lastProviders = [], notices = [], kipName = 'Kip';
+  let recent = null, later = null, quotas = [], hostFailures = 0, identity = { admin: false, signedIn: false }, preferred = null;
   const openChat = id => bridge.openChat?.(id);
   const deps = {
     post: (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-    openChat, openApp: () => bridge.openApp?.('home'), focus: on => bridge.setFocus?.(!!on),
+    openChat, openApp: () => bridge.openApp?.('home'), openKip: () => bridge.openApp?.('kip'), openInbox: itemId => bridge.openApp?.('inbox', { itemId }), focus: on => bridge.setFocus?.(!!on), openTalk: () => bridge.openApp?.('talk'),
+    // After a reply sent from the notch, the Kip card follows that turn.
+    // Replies being written, by panel key: a panel that goes for a moment (another chat, an approval) comes back with its words.
+    replies: new Map(),
+    replied: sessionId => { preferred = sessionId; chatStream.sync().catch(() => {}); },
     // A dismissed or opened turn leaves the need list too, for good.
     dismiss: key => {
-      dismissed.add(key);
+      dismissed.add(key); deps.replies.delete(key);
       const [kind, id, turn] = key.split(':');
       if (['failed', 'recovering'].includes(kind)) { cleared.add(`${id}:${turn}`); chats.delete(id); }
       renderActivity();
@@ -174,6 +200,8 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   const glows = { now: createGlow(now), takeover: createGlow(takeoverSlot), halo: createGlow(halo, { shape: 'halo', cell: 3 }) };
   let glowTone = '';
   function paintGlows() {
+    // The redesign has no glow fields: a state shows in the border and Kip alone.
+    if (v2()) { for (const glow of Object.values(glows)) glow.set(''); return; }
     const panelTone = takeover.panel?.glow;
     glows.now.set(glowTone); glows.takeover.set(panelTone || ''); glows.halo.set(panelTone || glowTone);
   }
@@ -183,11 +211,20 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   // (A failed one keeps its panel until dismissed or opened: wantedPanel.)
   function finished(id, entry, before) {
     if (before !== 'processing' || entry.status !== 'done') return;
-    recent = { key: `done:${id}:${entry.turnId || entry.startedAt}`, title: entry.sessionTitle || 'Chat', sessionId: id, until: Date.now() + DONE_MS };
+    showDone({ key: `done:${id}:${entry.turnId || entry.startedAt}`, title: entry.sessionTitle || 'Chat', sessionId: id, text: entry.text || '' });
+  }
+  // A reply being written keeps its panel; what finishes meanwhile waits its turn.
+  const writingReply = () => !!recent && !dismissed.has(recent.key) && (!!deps.replies.get(recent.key)?.text.trim()
+    || (takeover.panel?.key === recent.key && !!takeover.panel.sticky?.()));
+  function showDone(next) {
+    if (writingReply()) { later = next; return; }
+    recent = { ...next, until: Date.now() + DONE_MS }; later = null;
     setTimeout(renderActivity, DONE_MS + 50);
   }
   // ---- Phase 3: the drop zone and the quick composer ----
-  const composer = createComposer({ bridge, post: deps.post, render: () => renderActivity(), isAdmin: () => identity.admin, reducedMotion,
+  // A model's quota reading, for the composer's usage and model list: its provider's subscription.
+  const snapOf = model => { const id = providerOf(model); return id ? lastProviders.find(p => p.id === id)?.snap || null : null; };
+  const composer = createComposer({ bridge, post: deps.post, render: () => renderActivity(), isAdmin: () => identity.admin, reducedMotion, v2, snapOf,
     // After Send, the working panel follows that turn.
     onSent: sessionId => { preferred = sessionId; chatStream.sync().catch(() => {}); } });
   function openComposer() { if (!identity.signedIn) return; setExpanded(true); composer.openComposer(); }
@@ -201,10 +238,10 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   // Clicking Kip opens the composer; the shell's own click only expands.
   for (const node of [face, bigKip]) node.addEventListener('click', event => { event.stopPropagation(); openComposer(); });
   // Clicking another window takes the keyboard there: the composer closes and keeps its draft.
-  window.addEventListener('blur', () => { if (composer.open) composer.close(); });
+  window.addEventListener('blur', () => { if (composer.open && !composer.choosing) composer.close(); });
 
   function wantedPanel() {
-    if (drags.dragging && identity.signedIn) return { key: 'drop', make: dropPanel };
+    if (drags.dragging && identity.signedIn) return { key: 'drop', make: () => dropPanel({ v2: v2() }) };
     for (const [id, request] of pairs) {
       if (request.expires_at && request.expires_at * 1000 < Date.now()) pairs.delete(id);
       else return { key: `cli:${id}`, make: () => cliPanel(request, deps) };
@@ -217,16 +254,20 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
       if (request.tool === 'kairos_cli_pair') return { key: `cli:${request.id}`, make: () => cliPanel(request, deps) };
       const context = { title: turn.title, sessionId: id };
       return request.kind === 'question'
-        ? { key: `question:${request.id}`, make: () => questionPanel(request, context, deps) }
-        : { key: `approval:${request.id}`, make: () => approvalPanel(request, context, deps) };
+        ? { key: `question:${request.id}`, chat: turn.title, make: () => questionPanel(request, context, deps) }
+        : { key: `approval:${request.id}`, chat: turn.title, make: () => approvalPanel(request, context, deps) };
     }
     const compose = composer.want();
     if (compose) return compose;
+    // A call in the notch takes the card while it is on (board Dark-call-open).
+    const calling = call.want();
+    if (calling) return calling;
     for (const [id, turn] of live) {
       if (turn.status !== 'failed' || turn.error === RESTARTED) continue;
       const key = `failed:${id}:${turn.turnId}`;
-      if (!dismissed.has(key)) return { key, make: () => errorPanel({ key, title: `Couldn't finish ${turn.title}`,
-        reason: 'The reply stopped before it finished.', note: 'Open the chat to retry it, or to try another model.', sessionId: id }, deps) };
+      if (!dismissed.has(key)) return { key, chat: turn.title, make: () => errorPanel(v2()
+        ? { key, chat: turn.title, eyebrow: turn.title, title: 'The reply stopped before it finished', note: 'Open the chat to retry it, or to try another model.', sessionId: id }
+        : { key, chat: turn.title, title: `Couldn't finish ${turn.title}`, reason: 'The reply stopped before it finished.', note: 'Open the chat to retry it, or to try another model.', sessionId: id }, deps) };
     }
     for (const [sessionId, items] of tasks) for (const item of items) {
       const key = `task-failed:${item.id}`;
@@ -256,9 +297,19 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
       if (quota.status === 'rate_limited' && !dismissed.has(key)) return { key, make: () => recoveringPanel({ key,
         line: `${name} asked for a pause. Kairos will read its usage again shortly.` }, deps) };
     }
-    if (recent && recent.until > Date.now() && !dismissed.has(recent.key)) {
+    // Kip's notices that need the person, unread, newest first (host feature kip_notices).
+    if (flags.notices) for (const notice of notices) {
+      const key = `notice:${notice.key}`;
+      if (!dismissed.has(key)) return { key, make: () => noticePanel({ key, notice, name: kipName }, deps) };
+    }
+    // A reply being written in the reply panel keeps it past its 6 s.
+    if (later && !writingReply()) showDone(later);
+    const writing = writingReply();
+    if (recent && (recent.until > Date.now() || writing) && !dismissed.has(recent.key)) {
       const done = recent;
-      return { key: done.key, make: () => donePanel(done, deps) };
+      // With notch_actions, a finished chat's reply can be answered from here (board Dark-reply).
+      if (flags.actions && done.key.startsWith('done:') && done.text) return { key: done.key, chat: done.title, make: () => replyPanel(done, deps) };
+      return { key: done.key, chat: done.title, make: () => donePanel(done, deps) };
     }
     return null;
   }
@@ -266,9 +317,13 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
   function steps(focus) {
     // The turn just sent from the composer, while it runs; then the focus.
     if (preferred && live.get(preferred)?.status !== 'processing' && live.has(preferred)) preferred = null;
-    const id = preferred && live.has(preferred) ? preferred : focus?.sessionId;
+    // The redesign (board Dark-agents): Kip's card is the chat at work, with the agents beside it as chips, so with no
+    // chat in focus it follows a running chat turn.
+    const running = v2() && !focus?.sessionId ? [...live].find(([, turn]) => turn.status === 'processing' && !turn.permission)?.[0] : null;
+    const id = preferred && live.has(preferred) ? preferred : focus?.sessionId || running;
     const turn = id ? live.get(id) : null;
-    if (turn?.status === 'processing') return chatRows(turn.entry, tasks.get(id) || []);
+    stepsChat = null;
+    if (turn?.status === 'processing') { stepsChat = id; return chatRows(turn.entry, tasks.get(id) || []); }
     for (const [sessionId, items] of tasks) {
       const running = items.find(item => item.status === 'running' || item.status === 'waiting');
       if (running) return { ...taskRows(running, items), sessionId };
@@ -289,7 +344,12 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     if (sessionId) chip.dataset.session = sessionId;
     chip.dataset.tone = state === 'resting' ? 'rest' : 'live';
     if (HEX.test(agent.color || '')) chip.style.setProperty('--tint', agent.color);
-    chip.append(dot(agent.color, 12), build('span', 'n-chip-text', `${agent.name || 'Agent'}: ${state}`));
+    if (v2()) {
+      // The redesign's chip (board Dark-agents): the name, then Needs you, Working or Resting at the end.
+      const word = state === 'resting' ? 'Resting' : state === 'needs you' ? 'Needs you' : 'Working';
+      chip.dataset.tone = state === 'needs you' ? 'needs' : chip.dataset.tone;
+      chip.append(dot(agent.color, 10), build('span', 'n-chip-name', agent.name || 'Agent'), build('span', 'n-chip-state', word));
+    } else chip.append(dot(agent.color, 12), build('span', 'n-chip-text', `${agent.name || 'Agent'}: ${state}`));
     if (open) { chip.type = 'button'; chip.addEventListener('click', event => { event.stopPropagation(); open(); }); }
     return chip;
   }
@@ -303,6 +363,7 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     for (const mascot of [face, bigKip]) if (mascot.getAttribute('state') !== state) mascot.setAttribute('state', state);
     shell.dataset.state = state;
     shell.dataset.panel = active?.kind || '';
+    shell.toggleAttribute('data-call', call.shown);
     if (row.classList.contains('n-rail-mode') !== !!active) {
       row.classList.toggle('n-rail-mode', !!active);
       // Chips to rail, or back: the card that takes the room grows in over --rd-dur-tab.
@@ -321,6 +382,9 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     // Kip card: the focused turn's real steps; otherwise what the focused item
     // says about itself, and how much else is waiting.
     const rows = steps(focus);
+    const stoppable = flags.actions && !!stepsChat;
+    const stopping = stoppable && !!live.get(stepsChat)?.stopping;
+    stop.hidden = !stoppable; stop.disabled = stopping; stop.title = stopping ? 'Stopping' : 'Stop this reply';
     if (rows) {
       stepTo(before, rows.before); stepTo(current, rows.current); stepTo(after, rows.after);
       current.classList.add('n-shimmer');
@@ -353,7 +417,7 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     applyLayout(); renderQuiet();
     const agents = remote.agents.slice(0, 4);
     const background = [...tasks].flatMap(([sessionId, items]) => items.filter(item => item.status === 'running').map(item => ({ ...item, sessionId })));
-    const next = JSON.stringify([agents.map(a => [a.id, a.name, a.color, doing.get(a.id)]), remote.agents.length, work.filter(i => !i.agent).map(i => i.title),
+    const next = JSON.stringify([flags.redesign, stepsChat, agents.map(a => [a.id, a.name, a.color, doing.get(a.id)]), remote.agents.length, work.filter(i => !i.agent).map(i => i.title),
       background.map(item => [item.id, item.label])]);
     if (next !== signature) {
       signature = next;
@@ -364,7 +428,9 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
       const agentChip = agent => chipFor(agent, doing.get(agent.id) || 'resting', () => bridge.openAgent?.(agent.id));
       const list = [...agents.filter(agent => doing.has(agent.id)).map(agentChip),
         ...background.map(item => chipFor({ name: item.label }, 'running', () => openChat(item.sessionId), item.sessionId)),
-        ...work.filter(item => !item.agent).map(item => chipFor({ name: item.title }, 'working', item.sessionId ? () => openChat(item.sessionId) : null, item.sessionId)),
+        // The chat Kip's card already shows is not a chip as well (the redesign).
+        ...work.filter(item => !item.agent && !(v2() && item.sessionId && item.sessionId === stepsChat))
+          .map(item => chipFor({ name: item.title }, 'working', item.sessionId ? () => openChat(item.sessionId) : null, item.sessionId)),
         ...agents.filter(agent => !doing.has(agent.id)).map(agentChip)].slice(0, 4);
       chips.replaceChildren(...(list.length ? list : [build('span', 'n-empty', 'No agents yet')]));
       rail.replaceChildren(...agents.map(agent => { const d = dot(agent.color, 14); d.classList.toggle('n-dim', !doing.has(agent.id)); return d; }));
@@ -388,7 +454,8 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
       if (cleared.has(`${id}:${entry.turnId}`)) chats.delete(id);
       else chats.set(id, { title: entry.sessionTitle || 'Chat', status: entry.status, permission: !!entry.permission, text: !!entry.text });
       live.set(id, { title: entry.sessionTitle || 'Chat', status: entry.status, permission: entry.permission || null, error: entry.error || null,
-        connected: entry.connected, turnId: entry.turnId, entry: { toolSteps: [...(entry.toolSteps || [])], text: entry.text || '', permission: entry.permission || null } });
+        connected: entry.connected, stopping: !!entry.stopping, turnId: entry.turnId, entry: { toolSteps: [...(entry.toolSteps || [])], text: entry.text || '', permission: entry.permission || null } });
+      if (recent?.sessionId === id && entry.sessionTitle) recent.title = entry.sessionTitle;  // renamed while Done still shows
       finished(id, entry, before);
     } else {
       if (chats.get(id)?.status === 'processing') chats.delete(id);
@@ -403,8 +470,7 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     const before = new Map((tasks.get(sessionId) || []).map(item => [item.id, item.status]));
     tasks.set(sessionId, Array.isArray(items) ? items : []);
     for (const item of tasks.get(sessionId)) if (item.status === 'done' && ['running', 'waiting'].includes(before.get(item.id))) {
-      recent = { key: `task-done:${item.id}`, title: item.label, sessionId, until: Date.now() + DONE_MS };
-      setTimeout(renderActivity, DONE_MS + 50);
+      showDone({ key: `task-done:${item.id}`, title: item.label, sessionId });
     }
     renderActivity();
   });
@@ -418,17 +484,39 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     if (denied.has(key)) return;
     try {
       const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
-      if ([401, 403, 404].includes(response.status)) { denied.add(key); return; }
+      // 401 is only "not signed in yet": it is asked again, so signing in after start-up is noticed.
+      if (response.status === 401) return;
+      if ([403, 404].includes(response.status)) { denied.add(key); return; }
       if (response.ok) apply(await response.json());
     } catch { /* Preserve the last aggregate on a temporary connection failure. */ }
+  }
+  // Read at each poll until answered once: a host still starting, or no one signed in, must not leave the notch on the
+  // old look for good. `apply` returns false when the answer is not final.
+  const answered = new Set(), asking = new Set();
+  async function readOnce(key, url, apply) {
+    if (answered.has(key) || asking.has(key)) return;
+    asking.add(key);
+    await read(key, url, data => { if (apply(data) !== false) answered.add(key); });
+    asking.delete(key);
   }
   let lastPoll = 0;
   async function poll() {
     await Promise.all([
+      readOnce('features', '/api/notch/features', applyFeatures),
+      readOnce('identity', '/api/auth/status', applyIdentity),
       read('agents', '/api/agents', data => { remote.agents = Array.isArray(data) ? data : []; }),
       read('inbox', '/api/agents/inbox', data => { remote.inbox = { items: data.items || [], reviews: data.reviews || [] }; }),
       read('triggers', '/api/triggers', data => { remote.pending = data.pending || []; }),
       read('devices', '/api/notifications', data => { remote.devices = data.devices || []; }),
+      // Kip's notices only when the notch shows them (kip_notices with notch_redesign); 404 while Kip's are off.
+      flags.notices ? read('notices', '/api/front-desk/notices?filter=needs', data => {
+        const unread = (Array.isArray(data?.notices) ? data.notices : []).filter(n => n && n.unread && typeof n.key === 'string');
+        // One put away here (Not now, Open Kip) stays away while the server still lists it as unread; once it has left
+        // the list, its coming back unread shows it again.
+        const listed = new Set(unread.map(n => `notice:${n.key}`));
+        for (const key of [...dismissed]) if (key.startsWith('notice:') && !listed.has(key)) dismissed.delete(key);
+        notices = unread.slice(0, 5); kipName = data?.name || 'Kip';
+      }) : null,
       // One missed snapshot shows "Kairos isn't answering" with a reconnect;
       // a second hides the notch, as when the host is down.
       chatStream.sync().then(() => { hostFailures = 0; shell.dataset.connection = 'connected'; document.body.classList.remove('notch-offline'); })
@@ -455,11 +543,22 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     const night = !settings.mode || settings.mode === 'night';
     document.body.classList.toggle('notch-light', !night && (settings.mode !== 'color' || rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > 128));
   }
-  read('identity', '/api/auth/status', data => {
+  function applyFeatures(data) {
+    for (const key of Object.keys(flags)) flags[key] = data?.[key] === true;
+    document.body.classList.toggle('n2', flags.redesign);
+    deps.v2 = flags.redesign;
+    // Redraw what was drawn before the answer came: the panel, the chips, the quiet view and the readings.
+    takeover.show(null); signature = ''; paintGlows(); renderActivity(); renderReadings();
+    if (flags.notices) poll();
+    call.enable(flags.calls);
+  }
+  function applyIdentity(data) {
     identity = { admin: !!data.is_admin, signedIn: !!data.username };
     appearanceKey = 'jarvis:appearance:v1:' + (data.username || 'local'); applyAppearance();
-    quietData.setIdentity(data.username); quietData.refresh(); // First quiet read, once the shell's identity is in.
-  });
+    if (!identity.signedIn) return false;
+    quietData.setIdentity(data.username); quietData.refresh(true); // First quiet read, once the shell's identity is in.
+    return true;
+  }
   window.addEventListener('storage', event => { if (event.key === appearanceKey) applyAppearance(); });
   // The live feed already carries chat and agent changes, so while it is open the sources are read
   // once a minute; while it is down (or the last read failed) every 15 s, to notice the host and recover.
@@ -517,7 +616,9 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
       all.setAttribute('aria-label', `${groups.length - shown.length} more models. Hover to see all ${groups.length}.`);
       words.push(all);
     }
+    lastProviders = providers;
     usage.replaceChildren(...rings); readings.replaceChildren(...words);
+    side.usageRows(providers);
     quiet.usage(providers, quietData.data);
   } };
 }

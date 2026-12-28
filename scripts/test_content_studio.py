@@ -58,6 +58,14 @@ def posted(store, channel_id, title, at, views, avd=5.0, length=10.0, likes=0, c
     return store.get_post(post["id"])
 
 
+def free_direction(case, on):
+    """Host feature studio_free_direction for one test: off, a channel without a picked style is made in Motion type."""
+    from core import settings
+    was = settings.get_setting("host_features") or {}
+    settings.update_settings(host_features={**was, "studio_free_direction": on})
+    case.addCleanup(settings.update_settings, host_features=was)
+
+
 def make_store():
     folder = tempfile.mkdtemp(prefix="studio-", dir=_DATA.name)
     _STORES.append(Store(os.path.join(folder, "studio.db")))
@@ -572,6 +580,8 @@ class ChannelProfileBatchAndStrategies(unittest.TestCase):
         old.commit(); old.close()
         store = Store(path)
         _STORES.append(store)
+        self.assertIsNone(store.create_post(1, "As a person has it who set nothing")["style_pack"], "a channel without a finished film: its own direction")
+        free_direction(self, False)
         channel = store.get_channel(1)
         self.assertEqual((channel["look"], channel["aspect"], channel["notes"]), (None, None, ""))
         post = store.create_post(1, "New", pick_reason="why")
@@ -730,7 +740,50 @@ class FormatCards(unittest.TestCase):
         a = s.create_post(self.channel["id"], "Hidden number above every animal: bats", format_id=c["id"])
         self.assertTrue(policy.check(s, a["id"])["ok"], policy.check(s, a["id"]))
 
+    def test_an_update_keeps_a_channels_motion_type_and_its_scores(self):
+        """What every update does: the store was written by an older version, and the switch is on from the first start on."""
+        from core import host_features
+        free_direction(self, False)
+        old, day = make_store(), T0
+        niche = old.create_niche("Animals", now=T0 - DAY)["id"]
+        add = lambda handle: old.create_channel(niche, "youtube", handle)["id"]  # noqa: E731
+        ids = {h: add(h) for h in ("@posted", "@rendered", "@planned", "@look", "@flat")}
+        old.edit_channel(ids["@look"], look="sport")
+        old.edit_channel(ids["@flat"], style_pack="flat-2d")
+        for i in range(10):
+            posted(old, ids["@posted"], f"Film {i}", day + i * DAY, 100 + i)
+        posted(old, ids["@look"], "Looked", day, 50)
+        posted(old, ids["@flat"], "Flat", day, 60)
+        old.edit_post(old.create_post(ids["@rendered"], "Finished")["id"], render_ref="r.mp4", render_status="ok")
+        planned = old.create_post(ids["@planned"], "Planned")["id"]
+        self.assertEqual({c["style_pack"] for c in old.list_channels()}, {None, "flat-2d"}, "an older version stores no style")
+        packs = lambda store: {p["id"]: (p["posts_scored"], p["score"]) for p in review.scoreboard(store, NOW1)["style_packs"] if p["posts_scored"]}  # noqa: E731
+        before = packs(old)
+        self.assertEqual((before["motion-type"][0], before["flat-2d"][0]), (11, 1))
+        free_direction(self, True)
+        kept = {"@posted": "motion-type", "@rendered": "motion-type", "@planned": None, "@look": None, "@flat": "flat-2d"}
+        for start in ("the first start", "the second"):
+            with self.subTest(start):
+                new = Store(old.path)
+                _STORES.append(new)
+                self.assertTrue(host_features.enabled("studio_free_direction"))
+                self.assertEqual(packs(new), before, "every score still counts under its style")
+                self.assertEqual({c["handle"]: c["style_pack"] for c in new.list_channels()}, kept)
+                self.assertEqual(new.get_post(planned)["style_pack"], "motion-type", "a film planned before is made as planned")
+        posted(new, ids["@posted"], "After the update", T0 + DAY, 100)
+        posted(new, ids["@planned"], "Its own", T0 + DAY, 100)
+        self.assertEqual((packs(new)["motion-type"][0], review.scoreboard(new, NOW1)["posts_scored"]), (12, 14), "a film of its own counts, under no style")
+
+    def test_a_new_store_never_gets_motion_type_by_itself(self):
+        """A person who starts with this version: films made later do not turn into films from before at a later start."""
+        self.assertIsNone(self.store.get_channel(self.channel["id"])["style_pack"])
+        posted(self.store, self.channel["id"], "First", T0, 100)
+        again = Store(self.store.path)
+        _STORES.append(again)
+        self.assertEqual((again.get_channel(self.channel["id"])["style_pack"], again.create_post(self.channel["id"], "Second")["style_pack"]), (None, None))
+
     def test_scoreboard_ranks_cards_and_packs_and_the_review_retires_a_card(self):
+        free_direction(self, False)         # its films are made in Motion type, whose row is checked
         s = self.store
         strong = s.save_format(card(name="Strong format"))
         weak = s.save_format(card(name="Weak format", do_not_use=[]))

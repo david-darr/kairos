@@ -184,6 +184,11 @@ class AssignmentsTests(unittest.TestCase):
             proof = a.evidence("run")
         self.assertTrue(proof["outward_actions"])
         self.assertEqual(proof["errors"], ["permission denied"])
+        # Every command line's own name for a file change counts in the proof (Antigravity's have no "edit" in them).
+        for name, changed in (("Write", 1), ("apply_patch", 1), ("replace_file_content", 1), ("multi_replace_file_content", 1),
+                              ("mcp__notion__patch-page", 1), ("grep_search", 0), ("Read", 0)):
+            with patch("core.session_manager_store.run_events", return_value=[{"kind": "tool_started", "name": name, "detail": "report.md"}]):
+                self.assertEqual(a.evidence("run")["files_changed"], ["report.md"] * changed, name)
 
     def test_sink_retry_and_single_delivery(self):
         n = self.node()
@@ -209,6 +214,16 @@ class AssignmentsTests(unittest.TestCase):
         self.assertIn("Notified", agent_handoff.assign(self.bots[0]["id"], self.bots[2]["id"], "FYI", mode="notify", **kwargs))
         self.assertEqual(len(task_service.list_tasks()), 1)
         self.assertIn("Assigned", agent_handoff.assign(self.bots[0]["id"], self.bots[2]["id"], "Which approach?", mode="consult", **kwargs))
+        # 2.4.0 Kip §4: the same handoff, typed. Ids come from the records, never from the text.
+        typed = agent_handoff.assign_typed(self.bots[0]["id"], self.bots[1]["id"], "Write the notes", **kwargs)
+        node = next(x for x in a.tree() if x["id"] == typed["assignment_id"])
+        self.assertEqual((typed["outcome"], typed["card_id"], typed["owner"]), ("assigned", node["card_id"], self.bots[1]["id"]))
+        self.assertIn(typed["card_id"], typed["text"])
+        self.assertEqual(typed["run_id"], task_service.get_task(typed["card_id"])["requester"]["run_id"], "the run it is tied to")
+        again = agent_handoff.assign_typed(self.bots[0]["id"], self.bots[1]["id"], "Write the notes", **kwargs)
+        self.assertEqual((again["outcome"], again["card_id"]), ("existing", typed["card_id"]), "a repeated handoff finds the same card")
+        refused = agent_handoff.assign_typed(self.bots[0]["id"], self.bots[1]["id"], "   ", **kwargs)
+        self.assertEqual((refused["outcome"], refused["card_id"], refused["reason"]), ("refused", None, "say what work to assign."))
 
     def test_tool_broker_denial_and_same_turn_status_refusal(self):
         ctx = tool_registry.ToolContext(agent_id=self.bots[0]["id"], session_id=self.sid, assignment_run_id="t")

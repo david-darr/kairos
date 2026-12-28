@@ -11,6 +11,8 @@
 //   events: { [sessionId]: [{ id, at, source, data }] }, runs: { [sessionId]: [{ id, started_at, outcome, model, input_tokens, output_tokens }] },
 //   prefs: { [itemId]: { read, done } }, failNext: { status, detail } | null, responses: [] (what was dispatched, newest last) }
 const SECRET = /\bsk-ant-[A-Za-z0-9_-]{16,}|\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g;
+const hooks = { answered: null };   // set by a check: (item, body) after an answer went through
+const { skillRow, answerSkill } = require('./bots-skill-shares-backend.cjs');
 const clean = value => String(value ?? '').replace(SECRET, '[REDACTED]');
 
 module.exports = ({ state, now }) => {
@@ -19,7 +21,7 @@ module.exports = ({ state, now }) => {
   const sender = id => { const a = agents().find(x => x.id === id); return { id, name: a ? a.name : 'A bot' }; };
   const refuse = (status, detail) => ({ _status: status, detail });
   const revisionOf = item => JSON.stringify([item.id, item.status, item.answer || null, item.subject, item.body, item.actions, item.questions || null]);
-  const target = item => ({ tab: 'botsShell', agentId: item.bot, ...(item.session ? { sessionId: item.session } : {}), ...(item.messageId ? { messageId: item.messageId } : {}) });
+  const target = item => item.target || ({ tab: 'botsShell', agentId: item.bot, ...(item.session ? { sessionId: item.session } : {}), ...(item.messageId ? { messageId: item.messageId } : {}) });
 
   function rows() {
     const s = store();
@@ -31,8 +33,12 @@ module.exports = ({ state, now }) => {
       return { id: item.id, source_id: item.id, kind: item.kind, sender: sender(item.bot), subject: clean(item.subject), snippet: clean(item.body).slice(0, 240),
         body: clean(item.body), at: item.at, status: open ? 'open' : 'resolved', target: target(item), actions: open ? item.actions : [], revision: revisionOf(item),
         answer: item.answer ? clean(item.answer) : null, questions: item.questions || [], read: !!pref.read, done, runs: item.runs || null,
+        picture: open ? item.picture || null : null, outcome_label: done || !open ? item.outcome_label || null : null, ...(item.model_hold && open ? { model_hold: item.model_hold } : {}),
+        ...(item.parked ? { parked: true, background: true } : {}), ...(item.whole ? { whole: item.whole } : {}),
         bucket: done || !open ? 'done' : item.kind === 'report' ? 'news' : 'needs-you' };
     });
+    // A skill a bot asks to share (services/bot_skill_shares.py inbox_rows): state.skillShares.requests, see bots-skill-shares-backend.cjs.
+    out.push(...(state.skillShares?.requests || []).map(request => skillRow(request, sender(request.bot_id))));
     out.sort((a, b) => b.at - a.at);
     const counts = { 'needs-you': 0, news: 0, done: 0 };
     out.forEach(r => { counts[r.bucket] += 1; });
@@ -73,6 +79,8 @@ module.exports = ({ state, now }) => {
       let m;
       if ((m = route.match(/^\/api\/bot-attention\/inbox\/(.+)\/(read|done|reopen|respond)$/)) && method === 'POST') {
         const id = decodeURIComponent(m[1]), item = find(id);
+        if (id.startsWith('skill:') && m[2] === 'respond') return answerSkill(state, id, body, sender);
+        if (id.startsWith('skill:')) return { ok: true };
         if (!item) return refuse(404, 'Inbox item not found');
         if (m[2] === 'read') { withPref(id, { read: true }); return { ok: true }; }
         // A report has nothing to answer: filing it closes its source item too (services/bot_attention.file_done).
@@ -88,6 +96,7 @@ module.exports = ({ state, now }) => {
         item.status = 'resolved';
         item.answer = body.action === 'reply' ? body.text : body.action === 'respond' ? JSON.stringify(body.answers) : body.action;
         withPref(id, { read: true });
+        hooks.answered?.(item, body);   // what the answer settles elsewhere (a room's step), when a check says so
         return { ok: true, result: 'answered' };
       }
       if (route === '/api/bot-attention/notifications/read-all' && method === 'POST') { (store().feed || []).forEach(r => { r.read = true; }); return { ok: true }; }
@@ -105,3 +114,4 @@ module.exports = ({ state, now }) => {
     },
   };
 };
+module.exports.hooks = hooks;

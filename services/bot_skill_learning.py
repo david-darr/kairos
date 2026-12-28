@@ -90,8 +90,9 @@ def card(bot_id, proposal):
 
 
 def stage(scope, skill_name, skill_md, *, references=None, source="learned", gist="", base_revision=None,
-          thread_id=None, actor="model", tags=None):
-    """Stage a proposal. Nothing becomes usable until a person applies it."""
+          thread_id=None, actor="model", tags=None, outside=None):
+    """Stage a proposal. Nothing becomes usable until a person applies it. `outside`: whether outside text was in the turn
+    that wrote it (services/bot_skill_origin.py), from trusted code only; None is kept as not known."""
     bot_id = _bot(scope)
     if not isinstance(skill_md, str) or len(skill_md.encode("utf-8")) > MAX_STAGED:
         raise SkillError("A staged skill is limited to 32 KiB.", 413)
@@ -104,6 +105,7 @@ def stage(scope, skill_name, skill_md, *, references=None, source="learned", gis
         for row in rows:
             if (row["status"] in (OPEN, HELD) and row["name"] == skill_name and row["bundle_sha256"] == value["sha256"]
                     and row["base_revision"] == base):
+                _same_text_again(bot_id, row, outside)
                 return card(bot_id, row)
         if sum(1 for row in rows if row["status"] in (OPEN, HELD)) >= MAX_OPEN:
             raise SkillError("This bot has 20 skill requests waiting. Review some before adding more.", 413)
@@ -113,8 +115,26 @@ def stage(scope, skill_name, skill_md, *, references=None, source="learned", gis
                     "source": redact(str(source))[:200], "gist": redact(str(gist))[:500], "thread_id": thread_id,
                     "actor": actor if actor in {"model", "reviewer", "person"} else "model", "status": OPEN,
                     "held_reason": None, "created_at": time.time(), "receipt_id": None}
+        if outside is not None:
+            proposal["outside"] = outside
         _save(bot_id, proposal)
     return card(bot_id, proposal)
+
+
+def _same_text_again(bot_id, row, outside):
+    """The same text staged twice is one request. It is clean only if every turn that wrote it was."""
+    from services import bot_skill_origin
+    if "outside" in row and outside is not None:
+        joined = bot_skill_origin.join([row["outside"], outside])
+        if joined != row["outside"]:
+            row["outside"] = joined
+            _save(bot_id, row)
+
+
+def applied_by_itself(bot_id, value):
+    """Whether this installed skill went on without the person reading it."""
+    stage_id = value.get("applied_stage_id")
+    return bool(stage_id) and bool(read_json(_file(bot_id, "receipts", "rc-" + stage_id), {}).get("auto"))
 
 
 def list_cards(scope, *, include_closed=False):
@@ -162,7 +182,8 @@ def apply(scope, request_id, *, reviewed_sha256, expected_base_revision=None, au
             try:
                 installed = bot_skills.install(bot_id, proposal["name"], proposal["skill_md"], expected_revision=actual,
                                                source=f"learned:{proposal['source']}", references=proposal["references"],
-                                               tags=proposal["tags"], reviewed=True, applied_stage_id=proposal["id"])
+                                               tags=proposal["tags"], reviewed=True, applied_stage_id=proposal["id"],
+                                               outside=proposal.get("outside"))
             except SkillError as error:
                 if error.status in (422, 409):
                     receipt_path.unlink(missing_ok=True)

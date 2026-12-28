@@ -25,11 +25,11 @@ const LEGACY_VIEWS = ['chat', 'home', 'library', 'notes', 'tasks', 'calendar'];
 
 // The simple pages: id <-> path. Aliases are the old or other words people may type.
 const SIMPLE = { notes: '/notes', email: '/email', tasks: '/automations', cookbook: '/cookbook', browse: '/browse',
-  botsHome: '/bots', botsAutomations: '/bots/automations', forgeHome: '/forge' };
+  botsHome: '/bots', botsAutomations: '/bots/automations', botsMake: '/bots/new', botsMakeDefaults: '/bots/new/defaults', botsArchived: '/bots/archived', botsTemplates: '/bots/templates', botsInbox: '/bots/inbox', botsSettings: '/bots/settings', botsNewRoom: '/bots/rooms/new', forgeHome: '/forge' };
 const ALIASES = { '/mail': 'email', '/tasks': 'tasks', '/home': 'home' };
 // Tab ids that are built in. Anything else slug-shaped is an installed tab.
 export const BUILT_IN = new Set(['home', 'chat', 'notes', 'library', 'calendar', 'email', 'tasks', 'tool-store', 'cookbook', 'kip',
-  'botsHome', 'botsShell', 'botsAutomations', 'botsRoom', 'botsTeamMap', 'swarm', 'forgeHome', 'forgeShell', 'forgeSession',
+  'botsHome', 'botsShell', 'botsAutomations', 'botsMake', 'botsMakeDefaults', 'botsArchived', 'botsTemplates', 'botsInbox', 'botsSettings', 'botsNewRoom', 'botsRoom', 'botsTeamMap', 'swarm', 'forgeHome', 'forgeShell', 'forgeSession',
   'browse', 'mobileLaunch', 'design', 'agents', 'settings']);
 
 const clean = (value, pattern) => typeof value === 'string' && pattern.test(value) ? value : undefined;
@@ -259,7 +259,7 @@ export function routeKey(url, origin = 'http://kairos.invalid') {
 // A window tab's look from its address (the strip draws these): a label and an icon kind. Views refine the label
 // (a chat's title, a bot's name) once the page has loaded.
 const LABELS = { home: 'Home', chat: 'Chats', notes: 'Notes', library: 'Library', calendar: 'Calendar', email: 'Email', tasks: 'Automations',
-  'tool-store': 'Tool Store', cookbook: 'Cookbook', kip: 'Kip', botsHome: 'Bots', botsShell: 'Bot', botsAutomations: 'Bot automations',
+  'tool-store': 'Tool Store', cookbook: 'Cookbook', kip: 'Kip', botsHome: 'Bots', botsShell: 'Bot', botsAutomations: 'Bot automations', botsMake: 'New bot', botsMakeDefaults: 'New-bot defaults', botsArchived: 'Archived', botsTemplates: 'Templates', botsInbox: 'Inbox', botsSettings: 'Bots settings', botsNewRoom: 'New room',
   botsRoom: 'Room', botsTeamMap: 'Team map', swarm: 'Teams', forgeHome: 'Forge', forgeShell: 'Forge', browse: 'Browse' };
 // The window was opened on the address another account left it on (the desktop app restores its last address; a
 // session that ended leaves its address under the sign-in screen): that page is not this account's, so it opens Home.

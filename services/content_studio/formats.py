@@ -211,6 +211,20 @@ def cost(pack_id, length_s, renderer=None):
     return out
 
 
+# Said with a channel's last own direction, so its films can look related without having to.
+LAST_DIRECTION = "Keep of it what makes the channel's films belong together, or leave it: this film's subject decides."
+
+
+def style_of(channel, post=None):
+    """The style a channel's post is made in: the post's own, else the channel's, else motion-type. None: the person picked neither a
+    style nor a look, so each film has its own direction (host feature studio_free_direction)."""
+    picked = (post or {}).get("style_pack") or channel.get("style_pack")
+    if picked or channel.get("look"):
+        return picked or "motion-type"
+    from core import video_direction
+    return None if video_direction.on() else "motion-type"
+
+
 def packs():
     return [{"id": k, **v} for k, v in all_packs().items()]
 

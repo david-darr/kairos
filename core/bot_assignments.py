@@ -22,7 +22,7 @@ PATH: Optional[str] = None  # a test can point it at its own file
 TERMINAL = frozenset(("completed", "failed", "cancelled", "escalated"))
 STATUSES = TERMINAL | {"queued", "running", "needs_input", "waiting", "resume", "reviewing", "revising"}
 MAX_REVISIONS = 2
-OUTCOMES = {"done", "needs_input", "stalled", "interrupted", "budget", "provider_error", "denied",
+OUTCOMES = {"done", "partial", "needs_input", "stalled", "interrupted", "budget", "provider_error", "denied",
             "expired", "stopped", "refused", "duplicate", "loop"}
 _LOCK = threading.RLock()
 _SINKS = {}
@@ -59,6 +59,17 @@ def _db():
                   root_id TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0,
                   executions INTEGER NOT NULL DEFAULT 0, wakes INTEGER NOT NULL DEFAULT 0,
                   progress_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS ceilings (
+                  root_id TEXT PRIMARY KEY, input_tokens INTEGER NOT NULL, set_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS reservations (
+                  id TEXT PRIMARY KEY, root_id TEXT NOT NULL, assignment_id TEXT NOT NULL, tokens INTEGER NOT NULL,
+                  estimate INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL, created_at REAL NOT NULL,
+                  expires_at REAL NOT NULL, actual INTEGER);
+                CREATE INDEX IF NOT EXISTS reservation_root ON reservations(root_id, state);
+                CREATE TABLE IF NOT EXISTS overrides (
+                  assignment_id TEXT NOT NULL, step INTEGER NOT NULL, revision INTEGER NOT NULL,
+                  approved_at REAL NOT NULL, expires_at REAL NOT NULL, used_at REAL,
+                  PRIMARY KEY (assignment_id, step));
             """)
             connection.execute("BEGIN IMMEDIATE")
             yield connection
@@ -174,10 +185,11 @@ def admit(requester, assignee_bot_id, brief, *, parent_id=None, origin="person",
         depth = parent["depth"] + 1 if parent else 1
         if depth > 4:
             raise Refused("A delegation chain may have at most 4 hops.")
-        ancestor = parent
+        ancestor, path = parent, []
         while ancestor:
+            path.insert(0, ancestor["assignee_bot_id"])
             if assignee_bot_id in (ancestor["assignee_bot_id"], ancestor["requester"].get("bot_id")):
-                raise Refused("This would create a bot delegation cycle.")
+                raise Refused(_cycle(ancestor, path, assignee_bot_id))
             ancestor = _get(db, ancestor["parent_id"]) if ancestor["parent_id"] else None
         if source == assignee_bot_id:
             raise Refused("This would create a bot delegation cycle.")
@@ -209,9 +221,22 @@ def admit(requester, assignee_bot_id, brief, *, parent_id=None, origin="person",
     return node
 
 
+def _cycle(ancestor, path, assignee):
+    """The refusal for a cycle. With dispatch_checks on it names the edges it would close (Bots §2: "decline cycles
+    with the conflicting edges visible"); off, the 2.3 text."""
+    from core import host_features
+    if not host_features.enabled("dispatch_checks"):
+        return "This would create a bot delegation cycle."
+    from services import bot_team_dispatch
+    chain = [ancestor["requester"].get("bot_id")] if ancestor["requester"].get("bot_id") else []
+    chain += path + [assignee]
+    return "This would create a bot delegation cycle: " + bot_team_dispatch.cycle_text(chain) + "."
+
+
 def update(aid, *, now=None, **fields):
     allowed = {"card_id", "work_session_id", "status", "outcome", "question", "answer", "result", "evidence",
-               "level_source", "level", "run_id", "restart_marker", "reported", "review", "restarts", "stale_continuations", "identical_errors", "last_error", "progress_marker"}
+               "level_source", "level", "run_id", "restart_marker", "reported", "review", "restarts", "stale_continuations", "identical_errors", "last_error", "progress_marker", "paused",
+               "generation", "declined", "partial", "blocker", "due_at"}
     if set(fields) - allowed or ("status" in fields and fields["status"] not in STATUSES):
         raise ValueError("Invalid assignment update")
     now = time.time() if now is None else now
@@ -238,6 +263,25 @@ def update(aid, *, now=None, **fields):
     return node
 
 
+def reassign(aid, to_bot_id, *, now=None):
+    """The person moves work that is not over to another bot, in place (services/bot_room_review.py checks who may take
+    it). The move is kept on the assignment and in its events."""
+    now = time.time() if now is None else now
+    with _db() as db:
+        node = _get(db, aid)
+        if not node:
+            raise KeyError(aid)
+        if node["status"] in TERMINAL:
+            raise Refused("This work is already over.")
+        node["reassigned"] = (node.get("reassigned") or []) + [{"from": node["assignee_bot_id"], "to": to_bot_id,
+                                                                  "at": now}]
+        node["assignee_bot_id"] = to_bot_id
+        db.execute("UPDATE assignments SET assignee_bot_id=? WHERE id=?", (to_bot_id, aid))
+        _put(db, node, "reassigned", now)
+    _changed(node)
+    return node
+
+
 def progress(aid, marker, *, now=None):
     """Only a new durable artifact/result renews budgets. Activity does not."""
     now = time.time() if now is None else now
@@ -254,6 +298,19 @@ def progress(aid, marker, *, now=None):
     return True
 
 
+def renew(aid, *, now=None):
+    """The person decided or answered: the time they took is not the job's, so its clocks start again. Its counts of turns
+    and runs stay. For what the person does only: bots that talk to each other do not keep a job alive."""
+    now = time.time() if now is None else now
+    with _db() as db:
+        node = _get(db, aid)
+        if not node or node["status"] in TERMINAL:
+            return
+        node["renewed_at"] = now
+        db.execute("UPDATE budgets SET progress_at=? WHERE root_id=?", (now, node["root_id"]))
+        _put(db, node, "renewed", now)
+
+
 def settle(aid, outcome="done", result="", *, evidence=None, now=None):
     node = get(aid)
     if not node:
@@ -263,7 +320,7 @@ def settle(aid, outcome="done", result="", *, evidence=None, now=None):
     result = str(result)[:12000]
     if outcome == "done":
         progress(aid, hashlib.sha256(result.encode()).hexdigest() if result else None, now=now)
-    return update(aid, status="completed" if outcome == "done" else "failed", outcome=outcome,
+    return update(aid, status="completed" if outcome in ("done", "partial") else "failed", outcome=outcome,
                   result=result, evidence=evidence or {}, now=now)
 
 
@@ -280,6 +337,20 @@ def cancel(aid, outcome="stopped", *, whole_tree=False, now=None):
         if row["status"] not in TERMINAL and (whole_tree or row["id"] in selected):
             update(row["id"], status="cancelled", outcome=outcome, now=now)
     return get(aid)
+
+
+def stop_room(room_id, *, now=None) -> list[str]:
+    """The person stopped the room: its open work ends, with whatever was handed on from it. Finished work that waits for
+    the person's review stays. They stopped it themselves, so the room gets no report."""
+    ended = []
+    for node in tree():
+        if node["requester"].get("room_id") != room_id or node["status"] in TERMINAL \
+                or (node["status"] == "needs_input" and (node.get("review") or {}).get("state") == "awaiting_person"):
+            continue
+        cancel(node["id"], "stopped", now=now)
+        update(node["id"], reported=True, now=now)
+        ended.append(node["id"])
+    return ended
 
 
 def live_edges(limit=12):
@@ -321,9 +392,11 @@ def continuation(aid, marker=None, error=None, *, now=None):
     return update(aid, status="queued", now=now)
 
 
-def evidence(run_id):
-    from core import session_manager_store
+def evidence(run_id, card_id=None):
+    from core import host_features, session_manager_store, work_steps
     timeline = session_manager_store.run_events(run_id) if run_id else []
+    if run_id and not timeline and host_features.enabled("rerun_guard"):
+        timeline = session_manager_store.live_steps(run_id)     # Kairos was closed while it ran
     tools, files, errors, outward = [], [], [], []
     for event in timeline:
         name, detail = event.get("name") or "", event.get("detail") or ""
@@ -331,11 +404,64 @@ def evidence(run_id):
             tools.append(name)
             if _outward(name, detail):
                 outward.append({"tool": name, "detail": _redact(detail)})
-            if any(word in name.lower() for word in ("write", "edit", "patch")):
+            if work_steps.kind_of(name) == "edit" or any(word in name.lower() for word in ("write", "edit", "patch")):
                 files.append(_redact(detail))
         if event.get("ok") is False:
             errors.append(_redact(detail))
-    return {"tools": tools[:200], "files_changed": files[:100], "errors": errors[:100], "outward_actions": outward[:100]}
+    proof = {"tools": tools[:200], "files_changed": files[:100], "errors": errors[:100], "outward_actions": outward[:100]}
+    if card_id and host_features.enabled("review_evidence_v2"):
+        proof.update(version=2, checks=_checks(timeline), artifacts=_artifacts(card_id))
+        from services import bot_review_evidence
+        proof.update(bot_review_evidence.v3(timeline, card_id))   # review_evidence_v3; nothing while off
+    return proof
+
+
+_CHECK = None
+
+
+def _checks(timeline):
+    """The test, lint or check commands the run ran, each with whether it passed (None while unknown). Run events carry
+    no call id, so an outcome is matched to the next finish of the same tool: with two run_shell calls in flight at
+    once, a check can show the other command's outcome."""
+    import re
+    global _CHECK
+    _CHECK = _CHECK or re.compile(r"\b(?:pytest|unittest|jest|vitest|mocha|tox|ruff|flake8|eslint|mypy|tsc|"
+                                  r"(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|lint|check)|cargo\s+(?:test|check|clippy)|"
+                                  r"go\s+(?:test|vet)|test_\w+\.py|\w+[-_]checks?\.c?js)\b", re.I)
+    found, waiting = [], {}
+    for event in timeline:
+        name, detail = event.get("name") or "", event.get("detail") or ""
+        if event.get("kind") == "tool_started" and name in ("run_shell", "run_code") and _CHECK.search(detail):
+            found.append({"tool": name, "command": _redact(detail)[:500], "ok": None})
+            waiting.setdefault(name, []).append(found[-1])
+        elif event.get("kind") == "tool_finished" and waiting.get(name):
+            waiting[name].pop(0)["ok"] = event.get("ok")
+    return found[:50]
+
+
+def _artifacts(card_id):
+    """What the card's latest run changed: each file with the blob id it went from and to (git-style sha1), from the
+    run's own file checkpoint. Empty when nothing was checkpointed."""
+    from core import file_checkpoints
+    try:
+        events = file_checkpoints.list_events(limit=20, source=f"card:{card_id}")
+    except Exception:
+        return []
+    try:
+        from services.task_service import task_service
+        last = (task_service.list_runs(card_id) or [{}])[0]
+        since = last.get("admitted_at") or last.get("started_at") or 0
+    except Exception:
+        since = 0
+    # Only this run's own checkpoint: an earlier run's changes are not this result's evidence.
+    events = [e for e in events if (e.get("created") or 0) >= since]
+    if not events:
+        return []
+    latest = max(events, key=lambda e: e.get("created") or 0)
+    # The working folder's own name, not its full path on this computer: the reviewer is another bot.
+    return [{"root": Path(root.get("path") or "").name, "path": change.get("path"), "before": change.get("before"),
+             "after": change.get("after"), "checkpoint": latest.get("id")}
+            for root in latest.get("roots") or [] for change in root.get("changes") or []][:100]
 
 
 def _redact(text):
@@ -385,7 +511,7 @@ def tick(*, now=None, parked=None, reachable=None):
         aid, age = node["id"], now - node["updated_at"]
         if not reachable(node):
             cancel(aid, "refused", whole_tree=True, now=now)
-        elif node["status"] == "queued" and now - node["created_at"] > 86400:
+        elif node["status"] == "queued" and now - (node.get("renewed_at") or node["created_at"]) > 86400 and not parked(node):
             settle(aid, "expired", now=now)
         elif node["status"] == "needs_input" and age > 1800 and not parked(node):
             settle(aid, "expired", now=now)
@@ -415,3 +541,153 @@ def tick(*, now=None, parked=None, reachable=None):
                 db.execute("DELETE FROM assignments WHERE root_id=?", (root,))
                 db.execute("DELETE FROM budgets WHERE root_id=?", (root,))
     return tree()
+
+
+# -- input ceilings and reservations (2.4.0, stage 4, Token §5; host feature team_token_reservations) ------------------
+#
+# Observe only by default. With the feature on, a job's root may carry an input ceiling (tokens, cached input
+# included). Before a card of that job starts, its projected input is reserved against what the root has left:
+# observed input of the runs so far plus every live reservation. A start that would pass the ceiling is paused, not
+# run; nothing running is stopped. A reservation expires (a lost process cannot hold room forever) and is released
+# with the run's reported input when the run ends. Estimates are labelled: no hard cap is promised. A single-use
+# override lets exactly one more step of one assignment start past the ceiling; a second approval of the same step
+# from another device is refused.
+
+RESERVATION_SECONDS = 3600
+OVERRIDE_SECONDS = 3600
+RESERVATIONS = "team_token_reservations"
+
+
+class Paused(Refused):
+    """A start would pass the job's input ceiling."""
+
+
+def reservations_on() -> bool:
+    from core import host_features
+    return host_features.enabled(RESERVATIONS)
+
+
+def _observed(root_id) -> int:
+    """Input tokens the root's runs reported so far, cached input included; unreported runs count as zero here and
+    are named by bot_team_work's unknown_token_runs."""
+    from services import bot_team_work
+    run_ids = []
+    for node in tree(root_id):
+        run_ids += bot_team_work._run_ids(node.get("card_id"))
+    usage = bot_team_work._usage(run_ids)
+    return int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_tokens") or 0)
+
+
+def set_ceiling(root_id, input_tokens, *, now=None):
+    """None clears it. Positive whole tokens otherwise."""
+    now = time.time() if now is None else now
+    with _db() as db:
+        if not db.execute("SELECT 1 FROM assignments WHERE root_id=?", (root_id,)).fetchone():
+            raise KeyError(root_id)
+        if input_tokens is None:
+            db.execute("DELETE FROM ceilings WHERE root_id=?", (root_id,))
+            return None
+        if not isinstance(input_tokens, int) or isinstance(input_tokens, bool) or not 1 <= input_tokens <= 10**10:
+            raise Refused("An input ceiling is a whole number of tokens.")
+        db.execute("INSERT INTO ceilings VALUES(?,?,?) ON CONFLICT(root_id) DO UPDATE SET input_tokens=excluded.input_tokens,"
+                   "set_at=excluded.set_at", (root_id, input_tokens, now))
+    return input_tokens
+
+
+def _live(db, root_id, now):
+    return int(db.execute("SELECT COALESCE(SUM(tokens),0) FROM reservations WHERE root_id=? AND state='held' AND expires_at>?",
+                          (root_id, now)).fetchone()[0])
+
+
+def budget_view(root_id, *, now=None, observed=None):
+    """The root's ceiling, observed input, live reservations and what is left (None without a ceiling)."""
+    now = time.time() if now is None else now
+    observed = _observed(root_id) if observed is None else observed
+    with _db() as db:
+        row = db.execute("SELECT input_tokens FROM ceilings WHERE root_id=?", (root_id,)).fetchone()
+        held = _live(db, root_id, now)
+    ceiling = row[0] if row else None
+    return {"ceiling": ceiling, "observed_input": observed, "reserved": held,
+            "left": None if ceiling is None else ceiling - observed - held, "estimate": True}
+
+
+def ceiling_left(root_id, *, now=None):
+    if not reservations_on():
+        return None
+    return budget_view(root_id, now=now)["left"]
+
+
+def reserve(aid, projected, *, now=None, observed=None):
+    """Reserve `projected` input tokens for the next step of `aid`. Returns the reservation id, or None when the
+    feature is off or the root has no ceiling. Raises Paused when it would pass the ceiling and no override covers
+    this step. Atomic: two starts of one root cannot both take the last room."""
+    if not reservations_on():
+        return None
+    now = time.time() if now is None else now
+    node = get(aid)
+    if not node:
+        raise KeyError(aid)
+    observed = _observed(node["root_id"]) if observed is None else observed
+    projected = max(0, int(projected))
+    with _db() as db:
+        row = db.execute("SELECT input_tokens FROM ceilings WHERE root_id=?", (node["root_id"],)).fetchone()
+        if row is None:
+            return None
+        db.execute("UPDATE reservations SET state='expired' WHERE state='held' AND expires_at<=?", (now,))
+        left = row[0] - observed - _live(db, node["root_id"], now)
+        if projected > left:
+            step = int(node.get("executions") or 0)
+            ok = db.execute("UPDATE overrides SET used_at=? WHERE assignment_id=? AND step=? AND used_at IS NULL "
+                            "AND expires_at>?", (now, aid, step, now)).rowcount
+            if not ok:
+                raise Paused(f"Paused before passing this job's input ceiling: about {projected} tokens projected, "
+                             f"{max(left, 0)} left (an estimate).")
+        rid = uuid.uuid4().hex[:16]
+        db.execute("INSERT INTO reservations(id,root_id,assignment_id,tokens,estimate,state,created_at,expires_at) "
+                   "VALUES(?,?,?,?,1,'held',?,?)", (rid, node["root_id"], aid, projected, now, now + RESERVATION_SECONDS))
+    return rid
+
+
+def release(reservation_id, actual=None, *, now=None):
+    """The step ended: its hold goes; its reported input (if any) is kept for the record. Idempotent."""
+    if not reservation_id:
+        return False
+    with _db() as db:
+        return bool(db.execute("UPDATE reservations SET state='released', actual=? WHERE id=? AND state IN ('held','expired')",
+                               (None if actual is None else int(actual), reservation_id)).rowcount)
+
+
+def reservations(root_id):
+    with _db() as db:
+        return [dict(r) for r in db.execute("SELECT * FROM reservations WHERE root_id=? ORDER BY created_at", (root_id,))]
+
+
+def approve_override(aid, revision, *, now=None):
+    """The person lets the next step of `aid` start past the ceiling once. `revision` is the assignment's review round
+    they saw; a stale one, or a second approval of the same step, is refused."""
+    now = time.time() if now is None else now
+    node = get(aid)
+    if not node:
+        raise KeyError(aid)
+    current = int((node.get("review") or {}).get("rounds") or 0)
+    if revision != current:
+        raise Refused("This assignment changed since you looked. Reload it first.")
+    if node["status"] in TERMINAL:
+        raise Refused("This assignment has finished.")
+    step = int(node.get("executions") or 0)
+    with _db() as db:
+        try:
+            db.execute("INSERT INTO overrides VALUES(?,?,?,?,?,NULL)", (aid, step, revision, now, now + OVERRIDE_SECONDS))
+        except sqlite3.IntegrityError:
+            raise Refused("This step was already approved.") from None
+    return {"assignment_id": aid, "step": step, "revision": revision, "expires_at": now + OVERRIDE_SECONDS}
+
+
+def has_override(aid, *, now=None):
+    now = time.time() if now is None else now
+    node = get(aid)
+    if not node:
+        return False
+    with _db() as db:
+        return bool(db.execute("SELECT 1 FROM overrides WHERE assignment_id=? AND step=? AND used_at IS NULL AND expires_at>?",
+                               (aid, int(node.get("executions") or 0), now)).fetchone())

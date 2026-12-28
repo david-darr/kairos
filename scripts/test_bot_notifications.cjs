@@ -100,6 +100,32 @@ const path = require('node:path');
   assert.deepEqual(N.prefs(), { enabled: true, needs_you: true, results: true }, 'the stored defaults keep their three original keys');
   assert.equal(N.plan([{ key: 'x', agentId: 'a1', kind: 'completions', title: 'Done' }], { names: {} }).length, 1, 'the newer switches default on');
 
+  // The face on it (2026-12-26): "hit a problem" came with the laughing done face, for Kip and for every bot (field
+  // report). A failure has the worried one, the pose the notch shows for an error; both senders ask the same place.
+  const poseOf = async kind => {
+    let face = null;
+    const watchFace = N.createFeedWatcher({ show: n => { face = N.noticePose(n.kind); }, names: names2 });
+    await watchFace(feed());
+    await watchFace(feed(note('f-' + kind, { kind })));
+    return face;
+  };
+  for (const kind of ['turn-failed', 'routine-failed', 'routine-deferred', 'incident', 'spend']) assert.equal(await poseOf(kind), 'error', `${kind} has the worried face`);
+  for (const kind of ['question', 'approval', 'sign-in']) assert.equal(await poseOf(kind), 'needs', `${kind} has the needs-you face`);
+  assert.equal(await poseOf('done'), 'success', 'a finished reply keeps the done face');
+  assert.equal(N.noticePose('results'), 'success', 'and so do results');
+  for (const file of ['app.js', 'botsAttentionHost.js']) {
+    const drawn = fs.readFileSync(path.join(__dirname, '../static/js', file), 'utf8').match(/mascotPng\(avatarSpec\(.*$/gm) || [];
+    assert.equal(drawn.length, 1, `${file} draws one notification face`);
+    assert.match(drawn[0], /noticePose\((note\.)?kind\)/, `${file} takes the pose from noticePose`);
+  }
+
+  // A report that something could not be done is a problem on the notification, and a click still opens that report.
+  shown = [];
+  const problems = N.createFeedWatcher({ show: n => shown.push(n), names: names2 });
+  await problems(feed());
+  await problems(feed(note('p1', { kind: 'incident', title: 'Scout could not ask you about email', inbox_id: 'item:i1' })));
+  assert.deepEqual(shown.map(n => [n.title, n.inboxId]), [['Scout hit a problem', 'item:i1']]);
+
   // The older inbox watcher also keeps a target and respects the focused conversation.
   shown = [];
   const legacy = N.createWatcher({ show: n => shown.push(n), names, focusedAgentId: () => null, focusedSessionId: () => 'sx' });

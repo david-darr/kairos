@@ -144,6 +144,19 @@ class AppTests(unittest.TestCase):
             launched = [c.args[0] for c in spawn.call_args_list if Path(str(c.args[0][0])).stem.lower() != 'git']
             self.assertEqual(launched, [], 'a declined app command must not spawn')
 
+    def test_a_project_command_changed_while_the_card_waits_is_refused(self):
+        async def decide(**_):
+            self.apps.set_command(self.project['id'], self.command + ' --many')
+            return permissions.Decision('allow')
+        with patch.object(permissions, 'decide', side_effect=decide), patch.object(self.apps, '_spawn') as spawn:
+            with self.assertRaisesRegex(ValueError, 'changed during approval'):
+                self.start()
+            spawn.assert_not_called()
+        with patch.object(permissions, 'decide', new=AsyncMock(return_value=permissions.Decision('deny', 'Declined'))) as asked:
+            with self.assertRaisesRegex(ValueError, 'Declined'):
+                self.start()
+            self.assertIn('--many', asked.call_args.kwargs['arguments']['command'], 'the old yes does not cover the new command')
+
     def test_port_readiness_worktree_and_minimal_child_environment(self):
         with self.approved(), patch.dict(os.environ, {'JARVIS_FAKE': 'secret', 'OPENAI_API_KEY': 'secret',
                                                    'SECRET_TOKEN': 'secret', 'NODE_ENV': 'production'}):
@@ -283,6 +296,26 @@ class ApprovalTests(unittest.TestCase):
         asyncio.run(approval())
 
 
+class LaunchStreamTests(unittest.TestCase):
+    """A launch fails inside the approval stream, so the kind and the recovery words travel in its error packet."""
+    def packet(self, error, surface):
+        async def read():
+            async def launch(_surface):
+                raise error
+            response = forge_routes.approval_stream(surface, launch)
+            return [chunk async for chunk in response.body_iterator]
+        chunks = asyncio.run(read())
+        return json.loads(chunks[-1].removeprefix('data: '))
+
+    def test_a_named_failure_carries_how_and_what_to_do(self):
+        packet = self.packet(apps_module.LaunchError('did not answer', 'port_clash'), 'chat-app:stream-a')
+        self.assertEqual(packet, {'error': 'did not answer', 'failure': 'port_clash',
+                                  'recovery': apps_module.RECOVERY['port_clash']})
+
+    def test_a_plain_refusal_is_unchanged(self):
+        self.assertEqual(self.packet(ValueError('No.'), 'chat-app:stream-b'), {'error': 'No.'})
+
+
 class ChatPreviewTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix='kairos-chat-preview-')
@@ -304,9 +337,9 @@ class ChatPreviewTests(unittest.TestCase):
         self.app.include_router(chat_workspace_routes.router)
         self.app.dependency_overrides[middleware.require_user] = lambda: self.user
 
-    def request(self, method, action, **kwargs):
+    def request(self, method, action, peer='127.0.0.1', **kwargs):
         async def request():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://test') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app, client=(peer, 50000)), base_url=f'http://{peer}:8000') as client:
                 return await client.request(method, self.base + '/' + action, **kwargs)
         return asyncio.run(request())
 
@@ -344,9 +377,11 @@ class ChatPreviewTests(unittest.TestCase):
             self.assertEqual(self.request('GET', 'allowed-ports').status_code, 404)
 
     def test_suggestions_and_live_reload_detection(self):
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {'workspace_website': True}))     # it names the page to open
         (self.folder / 'readme.html').write_text('<h1>Example</h1>')
         result = self.request('GET', 'suggest?path=readme.html').json()
-        self.assertEqual(result, dict(command='', suggestions=[], static_only=True, static_path='readme.html'))
+        self.assertEqual(result, dict(command='', suggestions=[], static_only=True, static_path='readme.html', page_path='readme.html'))
         self.assertEqual(self.request('GET', 'suggest?path=../readme.html').status_code, 400)
         (self.folder / 'dist').mkdir()
         (self.folder / 'dist' / 'index.html').write_text('<h1>Built site</h1>')
@@ -361,6 +396,118 @@ class ChatPreviewTests(unittest.TestCase):
         self.assertFalse(self.apps._auto_reload(self.folder, ['npm', 'run', 'preview']))
         session_manager.set_workspace(self.sid, None)
         self.assertEqual(self.request('GET', 'suggest').json()['detail'], 'Pin a folder to preview a site.')
+
+    def test_website_card_flag_marks_status_and_names_a_page(self):
+        """Host feature workspace_website: the status read says the card is drawn, and the
+        suggestion names a plain page to open instead, also beside a command. Off, both answers are as before."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {'workspace_website': False, 'workspace_launch_app': False, 'workspace_desktop_app': False}))
+        (self.folder / 'index.html').write_text('<h1>Home</h1>')
+        (self.folder / 'about.html').write_text('<h1>About</h1>')
+        (self.folder / 'package.json').write_text('{"scripts":{"dev":"vite"}}')
+        self.assertNotIn('website_card', self.request('GET', 'status').json())
+        self.assertNotIn('page_path', self.request('GET', 'suggest').json())
+        with patch.object(host_features, 'enabled', side_effect=lambda name: name == 'workspace_website'):
+            self.assertIs(self.request('GET', 'status').json()['website_card'], True)
+            found = self.request('GET', 'suggest').json()
+            self.assertEqual((found['command'], found['static_only'], found['static_path'], found['page_path']),
+                             ('npm run dev -- --host 127.0.0.1 --port {port}', False, None, 'index.html'))
+            self.assertEqual(self.request('GET', 'suggest?path=about.html').json()['page_path'], 'about.html')
+            self.assertEqual(self.request('GET', 'suggest?path=src/app.js').json()['page_path'], 'index.html')
+            self.assertEqual(self.request('GET', 'suggest?path=../about.html').status_code, 400)
+            (self.folder / 'package.json').unlink()
+            (self.folder / 'index.html').unlink()
+            self.assertIsNone(self.request('GET', 'suggest').json()['page_path'])
+            alone = self.request('GET', 'suggest?path=about.html').json()
+            self.assertEqual((alone['static_path'], alone['page_path']), ('about.html', 'about.html'))
+            # Still admins only, and still the chat's owner only.
+            self.user = 'member'
+            self.assertEqual(self.request('GET', 'status').status_code, 403)
+            self.assertEqual(self.request('GET', 'suggest').status_code, 403)
+
+    def test_launch_app_flag_marks_status_and_starts_through_the_same_approval(self):
+        """Host feature workspace_launch_app: the status read tells Code and Changes to offer Start app,
+        which presses the Website section's own start. So the approval is the same one: asked every time (no "always"),
+        bound to the exact command and the chat's pinned folder, and nothing is spawned before it is answered."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {'workspace_website': False, 'workspace_launch_app': False, 'workspace_desktop_app': False}))
+        self.assertNotIn('launch_app', self.request('GET', 'status').json())
+        with patch.object(host_features, 'enabled', side_effect=lambda name: name == 'workspace_launch_app'):
+            status = self.request('GET', 'status').json()
+            self.assertIs(status['launch_app'], True)
+            self.assertNotIn('website_card', status, 'one flag does not turn on the other')
+            seen = []
+
+            async def decide(**kwargs):
+                seen.append(kwargs)
+                return permissions.Decision('deny', 'Declined')
+            with patch.object(permissions, 'decide', side_effect=decide), \
+                 patch.object(apps_module.subprocess, 'Popen') as spawn:
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, 'Declined'):
+                        asyncio.run(self.apps.chat_start(self.sid, self.user, self.command, f'chat-app:{self.sid}'))
+                spawn.assert_not_called()
+            self.assertEqual(len(seen), 2, 'asked again: a declined or once-only approval never stands for the next start')
+            for kwargs in seen:
+                self.assertEqual(kwargs['tool'], 'forge_app_start')
+                self.assertTrue(kwargs['force_prompt'])
+                self.assertEqual([choice['scope'] for choice in kwargs['choices']], ['once', 'once'])
+                self.assertEqual(kwargs['arguments']['folder'], str(self.folder))
+                self.assertRegex(kwargs['arguments']['command'], r' -u serve\.py \d+ 8420$')
+                self.assertNotIn('{port}', kwargs['arguments']['command'])
+            self.user = 'member'
+            self.assertEqual(self.request('GET', 'status').status_code, 403)
+
+    def test_launch_logs_hide_environment_values_and_failures_name_their_recovery(self):
+        """Host feature workspace_launch_recovery: logs hide secret-looking NAME=value and values the
+        app was started with; a failed launch is a port clash, the network or a timeout, each with its own recovery
+        words in headers. Off, logs and errors are as written."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {'workspace_launch_recovery': False}))
+        record = self.mock_record()
+        record['env_values'] = {'USERPROFILE': 'C:\\Users\\someone-private', 'PORT': '33101', 'LANG': 'C'}
+        for line in ('API_KEY=sk-live-1234567890', 'opening C:\\Users\\someone-private\\app', 'password: "hunter22hunter"',
+                     'Local: http://127.0.0.1:33101/'):
+            self.apps._line(record, line)
+        self.assertIn('sk-live-1234567890', self.request('GET', 'logs').json()['lines'][0], 'off: as written')
+        with patch.object(host_features, 'enabled', side_effect=lambda name: name == 'workspace_launch_recovery'):
+            shown = '\n'.join(self.request('GET', 'logs').json()['lines'])
+            self.assertNotIn('sk-live-1234567890', shown)
+            self.assertNotIn('someone-private', shown)
+            self.assertNotIn('hunter22hunter', shown)
+            self.assertIn('API_KEY=[hidden]', shown)
+            self.assertIn('http://127.0.0.1:33101/', shown, 'the address stays readable')
+            # The three failures each name themselves, and the route says so without changing the sentence.
+            for output, timed_out, kind in (('Error: listen EADDRINUSE: address already in use :::3000', False, 'port_clash'),
+                                            ('getaddrinfo ENOTFOUND registry.example.test', False, 'network'),
+                                            ('starting...', True, 'timeout'), ('starting...', False, 'exited')):
+                self.assertEqual(apps_module.failure_kind([output], timed_out=timed_out), kind)
+            for kind in ('port_clash', 'network', 'timeout'):
+                record['lines'].clear()
+                record['lines'].append({'port_clash': 'EADDRINUSE', 'network': 'ECONNREFUSED', 'timeout': 'slow'}[kind])
+                error = self.apps._launch_failure(record, 'App did not become ready in time.', 'timeout')
+                self.assertIsInstance(error, apps_module.LaunchError)
+                self.assertEqual(error.kind, 'port_clash' if kind == 'port_clash' else 'network' if kind == 'network' else 'timeout')
+                self.assertEqual(error.recovery, apps_module.RECOVERY[error.kind])
+            with patch.object(apps_module.ForgeApps, 'chat_suggest', side_effect=apps_module.LaunchError('x', 'port_clash')):
+                answer = self.request('GET', 'suggest')
+            self.assertEqual((answer.status_code, answer.headers['x-launch-failure']), (400, 'port_clash'))
+            self.assertEqual(answer.json()['detail'], 'x')
+        self.assertNotIsInstance(self.apps._launch_failure(record, 'm', 'timeout'), apps_module.LaunchError, 'off: plain error')
+
+    def test_the_background_list_hides_the_same_values_as_the_log(self):
+        """One running app, read in two places: its log here and its row in the background list."""
+        from core import host_features
+        record = self.mock_record()
+        record['env_values'] = {'USERPROFILE': 'C:\\Users\\someone-private', 'LANG': 'C'}
+        for line in ('API_KEY=made-up-value-1234567890', 'opening C:\\Users\\someone-private\\app', 'Local: http://127.0.0.1:33101/'):
+            self.apps._line(record, line)
+        read = lambda: self.apps.background_logs(self.sid, int(record['started_at']), chat_preview=record['project_id'] is None)
+        for on in (True, False):
+            with self.subTest(on=on), patch.object(host_features, 'enabled', side_effect=lambda name: on and name == 'workspace_launch_recovery'):
+                self.assertEqual(read(), self.request('GET', 'logs').json()['lines'])
+                self.assertEqual(len(read()), 3)
+                self.assertEqual('made-up-value-1234567890' in read()[0] or 'someone-private' in read()[1], not on)
 
     def test_stop_and_delete_during_approval_cannot_launch(self):
         async def check(delete):
@@ -498,6 +645,49 @@ class ChatPreviewTests(unittest.TestCase):
             pass
         self.apps.shutdown()
         self.assertEqual(self.request('GET', 'allowed-ports').json(), {'ports': []})
+
+    def test_desktop_app_runs_in_its_own_window(self):
+        """Host feature workspace_desktop_app: an Electron project's own script is offered first; once
+        started it counts as running without a port, previews nothing, and "Show window" answers only while on."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {'workspace_website': False, 'workspace_launch_app': False, 'workspace_desktop_app': False}))
+        package = {'name': 'orbit', 'productName': 'Orbit', 'devDependencies': {'electron': '^31.0.0', 'vite': '^5'},
+                   'scripts': {'dev': 'vite', 'electron': 'electron .', 'build': 'vite build'}}
+        (self.folder / 'package.json').write_text(json.dumps(package))
+        cli = self.folder / 'node_modules' / 'electron'; cli.mkdir(parents=True)
+        (cli / 'cli.js').write_text("console.log('electron started'); setInterval(() => {}, 1000);")
+        command = 'node node_modules/electron/cli.js .'
+        self.assertEqual(self.request('GET', 'suggest').json()['command'], 'npm run dev -- --host 127.0.0.1 --port {port}')
+        self.assertEqual(self.request('POST', 'show-window').status_code, 404)
+        with patch.object(host_features, 'enabled', side_effect=lambda name: name == 'workspace_desktop_app'):
+            found = self.request('GET', 'suggest').json()
+            self.assertEqual(found['suggestions'][:2], ['npm run electron', 'npm run dev -- --host 127.0.0.1 --port {port}'])
+            self.assertEqual(self.apps._desktop_app(self.folder, ['npm', 'run', 'dev']), None)
+            self.assertEqual(self.apps._desktop_app(self.folder, ['npm', 'run', 'electron']), 'Orbit')
+            self.assertEqual(self.request('POST', 'show-window').json()['detail'], 'The app is not running.')
+            status = self.start_chat(command)
+            self.assertEqual((status['running'], status['ready'], status['desktop'], status['app_name']), (True, True, True, 'Orbit'))
+            self.assertEqual((status['ports'], status['url'], status['port'], status['auto_reload']), ([], None, None, False))
+            self.assertEqual(self.request('GET', 'allowed-ports').json(), {'ports': []})
+            self.assertEqual(self.request('POST', 'show-window', peer='100.64.0.7').status_code, 403, 'another computer over Tailscale')
+            shown = self.request('POST', 'show-window').json()
+            self.assertIs(shown['shown'], False)   # a script, so no window: it says so instead of failing
+            self.assertTrue(shown['reason'])
+            self.wait_for(lambda: 'electron started' in self.request('GET', 'logs').json()['lines'])
+            self.assertFalse(self.request('POST', 'stop').json()['running'])
+            self.user = 'member'
+            self.assertEqual(self.request('POST', 'show-window').status_code, 403)
+            self.user = SINGLE_USER
+            (cli / 'cli.js').write_text("console.log('no window'); process.exit(3);")
+            with self.assertRaisesRegex(ValueError, 'closed before its window opened'):
+                self.start_chat(command)
+            self.assertEqual(self.request('GET', 'status').json()['exit_code'], 3)
+
+    def wait_for(self, condition):
+        for _ in range(100):
+            if condition(): return
+            time.sleep(.05)
+        self.fail('Fixture did not settle')
 
 
 if __name__ == '__main__':

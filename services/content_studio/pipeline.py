@@ -50,7 +50,17 @@ def pipeline(store, now=None):
                       "age_h": round((now - post["created_at"]) / HOUR, 2), "in_step_h": round(in_step, 2), "window_h": window,
                       "rejection_count": post["rejection_count"], "posted_url": post["posted_url"],
                       "overdue": bool(window and step not in TERMINAL_STEPS and status != "failed" and in_step > window)})
+        if post["state"] == "drafted" and _notes_on():
+            # Send N edits (studio_content_v2): the drafting steps get the person's edits, wrapped as outside text.
+            direction = store.edit_direction(post["id"])
+            if direction:
+                items[-1]["edits_to_make"] = direction
     return items
+
+
+def _notes_on():
+    from core import host_features
+    return host_features.enabled("studio_content_v2")
 
 
 def approval_queue(store):

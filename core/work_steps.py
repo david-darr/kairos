@@ -9,15 +9,22 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+from core import quiet_steps
+
 MAX_STEPS = 100
 TARGET = 160
 NAME = 80
 
-TERMINAL = {"bash", "powershell", "shell", "exec_command", "run_command", "run_shell", "execute_bash", "terminal"}
-EDIT = {"edit", "write", "multiedit", "notebookedit", "apply_patch", "edit_file", "write_file", "create_file", "replace_in_file"}
-READ = {"read", "glob", "grep", "ls", "read_file", "list_dir", "list_files", "list_directory", "find_files", "search_files"}
+# Antigravity's names for steps the other command lines have too, for whatever judges a step by its name (the approval classes in
+# core/bot_policy.py know Claude's).
+AS_CLAUDE = {"grep_search": "Grep", "write_to_file": "Write", "replace_file_content": "Edit", "multi_replace_file_content": "MultiEdit"}
+TERMINAL = quiet_steps.SHELL
+EDIT = {"edit", "write", "multiedit", "notebookedit", "apply_patch", "edit_file", "write_file", "create_file", "replace_in_file",
+        "write_to_file", "replace_file_content", "multi_replace_file_content"}
+READ = {"read", "glob", "grep", "ls", "read_file", "list_dir", "list_files", "list_directory", "find_files", "search_files",
+        "view_file", "grep_search", "find_by_name"}
 SEARCH = {"websearch", "web_search", "search_web"}
-WEB = {"webfetch", "web_fetch", "fetch_url", "http_get", "fetch"}
+WEB = {"webfetch", "web_fetch", "fetch_url", "http_get", "fetch", "read_url_content"}
 SKILLS = {"skill", "use_skill", "load_skill"}
 
 
@@ -67,12 +74,18 @@ def answer_start(text: str, marks: list[int]) -> int:
     return size
 
 
-def build(timeline: list[dict], chars_at: dict, reply: str, target_of: Callable[[str], str], chip_of: Callable[[str, str], Optional[dict]]) -> dict:
+def build(timeline: list[dict], chars_at: dict, reply: str, target_of: Callable[[str], str],
+          chip_of: Callable[[str, str], Optional[dict]], times: bool = False, quiet: Optional[dict] = None) -> dict:
     """The `work` field for a finished (or stopped) reply, or {} when it made no tool call. `timeline` is the run's
     kept steps, `chars_at` the reply length at each, `target_of(detail)` the short target of a call's input, and
-    `chip_of(name, detail)` the connector chip a call earns, if any."""
-    steps, marks, first, last = [], [], None, 0.0
-    for index, step in enumerate(timeline or []):
+    `chip_of(name, detail)` the connector chip a call earns, if any. `times` (host feature step_times) adds each step's
+    started_at and ended_at, Unix seconds; ended_at is None for a call that never finished. Steps a chat never shows are
+    left out (core/quiet_steps.py; `quiet` is the turn's own verdicts), but still end the working notes before them."""
+    marks = [chars_at[step["at"]] for step in timeline or []
+             if step.get("kind") in ("tool_started", "tool_finished") and step.get("at") in chars_at]
+    timeline = quiet_steps.visible(timeline, quiet)
+    steps, first, last = [], None, 0.0
+    for index, step in enumerate(timeline):
         if step.get("kind") != "tool_started":
             continue
         name = str(step.get("name") or "")
@@ -83,14 +96,13 @@ def build(timeline: list[dict], chars_at: dict, reply: str, target_of: Callable[
                   "seconds": done.get("seconds") if done else None, "at": step.get("at")}
         if chip:
             record["chip"] = chip
+        if times:
+            record.update(started_at=step.get("at"), ended_at=done.get("at") if done else None)
         if len(steps) < MAX_STEPS:
             steps.append(record)
         at = step.get("at") or 0.0
         first = at if first is None else min(first, at)
         last = max(last, at + float((done or {}).get("seconds") or 0))
-        for edge in (step, done):
-            if edge and edge.get("at") in chars_at:
-                marks.append(chars_at[edge["at"]])
     if not steps:
         return {}
     return {"steps": steps, "more": max(0, sum(1 for s in timeline if s.get("kind") == "tool_started") - len(steps)),

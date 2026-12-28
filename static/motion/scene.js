@@ -26,8 +26,8 @@ const TAU = Math.PI * 2;
 export function groundLine(h, band, captioned) { return captioned && band ? band.y - h * .05 : h * .88; }
 
 // The camera per depth: a far layer moves less than the cast. `p` is the beat's progress 0..1.
-export function layerTransform(camera, p, seed, depth, w, h, anchorY) {
-  const cam = cameraAt(camera, p, seed), s = 1 + (cam.scale - 1) * depth;
+export function layerTransform(camera, p, seed, depth, w, h, anchorY, push = 0) {
+  const cam = cameraAt(camera, p, seed, push), s = 1 + (cam.scale - 1) * depth;
   return { s, dx: cam.dx * w * depth, dy: cam.dy * h * depth, ax: w / 2, ay: anchorY };
 }
 const apply = (tf, x, y) => [tf.ax + (x - tf.ax) * tf.s + tf.dx, tf.ay + (y - tf.ay) * tf.s + tf.dy];
@@ -212,7 +212,7 @@ export function paletteOf(project) {
 // never reaches the caption band under the ground line. Returns the y the cast is cut at, or null for other shots.
 export function castClip(beat, p, w, h, ground) {
   if ((beat.scene || {}).shot !== 'close') return null;
-  const tf = layerTransform(beat.camera, p, hash(beat.id) % 100, DEPTH.near, w, h, ground * .85);
+  const tf = layerTransform(beat.camera, p, hash(beat.id) % 100, DEPTH.near, w, h, ground * .85, beat.push);
   return tf.ay + (ground - tf.ay) * tf.s + tf.dy;
 }
 const clipped = (box, clip) => clip == null ? box : { ...box, h: Math.max(0, Math.min(box.h, clip - box.y)), clip };
@@ -227,12 +227,12 @@ export function drawScene(g, beat, project, w, h, ground, t, p) {
   }
   const seed = hash(beat.id) % 100, boxes = [], body = skyBody(setting, scene.props);
   for (const name of ['sky', 'far', 'mid', 'near']) {
-    const tf = layerTransform(beat.camera, p, seed, DEPTH[name], w, h, ground * .85);
+    const tf = layerTransform(beat.camera, p, seed, DEPTH[name], w, h, ground * .85, beat.push);
     g.save(); g.translate(tf.dx + tf.ax * (1 - tf.s), tf.dy + tf.ay * (1 - tf.s)); g.scale(tf.s, tf.s);
     layer(g, name, setting, pal, w, h, ground, `${beat.id}:${setting}`, t, body);
     g.restore();
   }
-  const castTf = layerTransform(beat.camera, p, seed, DEPTH.cast, w, h, ground * .85), short = Math.min(w, h);
+  const castTf = layerTransform(beat.camera, p, seed, DEPTH.cast, w, h, ground * .85, beat.push), short = Math.min(w, h);
   for (const prop of (scene.props || [])) {
     const bob = prop.float ? Math.sin(TAU * (t / 2.4 + prop.x)) * short * .012 : 0;
     const [x, y] = apply(castTf, prop.x * w, prop.y * h + bob), size = prop.size * short * castTf.s;
@@ -311,7 +311,7 @@ export function drawCardWorld(g, card, w, h, floor, seconds) {
 export function sceneBoxes(beat, project, w, h, ground, t, p) {
   if (project.illustrated) return illustratedBoxes(beat, project, w, h, ground, t);
   const scene = beat.scene || {}, seed = hash(beat.id) % 100, short = Math.min(w, h);
-  const castTf = layerTransform(beat.camera, p, seed, DEPTH.cast, w, h, ground * .85), boxes = [];
+  const castTf = layerTransform(beat.camera, p, seed, DEPTH.cast, w, h, ground * .85, beat.push), boxes = [];
   for (const prop of (scene.props || [])) {
     const bob = prop.float ? Math.sin(TAU * (t / 2.4 + prop.x)) * short * .012 : 0;
     const [x, y] = apply(castTf, prop.x * w, prop.y * h + bob), size = prop.size * short * castTf.s;

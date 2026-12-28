@@ -110,6 +110,7 @@ class ClaudeWorker:
             effort=self.context.effort,
             env=dict(self.context.env),
             include_partial_messages=False,
+            verbatim_prompts=True,   # an objective can quote what other workers found
         )
 
     async def events(self, assignment):

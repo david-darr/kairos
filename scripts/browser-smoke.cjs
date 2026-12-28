@@ -525,6 +525,9 @@ app.whenReady().then(async () => {
       'http://app.localhost/',
       'http://[::1]:8420/',
       'http://0.0.0.0:8420/',
+      'http://localhost.:8420/',
+      'http://app.localhost./',
+      'http://[::ffff:127.0.0.1]:8420/',
     ]) {
       assert.equal(sideBrowser._safeUrl(host), null, `should refuse ${host}`);
     }

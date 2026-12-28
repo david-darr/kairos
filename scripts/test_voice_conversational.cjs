@@ -17,6 +17,8 @@ const table = name => JSON.parse(fs.readFileSync('scripts/fixtures/' + name, 'ut
   assert.equal(vo._forSpeech('```js\nconsole.log(1)\n```\n```py\nprint(2)\n```'), vo.CODE_LINE, 'two code blocks in a row are one spoken line');
   const bc = await load('static/js/backchannel.js');
   for (const item of table('backchannel-cases.json')) assert.equal(bc.isBackchannel(item.text, item.asked), item.expect, JSON.stringify(item));
+  const many = table('backchannel-multilingual.json'); assert.ok(many.length >= 100);
+  for (const item of many) assert.equal(bc.isBackchannel(item.text, item.asked), item.expect, JSON.stringify(item));
   assert.equal(bc.endsInQuestion(['Sure.', 'Do you want the detail?']), true);
   assert.equal(bc.endsInQuestion(['Do you want it?', 'Okay then.']), false);
   assert.equal(bc.endsInQuestion([]), false);

@@ -11,6 +11,14 @@ import tempfile
 import time
 from unittest.mock import patch
 
+try:
+    import scripts.no_real_models  # noqa: F401  a real model's program is refused in every suite that uses this file
+except ImportError:                 # a suite that put only this folder on the path
+    import no_real_models  # noqa: F401
+
+# No suite may ever reach the live push relay (core/phone_push.py DEFAULT_RELAY); one that tests it names its own.
+os.environ.setdefault("KAIROS_DEFAULT_PUSH_RELAY", "off")
+
 
 def make_test_directory_link(link, target):
     """Use a junction on Windows, where unprivileged symbolic links can be disabled."""

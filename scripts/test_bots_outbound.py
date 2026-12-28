@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bots_approvals_harness import (ApprovalCase, agent_service, asyncio, bot_outbound, bot_policy, make_bot,  # noqa: E402
-                                    make_thread, permissions, set_mode)
+                                    make_thread, patch, permissions, set_mode)
 
 NOON_UTC = 1793275200.0     # 2026-10-29 12:00 UTC
 
@@ -112,6 +112,9 @@ class Gate(ApprovalCase):
         denied = await self.decide(bot, sid, "send_email", {"to": "a"}, timeout=1)
         self.assertEqual(denied.behavior, "deny")
         self.assertEqual(bot_outbound.usage("local", bot, 5)["used"], 0)
+        # full_autonomy counts them too, to stop a runaway (test_full_autonomy_gate.py).
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         full, fsid = self.bot_with_allowance(1, policy="allow", mode="full")
         for n in range(4):
             decision = await self.decide(full, fsid, "send_email", {"to": "a"}, bot_context={"invocation_id": f"f{n}"})

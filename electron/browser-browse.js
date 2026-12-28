@@ -210,9 +210,8 @@ function createBrowse({ host, partition, folder, downloadsFolder, reservedPorts,
   }
 
   function scheduleSave() {
-    if (closed) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveWindows, 500);
+    if (closed || saveTimer) return;   // at most 500 ms after a change, however many follow it
+    saveTimer = setTimeout(() => { saveTimer = null; saveWindows(); }, 500);
     saveTimer.unref?.();
   }
 
@@ -405,7 +404,10 @@ function createBrowse({ host, partition, folder, downloadsFolder, reservedPorts,
       media.close();
       for (const p of [...pending.values()]) p.resolve({ answer: "block", remember: false });
       primary.tabs.closeAll();
-      for (const context of windows.values()) if (!context.win.isDestroyed()) context.win.destroy();
+      for (const context of windows.values()) {
+        context.tabs.closeAll();   // before the store closes, whenever its window's own "closed" arrives
+        if (!context.win.isDestroyed()) context.win.destroy();
+      }
       downloads.close();
       try { store.close(); } catch { /* already closed */ }
     },

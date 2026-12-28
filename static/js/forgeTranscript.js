@@ -265,12 +265,19 @@ function createTranscript(options) {
       // eligibility. Session Changes is cumulative, so it cannot supply accurate
       // per-turn totals or detect later edits to the same file.
       const relevant = new Set([...states.values()].map(state => checkpointFor(state, checkpoints)).filter(Boolean));
-      await Promise.all([...relevant].map(async checkpoint => {
-        const detail = await api(`/api/file-checkpoints/${encodeURIComponent(checkpoint.id)}`);
-        if (disposed || version !== refreshVersion) return;
+      // One request for every turn's detail, 40 ids at a time (it was one request per checkpoint, 31 for a long chat).
+      const wanted = [...relevant], details = new Map();
+      for (let i = 0; i < wanted.length; i += 40) {
+        const ids = wanted.slice(i, i + 40).map(checkpoint => checkpoint.id).join(',');
+        for (const detail of await api(`/api/file-checkpoints?ids=${encodeURIComponent(ids)}`)) details.set(detail.id, detail);
+      }
+      if (disposed || version !== refreshVersion) return;
+      for (const checkpoint of wanted) {
+        const detail = details.get(checkpoint.id);
+        if (!detail) throw new Error('checkpoint not found');
         const rootPaths = new Set(checkpoint.roots.map(root => root.path));
         checkpoint.roots = detail.roots.filter(root => rootPaths.has(root.path));
-      }));
+      }
       if (disposed || version !== refreshVersion) return;
       for (const state of states.values()) { drawSteps(state); drawReview(state); }
     } catch (error) { if (!disposed) modelStatus.textContent = `Review could not load: ${error.message}`; }
@@ -315,7 +322,7 @@ function createTranscript(options) {
   async function history(session) {
     backgroundTasks?.setSession(id);
     try {
-      const runs = (await api(`/api/runs?${new URLSearchParams({ session_id: id, limit: '500' })}`)).filter(r => r.surface === 'chat').sort((a, b) => a.started_at - b.started_at);
+      const runs = (await api(`/api/runs?${new URLSearchParams({ session_id: id, limit: '500', steps: '1' })}`)).filter(r => r.surface === 'chat').sort((a, b) => a.started_at - b.started_at);
       // Replies carry run_id. Older replies use the preceding user message's
       // time interval and chronological order; no-model turns get no run.
       const users = session.messages.filter(m => m.role === 'user');
@@ -330,7 +337,8 @@ function createTranscript(options) {
         if (run) { claimed.add(run.id); mappings.push([state, run]); }
       }
       await Promise.all(mappings.map(async ([state, run]) => {
-        const saved = await api(`/api/runs/${encodeURIComponent(run.id)}`); if (disposed) return;
+        // The list brings each run's steps (one request, not one per run); a run without them is read on its own.
+        const saved = Array.isArray(run.steps) ? run : await api(`/api/runs/${encodeURIComponent(run.id)}`); if (disposed) return;
         state.runId = run.id; state.startedAt = run.started_at; state.endedAt = run.ended_at;
         // Older timelines do not store call ids. Pair finishes with the first
         // pending call of the same name, preserving the stored step order.

@@ -206,10 +206,138 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
         server = NoTools("openai_compatible")
         state = {"ok": True}
         events, _, calls = await run_turn(server, state)
-        self.assertEqual([e.data["text"] for e in events if e.kind is runs.EventKind.TEXT], ["plain"])
+        self.assertEqual([e.data["text"] for e in events if e.kind is runs.EventKind.TEXT],
+                         [openai_compatible.NO_TOOLS_LINE, "plain"])
         self.assertEqual(calls, [])
         self.assertEqual([("tools" in r["body"], bool(r["body"].get("stream"))) for r in server.requests],
                          [(True, True), (True, False), (False, True)])
+
+
+    def refusing(self, status=404, said="No endpoints found that support tool use.", after=0):
+        """A server that takes tools `after` times and then refuses them; without tools it claims to have acted."""
+        requests = []
+
+        async def handler(request):
+            body = json.loads(request.content)
+            requests.append(body)
+            if body.get("tools"):
+                if len(requests) <= after:
+                    call = {"id": f"c{len(requests)}", "type": "function", "function": {"name": "search_vault", "arguments": "{}"}}
+                    return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [call]}}]})
+                return httpx.Response(status, json={"error": {"message": said}})
+            return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Done, I sent it."}}]})
+        client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        patcher = patch.object(openai_compatible, "_client", client)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return requests
+
+    async def ask(self, **how):
+        async def executor(name, args):
+            return "found"
+        events = openai_compatible.turn_events("http://x/v1", "m", None, [{"role": "system", "content": "You can send mail."},
+                                               {"role": "user", "content": "Send it."}], tools=TOOLS, tool_executor=executor, stream=False, **how)
+        return "".join([e.data["text"] async for e in events if e.kind is runs.EventKind.TEXT])
+
+    async def test_in_a_chat_the_model_and_the_person_are_told_there_are_no_tools(self):
+        for status in (400, 404, 422, 501):
+            with self.subTest(status):
+                requests = self.refusing(status)
+                reply = await self.ask(watched=True)
+                self.assertRegex(reply.splitlines()[0], "(?i)did not accept .*tools.*nothing was")
+                self.assertTrue(reply.endswith("Done, I sent it."))
+                self.assertIn("no tools in this reply", str(requests[-1]["messages"]))
+                self.assertIn("Never say", str(requests[-1]["messages"]))
+
+    async def test_with_nobody_watching_it_fails_and_says_why(self):
+        for status in (400, 404, 422, 501):
+            with self.subTest(status):
+                requests = self.refusing(status)
+                with self.assertRaisesRegex(openai_compatible.CannotUseTools, "This model cannot use tools"):
+                    await self.ask()
+                self.assertEqual(len(requests), 1, "no plain answer is asked for")
+        self.refusing(400, "This prompt is too long.")
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.ask()
+
+    async def test_a_request_wrong_for_another_reason_keeps_its_own(self):
+        """Nothing is said about tools before a plain answer is there, and a tool in the text is no refusal of tools."""
+        for said in ("This model's maximum context length is 8192 tokens, however you requested 9000 (3000 in the tools).",
+                     "Invalid schema for function 'search_vault': tools[0].function.parameters is not valid.",
+                     "Invalid 'tools': array too long. Expected 128 at most."):
+            with self.subTest(said):
+                self.refusing(400, said)
+                with self.assertRaises(httpx.HTTPStatusError):
+                    await self.ask()
+        for said in ("m does not support tools", "Unrecognized request argument supplied: tools", "Unsupported parameter: 'tools'",
+                     '"auto" tool choice requires --enable-auto-tool-choice to be set', "Function calling is not enabled for m"):
+            with self.subTest(said):
+                self.refusing(400, said)
+                with self.assertRaises(openai_compatible.CannotUseTools):
+                    await self.ask()
+        seen = []
+        client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(400, json={"error": "This prompt is too long."})))
+        with patch.object(openai_compatible, "_client", client), self.assertRaises(httpx.HTTPStatusError):
+            async for event in openai_compatible.turn_events("http://x/v1", "m", None, [{"role": "user", "content": "Hi"}], tools=TOOLS,
+                                                            tool_executor=None, stream=False, watched=True):
+                seen.append(event)
+        self.assertEqual([e for e in seen if e.kind is runs.EventKind.TEXT], [])
+
+    async def test_the_person_reads_that_a_step_ran_and_why_it_ended(self):
+        from services import chat_service
+        self.refusing(404, after=1)
+        with self.assertRaises(openai_compatible.CannotUseTools) as ended:
+            await self.ask(watched=True)
+        words = chat_service.failure_words(ended.exception)
+        self.assertIn("cannot use tools", words)
+        self.assertIn("1 step of this work ran", words)
+
+    async def test_after_a_tool_has_run_there_is_no_plain_answer_in_a_chat_either(self):
+        requests = self.refusing(404, after=1)
+        with self.assertRaisesRegex(openai_compatible.CannotUseTools, "1 step"):
+            await self.ask(watched=True)
+        self.assertEqual(len(requests), 2)
+        self.refusing(400, "This prompt is too long.", after=1)
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.ask(watched=True)
+
+    async def test_who_is_watching(self):
+        from core import task_scope
+        from core.external_brain import ExternalBrain
+        chat = session_manager.create_session("Mine", owner_user=SINGLE_USER)["id"]
+        brain = lambda **how: ExternalBrain("http://x/v1", "m", None, **how)
+        self.assertTrue(brain(session_id=chat)._watched())
+        self.assertFalse(brain()._watched())
+        with patch("services.chat_service.UNATTENDED_TURN") as turn:
+            turn.get.return_value = True
+            self.assertFalse(brain(session_id=chat)._watched())
+        with task_scope.bind({"id": "t1", "owner_user": SINGLE_USER}):
+            self.assertFalse(brain(session_id=chat)._watched())
+
+    async def test_a_person_reads_a_room(self):
+        """The bots of a room answer in a seat of their own; the answer stands in the room, where a person reads it."""
+        from core import task_scope
+        from core.external_brain import ExternalBrain
+        seat = session_manager.create_session("Launch (room)", owner_user=SINGLE_USER)["id"]
+        session_manager.set_agent(seat, "made-up", "", unattended=True)
+        for opened_by, watched in (("room", True), ("handoff", False), ("routine", False)):
+            session_manager.set_thread(seat, opened_by=opened_by)
+            self.assertEqual(ExternalBrain("http://x/v1", "m", None, session_id=seat)._watched(), watched, opened_by)
+        session_manager.set_thread(seat, opened_by="room")
+        with task_scope.bind({"id": "t1", "owner_user": SINGLE_USER}):
+            self.assertFalse(ExternalBrain("http://x/v1", "m", None, session_id=seat)._watched(), "a card's own run")
+
+    async def test_a_404_that_speaks_of_tools_is_the_same_refusal(self):
+        """OpenRouter answers 404, "No endpoints found that support tool use", for a model without tools. A 404 about the
+        model itself stays an error: asking again without tools would hide it."""
+        from core.providers.openai_compatible import refuses_tools
+        said = lambda status, body: refuses_tools(httpx.Response(status, json=body, request=httpx.Request("POST", "http://x")))
+        self.assertTrue(said(404, {"error": {"message": "No endpoints found that support tool use.", "code": 404}}))
+        self.assertTrue(said(501, {"error": "function calling is not supported"}))
+        self.assertTrue(said(400, {"error": "anything"}) and said(422, {}))
+        for status, body in ((404, {"error": "model 'toolbox' not found"}), (404, {}), (401, {"error": "tool use is not supported"}),
+                             (500, {"error": "tool use is not supported"})):
+            self.assertFalse(said(status, body), (status, body))
 
 
 class StopAndScopeTests(unittest.IsolatedAsyncioTestCase):

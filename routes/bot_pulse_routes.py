@@ -45,6 +45,18 @@ async def _read(part: str, user: str):
     return await bot_routine_routes.automations(user)
 
 
+@router.get("/api/bot-pulse/features")
+async def features(user: str = Depends(require_user)) -> dict:
+    """Which 2.4.0 Bots pages this Kairos draws (core/host_features.py)."""
+    from core import host_features
+    names = ("bots_room_work", "card_state_flow", "handoff_partial_finish", "team_cost_ceiling", "team_work_fields",
+             "room_private_takeover", "room_guard_split", "bot_profile_v2", "bot_outward_switches", "routine_dry_run",
+             "bot_edit_impact", "bots_archived_counts", "bot_voice_preview", "room_catch_up", "bots_room_review",
+             "brief_invalidation", "typed_unavailable", "bot_room_files", "bots_message_card",
+             "bot_model_choice")   # with it on, a bot's Access is a page of its own (static/js/botsChatPage.js)
+    return {"bots_redesign": host_features.enabled("bots_redesign"), **{name: host_features.enabled(name) for name in names}}
+
+
 @router.get("/api/bot-pulse")
 async def pulse(agents: Optional[str] = Query(None, max_length=64),
                 conversations: Optional[str] = Query(None, max_length=64),

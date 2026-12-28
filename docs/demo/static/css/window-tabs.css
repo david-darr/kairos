@@ -30,11 +30,13 @@
 .wt-bar { display: none; }
 @media (min-width: 769px) {
   :root.wt-on .wt-bar:not([hidden]) {
-    position: fixed; top: 0; left: var(--top-bar-left); right: 0; z-index: 40; height: var(--top-bar-h); box-sizing: border-box;
+    /* Its left edge is the page's: the sidebar's share on the sidebar card's spring (left), a docked list's share on the
+       page's own (margin-left), so the bar never runs ahead of the page (style.css --top-bar-side). */
+    position: fixed; top: 0; left: var(--top-bar-side, var(--top-bar-left)); margin-left: calc(var(--top-bar-left) - var(--top-bar-side, var(--top-bar-left))); right: 0; z-index: 40; height: var(--top-bar-h); box-sizing: border-box;
     /* The first tab starts past the page container's rounded corner, so even it sits in a notch of the full curve. */
     --wt-bar-start: calc(var(--rd-side-gap, 12px) + var(--k-r-frame) + var(--k-r-control) - 4px);
     display: flex; align-items: stretch; padding: 0 max(12px, var(--window-controls-w)) 0 var(--wt-bar-start); pointer-events: none;
-    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy); font-family: var(--rd-font-ui);
+    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy), margin-left var(--rd-dur-spring-sheet) var(--rd-spring-sheet); font-family: var(--rd-font-ui);
   }
   :root.wt-on.platform-mac:not(.single-chat-window) .wt-bar { padding-left: max(var(--wt-bar-start), calc(92px - var(--top-bar-left))); }
   :root.wt-on .wt-bar > .wt-strip { pointer-events: auto; }
@@ -91,24 +93,29 @@
   /* Where the container starts (the bar's left edge and the gutter beside the sidebar card) and the two radii, for the script. */
   .wt-cut-probe { position: fixed; top: 0; left: 0; width: 1px; height: 1px; visibility: hidden; pointer-events: none; }
   .wt-bar-probe { position: fixed; top: 0; left: 0; width: 0; height: var(--top-bar-h); visibility: hidden; }
-  .wt-probe { position: fixed; top: 0; left: var(--top-bar-left); width: var(--rd-side-gap, 12px); height: var(--k-r-frame); border-radius: var(--k-r-control); visibility: hidden; }
+  /* It moves as the bar does (the same two springs), so the outline drawn from it stays around the page while the page
+     moves: it used to jump to its new place at once, up to 340 px from the page. */
+  .wt-probe { position: fixed; top: 0; left: var(--top-bar-side, var(--top-bar-left)); margin-left: calc(var(--top-bar-left) - var(--top-bar-side, var(--top-bar-left))); width: var(--rd-side-gap, 12px); height: var(--k-r-frame); border-radius: var(--k-r-control); visibility: hidden;
+    transition: left var(--rd-dur-spring-snappy) var(--rd-spring-snappy), margin-left var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
 
   /* A tab: --wt-tab-h tall on the bar's bottom edge, its title, icon and x in its middle, on one line with the history
      button, "+" and "N more" (the bar keeps the room above the tabs above all of them, "One line" above). */
   :root.wt-on .wt-tabs { display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; padding: 0 0 0 4px; overflow-x: clip; overflow-clip-margin: 12px; }
-  .wt-tab {
+  .wt-tab, .wt-gone {
     position: relative; display: flex; align-items: center; gap: var(--wt-tab-gap); box-sizing: border-box; height: var(--wt-tab-h); flex: 0 1 auto; width: 200px; min-width: 96px;
     padding: 0 calc(var(--wt-tab-pad-x) / 2) 0 var(--wt-tab-pad-x); border-radius: var(--wt-tab-radius) var(--wt-tab-radius) 0 0; color: var(--rd-ink-dim); cursor: default; user-select: none; outline: none;
     -webkit-app-region: no-drag;
   }
   .wt-tab::after { content: ''; position: absolute; right: 0; top: 10px; bottom: 9px; width: 1px; background: var(--wt-tab-sep); }
   .wt-tab:last-child::after, .wt-tab.is-active::after, .wt-tab:hover::after, .wt-tab:has(+ .wt-tab:is(.is-active, :hover, .is-ghost))::after, .wt-tab.is-ghost::after { display: none; }
-  .wt-tab:not(.is-active):hover { color: var(--rd-ink); z-index: 1; }
+  .wt-tab:not(.is-active):is(:hover, .is-next) { color: var(--rd-ink); z-index: 1; }
   /* The hover pill is centred on the tab's row, so the x sits in it with the same 4 px all round (top, bottom, right). */
-  .wt-tab:not(.is-active):hover::before { content: ''; position: absolute; inset: 3px 2px; border-radius: calc(var(--wt-tab-radius) - 2px); background: var(--wt-tab-hover-bg); z-index: -1; }
+  .wt-tab:not(.is-active):is(:hover, .is-next)::before { content: ''; position: absolute; inset: 3px 2px; border-radius: calc(var(--wt-tab-radius) - 2px); background: var(--wt-tab-hover-bg); z-index: -1; }
   /* Tabs have a real width, not only a flex basis: the list sizes itself from its tabs' widths, so with one tab it is as
      wide as that tab and the "+" after it clears the open tab's outline (a flex basis alone left the list at its content). */
-  .wt-tab { transform-origin: left center; }
+  .wt-tab, .wt-gone { transform-origin: left center; }
+  /* A closed tab while it shrinks away (windowTabStrip.js): a picture only. */
+  .wt-gone { pointer-events: none; }
   /* The open tab is as wide as the others, so nothing shifts when another tab opens. */
   .wt-tab.is-active { z-index: 3; height: var(--wt-tab-h); flex: 0 0.3 auto; width: 200px; min-width: 176px; color: var(--rd-ink); background: var(--wt-tab-active-bg); }
   .wt-tab.is-active .wt-name { font-weight: var(--wt-tab-title-weight-active); }
@@ -128,6 +135,9 @@
   /* The icon and its state: working is the house blue pulse (the sidebar's running dot), needs you is gold. */
   .wt-ico { position: relative; display: grid; place-items: center; width: var(--wt-tab-icon); height: var(--wt-tab-icon); flex: none; color: currentColor; }
   .wt-ico svg { width: var(--wt-tab-icon); height: var(--wt-tab-icon); }
+  /* Its page is on its way: the app's own ring (drawn-states.css .ds-ring) in the icon's place. */
+  .wt-tab.is-waiting .wt-ico > svg { visibility: hidden; }
+  .wt-tab.is-waiting .wt-ico::before { content: ''; position: absolute; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--ds-line); border-top-color: var(--ds-gold); animation: ds-spin .9s linear infinite; }
   .wt-wk { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--rd-working); }
   .wt-wk::after { content: ''; position: absolute; inset: -2.5px; border-radius: 50%; border: 1.5px solid var(--rd-working); opacity: .5; animation: rd-pulse 1.5s ease-out infinite; }
   .wt-ud { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--rd-gold); }
@@ -273,8 +283,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .wt-pop, .wt-card, .wt-go, .wt-scrim { animation: none; }
-  .wt-wk::after { animation: none; }
-  :root.wt-on .wt-bar { transition: none; }
+  .wt-wk::after, .wt-tab.is-waiting .wt-ico::before { animation: none; }
+  /* !important: the bar's own rule above is the stronger one, and with style.css's .01ms for everything the bar came a frame after the
+     page. So did the outline: the change of width that has it drawn again (windowTabStrip.js cutSoon) was held up the same way. */
+  :root.wt-on .wt-bar, .wt-probe, .wt-cut-probe { transition: none !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .wt-blur { display: none !important; }

@@ -4,12 +4,13 @@ import { getInputDevice, setInputDevice, encodeWav } from './voiceInput.js';
 export function isCallRecordingSupported() {
   return !!(navigator.mediaDevices?.getUserMedia && window.AudioContext && window.AudioWorkletNode);
 }
-export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk, onPause, onBargeIn, onBargeDuck, onBargeClear, onError, mode = 'automatic', silenceMs = 0 } = {}) {
+export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk, onPause, onBargeIn, onBargeDuck, onBargeClear, onError, mode = 'automatic', silenceMs = 0, bargeVoiceMs = 0 } = {}) {
   let stream = null, context = null, source = null, node = null, gain = null, closed = false, enabled = false, settleReady = null, readyTimer = null;
   const close = () => {
     closed = true; enabled = false;
     clearTimeout(readyTimer); settleReady?.(); settleReady = null;
-    if (node) { node.port.onmessage = null; node.port.close(); node.disconnect(); node = null; }
+    // A handler left on it keeps the node, and with it the chat, after the context is closed.
+    if (node) { node.onprocessorerror = null; node.port.onmessage = null; node.port.close(); node.disconnect(); node = null; }
     source?.disconnect(); gain?.disconnect(); source = gain = null;
     stream?.getTracks().forEach(track => track.stop()); stream = null;
     context?.close().catch(() => {}); context = null;
@@ -51,7 +52,7 @@ export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk,
         node.onprocessorerror = () => { close(); onError?.(new Error('Microphone processing stopped. End the call and try again.')); };
         gain = active.createGain(); gain.gain.value = 0;
         source.connect(node); node.connect(gain); gain.connect(active.destination);
-        enabled = true; node.port.postMessage({ type: 'mode', value: mode }); if (silenceMs > 0) node.port.postMessage({ type: 'silence', value: silenceMs }); node.port.postMessage({ type: 'enabled', value: true });
+        enabled = true; node.port.postMessage({ type: 'mode', value: mode }); if (silenceMs > 0) node.port.postMessage({ type: 'silence', value: silenceMs }); if (bargeVoiceMs > 0) node.port.postMessage({ type: 'barge_voice', value: bargeVoiceMs }); node.port.postMessage({ type: 'enabled', value: true });
         // The worklet's first message is the proof the context runs. resume() is asked for but never waited on: on a
         // phone with no recent tap it can stay pending for good, and the 5 s timer above turns that into AudioLocked.
         active.resume().catch(() => {});
@@ -59,13 +60,14 @@ export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk,
       } catch (error) { close(); throw error; }
     },
     // `barge` keeps the microphone open while Kairos speaks: no segmenting, only a watch for the user's voice over the echo.
-    setEnabled(value, barge = false) { enabled = !!value && !closed; node?.port.postMessage({ type: 'enabled', value: enabled }); node?.port.postMessage({ type: 'barge', value: enabled && !!barge }); },
+    setEnabled(value, barge = false, resume = false) { enabled = !!value && !closed; node?.port.postMessage({ type: 'enabled', value: enabled }); node?.port.postMessage({ type: 'barge', value: enabled && !!barge, resume: !!resume }); },
     // End of turn by meaning: on, the processor asks onPause(id, pcm) at a short pause; answer with verdict(id, complete).
     setSmartTurn(value) { node?.port.postMessage({ type: 'smart_turn', value: !!value }); },
     verdict(id, complete) { if (!closed) node?.port.postMessage({ type: 'verdict', id, complete: !!complete }); },
     beginHold() { if (enabled && !closed) node?.port.postMessage({ type: 'hold_start' }); },
     endHold() { if (!closed) node?.port.postMessage({ type: 'hold_end' }); },
     cancelHold() { node?.port.postMessage({ type: 'hold_cancel' }); },
+    finishNow() { if (!closed) node?.port.postMessage({ type: 'finish' }); },
     close,
   };
 }

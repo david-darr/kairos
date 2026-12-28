@@ -1,0 +1,27 @@
+<!doctype html>
+<title>Reports</title>
+<h1>Reports</h1>
+<p><button type="button" id="load">Load reports</button></p>
+<p id="state"></p>
+<ul id="list"></ul>
+<p id="result"></p>
+<script>
+  const say = (id, text) => { document.getElementById(id).textContent = text; };
+  document.getElementById('load').onclick = () => {
+    say('state', 'Loading');
+    // The rows come after 900 ms, and each can be opened 500 ms later.
+    setTimeout(() => {
+      say('state', '');
+      const rows = ['January', 'March', 'June'].map(month => {
+        const item = document.createElement('li'), open = document.createElement('button');
+        open.textContent = `Open ${month} report`;
+        open.disabled = true;
+        open.onclick = () => say('result', 'Opened: ' + month);
+        item.append(open);
+        return item;
+      });
+      document.getElementById('list').replaceChildren(...rows);
+      setTimeout(() => document.querySelectorAll('#list button').forEach(b => { b.disabled = false; }), 500);
+    }, 900);
+  };
+</script>

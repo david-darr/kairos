@@ -13,11 +13,12 @@ const WORDS = [
   ["Local model", "A model downloaded onto this computer. It works without an account and keeps the conversation here, but may be slower or less capable."],
 ];
 
-export function openModelSetup({ onConnected, kind } = {}) {
+// onClose: the guide was closed, whether or not something was connected.
+export function openModelSetup({ onConnected, onClose, kind } = {}) {
   const body = el("div");
   let dispose;
   const dialog = openPanelDialog({ title: "Choose how Kairos thinks", body, wide: true,
-    group: "model-setup", className: "model-setup-panel", onClose: () => dispose?.() });
+    group: "model-setup", className: "model-setup-panel", onClose: () => { dispose?.(); onClose?.(); } });
   dispose = mountModelSetup(body, { onConnected, initialKind: kind });
   return dialog;
 }

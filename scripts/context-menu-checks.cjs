@@ -4,6 +4,7 @@
 // Run: electron/node_modules/.bin/electron scripts/context-menu-checks.cjs
 const assert = require('node:assert/strict');
 const { app, BrowserWindow } = require('electron');
+require('./electron-exit.cjs');   // an uncaught error fails the run instead of opening an error box
 const textMenu = require('../electron/contextMenu.js');
 
 const PAGE = `<!doctype html><meta charset="utf-8"><body style="margin:0;font:20px sans-serif">

@@ -113,7 +113,8 @@ def parse_codex_limits(data):
         if not isinstance(part, dict):
             continue
         duration = part.get("windowDurationMins")
-        actual_label = label if duration in (300, 10080, None) else f"{duration}-minute"
+        # Named by its own length: a plan with only a weekly limit lists that one first.
+        actual_label = {300: "5-hour", 10080: "Weekly", None: label}.get(duration, f"{duration}-minute")
         entry = _window(actual_label, part.get("usedPercent"), part.get("resetsAt"))
         if entry:
             windows.append(entry)

@@ -20,8 +20,62 @@
 // --deep is deprecated for real signing, but it's the pragmatic way to cover
 // the bundled Electron frameworks and the Python runtime's own binaries in
 // one pass for an ad-hoc signature.
+//
+// Before that, on every platform: the build stops when the package holds a file git does not track. package.json packs
+// the whole working copy except what it names, so notes, keys and test leftovers in it would ship (2.4.0-beta.1
+// carried a few harmless ones), or when git shows changes that are not committed. Build from a clean git worktree.
 const { execFileSync } = require("child_process");
+const fs = require("fs");
 const path = require("path");
+
+// Files under resources/backend that git does not track, as paths from the repository's root. The bundled Python
+// (backend/runtime) is built, not tracked.
+function untrackedInPackage(backendDir, tracked) {
+  const known = new Set(tracked), found = [];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix + entry.name;
+      if (rel === "runtime") continue;
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), rel + "/");
+      else if (!known.has(rel)) found.push(rel);
+    }
+  };
+  walk(backendDir, "");
+  return found.sort();
+}
+
+// The desktop shell's own files, inside app.asar, as paths from the repository's root. Its node_modules is installed, not tracked.
+function shellFiles(resourcesDir) {
+  const { listPackage, statFile, uncacheAll } = require("@electron/asar");
+  const archive = path.join(resourcesDir, "app.asar");
+  if (!fs.existsSync(archive)) throw new Error(`the package has no ${archive}, so its shell files cannot be checked`);
+  uncacheAll();
+  return listPackage(archive, { isPack: false }).map(name => name.replace(/\\/g, "/").replace(/^\//, ""))
+    .filter(name => name !== "node_modules" && !name.startsWith("node_modules/") && !statFile(archive, path.normalize(name)).files)
+    .map(name => "electron/" + name);
+}
+
+function checkPackedFiles(resourcesDir, root = path.resolve(__dirname, "..")) {
+  let tracked, changed;
+  try {
+    // --show-prefix: the root must be a repository of its own, not a folder inside another one.
+    if (execFileSync("git", ["rev-parse", "--show-prefix"], { cwd: root, encoding: "utf8" }).trim()) throw new Error("not the top of a repository");
+    tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+    changed = execFileSync("git", ["diff", "--name-only", "-z", "HEAD"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  } catch (err) {
+    throw new Error(`cannot tell which packed files belong to Kairos (${err.message}). Build from a git worktree.`);
+  }
+  const known = new Set(tracked);
+  const extra = [...untrackedInPackage(path.join(resourcesDir, "backend"), tracked), ...shellFiles(resourcesDir).filter(name => !known.has(name))];
+  if (extra.length) {
+    throw new Error(`the package holds ${extra.length} file(s) git does not track; build from a clean worktree or exclude them in package.json:\n  ${extra.slice(0, 20).join("\n  ")}`);
+  }
+  // Any change, not only a packed file's: a deleted file, the installer's script and the entitlements shape the package too.
+  if (changed.length) {
+    throw new Error(`${changed.length} file(s) have changes that are not committed:\n  ${changed.slice(0, 20).join("\n  ")}`);
+  }
+  console.log("[afterPack] every packed file is tracked by git and committed");
+}
 
 // Will electron-builder sign this build with a real identity? The same rules it uses (app-builder-lib
 // macCodeSign.findIdentity): an identity set to null never signs; a named one (mac.identity or CSC_NAME) always
@@ -42,10 +96,11 @@ function willSignWithIdentity({ env, configIdentity, findIdentities }) {
 }
 
 async function afterPack(context) {
-  if (context.electronPlatformName !== "darwin") return;
-
+  const mac = context.electronPlatformName === "darwin";
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(context.appOutDir, `${appName}.app`);
+  checkPackedFiles(mac ? path.join(appPath, "Contents", "Resources") : path.join(context.appOutDir, "resources"));
+  if (!mac) return;
 
   const signing = willSignWithIdentity({
     env: process.env,
@@ -79,3 +134,6 @@ async function afterPack(context) {
 
 exports.default = afterPack;
 exports.willSignWithIdentity = willSignWithIdentity;
+exports.untrackedInPackage = untrackedInPackage;
+exports.checkPackedFiles = checkPackedFiles;
+exports.shellFiles = shellFiles;

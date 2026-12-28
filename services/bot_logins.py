@@ -27,6 +27,7 @@ from urllib.parse import unquote, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from core import atomic_io
 from core.bot_held_secrets import SECRET_FOLDER, held
 
 MAX_LOGINS = 200
@@ -90,7 +91,7 @@ def _fernet(create: bool) -> Fernet:
         f.flush()
         os.fsync(f.fileno())
     _restrict(temp)
-    os.replace(temp, key_path)
+    atomic_io.put_in_place(temp, key_path)
     return Fernet(key)
 
 
@@ -128,7 +129,7 @@ def _save(data: dict) -> None:
             f.flush()
             os.fsync(f.fileno())
         _restrict(temp)
-        os.replace(temp, data_path)
+        atomic_io.put_in_place(temp, data_path)
         stat = os.stat(data_path)
         _cache.update(path=data_path, signature=(stat.st_mtime_ns, stat.st_size), data=json.loads(json.dumps(data)))
 

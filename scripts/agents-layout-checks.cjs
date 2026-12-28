@@ -23,7 +23,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   let checks = 0;
   const ok = (value, message) => { assert.ok(value, message); checks++; };
   const appearance = await js("import('/static/js/appearance.js').then(m => { const a = m.getAppearance(); return { mode: a.mode, color: a.color }; })");
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined });
+  // The page before 2.4.0 (bots_redesign, on by default since 2026-12-23); bots-chat24 and bots-phone24 hold the 2.4.0 page's layout.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined });
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
@@ -40,7 +41,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     ]);
     Object.assign(demoState.botsCore.agents.find(a => a.id === bot.id), { status: 'needs_you', needs_you: 3, status_detail: '' });
     const open = (extra = {}) => navigate('agents', { agentId: bot.id, sessionId: sid, ...extra });
-    const ready = () => waitFor("document.querySelectorAll('.bots-log .bots-msg').length >= 3 && !!document.querySelector('.bots-composer-input')");
+    // 2026-12-16: a desktop bot chat has the Chats prompt bar (#chat-input); a phone keeps the bot composer.
+    const ready = () => waitFor("document.querySelectorAll('.bots-log .bots-msg').length >= 3 && !!document.querySelector('#chat-input, .bots-composer-input')");
 
     // Screenshots: desktop and phone, light and dark (the "before" stage is a capture-only pass against another tree).
     for (const [device, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
@@ -61,7 +63,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     ok(await js("document.querySelector('.bots-hero-name').textContent.includes(" + q(name) + ")"), 'the hero shows the bot');
     for (const tab of ['chat', 'work', 'routines', 'memory']) {
       await navigate('agents', { agentId: bot.id, agentTab: tab });
-      await waitFor(`document.documentElement.dataset.botsAgent === ${q(bot.id)} && !!document.querySelector('.bots-composer-input')`);
+      await waitFor(`document.documentElement.dataset.botsAgent === ${q(bot.id)} && !!document.querySelector('#chat-input')`);
       ok(await js("document.getElementById('view-content').dataset.view === 'botsShell'"), `the old ${tab} link opens the bot's page`);
     }
     await open(); await ready();
@@ -74,7 +76,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     ok(await js("(() => { const u = getComputedStyle(document.querySelector('.bots-msg.user .bots-msg-bubble')), b = getComputedStyle(document.querySelector('.bots-msg.bot .bots-msg-bubble')); return u.backgroundColor !== b.backgroundColor; })()"), 'user and bot bubbles are told apart');
     await setAdvanced(true);
     await waitFor("document.querySelector('.bots-composer').dataset.form === 'advanced'");
-    ok(await exists('.bots-composer-clip') && await exists('.bots-composer-input'), 'the composer offers the reference action beside the input');
+    // 2026-12-16: the reference action (Attach files) is in the prompt bar's + menu, beside the input, in Advanced and in Simple.
+    await js("document.querySelector('#overflow-plus-btn').click()");
+    await waitFor("!!document.querySelector('[role=menu] [role=menuitem]')");
+    // 2026-12-18 (Bots 1:1, approved; as bots-chat-checks.cjs in 7dfa504e): on the desktop the + opens the drawn + card,
+    // where the reference action is the row "Files and folders" (its name and its faint words are separate spans), and
+    // Escape goes to the focused row.
+    ok(await js("[...document.querySelectorAll('[role=menu] [role=menuitem]')].some(n => [...n.children].filter(c => c.tagName === 'SPAN').some(c => c.textContent.trim() === 'Files and folders'))") && await exists('#chat-input'), 'the composer offers the reference action beside the input');
+    await js("(document.activeElement || document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await waitFor("!document.querySelector('[role=menu]')");
     await setAdvanced(false);
     await waitFor("document.querySelector('.bots-composer').dataset.form === 'simple'");
 

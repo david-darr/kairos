@@ -147,11 +147,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
   // A02-1/3: Kip style follows every placement
   // =====================================================================
   await section('kip', async () => {
-    const expected = (style, px) => style === 'halftone' && px < 44 ? 'flat' : style;
+    // 2026-12-18, Codex's Kip and bot looks (8d9acf40): Halftone is retired (kipStyle.js), so its small-size fallback to flat
+    // is gone and every style draws as itself; the 2D styles checked here are Soft light (flat) and Pixel.
+    const expected = (style) => style;
     const finishes = selector => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(n => ({ finish: n.querySelector('svg.ajar')?.dataset.finish, px: Math.round(n.getBoundingClientRect().width), shown: getComputedStyle(n).display !== 'none' }))`);
-    await appearance({ mascot: true, kip: 'halftone' });
+    await appearance({ mascot: true, kip: 'flat' });
     await homeReady();
-    for (const style of ['flat', 'halftone', 'pixel']) {
+    for (const style of ['flat', 'pixel']) {
       await appearance({ kip: style });
       await delay(450);
       // Home draws no Kip (its hero card is gone, 2026-11-17); the sidebar's logo mark is Kip, drawn flat whatever the style.
@@ -180,15 +182,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     // A bot's page now lives in Bots mode: its header carries the live Kip, the sidebar row a static face.
     demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
     await navigate('agents', { agentId: 'a1' });
-    await waitFor("!!document.querySelector('.bots-hero kairos-mascot svg') && !!document.querySelector('.bots-rail-row[data-agent-id=\"a1\"] .agent-mascot img')");
-    const bot = async () => js("document.querySelector('.bots-hero kairos-mascot svg.ajar').dataset.finish + '|' + document.querySelector('.bots-rail-row[data-agent-id=\"a1\"] .agent-mascot img')?.src.length");
+    // 2026-12-23: the 2.4.0 Bots pages are on by default; the live Kip is in the page's head, the still face in the Bots list.
+    await waitFor("!!document.querySelector('.bv-face kairos-mascot svg.ajar') && !!document.querySelector('.bl-bot[data-agent-id=\"a1\"] .bl-face img')");
+    const bot = async () => js("document.querySelector('.bv-face kairos-mascot svg.ajar').dataset.finish + '|' + document.querySelector('.bl-bot[data-agent-id=\"a1\"] .bl-face img').src.length");
     const botPixel = await bot();
     await appearance({ kip: 'flat' }); await delay(300);
     const botFlat = await bot();
     await appearance({ kip: 'hidden' }); await delay(300);
     assert.equal(await bot(), botFlat, 'a bot keeps its own face when Kip is hidden');
     assert.equal(botFlat, botPixel, 'a bot keeps its own face across Kip styles');
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-hero kairos-mascot')).display !== 'none'"), true, 'bot faces stay visible with Kip hidden');
+    assert.equal(await js("[...document.querySelectorAll('.bv-face kairos-mascot, .bl-bot[data-agent-id=\"a1\"] .bl-face img')].filter(n => getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0).length === 2"), true, 'bot faces stay visible with Kip hidden');
     await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
     delete demoState.botsLive; delete demoState.botsAttention;
     // The call screen shows the bot (not Kip) and does not depend on the style.
@@ -327,7 +330,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
   // Benchmarks (numbers only; targets are proposed in the report)
   // =====================================================================
   await section('bench', async () => {
-    await appearance({ mascot: true, kip: 'halftone', halftone: true });
+    await appearance({ mascot: true, kip: 'flat', halftone: true });  // Kip's Halftone retired (8d9acf40, 2026-12-18)
     // First render and request waterfall.
     const r0 = reads.length;
     await win.loadURL(base);
@@ -342,13 +345,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     // E3 regression bounds (before: 42 reads, 16 duplicates; after: 26 reads, 0 duplicates).
     const repeated = Object.entries(homeReads.reduce((m, r) => (m[r.path] = (m[r.path] || 0) + 1, m), {})).filter(([, n]) => n > 1);
     assert.ok(bench.homeDuplicateReads < 5, 'Home first load repeats fewer than 5 reads: ' + JSON.stringify(repeated));
-    assert.ok(bench.homeApiReadsFirstRender <= 32, 'Home first load is at most 32 reads, got ' + bench.homeApiReadsFirstRender);
+    assert.ok(bench.homeApiReadsFirstRender <= 32, `Home first load is at most 32 reads, got ${bench.homeApiReadsFirstRender}: ` + homeReads.map(r => r.path).join(' '));
     // Frame times per Kip style and instance count (offscreen window; compare runs, not absolute numbers).
     const frames = (ms) => js(`new Promise(resolve => { const t = []; let last = performance.now(); const end = last + ${ms};
       const tick = now => { t.push(now - last); last = now; if (now < end) requestAnimationFrame(tick); else { t.shift(); t.sort((a, b) => a - b);
         resolve({ frames: t.length, p50: +t[Math.floor(t.length * .5)].toFixed(1), p95: +t[Math.floor(t.length * .95)].toFixed(1), over50: t.filter(x => x > 50).length }); } };
       requestAnimationFrame(tick); })`);
-    for (const style of ['hidden', 'flat', 'halftone', 'pixel']) {
+    for (const style of ['hidden', 'flat', 'pixel']) {
       await appearance({ kip: style }); await delay(500);
       bench['frames_home_kip_' + style] = await frames(2000);
     }

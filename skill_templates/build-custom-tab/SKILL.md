@@ -109,6 +109,20 @@ Module functions (call as `tab_api.<name>`):
 - `wrap_untrusted(label, text)`: delimit external text before giving it to a model.
 - `list_models()`: list endpoint `id`, `name`, `kind`, and `model`, without secrets.
 - `model_context_size(endpoint_id)`: configured local input window, or `None` for other kinds.
+- `left_out(kind)`: why private text may not go to this kind of connection (it keeps a copy of it), or an empty string.
+- `feature_enabled(name)`: whether a host feature (`core/host_features.py`) is on; use it to keep a tab's own new work off by default.
+- `model_task_support()`: each of the account's connections with which Studio tasks it can take (`plan_and_edit`, `frame_review`, `checks_only`) and the reason when not; names and kinds only.
+- `await model_capability_test(endpoint_id, model_id)`: the person's own Test of whether that connection can look at pictures: one small real look at made-up pictures on their sign-in, remembered. Call it only when they press Test.
+- `narrator_voices()`: the voices that can narrate a video, as `{kairos, kokoro, ready, reason}`.
+- `model_resolve(need, endpoint_id)`: the connection for a `"text"` or `"see"` task, or LookupError with the reason; the person's pick is never swapped.
+- `model_efforts(endpoint_id)`: the thinking-effort levels the connection's model publishes, `[]` when none; LookupError when the connection is gone.
+- `chat_set_effort(session_id, endpoint_id, effort)`: run the tab's chat on that connection at a published effort (`None`: the provider's default); ValueError for any other level.
+- `chat_attach_files(session_id, attachment_ids, text)`: the person's own message in the tab's chat with files they uploaded through `/api/chat/attachments`, readable by the chat's file tools.
+- `style_pack_pin(pack_id, version)`: `{id, version}` of one of this account's style packs when that version is approved, else LookupError or ValueError.
+- `video_picture_handles(video_id, user)`: the project's own picture assets as `assets/<sha>.<ext>` handles a planning model may name.
+- `await video_storyboard_plan(user, video_id, brief, *, seconds, aspect, endpoint_id=None, locks=())`: plan a brief into shots for one of the person's projects; saves nothing; returns shots, beats, warnings, seconds and `base_version`; raises ValueError (with `errors`) when the plan does not fit after one repair.
+- `video_storyboard_apply(user, video_id, beats, base_version, idea=None, cast=None, free=False)`: save planned beats only if the project is still at `base_version`; otherwise the store's VersionConflict (a ValueError with `current` and `expected`). `free`: the film has its own direction, with none of the built-in styles.
+- `video_write_shots(user, video_id, endpoint_id=None)`: begin writing the drawn shots of an approved plan, on the connection it was planned with.
 - `await model_choices(endpoint_id)`: account-scoped model choices as `[{"id", "name"}]`; no catalog gives `[]`, never keys.
 - `await complete(endpoint_id, system, prompt, timeout=180, model=None)`: tool-free completion; Claude accepts an offered model ID, local/API accept only their configured model or None; Codex CLI is unsupported.
 - `email_accounts()`: connected mail account IDs, emails and names, without credentials.
@@ -127,12 +141,14 @@ Module functions (call as `tab_api.<name>`):
 - `delete_backlog_card(card_id)`: delete a work card.
 - `unregister_sync(slug)`: remove a tab's sync providers; the loader handles this on retirement. Do not unregister other tabs.
 - `video_looks(user)`: the looks this person may use and the default look's id.
-- `video_look_tokens(look, user)`: a visible look's `--ds-*` variables and its font-face CSS, for a live motion preview.
+- `video_look_tokens(look, user, direction=None)`: a visible look's `--ds-*` variables and its font-face CSS, for a live motion preview; with a film's own `direction`, its colours and type instead.
+- `video_film_tokens(video_id, user)`: the same for one of the person's videos, from the look or direction it has.
 - `video_design_source(design_id, user)`: a design this person can open, as title, look, boards (title and HTML) and asset names.
 - `video_projects(user)`: this person's visible videos, newest first, as id, title, beat count and last-saved time; read only and cheap, for a Home card.
 - `video_render_jobs(user)`: the renders still in progress for this person's videos, as video id and status.
 - `video_resources(video_id, user)`: a video's asset and render file names, its latest thumbnail and its render jobs.
 - `video_narration_peaks(video_id, user, per_second=40)`: each narrated beat's peak levels (0 to 255) read from its cached spoken line, for drawing a waveform; read only.
+- `video_cuts(video_id, user)`: which cut each finished file of a Studio video shows, and what changed since (read only).
 - `video_create_project(user, project)`: create a video owned by the signed-in person; the project is validated and its look must be visible.
 - `video_save_project(video_id, project, user)`: save a video this person can edit; validated like the video routes.
 - `video_delete_project(video_id, user)`: delete a video this person can edit.
@@ -140,7 +156,28 @@ Module functions (call as `tab_api.<name>`):
 - `video_link_session(video_id, session_id, user)`: link this person's own chat to the video so a model can edit it there.
 - `per_account(factory, path_for)`: keep a service that loads its store once as one instance per account, behind one module-level name; `factory(path)` builds it and `path_for()` names its store, e.g. `per_account(lambda _p: MyService(), lambda: os.path.join(api.data_dir, "store.json"))`.
 - `all_accounts()`: every account on this Kairos, for a background pass.
+- `current_account()`: the account this work belongs to; keep it when a sign-in returns through a browser that is not signed in to Kairos, and use `as_account` there.
 - `as_account(account_id)`: context manager that runs background work as one account; wrap each account's pass, catching per account. Requests already run as the signed-in person's account.
+- `studio_binding_clean(binding)`: clean a Studio model binding before it is saved.
+- `studio_binding_mirror(value)`: mirror a saved binding for the page.
+- `studio_failure(error)`: a Studio product state for a failure, with no private ids.
+- `studio_state_detail(message, state, current=None)`: a Studio state with its message, and the current revision when stale.
+- `model_capability_probe(endpoint_id, model_id, task)`: run the local probe (no model call, no network) and keep its result.
+- `studio_job_begin(draft_id, revision=None)`: start a creation draft as a typed Studio job (host feature `studio_jobs`; every `studio_job_*` answers None while it is off).
+- `studio_job_for(draft_id)`: the draft's job.
+- `studio_job_advance(job_id, *states, **kw)`: move a job on through its states.
+- `studio_job_created(job_id, video_id)`: record the video a job made.
+- `studio_job_fail(job_id, error, error_class="unknown")`: fail a job with a classed error.
+- `studio_job_on_cancel(job_id, stop)`: `stop()` runs when the person cancels the job; pass None when that work is over.
+- `studio_job_cancelled(job_id)`: whether the person cancelled the job.
+- `studio_create_retry(prepare)`: how the job drawer's Retry plans a creation again.
+- `studio_style_named(user, idea)`: the style named in the words of an idea, as the choice New video would hold; None when none is named, or while the host feature `studio_free_direction` is off.
+- `studio_style_over(user, style, idea)`: what to say when the pressed style and a style named in the idea differ: `{words, note}`, for the chat and for the plan; None when they agree, or while the host feature `studio_free_direction` is off.
+- `studio_style_start(user, style, references)`: what a chosen style does to a new video: its project values, and words for the chat and the plan.
+- `reference_start(user, attachment_id)`: start a reference reading for an attachment.
+- `reference_get(user, reference_id)`: read a reference's state.
+- `reference_cancel(user, reference_id)`: cancel a reference reading.
+- `await reference_propose(user, reference_id, binding)`: propose a binding for a read reference.
 
 Bound handle members (call as `api.<name>`):
 

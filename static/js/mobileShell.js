@@ -149,7 +149,9 @@ export function mountMobileHome({ container, content, banner, options }) {
           disposeLaunch = cleanup;
           const field = host.querySelector('#chat-input');
           if (field) {
-            field.value = launchDraft; field.dispatchEvent(new Event('input'));
+            // The words kept for a new chat (chatDrafts.js) are there already; ones typed in the plain box go first.
+            if (launchDraft && launchDraft !== field.value) { field.value = launchDraft; field.dispatchEvent(new Event('input')); }
+            launchDraft = field.value;
             field.addEventListener('input', () => { launchDraft = field.value; });
           }
           const wasFocused = composer.contains(document.activeElement);
@@ -166,7 +168,15 @@ export function mountMobileHome({ container, content, banner, options }) {
       });
       if (disposed || version !== composerVersion) { result?.(); host.remove(); return; }
       disposeLaunch = result;
-    } catch (error) { if (version === composerVersion) { releaseLaunch(); input.value = launchDraft; } host.remove(); console.error('Launch composer could not load', error); }
+    } catch (error) {
+      if (version === composerVersion) { releaseLaunch(); input.value = launchDraft; }
+      host.remove();
+      // The plain composer stays usable either way. A load cut off by a reload or a dropped connection ("Failed to fetch",
+      // a module that could not be fetched) is not a fault in this page, so it is a warning; any other failure stays an error
+      // (2026-12-16: an interrupted load failed ui-smoke part 2's renderer-error tally now and then).
+      const cutOff = error instanceof TypeError && /fetch/i.test(error.message || '');
+      (cutOff ? console.warn : console.error)('Launch composer could not load', error);
+    }
   };
   const releaseLaunch = () => {
     ++composerVersion;
@@ -218,10 +228,10 @@ export function mountMobileChat(container, actions) {
   const extras = Object.entries(actions).map(([label, action]) => button(label, () => { menu.classList.add('hidden'); action(); }, 'overflow-menu-item ms-chat-action'));
   menu.append(...extras);
   let projects = [];
-  const main = container.querySelector('#chat-main');
+  const main = container.querySelector('#chat-main'), dock = container.querySelector('.chat-composer-dock');
   const syncTitle = () => {
     heading.firstChild.textContent = title.textContent;
-    const model = container.querySelector('#model-picker-label')?.textContent;
+    const model = dock?.dataset.answers || container.querySelector('#model-picker-label')?.textContent;   // a bot that answers here (chatBot.js), else Kairos's model
     const workspace = projects.find(p => p.id === main?.dataset.projectId)?.name || container.querySelector('#project-picker-label')?.textContent;
     heading.lastChild.textContent = [model, workspace].filter(Boolean).join(' · ') || 'All chats';
   };
@@ -230,6 +240,7 @@ export function mountMobileChat(container, actions) {
   const project = container.querySelector('#project-picker-label'); if (project) observer.observe(project, { childList: true, characterData: true, subtree: true });
   const modelLabel = container.querySelector('#model-picker-label'); if (modelLabel) observer.observe(modelLabel, { childList: true, characterData: true, subtree: true });
   if (main) observer.observe(main, { attributes: true, attributeFilter: ['data-project-id'] });
+  if (dock) observer.observe(dock, { attributes: true, attributeFilter: ['data-answers'] });
   if (mobileOn()) api('/api/projects').then(value => { if (container.isConnected) { projects = value; syncTitle(); } }).catch(() => {});
   syncTitle();
   const capsule = el('div', { class: 'ms-chat-capsule ms-glass' }); header.append(capsule);

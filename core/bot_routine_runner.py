@@ -63,6 +63,9 @@ BUSY_NOTICE_SECONDS = 30 * 60
 BUSY_GIVE_UP_SECONDS = 60 * 60
 RETRY_DELAY_SECONDS = 15
 RATE_LIMIT_DELAY_SECONDS = 60
+NOT_AGAIN = "Its model's limit stopped it part-way, and it is not run again by itself, because it may already have done something outside Kairos."
+CHECK_FIRST = "Check what it did, then run it again by hand if you want."
+STOPPED_BY = {"transient": "A lost connection", "restart": "Kairos closing", "superseded": "Its next scheduled run"}
 USAGE_PARK_WINDOW_SECONDS = 12 * 3600
 WATCH_POLL_SECONDS = 5
 CONTINUITY_CHARS = 2000
@@ -204,6 +207,12 @@ def note_stop(task_id: str, reason: str) -> None:
             _stop_reasons.pop(next(iter(_stop_reasons)))
 
 
+def stop_of(task_id: str) -> dict:
+    """What is kept with a stop until the run has ended (task_service.stop_asked): why, and the answer the run carries."""
+    run_id = (task_service.get_task(task_id) or {}).get("active_run_id")
+    return {"why": _stop_reasons.get(run_id), "answer_id": (_active.get(task_id) or {}).get("answer_id")}
+
+
 def cancel(task_id: str, run_id: Optional[str] = None, reason: str = "user") -> bool:
     """Stop exactly this run. A person's cancel is final: never retried."""
     from core import task_scheduler
@@ -226,7 +235,7 @@ _OWNER_WORDS = (("signed_out", ("sign in", "signed out", "not logged in", "log i
                                 "authentication", "credential")),
                 ("credits", ("credit", "billing", "insufficient", "payment")),
                 ("usage_limit", ("usage limit", "limit reached", "quota", "exceeded your")),
-                ("setup", ("add a claude connection", "has been removed", "no model", "not set up", "pick another")))
+                ("setup", ("connect a model", "add a claude connection", "has been removed", "no model", "not set up", "pick another")))
 _RATE_WORDS = ("rate limit", "429", "too many requests", "overloaded")
 _TRANSIENT_WORDS = ("timed out", "timeout", "temporar", "connection", "network", "502", "503", "504", "reset by peer",
                     "unavailable", "eof")
@@ -248,6 +257,23 @@ def classify_failure(error) -> tuple[str, str]:
 
 
 # -- status bookkeeping --------------------------------------------------------------------------
+
+def not_again(cause: str) -> str:
+    return NOT_AGAIN.replace("Its model's limit", STOPPED_BY.get(cause, "Its model's limit"), 1)
+
+
+def leave_to_person(task: dict, words: str, run_id: Optional[str] = None, skip_channel: Optional[str] = None) -> None:
+    """A run that stopped part-way after an act, found so later: a report in the person's Inbox, once. Its event names no
+    conversation, so it makes no incident beside the report, and no chief is asked to hand the work on."""
+    try:
+        item = agent_service.add_item(task["agent_id"], "report", task["name"], words)
+        item["problem"] = True      # a problem, not a result, where the notices tell them apart
+        agent_service._save_inbox()
+        agent_service.notify(item, skip_channel=skip_channel)
+    except Exception:  # noqa: BLE001 - its bot was deleted, say: the feed still has it
+        logger.exception("could not tell the person that '%s' stopped part-way", task["name"])
+    events.emit("routine.failed", f"{task['name']}: {words}", level="error", agent_id=task["agent_id"], task_id=task["id"], run_id=run_id)
+
 
 def _status(task: dict) -> dict:
     routine = bot_routines._materialize(task)
@@ -370,13 +396,24 @@ def _dispatch_scheduled(task: dict, now: float) -> None:
         task_service._save_tasks()
         return
     status.pop("queued", None)
+    # A bot that picks its model, with none it may use: every occurrence it misses joins the one that waits.
+    from services import bot_model_choice, bot_model_holds, bot_model_turn
+    waits = bot_model_holds.find(task_id=tid)
+    if waits is not None or not bot_model_turn.can_start(agent_id):
+        bot = agent_service.get(agent_id)
+        missed = 1 + len(task_service._advance(task) or [])
+        task_service._save_tasks()
+        bot_model_holds.hold(bot, "routine", bot_model_choice.statuses(bot_model_choice.allowed(bot)),
+                             owner=task_scope.owner_for(task), task_id=tid, title=task["name"], missed=missed,
+                             **({} if waits else {"source": "reconnect"}))
+        return
     # 4. usage limit
     wake = status.get("wake_at")
     if wake and now < wake:
         return
     if wake:
         status.pop("wake_at", None)
-    endpoint = task_scheduler.task_endpoint_id(task)
+    endpoint = None if bot_model_choice.on(agent_service.get(agent_id)) else task_scheduler.task_endpoint_id(task)
     if endpoint:
         from services import bot_limit_resets
         until = bot_limit_resets.blocked_until(endpoint, now)
@@ -424,11 +461,89 @@ def _dispatch_scheduled(task: dict, now: float) -> None:
     _spawn(task, "schedule")
 
 
+def resume_held(row: dict) -> bool:
+    """One run of a routine that waited for a model, however many it missed. False when it is running just now."""
+    from core import task_scheduler
+    task = task_service.get_task(row["task_id"])
+    if task is None or task_scheduler.run_in_progress(row["task_id"]):
+        return task is None
+    source = row.get("source") or "reconnect"
+    if not task.get("routine"):   # an old goal, not yet a routine
+        task_scheduler.start_in_background(task, "reconnect")
+        return True
+    status = _status(task)
+    if source == "retry":
+        status["retry"] = {**(row.get("retry") or {}), "at": _now()}
+        task_service._save_tasks()
+    elif source == "event":
+        task_service._save_tasks()   # its events are still pending: the lane starts them now that nothing holds it
+        return True
+    _spawn(task, source)
+    return True
+
+
+def held_cancelled(row: dict) -> None:
+    """The person gave the waiting run up. The schedule goes on."""
+    task = task_service.get_task(row["task_id"])
+    if task is None or not task.get("routine"):
+        return
+    if row.get("source") == "event":
+        _status(task)["pending"] = []
+    _count_skip(task, "model")
+    task_service._save_tasks()
+
+
+def _hold_run(task: dict, gone, source: str, retry: Optional[dict], session_id: Optional[str], keep: Optional[str]) -> None:
+    """The run was claimed but could not start on any model its bot may use: nothing ran, and it waits."""
+    from services import bot_model_holds
+    if session_id and session_id != keep:
+        _drop_session(session_id)
+    task_service.drop_active_run(task["id"])
+    again = source if source in ("retry", "resume", "event") else "reconnect"
+    bot_model_holds.hold(gone.bot, "routine", gone.states, owner=task_scope.owner_for(task), task_id=task["id"],
+                         title=task["name"], missed=1, source=again, **({"retry": retry} if retry else {}))
+
+
+def not_started(task: dict, source: str, reason: str) -> None:
+    """The scheduler refused a run before `execute` (it cannot reach a connector it needs: services/routine_access.py,
+    services/task_needs.py). What would start it again on the next tick is settled here: its retry is spent, its events
+    go back to waiting for the connector, and an answer it carried is told as not used."""
+    task = task_service.get_task(task["id"]) or task
+    status = _status(task)
+    retry = status.pop("retry", None) if source == "retry" else None
+    if source == "event":
+        batch = status.pop("current_batch", None)
+        for waiting in status.get("pending") or []:
+            if batch and waiting.get("receipts") == batch.get("receipts"):
+                waiting["started"] = False
+        status["events_held"] = True
+    from services import routine_access
+    if (_access_paused(task) or routine_access._undeclared(task)) and routine_access.waits_as_retry(task, source) \
+            and not (retry or {}).get("resume"):
+        # A one-time routine's only run: it goes once the access check has cleared the pause and what it needs is there.
+        status["retry"] = {"at": _now(), "first_at": _now(), "count": 0, "cause": "connector"}
+    task_service._save_tasks()
+    if source == "resume" or (retry or {}).get("resume"):
+        from core import bot_routine_resume
+        bot_routine_resume.refused(task, reason)
+
+
+def _access_paused(task: dict) -> bool:
+    """Paused until it can reach its connectors again (its sweep turns it back on)."""
+    from services import routine_access
+    return bool(task.get("access_paused") and routine_access.holds(task))
+
+
 def _dispatch_retry(task: dict, now: float) -> None:
     status = _status(task)
     retry = status.get("retry")
-    if not retry or now < retry["at"] or f"{task['id']}:retry" in _inflight:
+    if not retry or now < retry["at"] or f"{task['id']}:retry" in _inflight or _access_paused(task):
         return
+    from services import bot_model_holds, routine_access
+    if retry.get("cause") == "connector" and routine_access._undeclared(task):
+        return   # it was refused once and said so: it waits until what it needs is back
+    if bot_model_holds.find(task_id=task["id"]):
+        return   # waiting for a model: the run after it covers this retry too
     from core import task_scheduler
     if task_scheduler.run_in_progress(task["id"]):
         return
@@ -446,8 +561,24 @@ def _dispatch_events(task: dict, now: float) -> None:
     pending = [p for p in status.get("pending") or [] if not p.get("started")]
     if not pending or task_scheduler.run_in_progress(task["id"]) or f"{task['id']}:event" in _inflight:
         return
+    from core import bot_app_events
+    state = bot_app_events.source_state(task["routine"].get("source"), task_scope.owner_for(task))
+    if state == "gone":
+        bot_routines.drop_events(task["routine"]["source"])
+    if state != "on":   # the person's switch for events is the trigger's own: they wait while it is off
+        return
+    if _access_paused(task):
+        return
+    if status.get("events_held"):   # a run was refused once and said so: the next waits until what it needs is back
+        from services import task_needs
+        if task_needs.enabled() and task_needs.missing(task):
+            return
+        status.pop("events_held")
     if _bot_busy(task["agent_id"]):
         return
+    from services import bot_model_holds
+    if bot_model_holds.find(task_id=task["id"]):
+        return   # waiting for a model
     pending[0]["started"] = True
     status["current_batch"] = pending[0]
     task_service._save_tasks()
@@ -538,10 +669,11 @@ def _startup_runs() -> None:
                 pass
 
 
-def recover(lost_tasks: list) -> int:
+def recover(lost_tasks: list, stopped: Optional[dict] = None) -> int:
     """After a restart: a routine run that was cut off is requeued once.
     (A person's cancel is recorded as stopped, not lost, so it never lands
-    here.) Returns how many were requeued."""
+    here.) Returns how many were requeued. One that may already have acted outside Kairos is not: the person is told here, and
+    `stopped` gets what it had used, by task id."""
     count = 0
     now = _now()
     for task in lost_tasks:
@@ -550,9 +682,22 @@ def recover(lost_tasks: list) -> int:
         last = next(iter(task_service.list_runs(task["id"])), None) or {}
         from core import bot_routine_resume
         if bot_routine_resume.orphaned(task):   # an answer a resumed run had not finished with: once, never a loop
-            count += bot_routine_resume.requeue(task) in ("queued", "after")
+            came = bot_routine_resume.requeue(task)
+            count += came in ("queued", "after")
+            if came == "acted" and stopped is not None:
+                stopped[task["id"]] = _status(task)["resume"]["used"]
             continue
         if (last.get("retry_count") or 0) >= 1 or last.get("trigger_type") in ("event", "resume"):
+            continue
+        if not task.get("enabled") and bot_routines.repeats(task) and last.get("source") != "manual":
+            continue   # paused since that run began; a run the person started by hand is not the schedule's
+        from services import task_recovery
+        acted = task_recovery.cut_off(task["id"], last.get("started_at") or last.get("admitted_at") or 0) if task_recovery.guards_reruns() else []
+        if acted:       # as after a usage limit (_finish_failed): the person decides
+            if stopped is not None:
+                stopped[task["id"]] = acted
+            leave_to_person(task, f"{not_again('restart')} It had already used: {', '.join(acted[:5])}. {CHECK_FIRST}", last.get("id"),
+                            task.get("deliver_to_channel"))     # that channel gets task_scheduler._report_lost
             continue
         _status(task)["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart"}
         count += 1
@@ -590,6 +735,8 @@ def compose_prompt(task: dict, config: dict, *, source: str, retry: Optional[dic
                      "Do not repeat work that already finished.]")
     parts.append(config["prompt"])
     tainted = False
+    if task.get("taint"):   # its instructions were written by a turn that had read outside content (full_autonomy)
+        tainted = True
     if config["continuity"]:
         previous = _previous_report(task["id"])
         if previous:
@@ -652,9 +799,8 @@ def _hidden_session(task: dict, config: dict, run_id: Optional[str]) -> Optional
     owner = task_scope.owner_for(task)
     session = session_manager.create_session(f'{task["name"]} · {datetime.fromtimestamp(_now()).strftime("%b %d")}',
                                              owner_user=owner)
-    endpoint = agent_service.chat_endpoint(agent)
-    if endpoint:
-        session_manager.set_model_endpoint(session["id"], endpoint)
+    from services import bot_threads
+    bot_threads.model_for_work(session["id"], agent)
     agent_service.make_agent_chat(session["id"], agent, attended=False)
     session_manager.set_thread(session["id"], opened_by="routine", routine_run_id=run_id, title_source="machine")
     return session["id"]
@@ -677,9 +823,9 @@ def _destination(config: dict) -> Optional[str]:
 
 
 def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str, trigger: str,
-          resume: bool = False) -> Optional[str]:
+          resume: bool = False) -> tuple[Optional[str], Optional[str]]:
     """Post once to the destination with automation attribution. Returns the
-    destination thread id, or None when the result went to the inbox."""
+    destination thread id (None when the result went to the inbox) and the inbox report's id."""
     attribution = {"routine_id": task["id"], "routine_name": task["name"], "run_id": run_id, "trigger": trigger,
                    "state": state}
     thread = _destination(config)
@@ -687,13 +833,13 @@ def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str
         from core.session_manager import session_manager
         if session_manager.get_session(thread) is not None:
             session_manager.append_message(thread, "assistant", text[:POST_BOUND], extra={"automation": attribution})
-            return thread
+            return thread, None
     agent = agent_service.get(task["agent_id"])
     if agent is not None and state != "recovered":
         # Only a plain report merges into the routine's unopened one. A failure or a "needs your input" always gets its
         # own row and its own announcement, so it never overwrites a finding and is never silent.
         item = agent_service.add_item(agent["id"], "report", task["name"], text[:POST_BOUND],
-                                      routine_id=task["id"] if state == "report" else None)
+                                      routine_id=task["id"] if state == "report" else None, problem=state == "failed")
         if resume:   # the person's answer to this item resumes the run (core/bot_routine_resume.py)
             item["resume"] = {"task_id": task["id"], "run_id": run_id}
             agent_service._save_inbox()
@@ -703,7 +849,8 @@ def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str
             # Skipped only when that delivery will really send: a successful, non-quiet run (_finish_ok). A failure
             # is never delivered to the task's channel by _deliver, so it keeps the bot's channel message.
             agent_service.notify(item, skip_channel=task.get("deliver_to_channel") if state in ("report", "needs_you") else None)
-    return None
+        return None, item["id"]
+    return None, None
 
 
 async def _deliver_result(task: dict, config: dict, run_id: Optional[str], reply: str, state: str, trigger: str,
@@ -714,13 +861,16 @@ async def _deliver_result(task: dict, config: dict, run_id: Optional[str], reply
     if status.get("last_posted_run") == run_id and run_id:
         return {}
     status["last_posted_run"] = run_id
+    status.pop("sink_missed", None)
     if config["deliver"] != "normal":
         payload = {"routine_id": task["id"], "routine_name": task["name"], "bot_id": task["agent_id"], "run_id": run_id,
                    "text": reply, "state": state, "trigger": trigger, "owner": task_scope.owner_for(task)}
         if await checks_module.deliver(config["deliver"], payload):
             return {"report_state": "sink", "destination": config["deliver"]}
-    destination = _post(task, config, run_id, reply, state, trigger, resume)
-    return {"report_state": "posted", "destination": destination}
+        status["sink_missed"] = True
+    destination, report_id = _post(task, config, run_id, reply, state, trigger, resume)
+    # A failure's own report is named to the incident feed, so one failure is announced once (_report_incident).
+    return {"report_state": "posted", "destination": destination, **({"report_id": report_id} if state == "failed" else {})}
 
 
 # -- the run itself ----------------------------------------------------------------------------------------
@@ -750,6 +900,7 @@ async def execute(task: dict, source: str) -> None:
     task = task_service.get_task(task["id"]) or task
     config = bot_routines.config_of(task)
     status = _status(task)
+    edition = bot_routines.revision_of(task)   # which edit of the routine this run is of
     tid = task["id"]
     if source == "schedule":
         _claiming.discard(tid)  # claimed: a later occurrence meets the overlap rules again
@@ -759,6 +910,8 @@ async def execute(task: dict, source: str) -> None:
     if source == "resume" or (retry and retry.get("resume")):
         held = status.get("resume")
         resume = held if held and held.get("answer") and not held.get("failed") else None
+        if resume is not None:
+            resume["ran_at"] = time.time()
     trigger = {"schedule": "schedule", "manual": "manual", "startup": "startup", "retry": "retry",
                "event": "event", "resume": "resume"}.get(source, source)
     live = task_service.get_task(tid) or task
@@ -779,33 +932,48 @@ async def execute(task: dict, source: str) -> None:
             config["results_thread_id"] = batch["results_thread_id"]
     task_service.update_active_run(tid, **fields)
     task_service._save_tasks()
+    if resume is not None:
+        await task_service.landed()
     started = _now()
     context = {"routine_id": tid, "run_id": run_id, "bot_id": task["agent_id"], "owner": task_scope.owner_for(task),
                "access": config["access"], "unattended": True, "trigger": trigger, "active": True}
     token = _current.set(context)
-    _active[tid] = {"started": started, "waited": 0.0, "waiting_since": None}
+    _active[tid] = {"started": started, "waited": 0.0, "waiting_since": None, "answer_id": (resume or {}).get("answer_id")}
     session_id = None
+    held_for_model = False
+    from core import bot_routine_resume
+    from services import bot_model_holds
     try:
         findings = None
+        check_revisions: dict = {}
         # A routine that delivers to a sink (the front-desk brief) is driven by its checks, so
         # "Check now" runs them too; other routines skip checks when started by hand.
-        if config["checks"] and (source in ("schedule", "retry", "startup") or
+        if config["checks"] and (source in ("schedule", "retry", "startup", "reconnect") or
                                  (source == "manual" and checks_module.has_sink(config["deliver"]))):
             start_finished()  # checks wait on mail, calendars and the like, not on this loop: no start slot held
-            round_ = await checks_module.run_checks(tid, task["agent_id"], context["owner"], config["checks"],
-                                                    status.get("check_state") or {})
+            from core import host_features
+            # Token §2: only a scheduled occurrence may be skipped as unchanged; a person's "Check now" always runs.
+            known = status.get("check_state") or {}
+            if status.get("check_edition") != edition:   # edited since, also while its last run was working
+                known = checks_module.forget_checkpoint(known)
+            round_ = await checks_module.run_checks(tid, task["agent_id"], context["owner"], config["checks"], known,
+                                                    skip_unchanged=(source != "manual" and
+                                                                    host_features.enabled("scheduled_check_skip")))
             status["check_state"] = round_.state
             status["check_trouble"] = round_.trouble
             task_service._save_tasks()
             if not round_.changed:
                 note = ("Checks are backing off after a problem." if round_.errors or round_.skipped_backoff and
                         not round_.ran else None)
+                if round_.skip_reason:
+                    task_service.update_active_run(tid, skip_reason=round_.skip_reason)
                 task_service.update_active_run(tid, check_note=note, report_state="quiet", summary=QUIET_REPLY)
                 _note_outcome(task, True, _now())
                 task_service.record_run(tid, output=QUIET_REPLY)
                 events.emit("task.run", f"{task['name']}: nothing new", task_id=tid)
                 return
             findings = round_.summaries
+            check_revisions = round_.revisions
         agent = agent_service.get(task["agent_id"])
         if agent is None:
             raise ValueError("its bot was deleted")
@@ -853,6 +1021,12 @@ async def execute(task: dict, source: str) -> None:
         await _busy_phase()  # never while being stopped: a cancel goes straight to the clean-up below
         await _finish_ok(task, config, run_id, reply, session_id, trigger, source, keep_thread=handoffs,
                          worked=outcome.get("worked") or "", steps=outcome.get("steps"), resume=resume)
+        # Token §2: the checkpoint moves only after the run it warranted succeeded and its result reached the sink it was
+        # for: findings handed out again because the brief never got them are not "unchanged".
+        if check_revisions and not status.pop("sink_missed", None):
+            status["check_state"] = checks_module.checkpoint(status.get("check_state") or {}, check_revisions)
+            status["check_edition"] = edition
+            task_service._save_tasks()
         session_id = None
     except asyncio.CancelledError:
         from core import bot_routine_resume
@@ -862,6 +1036,9 @@ async def execute(task: dict, source: str) -> None:
         elif why == "superseded" and resume is not None:   # the next occurrence took over: the answer goes again after it
             bot_routine_resume.requeue(task_service.get_task(tid) or task, crashed=False)
         raise
+    except bot_model_holds.ModelsUnavailable as gone:
+        held_for_model = True
+        _hold_run(task, gone, source, retry, session_id, bot_routine_resume.thread_for(resume, run_id))
     except Exception as error:
         await _busy_phase()
         await _finish_failed(task, config, run_id, error, source, retry, session_id, resume)
@@ -874,7 +1051,10 @@ async def execute(task: dict, source: str) -> None:
         _current.reset(token)
         context["active"] = False
         _notify_end(tid, run_id, "finished")
-        if batch is not None:
+        if batch is not None and held_for_model:
+            batch["started"] = False   # its events wait with it
+            task_service._save_tasks()
+        elif batch is not None:
             for receipt in batch.get("receipts") or []:
                 try:
                     from core import bot_app_events
@@ -935,7 +1115,14 @@ async def _finish_failed(task: dict, config: dict, run_id: Optional[str], error:
     fields: dict = {"retry_cause": cause}
     pending = status.get("retry")   # a retry already waiting is not this run's
     first = True   # whether the owner has been told about this cause since a run last completed
-    if klass == "owner":
+    acted = []
+    if klass == "retry" or cause == "usage_limit":   # whatever would run it again by itself: a limit, or a connection that dropped
+        from services import task_recovery
+        acted = task_recovery.beyond_reading(tid, (_active.get(tid) or {}).get("started") or 0)
+    if acted:   # it could post, send or share the same thing twice with nobody watching: the person decides
+        fields["attention"] = "needs_you"
+        message = f"{not_again(cause)} It had already used: {', '.join(acted[:5])}. Check what it did, then run it again by hand if you want."
+    elif klass == "owner":
         reset = None
         if cause == "usage_limit":
             from core import task_scheduler
@@ -969,37 +1156,44 @@ async def _finish_failed(task: dict, config: dict, run_id: Optional[str], error:
     task_service.update_active_run(tid, **fields)
     _note_outcome(task, False, now)
     final = fields.get("attention") is not None
+    report_id = None
     if final:
         worked = getattr(error, "worked", "")
         text = f'{task["name"]} could not finish: {message}'
         if worked:   # a stepped run that stopped part-way still reports what its finished steps did
             text += "\n\nWhat it did before it stopped:\n" + worked
-        await _deliver_result(task, config, run_id, text, "failed", "retry" if source == "retry" else source)
+        report_id = (await _deliver_result(task, config, run_id, text, "failed",
+                                           "retry" if source == "retry" else source)).get("report_id")
     task_service.record_run(tid, output="", error=message)
     events.emit("task.failed", f'{task["name"]} failed: {message}', level="error", task_id=tid)
     logger.warning("routine '%s' (%s) failed (%s): %s", task["name"], tid, cause, message)
     _report_incident(task, run_id, session_id, klass, cause, final, first, getattr(error, "stopped_at_step", None),
-                     capped=type(error).__name__ == "SpendCap")
+                     capped=type(error).__name__ == "SpendCap", acted=bool(acted), report_id=report_id)
 
 
 def _report_incident(task: dict, run_id: Optional[str], session_id: Optional[str], klass: str, cause: str,
-                     final: bool, first: bool = True, step: Optional[int] = None, capped: bool = False) -> None:
+                     final: bool, first: bool = True, step: Optional[int] = None, capped: bool = False,
+                     acted: bool = False, report_id: Optional[str] = None) -> None:
     """Tell the incident feed (services/bot_incidents.py) about a run that did not finish. A run that failed for good
     (after its retry) is `routine.failed`; one that could not go on for a reason that is the owner's to fix (signed
     out, no credit, no model, a usage limit that parks it) is `bot.turn.could_not_start`, filed once per cause until a
     run completes (`first`), so a signed-out routine on a short cycle is one incident, not one a run. A run still
     waiting for its one retry says nothing yet. A failure part-way through a stepped run says which step it stopped
-    at. The words are coarse: the raw error stays in the run record."""
+    at. The words are coarse: the raw error stays in the run record. report_id: the inbox report that already tells the
+    person about this failure, so the incident is kept without a second notification."""
     mid = f" It stopped at step {step}." if step and step > 1 else ""
-    if klass == "owner":
+    if acted:
+        events.emit("routine.failed", f"{task['name']}: {not_again(cause)}{mid}", level="error",
+                    agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id, report_id=report_id)
+    elif klass == "owner":
         if not first:
             return
         why = {"signed_out": "It is signed out", "credits": "Its model account has no credit",
                "usage_limit": "A usage limit stopped it", "setup": "Its model is not set up"}.get(cause, "It could not run")
         events.emit("bot.turn.could_not_start", f'{task["name"]}: {why}{"." + mid if mid else ", so the run could not start."}',
                     level="warn",
-                    agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id)
+                    agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id, report_id=report_id)
     elif final:
         what = "stopped because its spending cap was reached." if capped else "failed after its retries."
         events.emit("routine.failed", f'{task["name"]} {what}{mid}', level="error",
-                    agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id)
+                    agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id, report_id=report_id)

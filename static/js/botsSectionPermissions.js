@@ -7,7 +7,7 @@
 import { api, toast } from './api.js';
 import { Card, Segmented, RadioGroup, SwitchRow, TextRow, Button, h, isAdvanced, onBotsInterface, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
-import { SIMPLE_OPTIONS, allowanceText, changeLevel, describe, levelOptions, messageOf, simpleChoice } from './botsApprovalModel.js';
+import { SIMPLE_OPTIONS, allowanceText, changeLevel, fullAllowanceText, describe, levelOptions, messageOf, simpleChoice } from './botsApprovalModel.js';
 
 export const PERMISSIONS_CSS = '/static/css/bots-permissions.css';
 
@@ -81,17 +81,17 @@ export function mount(host, ctx) {
     const agent = ctx.state?.agent || {};
     const policy = agent.outbound?.policy || outbound?.policy || 'ask';
     const cap = agent.outbound?.daily_cap ?? outbound?.cap ?? 25;
-    const choice = Segmented({ label: 'Messages outside the app', value: policy, options: [{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }],
-      onChange: value => { ctx.update?.({ outbound: { policy: value, daily_cap: cap } }); setTimeout(load, 400); } });
-    const capRow = TextRow({ title: 'Outside messages per day', hint: 'Below Full, it may send this many on its own each day.', value: String(cap), onCommit: value => {
+    const choice = Segmented({ label: 'Messages outside the app', value: view?.mode === 'full' && !agent.outbound?.always_ask ? 'allow' : policy, options: [{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }],
+      onChange: value => { ctx.update?.({ outbound: { policy: value, daily_cap: cap, ...(value === 'ask' ? { always_ask: true } : {}) } }); setTimeout(load, 400); } });
+    const capRow = TextRow({ title: 'Outside messages per day', hint: outbound?.counts_at_full ? 'It may send this many on its own each day.' : 'Below Full, it may send this many on its own each day.', value: String(cap), onCommit: value => {
       const n = Number(value);
       if (!Number.isInteger(n) || n < 1 || n > 1000) { toast('Outside messages per day is a whole number from 1 to 1000.', 'error'); capRow.set(String(cap)); return; }
-      ctx.update?.({ outbound: { policy: policy, daily_cap: n } }); setTimeout(load, 400);
+      ctx.update?.({ outbound: { daily_cap: n } }); setTimeout(load, 400);
     } });
     const full = view.mode === 'full';
     return Card({ label: 'Messages outside the app', className: 'bots-permissions-outbound', children: [
       h('div', { class: 'bots-row bots-stack-row' }, [choice]), capRow,
-      note(full ? 'At Full it sends on its own, so the allowance does not apply.' : `${allowanceText(outbound)} Ringing, calling, messaging or texting you never asks.`)] });
+      note(full ? fullAllowanceText(outbound) : `${allowanceText(outbound)} Ringing, calling, messaging or texting you never asks.`)] });
   }
 
   function commandsCard() {

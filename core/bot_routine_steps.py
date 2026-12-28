@@ -4,7 +4,7 @@ A routine used to be one model call. With "work over several steps" on, it runs 
 as a chat's "Work until done" (services/bot_goal_runs.py): the bot ends each reply with the private
 control line, and the loop sends the next step until the bot says it is done, needs the person,
 cannot go on, or a bound is hit. The bounds are the goal loop's own: the same step three times
-stops it, one failed step is tried once more, and the run has its own step cap (MAX_STEPS).
+stops it, one failed step that did nothing outside Kairos is tried once more, and the run has its own step cap (MAX_STEPS).
 
 It is still ONE routine run. It holds one admission (one run against the bot's daily cap), one
 trusted routine context (so approval levels, grants and read-and-draft access bind every step exactly
@@ -95,6 +95,7 @@ class StepRunner:
             if run["cancelled"]:
                 return "stopped", ""
             self.error = error
+            run["step_runs"] = [used["run_id"]] if used.get("run_id") else []
             klass, cause = runner.classify_failure(error)
             if not self.replies or not (klass == "retry" and cause == "transient"):
                 # Only a transient fault part-way through is tried again in place. A first step that fails has done

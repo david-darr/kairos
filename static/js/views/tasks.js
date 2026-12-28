@@ -1,8 +1,9 @@
 import { api, el, customSelect, toast, iconButton } from "../api.js";
 import { workspaceConfirm as confirmDialog, workspaceEmpty as emptyState } from '../workspaceParts.js';
 import { renderTaskActivity } from '../taskActivity.js';
-import { runNow, runGoing, runResult } from '../taskRunNow.js';
+import { runNow, runGoing, runResult, runWaits, resetWords } from '../taskRunNow.js';
 import { phoneDetails } from '../phoneRowDetails.js';
+import { taskDefaultKind, taskDefaultName } from '../defaultModel.js';
 import { ICONS } from "../icons.js";
 import { renderBoard } from "./taskBoard.js";
 import { renderTriggers } from "./taskTriggers.js";
@@ -13,6 +14,9 @@ import { libraryShareButton } from "../libraryShare.js";
 const plainSchedule = (task) => ["once", "interval", "daily"].includes(task.schedule_kind) && !task.agent_id && !task.routine && !task.trigger && !task.builtin_action;
 import { openBuilderBrief } from "../builderBrief.js";
 import { runHistory, outcomeLabel, formatDuration, runTime, deliveryState } from "../runHistory.js";
+import { accessPausedCard, runFailureCard, failedWord, pausedWord } from '../fieldRunCards.js';
+import { checkedAgain } from '../botsAutomationModel.js';
+import { fieldFeatureOn } from '../fieldFeatures.js';
 
 // Built-in tasks gallery (David's ask 2026-08-31, matching Odysseus's
 // premade-action preset picker — src/builtin_actions.py's tidy_sessions/
@@ -30,6 +34,10 @@ let readDraft = null;
 // where it goes instead of showing a blank label.
 const missingChannel = (channels, id) => id && !channels.some((c) => c.id === id)
   ? el("option", { value: id, text: `${id} (not set up)` }) : null;
+// The same for a model connection that is gone, also when it was the only one; its id says nothing to a person. A list that
+// could not be read (null) does not say that it is gone.
+const missingModel = (read, id) => id && !read?.some((m) => m.id === id)
+  ? el("option", { value: id, text: read ? "Model not set up" : "Model could not be read" }) : null;
 
 export async function render(container, _tab, options = {}) {
   container.innerHTML = "";
@@ -66,9 +74,9 @@ export async function render(container, _tab, options = {}) {
     el("option", { value: "", text: "Automations tab only" }),
     ...channels.map((c) => el("option", { value: c.id, text: `${c.label}${c.configured ? "" : " (not configured)"}` })),
   ]);
-  const models = await api("/api/models").catch(() => []);
-  const formModelSelect = customSelect({ style: "font-size:12.5px;" }, [
-    el("option", { value: "", text: "Claude (default)" }),
+  const [models, runsOn] = await Promise.all([api("/api/models").catch(() => []), tasksDefault()]);
+  const formModelSelect = customSelect({ class: "task-model", style: "font-size:12.5px;" }, [
+    el("option", { value: "", text: taskDefaultName(models, runsOn) }),
     ...models.map((m) => el("option", { value: m.id, text: m.name })),
   ]);
   const addBtn = el("button", { class: "btn", text: "Schedule" });
@@ -179,7 +187,7 @@ export async function render(container, _tab, options = {}) {
   await refresh(list);
   // Opened for one task (a link in the Inbox): bring it into view, with the keys on it.
   const asked = options.taskId && [...list.querySelectorAll("[data-task]")].find((card) => card.dataset.task === options.taskId);
-  if (asked) { asked.tabIndex = -1; asked.scrollIntoView({ block: "center" }); asked.focus({ preventScroll: true }); }
+  if (asked) { asked.tabIndex = -1; asked.scrollIntoView({ block: "center" }); asked.focus({ preventScroll: true, focusVisible: true }); }   // framed after a mouse press too
 }
 
 // "06:00" -> "6:00 AM", using the viewer's own locale conventions. The stored
@@ -200,39 +208,44 @@ async function refreshBuiltins(card) {
     el("div", { class: "meta", style: "margin:4px 0 18px;", text: "Useful routines, ready to make your own." }),
   );
   const grid = el("div", { class: "automation-grid rd-stagger" });
-  for (const b of builtins.sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)))) {
-    const channelSelect = customSelect({ style: "font-size:11px;", disabled: b.enabled }, [
+  // One that Kairos paused is said as in the list above, with the same way out: Allow for an API key, else Check again.
+  const isUp = (b) => Boolean(b.enabled || pausedBy(b));
+  for (const b of builtins.sort((a, b) => Number(isUp(b)) - Number(isUp(a)))) {
+    const paused = pausedBy(b), up = isUp(b), task = { id: b.task_id, name: b.label }, list = () => document.getElementById("tasks-list");
+    const channelSelect = customSelect({ style: "font-size:11px;", disabled: up }, [
       el("option", { value: "", text: "Automations tab only" }),
       ...channels.map((c) => el("option", { value: c.id, text: c.label })),
       missingChannel(channels, b.deliver_to_channel),
     ]);
     channelSelect.value = b.deliver_to_channel || "";
     channelSelect.disabled = Boolean(b.task_id);
-    const toggleBtn = el("button", { class: b.enabled ? "btn danger" : "btn", text: b.enabled ? "Disable" : "Enable" });
+    const toggleBtn = el("button", { class: up ? "btn danger" : "btn", text: up ? "Disable" : "Enable" });
     toggleBtn.addEventListener("click", async () => {
       toggleBtn.disabled = true;
       try {
-        if (b.enabled) {
+        if (up) {
           await api(`/api/tasks/${b.task_id}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) });
           toast(`${b.label} turned off. History kept.`, "success");
         } else {
-          await api(`/api/tasks/builtin/${b.action_id}/enable`, { method: "POST", body: JSON.stringify({ deliver_to_channel: channelSelect.value || null }) });
-          toast(`${b.label} turned on`, "success");
+          const made = await api(`/api/tasks/builtin/${b.action_id}/enable`, { method: "POST", body: JSON.stringify({ deliver_to_channel: channelSelect.value || null }) });
+          toast(...turnedOn(made, `${b.label} turned on`));
         }
         await refreshBuiltins(card);
-        const list = document.getElementById("tasks-list");
-        if (list) await refresh(list);
+        if (list()) await refresh(list());
       } catch (error) {
         toast(error.message, "error"); toggleBtn.disabled = false;
       }
     });
+    const answer = paused ? el("button", { type: "button", class: "btn", text: needsOk(b) ? "Allow" : "Check again", "aria-label": `${needsOk(b) ? "Allow" : "Check again"}: ${b.label}`,
+      onclick: () => (needsOk(b) ? allowKey(task, list()) : checkAgain(task, list())) }) : null;
     grid.appendChild(el("div", { class: "automation-card", "data-mobile-row": "" }, [
       el("div", {}, [
         el("div", { class: "title", style: "font-size:12.5px;", text: b.label }),
         el("div", { class: "meta", style: "margin-top:3px;", text: b.description }),
-        el("div", { class: "meta", style: "margin-top:3px;color:var(--text-faint);", text: `${b.uses_model ? "Uses model" : "No model call"} · ${b.default_daily_time ? `every day at ${formatTime(b.default_daily_time)}` : `every ${Math.round(b.default_interval_seconds / 3600)}h`}` }),
+        el("div", { class: "meta", style: "margin-top:3px;color:var(--text-faint);", text: `${b.uses_model ? "Uses model" : "No model call"} · ${b.default_daily_time ? `every day at ${formatTime(b.default_daily_time)}` : `every ${Math.round(b.default_interval_seconds / 3600)}h`}${paused ? ` · ${paused}` : ""}` }),
       ]),
-      el("div", { style: "display:flex;flex-direction:column;gap:6px;align-items:stretch;" }, [channelSelect, toggleBtn]),
+      el("div", { class: answer ? "automation-answers" : "", style: "display:flex;flex-direction:column;gap:6px;align-items:stretch;" },
+        [channelSelect, answer ? el("span", {}, [answer, toggleBtn]) : toggleBtn]),
     ]));
   }
   card.appendChild(grid);
@@ -240,18 +253,55 @@ async function refreshBuiltins(card) {
 
 const POLL_MS = 5000;
 
+// On, or off with a run still to come (a one-time task whose time is used, or one started by hand or a webhook while it is
+// kept off): Turn off calls that off.
+const isOn = (task) => Boolean(task.enabled || runWaits(task));
+
+// Paused by Kairos, not turned off by anybody: it waits for your OK (an API key), or for something it needs
+// (services/routine_access.py). It stays among the tasks that are on, says why in place of its next time, and Turn off
+// calls it off. The words are the Automations page's.
+const needsOk = (task) => (task.access_check?.problems || []).some((problem) => problem.fix_kind === "key");
+const pausedBy = (task) => (task.access_paused && !task.enabled) || (task.access_runs?.length && runWaits(task) && needsOk(task)) ? pausedWord(task.access_check) : "";
+const stays = (task) => Boolean(isOn(task) || pausedBy(task));
+
+// What turning one on came to: with something missing the server keeps it paused, so it is not said to be on.
+const turnedOn = (saved, words) => (saved && pausedBy(saved) ? [pausedWord(saved.access_check), "info"] : [words, "success"]);
+
+// The list, and the Automation library under it: one change shows in both.
+async function redraw(list) {
+  if (!list) return;
+  if (list.builtinCard) await refreshBuiltins(list.builtinCard);
+  await refresh(list);
+}
+
+async function allowKey(task, list) {
+  try { await api(`/api/tasks/${task.id}/allow-key`, { method: "POST" }); }
+  catch (error) { toast(error.message, "error"); }
+  await redraw(list);
+}
+
+// Looks again at once at what it waits for, and turns it back on when that is fixed: the Automations page's Check again.
+async function checkAgain(task, list) {
+  try { toast(...checkedAgain(task.name, await api(`/api/tasks/${task.id}/access-check`, { method: "POST" }))); }
+  catch (error) { toast(error.message, "error"); }
+  await redraw(list);
+}
+
 // Channels, models and the sign-in state change on other pages, not while a run goes on: a poll reuses them for a minute.
 const META_MS = 60000;
+
+const tasksDefault = () => api("/api/models/tasks-default", { toast: false }).catch(() => null);
 
 // `poll`: the timer's own refresh (not one a person's action asked for). It leaves the list as it is when nothing in it changed.
 async function refresh(list, poll = false) {
   clearTimeout(list.pollTimer);
   const meta = poll && list.meta && Date.now() - list.meta.at < META_MS ? list.meta : null;
-  const [allTasks, channels, models, auth] = meta ? [await api("/api/tasks"), meta.channels, meta.models, meta.auth]
-    : await Promise.all([api("/api/tasks"), api("/api/channels"), api("/api/models").catch(() => []), api("/api/auth/status").catch(() => ({}))]);
-  if (!meta) list.meta = { at: Date.now(), channels, models, auth };
+  const [allTasks, channels, modelsRead, auth, runsOn] = meta ? [await api("/api/tasks"), meta.channels, meta.modelsRead, meta.auth, meta.runsOn]
+    : await Promise.all([api("/api/tasks"), api("/api/channels"), api("/api/models").catch(() => null), api("/api/auth/status").catch(() => ({})), tasksDefault()]);
+  if (!meta) list.meta = { at: Date.now(), channels, modelsRead, auth, runsOn };
+  const models = modelsRead || [];
   // Cards live on the work board above, not in the scheduled list.
-  const tasks = allTasks.filter((t) => t.schedule_kind !== "card").sort((a, b) => Number(!a.enabled) - Number(!b.enabled));
+  const tasks = allTasks.filter((t) => t.schedule_kind !== "card").sort((a, b) => Number(!stays(a)) - Number(!stays(b)));
   const recordedRuns = [];
   // While something runs, keep the list current so its Stop button and then
   // its result appear without a reload (roadmap phase 4).
@@ -286,27 +336,34 @@ async function refresh(list, poll = false) {
   }
   let offHeading = false;
   for (const [taskIndex, task] of tasks.entries()) {
-    if (!task.enabled && !offHeading) {
+    const paused = pausedBy(task), on = stays(task);
+    if (!on && !offHeading) {
       list.append(el("h3", { class: "tool-store-heading", text: "Turned off", "data-disabled-tasks": "" }));
       offHeading = true;
     }
     const canEnable = task.schedule_kind !== "once" || (task.next_run_at && new Date(task.next_run_at) > new Date());
-    const toggleBtn = el("button", { type: "button", class: "btn quiet", text: task.enabled ? "Turn off" : "Turn on",
-      disabled: !task.enabled && !canEnable, title: !canEnable ? "This one-time schedule has ended. Use Run now or schedule a new task." : "",
+    const toggleBtn = el("button", { type: "button", class: "btn quiet", text: on ? "Turn off" : "Turn on",
+      disabled: !on && !canEnable, title: !canEnable && !on ? "This one-time schedule has ended. Use Run now or schedule a new task." : "",
       onclick: async () => {
         toggleBtn.disabled = true;
         try {
-          await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ enabled: !task.enabled }) });
-          toast(task.enabled ? "Schedule turned off. History kept; an active run can finish." : "Schedule turned on for its next time.", "success");
-          if (task.builtin_action && list.builtinCard) await refreshBuiltins(list.builtinCard);
-          await refresh(list);
+          const saved = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ enabled: !on }) });
+          toast(...(!task.enabled && isOn(task) ? ["Called off: what waited to run again will not run.", "success"]
+            : on ? ["Schedule turned off. History kept; an active run can finish.", "success"] : turnedOn(saved, "Schedule turned on for its next time.")));
+          await redraw(list);
         } catch (error) { toast(error.message, "error"); toggleBtn.disabled = false; }
       } });
-    const schedText = task.schedule_kind === "once"
+    const againBtn = paused && task.access_paused ? el("button", { type: "button", class: "btn quiet", text: "Check again", onclick: async () => {
+      againBtn.disabled = true;
+      await checkAgain(task, list);
+    } }) : null;
+    const waits = resetWords(task);
+    const schedText = (task.schedule_kind === "once"
       ? `Once at ${task.next_run_at ? new Date(task.next_run_at).toLocaleString() : "(done)"}`
       : task.schedule_kind === "daily"
-        ? `Every day at ${formatTime(task.run_time)} — next ${new Date(task.next_run_at).toLocaleString()}`
-        : `Every ${Math.round(task.interval_seconds / 60)}m — next ${new Date(task.next_run_at).toLocaleTimeString()}`;
+        ? `Every day at ${formatTime(task.run_time)}${paused ? "" : ` — next ${new Date(task.next_run_at).toLocaleString()}`}`
+        : `Every ${Math.round(task.interval_seconds / 60)}m${paused ? "" : ` — next ${new Date(task.next_run_at).toLocaleTimeString()}`}`)
+      + (paused || waits ? ` · ${paused || waits}` : "");
 
     const runBtn = el("button", { class: "btn", text: "Run now", onclick: async () => {
       runBtn.disabled = true;
@@ -355,13 +412,18 @@ async function refresh(list, poll = false) {
     });
     // The model it runs on (Hermes track 2026-09-23): tasks always ran on
     // Claude before, whatever models were added.
-    const modelSelect = customSelect({ style: "font-size:11.5px;" }, [
-      el("option", { value: "", text: "Claude (default)" }),
+    const modelSelect = customSelect({ class: "task-model", style: "font-size:11.5px;" }, [
+      el("option", { value: "", text: taskDefaultName(models, runsOn) }),
       ...models.map((m) => el("option", { value: m.id, text: m.name })),
+      missingModel(modelsRead, task.endpoint_id),
     ]);
     modelSelect.value = task.endpoint_id || "";
     modelSelect.addEventListener("change", async () => {
-      await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ endpoint_id: modelSelect.value }) });
+      const saved = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ endpoint_id: modelSelect.value }) });
+      if (!paused) return;
+      // Another model may be all it waited for: the server looked again with the change.
+      toast(...checkedAgain(task.name, { ...saved.access_check, turned_on: !pausedBy(saved), task: saved }));
+      await redraw(list);
     });
 
     // Real bug found live (David: "i didn't get any response") — Run now
@@ -383,21 +445,63 @@ async function refresh(list, poll = false) {
         } catch (problem) { toast(problem.message, "error"); connectors.value = names; }
       });
       // Only a task that runs on Claude (Claude Code) has connectors; on another model the field would promise nothing.
-      const onClaude = (id) => !id || models.find((m) => m.id === id)?.kind === "claude_cli";
+      const onClaude = (id) => (id ? models.find((m) => m.id === id)?.kind : taskDefaultKind(models, runsOn)) === "claude_cli";
       const connectorsRow = el("label", { class: "meta task-connectors-row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;" }, [
         el("span", { text: "Claude connectors it may use (comma-separated, e.g. Gmail). It reads freely; anything that sends, shares or changes waits for your OK in the Inbox:" }), connectors]);
       connectorsRow.hidden = !onClaude(task.endpoint_id);
       modelSelect.addEventListener("change", () => { connectorsRow.hidden = !onClaude(modelSelect.value); });
       runsHost.append(connectorsRow);
+      // "Allowed connectors run unattended" (2.4.0 field runs, host feature task_connectors_unattended): tools set to
+      // Allowed in Settings > Connectors run without asking; sends and deletes still wait for your OK.
+      // "Tools it needs" (host feature task_declared_tools): a missing one makes the run fail and tells you.
+      fieldFeatureOn('task_declared_tools').then((on) => {
+        if (!on) return;
+        const needs = (task.needs || []).join(", ");
+        const field = el("input", { type: "text", class: "task-needs", value: needs, placeholder: "None",
+          "aria-label": `Tools ${task.name} needs`, "data-task-needs": task.id, autocomplete: "off", spellcheck: "false" });
+        field.addEventListener("change", async () => {
+          const list = field.value.split(",").map((s) => s.trim()).filter(Boolean);
+          try {
+            await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ needs: list }) });
+            task.needs = list;
+            toast(list.length ? `${task.name} fails and tells you if ${list.join(", ")} is missing` : `${task.name} declares no needs`, "success");
+          } catch (problem) { toast(problem.message, "error"); field.value = needs; }
+        });
+        const needsRow = el("label", { class: "meta task-needs-row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;" }, [
+          el("span", { text: "Tools or connectors it needs (comma-separated). If one is missing the run fails and you are told, instead of finishing as nothing new:" }), field]);
+        connectorsRow.after(needsRow);
+      });
+      fieldFeatureOn('task_connectors_unattended').then((on) => {
+        if (!on) return;
+        const box = el("input", { type: "checkbox", "data-task-unattended": task.id });
+        box.checked = Boolean(task.connectors_run_unattended);
+        box.addEventListener("change", async () => {
+          try {
+            await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ connectors_run_unattended: box.checked }) });
+            task.connectors_run_unattended = box.checked;
+          } catch (problem) { toast(problem.message, "error"); box.checked = !box.checked; }
+        });
+        const row = el("label", { class: "meta task-unattended-row", style: "display:flex;gap:8px;align-items:center;" }, [
+          box, el("span", { text: "Allowed connectors run unattended. Sends still ask." })]);
+        row.hidden = connectorsRow.hidden;
+        modelSelect.addEventListener("change", () => { row.hidden = connectorsRow.hidden; });
+        connectorsRow.after(row);
+      });
     }
 
-    const card = el("div", { class: "glass bracket card has-row-actions", "data-task": task.id, "data-enabled": String(Boolean(task.enabled)), "data-mobile-row": "" }, [
+    // A failed run the server explained (2.4.0 field reports, host feature task_run_recovery: failure_cause and the rest
+    // are only ever on a run while it is on): the red line under the name, and the card in place of the bare error.
+    const lastRun = task.last_run_at ? history[taskIndex]?.[0] : null;
+    const failed = lastRun && lastRun.failure_cause && lastRun.outcome !== "ok" ? lastRun : null;
+    const failedLine = failed ? failedWord({ lastRun: { at: failed.started_at || failed.ran_at }, retry_at: task.retry_at }) : "";
+    const card = el("div", { class: "glass bracket card has-row-actions", "data-task": task.id, "data-enabled": String(on), "data-mobile-row": "" }, [
       el("div", { class: "card-row" }, [
         el("div", {}, [
-          el("div", { class: "title", text: task.name + (task.builtin_action ? " · built-in" : "") }), // off ones sit under "Turned off"
+          el("div", { class: "title", text: task.name + (task.builtin_action ? " · built-in" : "") }), // ones turned off sit under "Turned off"
           el("div", { class: "meta", text: schedText }),
+          failed ? el("div", { class: "meta field-failed-word", text: failedLine }) : null,
         ]),
-        el("div", { class: "card-row", style: "gap:6px;" }, [modelSelect, deliverySelect, toggleBtn, task.run_started_at ? stopBtn : runBtn,
+        el("div", { class: "card-row", style: "gap:6px;" }, [modelSelect, deliverySelect, againBtn, toggleBtn, task.run_started_at ? stopBtn : runBtn,
           plainSchedule(task) ? libraryShareButton("automation", task.id, { text: "Share with this Kairos" }) : null,
           auth.is_admin && !task.builtin_action ? shareButton("automation", task.id) : null,
           el("div", { class: "row-actions" }, [delBtn])]),
@@ -407,15 +511,23 @@ async function refresh(list, poll = false) {
     list.appendChild(card);
     const details = el('div', { class: 'task-row-details' });
     details.append(...card.children); card.append(details);
-    const next = task.next_run_at ? new Date(task.next_run_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'Not scheduled';
+    const next = paused || (task.next_run_at ? new Date(task.next_run_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : waits || 'Not scheduled');
     const row = el('button', { type: 'button', class: 'workspace-phone-only task-routine-row', 'aria-haspopup': 'dialog',
-      'aria-label': `${task.name}. Open task controls`, onclick: () => phoneDetails(task.name, [details], row) }, [
+      'aria-label': `${task.name}. ${paused ? `${paused}. ` : ''}Open task controls`, onclick: () => phoneDetails(task.name, [details], row) }, [
       el('span', { class: 'task-schedule-icon', 'aria-hidden': 'true' }),
-      el('span', { class: 'task-routine-name', text: task.name }), el('span', { class: 'task-routine-next', text: next }),
+      el('span', { class: 'task-routine-name', text: task.name }),
+      el('span', { class: `task-routine-next${failed && !paused ? ' field-failed-word' : ''}`, text: failed && !paused ? failedLine : next }),
     ]);
     row.firstElementChild.innerHTML = ICONS.calendar || ICONS.tasks;
     card.prepend(row);
 
+    // Why it is paused, with what puts it right: the person's OK to an API key (services/key_consent.py), a sign-in.
+    if (paused && task.access_check?.problems?.length) {
+      runsHost.append(accessPausedCard(task.access_check, { onFix: async (problem) => {
+        if (problem.fix_kind !== "key") { (await import("./settings.js")).openSettingsWindow("connections"); return; }
+        await allowKey(task, list);
+      } }));
+    }
     if (task.run_started_at) {
       runsHost.append(el("div", { class: "meta", style: "margin-top:4px;color:var(--accent);",
         text: `Running now, started ${new Date(task.run_started_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` }));
@@ -427,7 +539,22 @@ async function refresh(list, poll = false) {
       if (last) {
         const chan = channels.find((c) => c.id === task.deliver_to_channel);
         const deliveryLabel = chan ? chan.label : task.deliver_to_channel;
-        runsHost.append(
+        const historyPanel = el("details", { class: "run-history-panel" }, [
+          el("summary", { text: `Run history (${runs.length})` }),
+          runHistory(runs, { deliveryLabel }),
+        ]);
+        if (failed) runsHost.append(runFailureCard(failed, {
+          retryAt: task.retry_at || null,
+          waiting: 1 + (task.retry_more?.length || 0),
+          onDontRetry: async () => {
+            try { await api(`/api/tasks/${task.id}/retry/cancel`, { method: "POST" }); toast("It won’t try again on its own", "info"); }
+            catch (problem) { toast(problem.message, "error"); }
+            await refresh(list);
+          },
+          onTryNow: () => runBtn.click(),
+          onSteps: () => { historyPanel.open = true; historyPanel.scrollIntoView({ block: "nearest", behavior: "smooth" }); },
+        }));
+        else runsHost.append(
           el("div", { class: "meta", style: "margin-top:4px;color:var(--text-faint);",
             text: `Last run: ${runTime(last)} · ${outcomeLabel(last.outcome)} · ${formatDuration(last.duration_seconds)}` }),
           el("div", {
@@ -449,10 +576,7 @@ async function refresh(list, poll = false) {
               : `${state.text[0].toUpperCase()}${state.text.slice(1)}.`,
           }));
         }
-        runsHost.append(el("details", { class: "run-history-panel" }, [
-          el("summary", { text: `Run history (${runs.length})` }),
-          runHistory(runs, { deliveryLabel }),
-        ]));
+        runsHost.append(historyPanel);
       }
     }
   }

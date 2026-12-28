@@ -1,4 +1,5 @@
 import { api, el, toast } from '../api.js';
+import { calledKip } from '../kipCompanion.js';
 import { group, row, field, note, pill, toggle } from '../settingsKit.js';
 
 // Settings > Connections > Phone lines (build spec step 8): talk to a bot on the phone, and let a bot call or text you, through
@@ -51,7 +52,7 @@ export async function renderPhonePanel(content) {
   drawKeys();
 
   const botSelect = el('select', { 'aria-label': 'Bot that answers', 'data-phone': 'bot_id' }, [
-    el('option', { value: '', text: 'Kip (default)' }),
+    el('option', { value: '', text: `${calledKip()} (default)` }),
     ...bots.filter(b => !b.hidden).map(b => el('option', { value: b.id, text: b.name })),
   ]);
   botSelect.value = saved.bot_id || '';
@@ -148,7 +149,7 @@ export async function renderPhonePanel(content) {
     note('Texting US numbers: carriers block texts from numbers that are not registered. Before bots text you, register your Kairos number for A2P 10DLC in your Twilio or Telnyx account (Sole Proprietor if you have no business tax ID) or use a verified toll-free number. Approval can take days to weeks, and the provider charges its own fees.'),
     group({ title: 'Calls to other people', description: 'A bot can phone someone for you, such as a restaurant or a client. You approve every call before it is placed, at every approval level. The call opens with "Hi, this is <bot>, an AI assistant calling on behalf of <your name>. This call is transcribed." While it runs you see a live transcript, answer the bot\'s questions and can hang up. A summary lands in the bot\'s conversation afterwards.' }, [
       row({ title: 'Calls to other people', description: 'Off by default.', control: others }),
-      field('Your name for calls', input('caller_name', 'text', 'David Darr'), 'Said at the start of every call to someone else, so they know who it is for.'),
+      field('Your name for calls', input('caller_name', 'text', 'Alex Morgan'), 'Said at the start of every call to someone else, so they know who it is for.'),
       row({ title: 'Limits', description: 'One call at a time, a minute apart, between 8 am and 9 pm by this computer\'s clock. Each day: 3 per bot, 5 per account and 2 to any one number. Ten minutes at most. Never to your own numbers or premium-rate numbers. When someone asks not to be called again, their number is blocked.' }),
       othersWarning,
     ]),

@@ -54,7 +54,7 @@
   .panel{width:min(480px,100%);display:flex;flex-direction:column;gap:14px;padding:24px;border-radius:14px;background:var(--surface);border:1px solid var(--hair-soft)}
   label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-dim)}
   input{font:inherit;font-size:15px;color:var(--ink);background:var(--ground);border:1px solid var(--hair);border-radius:8px;padding:9px 11px}
-  input.code{letter-spacing:.3em;font-size:20px;width:11ch}
+  input.code{letter-spacing:.3em;font-size:20px;width:14ch}
   .hint{font-size:12px;color:var(--ink-faint)}
   .acct{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--hair-soft)}
   .row{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
@@ -128,8 +128,8 @@
     const address = h("input", { name: "address", type: "text", inputmode: "url", autocomplete: "off", spellcheck: "false", value: knownAddress });
     const username = h("input", { name: "username", type: "text", autocomplete: "username", spellcheck: "false", value: knownUser });
     const password = h("input", { name: "password", type: "password", autocomplete: "current-password" });
-    const code = h("input", { name: "code", class: "code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "7" });
-    const codeRow = h("label", { hidden: true }, ["Two-step code", code]);
+    const code = h("input", { name: "code", class: "code", type: "text", autocomplete: "one-time-code", spellcheck: "false", maxlength: "9" });
+    const codeRow = h("label", { hidden: true }, ["Two-step code", code, h("span", { class: "hint", text: "From your authenticator app, or a recovery code." })]);
     const error = h("p", { class: "error", id: "error", role: "alert" });
     // A message about a field goes as soon as that field is edited (the fields come with the refusal).
     let errorFields = [];

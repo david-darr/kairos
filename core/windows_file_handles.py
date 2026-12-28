@@ -3,10 +3,14 @@ import ctypes as c
 import hashlib
 import msvcrt
 import os
+import struct
 from ctypes import wintypes as w
 
 kernel = c.WinDLL("kernel32", use_last_error=True)
 ntdll = c.WinDLL("ntdll")
+
+
+_STAT = struct.Struct("<Q6q4I")  # FILE_STAT_INFORMATION
 
 
 class UnicodeString(c.Structure):
@@ -39,6 +43,7 @@ _by_handle = _function(kernel, "GetFileInformationByHandle", w.BOOL, w.HANDLE, c
 _final = _function(kernel, "GetFinalPathNameByHandleW", w.DWORD, w.HANDLE, w.LPWSTR, w.DWORD, w.DWORD)
 _open = _function(ntdll, "NtCreateFile", w.LONG, c.POINTER(w.HANDLE), w.DWORD, c.POINTER(ObjectAttributes),
                   c.POINTER(IoStatus), c.c_void_p, w.ULONG, w.ULONG, w.ULONG, w.ULONG, c.c_void_p, w.ULONG)
+_query = _function(ntdll, "NtQueryInformationFile", w.LONG, w.HANDLE, c.POINTER(IoStatus), c.c_void_p, w.ULONG, w.ULONG)
 _error = _function(ntdll, "RtlNtStatusToDosError", w.ULONG, w.LONG)
 
 
@@ -127,9 +132,22 @@ def _legacy_identity(handle):
     return (serial.to_bytes(8, "little") + index.to_bytes(16, "little")).hex()
 
 
+def stat_info(handle):
+    """(file ID, last write, last change, size, attributes) in one call (FILE_STAT_INFORMATION, Windows 10 1709 and
+    later), times as FILETIME ticks; None where the system or the volume does not offer it."""
+    buffer = c.create_string_buffer(72)
+    if _query(handle, c.byref(IoStatus()), buffer, 72, 68) != 0:
+        return None
+    file_id, _, _, written, changed, _, size, attrs, _, _, _ = _STAT.unpack(buffer.raw)
+    return file_id, written, changed, size, attrs
+
+
 def canonical(handle):
-    buffer = c.create_unicode_buffer(32768)
+    buffer = c.create_unicode_buffer(520)  # most paths; clearing the full 64 KB for every file cost more than the call
     length = _final(handle, buffer, len(buffer), 0)
+    if length >= len(buffer):
+        buffer = c.create_unicode_buffer(32768)
+        length = _final(handle, buffer, len(buffer), 0)
     if not length or length >= len(buffer):
         raise ValueError("Could not verify the opened path.")
     path = buffer.value

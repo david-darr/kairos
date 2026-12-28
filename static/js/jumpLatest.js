@@ -34,6 +34,8 @@
 // does, so a scroll never lays the chat out twice. No imports.
 
 export const THRESHOLD = 160;
+// From here on text lies behind the prompt bar: it fades out there, also before the arrow shows (David, 2026-12-24).
+export const FADE_FROM = 40;
 const FAR_SCREENS = 3;
 const TAKE_OVER = ['wheel', 'touchstart', 'pointerdown', 'keydown'];   // the reader scrolling: a press's landing stops
 const ARROW = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
@@ -41,6 +43,15 @@ const ARROW = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24
 // -- Pure: words -----------------------------------------------------------------------------------------------------
 export const countText = n => (n > 99 ? '99+ new' : `${n} new`);
 export const spokenCount = n => `${n > 99 ? 'More than 99' : n} new repl${n === 1 ? 'y' : 'ies'}`;
+/**
+ * What a finished turn leaves on the control (2.4.0 Chats item 6, host feature chat_peek): "Review needed · 1 issue" when a check
+ * failed or a file wants a look, else "Done · View result" when the turn changed files. A count of new replies wins over both.
+ */
+export function noticeText(notice) {
+  if (!notice) return '';
+  if (notice.review > 0) return `Review needed · ${notice.review} issue${notice.review === 1 ? '' : 's'}`;
+  return notice.done ? 'Done · View result' : '';
+}
 export function labelFor({ working = false, streaming = false, count = 0 } = {}) {
   const parts = ['Jump to latest'];
   if (count > 0) parts.push(spokenCount(count).replace(/^More/, 'more'));
@@ -96,23 +107,24 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
   const at = before && before.parentNode === host ? before : null;
   host.insertBefore(fade, at); host.insertBefore(button, at); host.insertBefore(live, at);
 
-  let working = false, streaming = false, count = 0, firstRef = null, shown = false, disposed = false;
+  let notice = null, working = false, streaming = false, count = 0, firstRef = null, shown = false, faded = false, disposed = false;
   let frame = 0, timer = 0, sayTimer = 0, snapTimer = 0, drawn = '', placed = '', settleOnEnd = () => {}, stopListening = () => {};
   const distance = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
   const isAway = () => scroller.clientHeight > 0 && (distance() > threshold || !!behind());
 
   function paint() {
-    const hasDots = working || streaming, text = count ? countText(count) : '';
+    const hasDots = working || streaming, said = !working && !streaming && !count ? noticeText(notice) : '', text = count ? countText(count) : said;
     const key = `${hasDots}|${streaming}|${text}`;
-    button.setAttribute('aria-label', labelFor({ working, streaming, count }));
+    button.setAttribute('aria-label', said ? `Jump to latest, ${said.replace(' · ', ', ')}` : labelFor({ working, streaming, count }));
+    button.dataset.notice = said ? (notice.review > 0 ? 'review' : 'done') : '';
     button.dataset.count = String(count);
     button.dataset.dots = streaming ? 'streaming' : working ? 'working' : '';
     if (key === drawn) return;
     drawn = key;
-    button.classList.toggle('has-new', count > 0);
+    button.classList.toggle('has-new', count > 0 || !!said);
     button.classList.toggle('has-dots', hasDots);
     button.classList.toggle('is-streaming', streaming);
-    button.classList.toggle('has-extra', hasDots || count > 0);
+    button.classList.toggle('has-extra', hasDots || count > 0 || !!said);
     label.textContent = text;
     // The label's own width is read only when the words change (a count or its first appearance), never on a scroll.
     const labelWidth = text ? Math.ceil(label.getBoundingClientRect().width) : 0;
@@ -125,7 +137,11 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
     const barBox = bottomNode?.isConnected && bottomNode.getClientRects().length ? bottomNode.getBoundingClientRect() : null;
     const centreNode = column?.() || (barBox ? bottomNode : scroller);
     const centreBox = centreNode.getBoundingClientRect(), scrollBox = scroller.getBoundingClientRect();
-    const bottom = Math.round(barBox ? hostBox.bottom - barBox.top + 12 : 12);
+    // Where the bar rests, not where it is this moment: a chat opened from Home slides its prompt bar down from the middle
+    // (views/chat.js syncChatLayout). Nothing resizes when the slide ends, so a fade measured on the way stayed up there and
+    // cut the chat off some 230 px above the bar.
+    const slide = barBox && at?.contains(bottomNode) ? new DOMMatrixReadOnly(getComputedStyle(at).transform).m42 : 0;
+    const bottom = Math.round(barBox ? hostBox.bottom - (barBox.top - slide) + 12 : 12);
     const x = Math.round(centreBox.left + centreBox.width / 2 - hostBox.left);
     const fadeLeft = Math.round(scrollBox.left - hostBox.left), fadeWidth = scroller.clientWidth;
     const key = `${bottom}|${x}|${fadeLeft}|${fadeWidth}`;
@@ -137,6 +153,9 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
     }
     fade.style.setProperty('--jl-fade-left', `${fadeLeft}px`);
     fade.style.setProperty('--jl-fade-width', `${fadeWidth}px`);
+    // The fade is a mask on the messages (jump-latest.css .jl-fading), not paint: where it ends, from the scroller's bottom.
+    const fadeEnd = Math.max(0, Math.round(scrollBox.bottom - (hostBox.bottom - (bottom - 12))));
+    scroller.style.setProperty('--jl-fade-end', `${fadeEnd}px`);
   }
   function sync() {
     frame = 0; timer = 0;
@@ -144,7 +163,9 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
     const away = isAway();
     if (!away && count) { count = 0; firstRef = null; }
     paint();
-    if (away) place();
+    const fades = away || (scroller.clientHeight > 0 && distance() > FADE_FROM);
+    if (fades) place();
+    if (fades !== faded) { faded = fades; scroller.classList.toggle('jl-fading', fades); }
     if (away === shown) return;
     shown = away;
     button.classList.toggle('is-shown', away); fade.classList.toggle('is-shown', away);
@@ -226,6 +247,7 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
   scroller.addEventListener('scroll', schedule, { passive: true });
   const observer = new ResizeObserver(() => { placed = ''; schedule(); });
   observer.observe(host);
+  observer.observe(scroller);                           // the messages resize when the prompt bar moves (a new chat's bar drops to the bottom): the fade is measured again
   const firstBar = bar?.();
   if (firstBar) observer.observe(firstBar);
   if (at) observer.observe(at);                         // what sits at the bottom can grow (a pill or a card above the prompt bar)
@@ -234,7 +256,7 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
 
   return {
     button,
-    setWorking(on) { if (working === !!on) return; working = !!on; if (working) streaming = false; paint(); },
+    setWorking(on) { if (working === !!on) return; working = !!on; if (working) { streaming = false; notice = null; } paint(); },
     setStreaming(on) { if (streaming === !!on) return; streaming = !!on; if (streaming) working = false; paint(); },
     addNew(ref = null) {
       if (disposed || !isAway()) return false;
@@ -244,7 +266,9 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
       announce(spokenCount(count));
       return true;
     },
-    clear() { count = 0; firstRef = null; paint(); },
+    clear() { count = 0; firstRef = null; notice = null; paint(); },
+    // A finished turn's outcome ({ review, done } or null); gone once the person jumps, or a new turn starts.
+    setNotice(next) { notice = next && (next.review > 0 || next.done) ? { review: next.review | 0, done: !!next.done } : null; paint(); schedule(); },
     reset() { count = 0; firstRef = null; working = false; streaming = false; paint(); schedule(); },
     refresh: schedule,
     jump,
@@ -258,7 +282,7 @@ export function mountJumpLatest({ scroller, host = scroller?.parentElement, befo
       document.removeEventListener('keydown', onKey);
       scroller.removeEventListener('scroll', schedule);
       observer.disconnect();
-      fade.remove(); button.remove(); live.remove();
+      fade.remove(); button.remove(); live.remove(); scroller.classList.remove('jl-fading'); scroller.style.removeProperty('--jl-fade-end');
     },
   };
 }

@@ -25,7 +25,7 @@ from typing import Optional
 
 from core import (creative_direction, design_checks, design_formats, design_grounding, design_html, design_look,
                   design_store, design_systems)
-from core.tool_registry import (ALL, CLAUDE, CODEX, OPENAI, READ, WRITE, ToolContext, ToolResult, _object, _str,
+from core.tool_registry import (ALL, CLAUDE, CODEX, OPENAI, READ, WRITE, NOT_SEEN, ToolContext, ToolResult, _object, _str,
                                 register)
 from core.untrusted import wrap_untrusted
 
@@ -169,16 +169,18 @@ REPLY_RULE = ("Write no text between tool calls: no \"building it now\", no \"fi
               "sections, no list of what you checked or fixed, no \"things to know\" list.")
 
 
-async def _seen(data: dict, slugs: list[str], *, again: bool = False, part: int = 1) -> tuple[str, list[bytes]]:
+async def _seen(data: dict, slugs: list[str], *, again: bool = False, part: int = 1) -> tuple[str, list[bytes], tuple]:
     """The boards just written, as pictures the model looks at, with what the measured layout shows is wrong
-    (core/design_look.py). At most design_look.MAX_IMAGES pictures a call; later boards say how to see them."""
-    lines, images = [], []
+    (core/design_look.py). At most design_look.MAX_IMAGES pictures a call; later boards say how to see them. The last
+    value is what a model that does not read images is told in place of the words about them (ToolResult.unseen)."""
+    lines, images, unseen = [], [], []
     for n, slug in enumerate(slugs):
         info = data["boards"].get(slug) or {}
         room = design_look.MAX_IMAGES - len(images)
         if room <= 0:
             lines.append(f"{slug}: NOT SHOWN (a result carries {design_look.MAX_IMAGES} pictures): call design_snapshot "
                          f"board=\"{slug}\" now and check it the same way.")
+            unseen.append((lines[-1], f"{slug}: call design_snapshot board=\"{slug}\" for what was measured on it."))
             continue
         shots, what, notes = await design_look.see(data["id"], slug, info)
         if not shots:
@@ -198,18 +200,23 @@ async def _seen(data: dict, slugs: list[str], *, again: bool = False, part: int 
             rest = (f" Showing {start + 1} to {start + len(shown)} of {len(shots)} pictures: call design_snapshot "
                     f"board=\"{slug}\" " + (f"part=2 (then up to part={more}) " if start == 0 and more > 1 else "")
                     + "to see the rest, and check them the same way.")
-        lines.append(f"{slug}: {which} ({what}).{rest}"
+        unseen.append((f"{slug}: {which} ({what}).{rest}", f"{slug}: not seen."))
+        lines.append(unseen[-1][0]
                      + ("".join(f"\n  - Measured: {note}" for note in notes) if notes else ""))
     if not lines or (again and not images):
-        return "", []  # An edit says nothing when there is no picture; the board's first result already did.
-    text = "\nWhat you made, rendered:\n" + "\n".join(lines)
+        return "", [], ()  # An edit says nothing when there is no picture; the board's first result already did.
+    text = SEEN_HEAD + "\n".join(lines)
     if images:
         text += "\n" + (design_look.AGAIN if again else design_look.CHECK)
-    return text, images
+    return text, images, ((design_look.AGAIN, design_look.BLIND_AGAIN), (design_look.CHECK, design_look.BLIND),
+                          (SEEN_HEAD, "\nWhat you made:\n"), *unseen)
 
 
-def _result(text: str, images: list[bytes]):
-    return ToolResult(text, images, image_fallback="") if images else text
+SEEN_HEAD = "\nWhat you made, rendered:\n"
+
+
+def _result(text: str, images: list[bytes], unseen: tuple = ()):
+    return ToolResult(text, images, image_fallback="" if unseen else NOT_SEEN, unseen=unseen) if images else text
 
 
 def _apply_theme(data: dict, kit_id: str, theme: Optional[str], ctx: ToolContext) -> str:
@@ -323,6 +330,9 @@ async def _design_create(args, ctx):
                                       design_system=system_id,
                                       boards=[design_grounding.REFERENCES] if (kit_id or url) else args.get("boards"),
                                       session_id=ctx.session_id)
+    from services import bot_run_made
+    if bot_run_made.accepting():
+        bot_run_made.note(ctx, bot_run_made.DESIGN, data["id"])
     if url:
         try:
             text, images, asset = await _capture_url(data, url)
@@ -370,11 +380,11 @@ async def _design_create(args, ctx):
         lint += [f"{slug}: {n}" for n in _lint(data, slug)]
     boards = "\n".join(f"- {slug}: \"{info['title']}\" ({_size_text(info)})"
                        for slug, info in design_store.ordered_boards(data))
-    seen, images = await _seen(data, [slug for slug, _ in design_store.ordered_boards(data)])
+    seen, images, unseen = await _seen(data, [slug for slug, _ in design_store.ordered_boards(data)])
     return _result(f"Created design {data['id']} \"{data['title']}\" (version {data['version']}, design system "
                    f"{data['design_system']}).\nBoards:\n{boards}{_notes(notes + lint)}{seen}\n"
                    f"Include this exact markdown link in your reply so the design opens as a card: {_link(data)}\n"
-                   f"{REPLY_RULE}\n{NEXT_STEPS}", images)
+                   f"{REPLY_RULE}\n{NEXT_STEPS}", images, unseen)
 
 
 @register("design_outline",
@@ -465,8 +475,8 @@ async def _design_add_board(args, ctx):
         lines.append(f"{slug} \"{info['title']}\" ({_size_text(info)})")
         await _print_pages(result["manifest"], slug)
         notes += [f"{slug}: {n}" for n in more + _lint(result["manifest"], slug)]
-    seen, images = await _seen(result["manifest"], [slug for slug, _ in result["result"]] if args.get("html") else [])
-    return _result(f"Added board {' and '.join(lines)} as version {result['version']}.{_notes(notes)}{seen}", images)
+    seen, images, unseen = await _seen(result["manifest"], [slug for slug, _ in result["result"]] if args.get("html") else [])
+    return _result(f"Added board {' and '.join(lines)} as version {result['version']}.{_notes(notes)}{seen}", images, unseen)
 
 
 @register("design_edit",
@@ -502,7 +512,13 @@ async def _design_edit(args, ctx):
     holder = {}
 
     def edit(draft, files):
-        text, touched, notes = design_html.apply_ops(design_store.board_html(data["id"], slug), ops, slug)
+        current = design_store.board_html(data["id"], slug)
+        text, touched, notes = design_html.apply_ops(current, ops, slug)
+        from core import chat_scope, host_features
+        if host_features.enabled("chat_scoped_edits"):
+            held = chat_scope.held(ctx.session_id, data["id"])
+            if held and held.get("board") in ("", slug):
+                chat_scope.check(held, current, text)   # a change outside the selected layer saves nothing
         files[slug] = text
         holder.update(text=text, notes=notes, touched=touched)
         return touched, f"Edited {draft['boards'][slug]['title']}: " + ", ".join(
@@ -513,9 +529,9 @@ async def _design_edit(args, ctx):
     changed = result["changed"].get(slug, [])
     await _print_pages(result["manifest"], slug)
     lint = _lint(result["manifest"], slug, holder["text"])
-    seen, images = ("", []) if args.get("see") is False else await _seen(result["manifest"], [slug], again=True)
+    seen, images, unseen = ("", [], ()) if args.get("see") is False else await _seen(result["manifest"], [slug], again=True)
     return _result(f"Version {result['version']}: changed {', '.join(changed) or 'the board'} on {slug}."
-                   f"{_notes(holder['notes'] + lint)}{seen}", images)
+                   f"{_notes(holder['notes'] + lint)}{seen}", images, unseen)
 
 
 @register("design_boards",
@@ -847,15 +863,16 @@ async def _design_snapshot(args, ctx):
         if close is None:
             return f"Not run: no element `{args['id']}` on {slug} (design_outline lists the ids)."
         return ToolResult(f"Design snapshot of {args['id']} on {slug}, at twice its size (image attached).", [close],
-                          image_fallback="")
+                          image_fallback=NOT_SEEN, unseen=((" (image attached)", ""),))
     try:
         part = max(1, int(args.get("part") or 1))
     except (TypeError, ValueError):
         part = 1
-    seen, images = await _seen(data, [slug], part=part)
+    seen, images, unseen = await _seen(data, [slug], part=part)
     if not images:
         return f"{text}\n{seen}"
-    return ToolResult(f"Design snapshot of {slug} (image attached).{seen}\n{text}", images, image_fallback="")
+    return ToolResult(f"Design snapshot of {slug} (image attached).{seen}\n{text}", images, image_fallback="",
+                      unseen=((" (image attached)", ""), *unseen))
 
 
 @register("design_reference",

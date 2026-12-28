@@ -21,11 +21,11 @@ from scripts.test_data_support import TestDataDirectory  # noqa: E402
 fixture = TestDataDirectory(prefix="kairos-team-flow-")
 os.environ["JARVIS_DATA_DIR"] = fixture.name
 
-from core import bot_policy, outbox, permissions, runs, task_scheduler, tool_registry  # noqa: E402
+from core import bot_policy, host_features, outbox, permissions, runs, task_scheduler, tool_registry  # noqa: E402
 from core import bot_content_studio_tools  # noqa: E402,F401
 from core.session_manager import session_manager  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
-from services import bot_attention, bot_departments  # noqa: E402
+from services import bot_attention, bot_departments, bot_outward  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
 from services.content_studio import team as studio_team  # noqa: E402
 from services.task_service import task_service  # noqa: E402
@@ -142,6 +142,8 @@ class TeamFlow(unittest.TestCase):
 
         self.assertIn("Assigned", await tool_registry.call("coordinate_bots", {"bot_ids": [pub], "message": "Post the approved video."},
                                                            ctx, tool_registry.CLAUDE))
+        with patch.dict(host_features.FEATURES, {"bot_outward_switches": True}):
+            bot_outward.write(pub, {"post": True})     # the person lets the Publisher post; each post still asks them
         self.scripts[pub] = [("content_studio_publish_youtube", {"post_id": 1})]
 
         async def person():

@@ -2,8 +2,9 @@
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
+
+from core.atomic_io import temp_beside
 
 
 def render_handoff(snapshot):
@@ -33,7 +34,7 @@ def render_handoff(snapshot):
 
 def _atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(prefix=".swarm-", dir=path.parent)
+    handle, temporary = temp_beside(path, ".swarm-", ".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)

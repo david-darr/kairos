@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 _DATA = tempfile.TemporaryDirectory(prefix="jarvis-connectors-test-", ignore_cleanup_errors=True)
@@ -193,6 +194,39 @@ class RulesTests(ConnectorTestCase):
                 return await registry.send_to_channel(f"conn:{self.record['id']}", "Daily brief")
         self.assertTrue(asyncio.run(deliver()))
         self.assertEqual(json.loads(self.api.sent("POST", "replies")[-1].content)["text"], "Daily brief")
+
+
+    def test_only_what_is_known_not_to_have_gone_out_may_be_sent_again(self):
+        """AJ1: False means try again later. No answer, or a part that is already there, is Unconfirmed instead."""
+        import httpx
+        from core.connectors.base import ConnectorError
+        from core.email_send import PartSent, Unconfirmed
+        self.hub.adapters[self.record["id"]] = self.adapter
+
+        def deliver(*answers):
+            answers = iter(answers)
+
+            async def send(_conversation, _text):
+                problem = next(answers)
+                if problem:
+                    raise problem
+            with patch.object(self.adapter, "send", send), patch.object(type(self.adapter), "message_limit", 10):
+                return asyncio.run(self.hub.deliver(self.record["id"], "aaaaaaaa\n\nbbbbbbbb"))
+        self.assertTrue(deliver(None, None))
+        for problem in (httpx.ConnectError("x"), httpx.ConnectTimeout("x"), ConnectorError("refused", status=400), ConnectorError("busy", status=429),
+                        ConnectorError("down", status=500), ConnectorError("not connected")):
+            self.assertFalse(deliver(problem), repr(problem))
+        for problem in (httpx.ReadTimeout("x"), httpx.ReadError("x"), httpx.WriteError("x"), httpx.RemoteProtocolError("x"), ConnectorError("gateway", status=504)):
+            with self.assertRaises(Unconfirmed, msg=repr(problem)):
+                deliver(problem)
+        # A long one stops on the way: what surely did not go out is named, and only that.
+        for answers, rest, unsure in (((None, ConnectorError("busy", status=429)), "bbbbbbbb", False), ((httpx.ReadTimeout("x"),), "bbbbbbbb", True)):
+            with self.assertRaises(PartSent) as caught:
+                deliver(*answers)
+            self.assertEqual((caught.exception.rest, caught.exception.unsure), (rest, unsure))
+        with self.assertRaises(Unconfirmed) as caught:
+            deliver(None, httpx.ReadTimeout("x"))
+        self.assertNotIsInstance(caught.exception, PartSent, "nothing is left that surely did not go")
 
 
 class RouteTests(ConnectorTestCase):
@@ -567,6 +601,35 @@ class WebhookPlatformTests(ConnectorTestCase):
         self.assertEqual(self.hook(adapter, "POST", {"X-Twilio-Signature": good}, body)[0], 200)
         sms = self.api.sent("POST", "api.twilio.com")[0]
         self.assertIn(b"Body=JARVIS+reply", sms.content)
+
+    def test_one_message_with_something_missing_costs_no_other_in_its_delivery(self):
+        """WhatsApp and LINE send several messages at once. WhatsApp leaves `from` out when the writer uses a username: that message has
+        nobody to check or to answer, and the ones around it are taken all the same."""
+        def sign(body):
+            return {"X-Hub-Signature-256": "sha256=" + hmac.new(b"sec", body, hashlib.sha256).hexdigest(),
+                    "X-Line-Signature": base64.b64encode(hmac.new(b"sec", body, hashlib.sha256).digest()).decode()}
+
+        def whatsapp(messages):
+            return {"entry": [{"changes": [{"value": {"messages": messages}}]}]}
+        good = {"whatsapp": {"from": "1", "id": "m", "type": "text", "text": {"body": "hi"}},
+                "line": {"type": "message", "message": {"type": "text", "id": "m", "text": "hi"}, "source": {"userId": "1"}}}
+        for kind, fields in (("whatsapp", ("from", "id", "type", "text", "context")), ("line", ("type", "message", "source"))):
+            for field in fields:
+                for how in ("missing", "null", "empty"):
+                    odd = {key: value for key, value in good[kind].items() if key != field}
+                    odd |= {} if how == "missing" else {field: None if how == "null" else type(good[kind].get(field, {}))()}
+                    adapter = self.make(kind, {"access_token": "at"} | ({"app_secret": "sec", "phone_number_id": "P1", "verify_token": "vt"}
+                                                                      if kind == "whatsapp" else {"channel_secret": "sec"}))
+                    taken = []
+                    adapter.hub = SimpleNamespace(spawn=lambda _, inbound: taken.append((inbound.sender, inbound.text)))
+                    messages = [good[kind], odd, good[kind]]
+                    body = json.dumps(whatsapp(messages) if kind == "whatsapp" else {"events": messages}).encode()
+                    with self.subTest(kind, field=field, how=how), patch.object(type(adapter), "note_inbound", lambda *_: None, create=True):
+                        self.assertEqual(asyncio.run(adapter.handle_webhook("POST", sign(body), {}, body))[0], 200)
+                        self.assertEqual((taken[0], taken[-1]), (("1", "hi"),) * 2)
+                        self.assertGreaterEqual(len(taken), 2)
+                        if field == "from":
+                            self.assertEqual(len(taken), 2, "nobody to check it against or to answer")
 
     def test_whatsapp_verifies_setup_signature_and_reply_context(self):
         adapter = self.make("whatsapp", {"phone_number_id": "P1", "access_token": "at", "app_secret": "sec", "verify_token": "vt"})

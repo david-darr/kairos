@@ -70,12 +70,32 @@ async def list_cards(thread_id: Optional[str] = None, bot_id: Optional[str] = No
                      user: str = Depends(require_user)) -> dict:
     if thread_id:
         _own_thread(thread_id, user)
+    from services import parked_steps
     cards = bot_cards.store().list_cards(user, thread_id=thread_id, bot_id=bot_id, status=status)
+    # A step held for the person while the rest of the work went on (host feature parked_step_cards).
+    held = [card for card in parked_steps.cards_for(user, thread_id, bot_id) if status in (None, card["status"])]
+    cards = sorted(cards + held, key=lambda card: card["created_at"]) if held else cards
     return {"cards": cards, "pending": sum(1 for card in cards if card["waiting"])}
+
+
+def _answer_parked(card_id: str, body: RespondBody, user: str):
+    """A held step's card: yes once or no, nothing remembered."""
+    from services import parked_steps
+    if body.action not in ("allow", "deny") or body.remember not in (None, "once") or body.choice_id:
+        raise HTTPException(422, "This step can be allowed once or denied.")
+    try:
+        return {"ok": True, "card": parked_steps.answer_card(card_id, body.action == "allow", user), "message": ""}
+    except KeyError:
+        raise HTTPException(404, "card not found") from None
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
 
 
 @router.post("/{card_id}/respond")
 async def respond(card_id: str, body: RespondBody, user: str = Depends(require_user)):
+    from services import parked_steps
+    if card_id.startswith(parked_steps.CARD):
+        return _answer_parked(card_id, body, user)
     try:
         result = bot_cards.store().respond(card_id, user, action=body.action, choice_id=body.choice_id,
                                            remember=body.remember, answers=body.answers,

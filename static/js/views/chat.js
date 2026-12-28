@@ -1,18 +1,27 @@
-import { keepReadingPosition } from '../chatScrollAnchor.js';
+import { chatDraftBox, readChatDraft, writeChatDraft } from '../chatDrafts.js';
+import { followPictures, keepReadingPosition } from '../chatScrollAnchor.js';
+import { backToReadingPlace, hasReadingPlace, leaveReadingPlace } from '../chatReadingPlace.js';
 import { mountBackgroundTasks } from '../backgroundTasks.js';
 import { mountChatPaneToolbar } from '../chatPaneToolbar.js';
 import { mountSessionRail } from '../chatSessionRail.js';
 import { mountChatSidePanel } from '../chatSidePanel.js';
+import { mountChatDetails, usageFeatures } from '../usageScreens.js';
+import { compactWaits } from '../usageRebuild.js';
+import { askFit, fitCard, partText } from '../chatFitCard.js';
 import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '../chatFamilyTree.js';
 import { deleteFamilyChoice } from '../chatFamilyDelete.js';
 import { chatTrashToggle, chatTrashChanged, deletedLine } from '../chatTrash.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
-import { openConnectorsPopup, closeConnectorsPopup } from '../chatConnectorsPopup.js';
+import { openConnectorsPopup, closeConnectorsPopup, connectorSummary } from '../chatConnectorsPopup.js';
+import { connectorMark } from '../connectorMarks.js';
 import { savedConnectorChips } from '../chatConnectorChips.js';
+import { mountAppResults, withAppPages } from '../chatAppResult.js';
+import { chipsBeside } from '../chatAppResultModel.js';
 import { liveWorkStrip, savedWorkStrip } from '../chatWorkStrip.js';
+import { mountTurnCard } from '../chatTurnCard.js';
 import { splitSaved } from '../chatWorkModel.js';
-import { api, apiRecent, el, toast, confirmDialog, modelMark, openPanelDialog } from "../api.js";
+import { api, apiRecent, atHand, el, toast, confirmDialog, modelMark, openPanelDialog, clearSharedReads, warmValue } from "../api.js";
 import { openModelSetup } from "../modelSetup.js";
 import { ICONS } from "../icons.js";
 import { ICON as KAIROS_MARK } from '../brand.js';
@@ -21,24 +30,31 @@ import { isComposingKey, shouldSendOnEnter } from '../composerKeyboard.js';
 import { registerMobileDrawer } from '../mobileDrawers.js';
 import * as chatStream from "../chatStream.js";
 import { noteRoute } from "../router.js";
+import { formatRoute } from "../routes.js";
+import { activeTab, readdressTab } from "../tabSwitcher.js";
 import { deferBody, worthDeferring, drawDeferredBodies } from "../chatLazyBodies.js";
+import { atTime, clockTime } from '../clockTime.js';
 import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifactContext, showArtifactPane, openDesignTab, openArtifact } from "../chatContent.js";
 import { openBrowser, closeBrowser } from "../browserPane.js";
 import { openChatFiles, closeChatFiles, refreshChatFiles } from "../chatFilesPane.js";
 import { openChatComputer, closeChatComputer, updateChatComputer } from "../chatComputerPane.js";
-import { openChatWorkspace, closeChatWorkspace, hasWorkspace, workspaceTotals } from "../chatWorkspacePane.js";
+import { openChatWorkspace, closeChatWorkspace, hasWorkspace, refreshWorkspace, workspaceTotals } from "../chatWorkspacePane.js";
 import { mountComputerHistory, computerDetail } from '../runTimeline.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from "../voiceInput.js";
 import { dictationDraft, liveDictation, liveRecognition } from "../dictationLive.js";
 import { createOpenMic } from "../openMic.js";
+import { chatCallsOn, liveChatCall, mountChatCall, mountCallTranscript, callEndedCard } from "../chatCall.js";
 import { createRealtimeOpenMic } from "../openMicRealtime.js";
 import { createChatActivity } from '../chatActivity.js';
 import { showPermissionPrompt, dismissPermissionPrompt, visiblePermission } from '../permissionPrompt.js';
 import { mountSideChat, openSideChat, closeSideChat, mainOpened, sideChatSessionId, canSplit, SESSION_MIME } from '../sideChat.js';
 import { mountChatFind } from '../chatFind.js';
 import { openWebCapture } from '../screenCapture.js';
-import { mountChatReferences, renderReferenceChips } from '../chatReferences.js';
+import { addAppChips, mountChatReferences, renderReferenceChips } from '../chatReferences.js';
+import { withReferenceLines, withoutReferenceLines } from '../chatReferenceText.js';
 import { mountChatTimeline } from '../chatTimeline.js';
+import { createModelButton } from '../modelEffortPopup.js';
+import { newestPerFamily } from '../modelEffortModel.js';
 import { mountChatBackdrop } from '../chatBackdrop.js';
 import { renderAgentHandoff, watchAgentHandoffs } from '../agentHandoff.js';
 import { paneIsOpen } from '../chatPaneStack.js';
@@ -48,18 +64,25 @@ import { renderUsage } from '../usageMeter.js';
 import { adviceNote, rankAlternatives, switchCostText, switchSuggestion } from '../modelAdvice.js';
 import { mountRedesignChat } from '../redesignChat.js';
 import { mountMobileComposer } from '../mobileComposer.js';
-import { createComposerBar, paintSend, BAR_ICONS } from '../chatComposerBar.js';
+import { createComposerBar, paintSend, sendMoved, BAR_ICONS } from '../chatComposerBar.js';
 import { mountTopBlur } from '../topBlur.js';
 import { mountMobileModelSheet, appendEndpointCatalogs } from '../mobileModelSheet.js';
 import { mountMobileChat, clearMobileDraft, isPhoneShell } from '../mobileShell.js';
 import { createMascot } from '../mascot.js';
+import { BOT_EVENT, BOT_ICON, chatBotIsOn, chatBotOn, mountChatBot, replyModel, stoppedLine } from '../chatBot.js';
+import { archiveBar, archiveChats, archiveIsOn, restoreChat, ARCHIVE_EVENT, ARCHIVE_ICONS, ARCHIVED_PLACEHOLDER } from '../chatArchive.js';
 import { openChatHistory, closeChatHistory } from '../chatHistoryPopout.js';
 import { attachmentMedia } from '../mediaInline.js';
 import { mountJumpLatest } from '../jumpLatest.js';
-import { mediaKind, isInlineMedia, contentURL } from '../mediaItems.js';
+import { handoffNote, handoffSummary, handoffMoved } from '../chatHandoff.js';
+import { mountPeek } from '../chatPeek.js';
+import { desktopStateNow, desktopStates } from '../chatWorkspaceFill.js';
+import { openFailedStep } from '../chatWorkingFiles.js';
+import { mediaKind, isInlineMedia, contentURL, formatBytes } from '../mediaItems.js';
 import { openMediaViewer, closeMediaViewer } from '../mediaViewer.js';
 import { motionMs, motionCurve } from '../motionTokens.js';
 import { mountUsageRing, contextReading, MODEL_EVENT, REPLY_EVENT, CONTEXT_EVENT } from '../chatUsageRing.js';
+import { rollHomeWords, currentHomeWords } from '../homeWords.js';
 
 // Composer rebuilt to match Odysseus's actual chat-input-bar structure
 // (David's ask 2026-08-31, cross-checked against the real repo at
@@ -83,9 +106,13 @@ const ICON_PLUS = BAR_ICONS.plus;
 const ICON_MIC = BAR_ICONS.mic;
 // 2026-11-30: a waveform, so Open Mic (a live conversation) no longer looks like Dictate (the microphone) beside it in the prompt.
 const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';
+const ICON_FILE_TILE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
 const ICON_X = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
-const ICON_CHEVRON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+// 2.4.0 visual pass: pickers name their current value; no small dropdown arrow (Codex's Neutral notes).
 const ICON_COPY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+// Under your own messages (Chats spec, 2026-12-16): Edit and Fork are icons beside Copy, the words their tooltips.
+const ICON_EDIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+const ICON_FORK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7"/><path d="M12 12v5"/></svg>';
 const ICON_PLUG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M12 17v5"/><path d="M6 8h12a2 2 0 0 1 2 2v2a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-2a2 2 0 0 1 2-2z"/></svg>';
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
 const ICON_CHATS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4V5z"/></svg>';
@@ -96,6 +123,7 @@ const ICON_COMPACT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none
 const ICON_DONE = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 // Projects (David's ask 2026-09-12).
 const ICON_FOLDER = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>';
+const ICON_PLUS_SMALL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const ICON_GEAR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 
 // Message, Claude-style (David's ask 2026-09-03) — replaced the previous
@@ -112,22 +140,62 @@ const ICON_GEAR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 // loaded from history appear at once.
 function entering(card) { card.classList.add('msg-enter'); return card; }
 
+// The messages of a chat a window tab is about to bring in, made while the page before still stands and nothing moves (app.js
+// tabFade), so the frame that puts them in only has to put them in. A bot's replies wait for the chat to say who answers in it.
+let cardsAhead = null;
+export function prepare(sessionId) {
+  cardsAhead = null;
+  const messages = warmValue(`/api/sessions/${sessionId}`)?.messages;
+  if (!Array.isArray(messages)) return;
+  const was = activeSessionId, cards = new Map();
+  activeSessionId = sessionId;   // whose files and links the cards carry
+  try {
+    messages.forEach((msg, index) => {
+      if (msg.kind || msg.display_only || msg.call_summary_id || msg.call_line || msg.handed_off_to || msg.handoff_summary || msg.answered_by) return;
+      cards.set(index, { key: `${msg.role}|${msg.ts}|${msg.status}|${msg.content}`, card: savedCard(sessionId, msg, index < messages.length - TAB_EAGER) });
+    });
+    cardsAhead = { sessionId, count: messages.length, cards };
+  } finally { activeSessionId = was; }
+}
+function cardAhead(session, index) {
+  const msg = session.messages[index], made = cardsAhead?.sessionId === session.id && cardsAhead.count === session.messages.length ? cardsAhead.cards.get(index) : null;
+  return made?.key === `${msg.role}|${msg.ts}|${msg.status}|${msg.content}` ? made.card : null;
+}
+// What needs the page's sizes. In a page a window tab is just bringing in (app.js tabFade) it is done once all of the page is in it, just
+// before the browser lays it out for its first picture. Asked for in the middle, the page was worked out twice, and a frame was lost.
+function onceBuilt(node, work, { now: atOnce = false } = {}) {
+  if (atOnce || !document.documentElement.classList.contains('wt-fade-wait')) { work(); return; }
+  const now = () => { cancelAnimationFrame(frame); observer.disconnect(); clearTimeout(latest); work(); };
+  const frame = requestAnimationFrame(now), latest = setTimeout(now, 120);   // a hidden window draws no frame
+  const observer = new ResizeObserver(now); observer.observe(node);          // asked for in a frame's own scripts: still in that frame
+}
+const savedCard = (sessionId, msg, defer) => messageCard(msg.role, msg.content, msg.ts, msg.status,
+  (msg.image_attachment_ids || []).map(id => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(id)}`), msg, { defer });
+
 function messageCard(role, text, ts, status = 'complete', imageSources = [], failure = null, { defer = false } = {}) {
   const agent = failure && renderAgentHandoff(failure, activeSessionId);
   if (agent) { agent.dataset.ts = String(ts || Date.now() / 1000); return agent; }
-  const time = new Date((ts || Date.now() / 1000) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = clockTime(ts || Date.now() / 1000);
   const body = el("div", { class: "msg-body" });
-  const shown = role === 'assistant' && failure?.work ? splitSaved(text, failure.work).answer : text;   // the notes sit in the work strip
-  if (defer && role === 'assistant' && worthDeferring(shown)) {
-    // An old reply in a long chat: its text now, its Markdown a moment later (chatLazyBodies.js).
+  // An old reply in a long chat: its text now, its Markdown and its Kip a moment later (chatLazyBodies.js).
+  const later = defer && role === 'assistant';
+  const kip = role === 'assistant' ? createMascot({ state: 'idle', size: 34, decorative: true, later }) : null;
+  const shown = role === 'assistant' && failure?.work ? splitSaved(text, failure.work).answer   // the notes sit in the work strip
+    : role === 'user' ? withoutReferenceLines(text, failure?.references, ['artifact_comment']) : text;   // the chips say these; a file's comment has none
+  if (later && worthDeferring(shown)) {
     const sessionId = activeSessionId;
     body._rawText = shown; body.classList.add('chat-prose'); body.textContent = shown;
-    deferBody(body, () => renderMessageBody(body, shown, sessionId, true));
+    deferBody(body, () => { renderMessageBody(body, shown, sessionId, true); kip.drawNow(); });
+  } else if (later) {
+    renderMessageBody(body, shown, activeSessionId, true);
+    deferBody(body, () => kip.drawNow());
   } else renderMessageBody(body, shown, activeSessionId, role === 'assistant');
-  const copyBtn = el("button", { type: "button", class: "msg-action-btn", title: "Copy" });
+  const withApp = role === 'user' && addAppChips(body, failure?.references);   // the app chosen for it, in its own line
+  if (role === 'user' && !shown && text && !withApp) body.hidden = true;   // only chips were sent
+  const copyBtn = el("button", { type: "button", class: "msg-action-btn msg-action-icon msg-copy", title: "Copy", "aria-label": "Copy" });
   copyBtn.insertAdjacentHTML("beforeend", ICON_COPY);
   copyBtn.addEventListener("click", async () => {
-    await copyText(body._rawText || '');
+    await copyText(body._rawText || (role === 'user' ? text : '') || '');
   });
   // Timestamp moved off the (now removed) header into the hover row, so the
   // information is still there without putting a label on every message.
@@ -141,8 +209,11 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
   if (role === 'assistant') {
     const mark = el('span', { class: 'chat-author-mark', 'aria-hidden': 'true' });
     mark.innerHTML = KAIROS_MARK;
-    const phoneKip = el('span', { class: 'rd-chat-author-kip', 'aria-hidden': 'true' }, [createMascot({ state: 'idle', size: 34, decorative: true })]);
-    card.prepend(el('div', { class: 'chat-author' }, [mark, phoneKip, el('span', { text: 'Kairos' }), el('span', { class: 'rd-chat-author-time', text: ` · ${time}` })]));
+    const phoneKip = el('span', { class: 'rd-chat-author-kip', 'aria-hidden': 'true' }, [kip]);
+    // A reply by the bot that answers in this chat carries its face, name and job (chatBot.js).
+    const botHead = failure?.answered_by && activeChatBot?.head(failure.answered_by, time);
+    if (botHead) card.prepend(botHead);
+    else card.prepend(el('div', { class: 'chat-author' }, [mark, phoneKip, el('span', { text: 'Kairos' }), el('span', { class: 'rd-chat-author-time', text: ` · ${time}` })]));
   }
   if (role === 'user' && failure?.references?.length) card.insertBefore(renderReferenceChips(failure.references), actions);
   if (role === "user") {
@@ -154,9 +225,10 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
     card.classList.add('msg-failed');
     const label = failure?.failure_model_name || 'The selected model';
     const partial = !!text || !!failure?.failure_had_tools;
+    const limit = failure?.failure_limit;   // the account's usage limit, with its reset when known
     card.append(el('div', { class: 'msg-interrupted', role: 'status',
-      text: failure?.failure_kind === 'rate_limited'
-        ? `${label} is rate limited. ${partial ? 'The partial attempt was saved; choose another model to continue.' : 'Choose another model to retry.'}`
+      text: failure?.failure_text ? failure.failure_text : failure?.failure_kind === 'rate_limited'
+        ? `${label} ${limit ? `reached its usage limit${limit.resets_at ? `, which resets ${atTime(limit.resets_at)}` : ''}` : 'is rate limited'}. ${partial ? 'The partial attempt was saved; choose another model to continue.' : 'Choose another model to retry.'}`
         : failure?.failure_kind === 'request_error'
         ? 'The message could not be completed. Check its attachments and references before retrying.'
         : `${label} failed. ${partial ? 'The partial attempt was saved; choose another model to continue.' : 'Choose another model to retry.'}` }));
@@ -164,6 +236,9 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
   card.dataset.ts = String(ts || Date.now() / 1000);
   return card;
 }
+
+// The message of a turn begun elsewhere, or not saved yet, from the live turn itself: its words, and its chips.
+const liveMessageCard = entry => messageCard('user', entry.prompt, undefined, 'complete', [], entry.references?.length ? { references: entry.references } : null);
 
 // A file card under a reply opens that file in the workspace pane; with no workspace listening it opens Chat files.
 function openWorkFile(sessionId, path, view = null) {
@@ -217,21 +292,40 @@ function addRewindActions(messages, session) {
       cards[index].classList.add('has-work-strip');
       cards[index].insertBefore(strip.node, body);
       if (strip.files) body.after(strip.files);
+      // One card for the turn in place of the file cards, while host feature chat_turn_card is on (chatTurnCard.js).
+      if (strip.steps.some(step => step.kind === 'edit')) mountTurnCard({ sessionId: session.id, host: cards[index], after: body }).saved(msg);
     } else if (msg.role === 'assistant' && !msg.work?.steps?.length && msg.connectors?.length && !cards[index].querySelector('.msg-connectors:not([hidden])')) {
       cards[index].querySelector('.msg-connectors')?.remove();
       const body = cards[index].querySelector('.msg-body');
-      if (body) cards[index].insertBefore(savedConnectorChips(msg.connectors, { runId: msg.run_id }), body);
+      const put = options => {
+        const chips = chipsBeside(msg.connectors, msg.app_results, options);
+        if (body && chips.length && !cards[index].querySelector('.msg-connectors:not([hidden])')) cards[index].insertBefore(savedConnectorChips(chips, { runId: msg.run_id }), body);
+      };
+      if (msg.app_results?.some(record => record.view)) withAppPages(put); else put();      // never the chip and the app's own page
+    }
+    // What a connected app made stands under the words of the reply that asked for it (chatAppResult.js).
+    if (msg.role === 'assistant' && msg.app_results?.length) {
+      const here = cards[index].querySelector('.app-results')?.appResults, results = here || mountAppResults({ sessionId: session.id, surface: { words: true } });
+      if (!here) cards[index].querySelector('.msg-body')?.after(results.node);
+      results.update(msg.app_results);
     }
     const row = cards[index].querySelector('.msg-actions');
     if (!row) return;
-    row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-fork',
-      title: 'Fork chat from this message', text: 'Fork',
-      onclick: () => forkFrom(session, index) }));
+    // A bot that picks its model for each message (chatBot.js): which one and why, under its reply.
+    const used = msg.role === 'assistant' && replyModel(msg, { latest: () => index === lastAssistant && chatStream.getInFlight(session.id)?.status !== 'processing',
+      runAgain: activeChatBot?.canChange && history[index - 1]?.role === 'user' ? key => rewindTo(session, index - 1, history[index - 1], { edit: false, modelKey: key }) : null });
+    if (used) { cards[index].querySelector('.bmc-line-btn')?.remove(); row.before(used); }
+    const mine = msg.role === 'user';
+    // Under your own messages the actions are icons (pencil, fork, then Copy), the words their tooltips; a reply keeps words.
+    const action = (cls, title, word, svg, onclick) => {
+      const button = el('button', { type: 'button', class: `msg-action-btn ${cls}${mine ? ' msg-action-icon' : ''}`, title, onclick,
+        ...(mine ? { 'aria-label': word } : { text: word }) });
+      if (mine) button.insertAdjacentHTML('beforeend', svg);
+      return button;
+    };
+    row.prepend(action('msg-fork', 'Fork chat from this message', 'Fork', ICON_FORK, () => forkFrom(session, index)));
     if (msg.display_only) return;
-    if (msg.role === 'user' && msg.content) {
-      row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-edit', title: 'Edit and resend', text: 'Edit',
-        onclick: () => rewindTo(session, index, msg, { edit: true }) }));
-    }
+    if (mine && msg.content) row.prepend(action('msg-edit', 'Edit and resend', 'Edit', ICON_EDIT, () => rewindTo(session, index, msg, { edit: true })));
     if (index === lastAssistant && index > 0 && history[index - 1]?.role === 'user') {
       if (msg.status === 'failed' && ['model_error', 'rate_limited'].includes(msg.failure_kind)) {
         row.prepend(el('button', { type: 'button', class: 'msg-action-btn msg-fallback',
@@ -386,7 +480,7 @@ async function offerFallback(session, failedIndex, card) {
   }
 }
 
-async function rewindTo(session, keep, userMessage, { edit, fallbackEndpointId = null }) {
+async function rewindTo(session, keep, userMessage, { edit, fallbackEndpointId = null, modelKey = null }) {
   if (!composerRefs || session.id !== activeSessionId) return;
   if (chatStream.getInFlight(session.id)?.status === 'processing') { toast('Wait for the reply to finish first', 'error'); return; }
   const removed = (session.messages || []).length - keep;
@@ -417,6 +511,7 @@ async function rewindTo(session, keep, userMessage, { edit, fallbackEndpointId =
     toast('Finish or clear the current draft before retrying the failed message.', 'error');
     return;
   }
+  if (modelKey) return runAgainWith(session, keep, userMessage, modelKey);
   try {
     if (fallbackEndpointId) {
       await api(`/api/sessions/${session.id}/fallback`, { method: 'POST',
@@ -438,10 +533,7 @@ async function rewindTo(session, keep, userMessage, { edit, fallbackEndpointId =
   }
   if (session.id !== activeSessionId || !messages.isConnected) return;
   const references = userMessage.references || [];
-  const suffix = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');
-  const separator = userMessage.content.endsWith(`\n\n${suffix}`) ? `\n\n${suffix}` : suffix;
-  input.value = suffix && userMessage.content.endsWith(separator)
-    ? userMessage.content.slice(0, -separator.length) : userMessage.content;
+  input.value = withoutReferenceLines(userMessage.content, references);
   references.forEach(ref => chatReferences?.add(ref));
   if (retryAttachments.length) {
     stagedAttachments = retryAttachments.map(item => ({ id: item.id, filename: item.filename,
@@ -454,22 +546,77 @@ async function rewindTo(session, keep, userMessage, { edit, fallbackEndpointId =
   await sendMessage(messages, input, sendBtn, attachStrip);
 }
 
+// "Run again with…" is one request: the new turn takes the place of the question and its reply (`replace_from`, routes/chat_routes.py).
+// When it cannot start, nothing was cut, and the chat is read again with its old reply. What is being written in the box stays.
+async function runAgainWith(session, keep, userMessage, modelKey) {
+  if (session.id !== activeSessionId || !composerRefs || activeChatBot?.blocked()) return;
+  const { messages, sendBtn } = composerRefs;
+  const rows = [...messages.children];
+  rows.slice(rows.findLastIndex(row => row.matches('.msg.user'))).forEach(row => row.remove());   // the newest question and its reply
+  const entry = beginTurn(messages, sendBtn, { text: userMessage.content, references: userMessage.references || [], modelKey, replaceFrom: keep });
+  await entry.startPromise;
+  if (entry.status !== 'failed' || entry.turnId) return;
+  toast(entry.error, 'error');
+  if (session.id === activeSessionId && messages.isConnected) await openSessionById(session.id);
+}
+
 let activeSessionId = null;
+let chatDraft = null;   // the main prompt's unsent words, kept with the chat they were typed in (chatDrafts.js)
 let activeTimeline = null;
+document.addEventListener('kairos:turn-outcome', event => { const d = event.detail || {}; if (d.sessionId === activeSessionId && desktopStateNow(activeSessionId).peek) activeJump?.setNotice({ review: d.review, done: d.done }); });
+// A turn this view was watching ended while it was away (chat_gap_fill_history; chatStream.js fillEarlierTurn): the chat is read again
+// so its saved reply shows, once per turn.
+const earlierRead = new Set();
+document.addEventListener('kairos:live-earlier-turn', event => {
+  const d = event.detail || {}, key = `${d.sessionId}|${d.turnId}`;
+  if (d.sessionId !== activeSessionId || earlierRead.has(key)) return;
+  earlierRead.add(key); if (earlierRead.size > 50) earlierRead.delete(earlierRead.values().next().value);
+  openSessionById(d.sessionId);
+});
 let activeJump = null;   // this view's Jump to latest (jumpLatest.js): replies that finish while you read above count on it
+// The access of a chat that is not here yet is not known: its control keeps its place and says nothing.
+function quietPermission(on) { for (const node of document.querySelectorAll('.chat-permission-control, .chat-permission-wrap, #chat-permission-notice')) node.style.visibility = on ? 'hidden' : ''; }
 function syncPermissionMode(mode = 'base') {
   const select = document.getElementById('chat-permission-mode');
   if (!select) return;
   select.value = mode === 'auto' ? 'auto' : 'base';
   select.dataset.saved = select.value;
   select.closest('.chat-permission-control').dataset.mode = select.value;
-  syncPermissionPill(select.value);
+  quietPermission(false); syncPermissionPill(select.value);
   const notice = document.getElementById('chat-permission-notice');
   if (notice) notice.hidden = select.value !== 'auto';
 }
 // The prompt's permission pill (desktop redesign): the same two modes, named
 // for what they do. The select above stays the saved value and the route.
 const PERMISSION_NAMES = { base: 'Supervised', auto: 'Full access' };
+// A new chat's mode before the chat exists (David, 2026-12-18): Home starts on Full access each time it opens, for an
+// account that may use it (admins; the server refuses it to anyone else). Nothing is saved until the chat is made:
+// createSession then applies it through the same permission-mode route the pill uses.
+let newChatMode = 'auto';
+const newChatModeShown = () => newChatMode === 'auto' && accountIsAdmin ? 'auto' : 'base';
+function syncNewChatMode() { if (!activeSessionId) syncPermissionMode(newChatModeShown()); }
+let activeChatBot = null;      // who answers in the open chat (chatBot.js)
+let activeArchiveBar = null;   // the bar over an archived chat's prompt
+// Each opening of Home: Full access again, and a fresh heading and placeholder (homeWords.js).
+function openHomeFresh() {
+  newChatMode = 'auto';
+  syncNewChatMode();
+  rollHomeWords();
+  paintHomeWords();
+}
+// The start screen shows this opening's heading and placeholder; a chat shows the usual prompt text.
+const PLACEHOLDER = 'Ask, build, or describe a change…';
+function paintHomeWords() {
+  const main = document.getElementById('chat-main');
+  const input = document.getElementById('chat-input');
+  if (!main || !input) return;
+  const words = currentHomeWords();
+  input.placeholder = main.classList.contains('is-empty') ? words.placeholder : main.dataset.archived ? ARCHIVED_PLACEHOLDER : PLACEHOLDER;
+  if (activeChatBot?.has) input.placeholder = activeChatBot.prompt(input.placeholder);
+  if (main.dataset.archived || activeChatBot?.has) input.dataset.says = input.placeholder; else delete input.dataset.says;   // the phone layout keeps these too (mobileComposer.js)
+  const heading = main.closest('.chat-layout')?.querySelector('.rd-chat-idle h2');
+  if (heading) heading.textContent = words.heading;
+}
 function syncPermissionPill(mode) {
   const pill = document.getElementById('chat-permission-pill');
   if (!pill) return;
@@ -628,6 +775,9 @@ function draftBeforeInput(input, event) {
 // The composer's `input`: typed only when the browser made it (isTrusted) and a `beforeinput` announced it.
 function draftInput(input, event) { noteDraft(input.value, !!event?.isTrusted && draftBefore !== null); }
 // -- end draft binding --
+// The project a new chat will start in when picked from the project under the bar (undefined: the list's filter decides).
+let newChatProject;
+const newChatProjectId = () => newChatProject !== undefined ? newChatProject : activeProjectFilter;
 let activeProjectFilter = null; // David's ask 2026-09-12 — null = "All Chats"
 let stagedAttachments = []; // [{id, filename}]
 let activeWebCapture = null;
@@ -637,6 +787,56 @@ function clearStagedAttachments() {
   for (const item of stagedAttachments) if (item.preview) URL.revokeObjectURL(item.preview);
   stagedAttachments = [];
 }
+// Files picked and not sent stay with the chat they were picked in, as its unsent words do (chatDrafts.js), while this
+// window is open. They were dropped without a word when another chat opened, and one still uploading then ended up,
+// unseen, in the chat that had opened (before 2026-12-24). Key null: the new chat that has no session yet.
+const filesKept = new Map();
+function setFilesAside(chat) { if (stagedAttachments.length) filesKept.set(chat, stagedAttachments); stagedAttachments = []; }
+function takeFiles(chat, attachStrip) {
+  stagedAttachments = filesKept.get(chat) || []; filesKept.delete(chat);
+  if (attachStrip) renderAttachStrip(attachStrip);
+}
+// The viewer's message box (mediaViewerDock.js): its words and picture go out as a message of this chat. Whatever
+// the composer held (a draft, other files) is set aside for that send and put back after.
+document.addEventListener('kairos:viewer-send', event => {
+  const detail = event.detail || {};
+  const refs = composerRefs;
+  if (!refs?.input?.isConnected || !detail.sessionId || detail.sessionId !== activeSessionId) return;
+  detail.sent = true;
+  const draft = refs.input.value, held = stagedAttachments;
+  stagedAttachments = (detail.staged || []).map(item => item.file ? { ...item, preview: URL.createObjectURL(item.file) } : item);
+  refs.input.value = detail.text || '';
+  sendMessage(refs.messages, refs.input, refs.sendBtn, refs.attachStrip).finally(() => {
+    stagedAttachments = [...held, ...stagedAttachments];
+    // The question that did not go after all (a bot that cannot answer, a file refused) waits under what was being typed.
+    if (draft && refs.input.value !== draft) { refs.input.value = refs.input.value ? `${draft}\n${refs.input.value}` : draft; refs.input.dispatchEvent(new Event('input')); }
+    renderAttachStrip(refs.attachStrip);
+  });
+});
+// A button under what a connected app made (chatAppResult.js). "say" is the person's own message, sent as any other: it waits in
+// the queue while a reply runs, and what the composer held is put back. "draft" puts the words that asked for it in the box.
+const sayingFor = new Set();
+document.addEventListener('kairos:app-result-act', event => {
+  const { sessionId, act, text = '', references = [], from } = event.detail || {};
+  const refs = composerRefs;
+  if (!refs?.input?.isConnected || !sessionId || sessionId !== activeSessionId) return;
+  if (act === 'stop') { chatStream.stopTurn(sessionId); return; }
+  if (act === 'say') {
+    const items = queuedBySession.get(sessionId) || [];
+    queuedBySession.set(sessionId, items); items.push({ text, references });
+    renderQueue();
+    // One at a time: a second one while the first is on its way would take the box, and what is being typed in it, from the first.
+    if (sayingFor.has(sessionId) || chatStream.getInFlight(sessionId)?.status === 'processing') return;
+    sayingFor.add(sessionId);
+    Promise.resolve(sendNextQueued(sessionId)).finally(() => sayingFor.delete(sessionId));
+  } else if (act === 'draft') {
+    let card = from?.closest('.msg');
+    while (card && !card.classList.contains('user')) card = card.previousElementSibling;
+    const asked = (card?.querySelector('.msg-body')?._rawText || '').trim();
+    if (!refs.input.value.trim() && asked) { refs.input.value = asked; refs.input.dispatchEvent(new Event('input')); }
+    refs.input.focus();
+  }
+});
 // chatStream subscriptions made by whatever's currently mounted, unwound by
 // render()'s returned unmount function (David's ask 2026-09-12 — see
 // chatStream.js's docstring) — without this, leaving Chat mid-reattachment
@@ -656,6 +856,7 @@ let shownPermissionSession = null;
 // the reply; selected references travel with a queued draft.
 const queuedBySession = new Map();   // sessionId -> [{text, references}]
 const pausedQueues = new Set();      // sessionIds whose queue waits for Resume
+const sendNextAfterStop = new Set(); // sessionIds where Send next now stopped the reply: the next message goes once it ends
 // The halftone background (chatBackdrop.js): the figure while the chat is
 // empty, the sky once it has messages. `backdropInstant` holds off the
 // dissolve while the view is still landing (e.g. opening a chat from Home).
@@ -672,29 +873,37 @@ function renderQueue() {
   host.hidden = items.length === 0;
   if (!items.length) return;
   const paused = pausedQueues.has(activeSessionId);
-  const resume = el('button', { type: 'button', class: 'btn chat-queue-resume', text: 'Send next now', onclick: () => {
-    pausedQueues.delete(activeSessionId); sendNextQueued(activeSessionId);
+  // Chats spec 2026-12-16: Send next now is always there. While a reply runs it stops that reply, and the next
+  // message goes as soon as it has ended; a paused queue sends at once.
+  const resume = el('button', { type: 'button', class: 'chat-queue-resume', text: 'Send next now', onclick: () => {
+    const sessionId = activeSessionId;
+    pausedQueues.delete(sessionId);
+    if (chatStream.getInFlight(sessionId)?.status === 'processing') { sendNextAfterStop.add(sessionId); chatStream.stopTurn(sessionId); }
+    else sendNextQueued(sessionId);
   } });
   host.append(el('div', { class: 'chat-queue-head' }, [
-    el('span', { text: paused ? `Queue paused · ${items.length} waiting` : `Queued · sends when the reply finishes` }),
-    paused ? resume : null,
+    el('span', { class: 'chat-queue-label', text: paused ? `Queue paused · ${items.length} waiting` : `Queued · sends when the reply finishes` }),
+    resume,
   ]));
+  const iconButton = (cls, label, svg, onclick) => {
+    const button = el('button', { type: 'button', class: `chat-queue-icon ${cls}`, 'aria-label': label, title: label, onclick });
+    button.insertAdjacentHTML('beforeend', svg);
+    return button;
+  };
   items.forEach((item, index) => {
     host.append(el('div', { class: 'chat-queue-item' }, [
       el('span', { class: 'chat-queue-text',
         text: [item.text, ...item.references.map(ref => `@${ref.label}`)].filter(Boolean).join(' · '),
         title: [item.text, ...item.references.map(ref => `@${ref.label}`)].filter(Boolean).join(' · ') }),
-      el('button', { type: 'button', class: 'btn chat-queue-edit', text: 'Edit', onclick: () => {
+      iconButton('chat-queue-edit', 'Edit', ICONS.edit, () => {
         items.splice(index, 1);
         const { input } = composerRefs;
         input.value = input.value ? `${item.text}\n${input.value}` : item.text;
         item.references.forEach(ref => chatReferences?.add(ref));
         input.dispatchEvent(new Event('input')); input.focus();
         renderQueue();
-      } }),
-      el('button', { type: 'button', class: 'input-icon-btn chat-queue-remove', 'aria-label': 'Remove from queue', text: '×', onclick: () => {
-        items.splice(index, 1); renderQueue();
-      } }),
+      }),
+      iconButton('chat-queue-remove', 'Remove from queue', ICONS.close, () => { items.splice(index, 1); renderQueue(); }),
     ]));
   });
 }
@@ -705,18 +914,31 @@ function sendNextQueued(sessionId) {
   if (chatStream.getInFlight(sessionId)?.status === 'processing') return;
   const { messages, input, sendBtn, attachStrip } = composerRefs;
   if (!messages.isConnected) return;
-  const draft = input.value;
+  if (!composerRefs.fitHost.hidden) { pausedQueues.add(sessionId); renderQueue(); return; }   // a card is asking about the text in the box
+  // What the person is getting ready for the next message (words, references, files) is set aside, and stays theirs.
+  const draft = input.value, held = stagedAttachments;
   const draftReferences = chatReferences?.getSelected() || [];
   const queued = items.shift();
+  stagedAttachments = [];
   chatReferences?.clear();
   input.value = queued.text;
   queued.references.forEach(ref => chatReferences?.add(ref));
   renderQueue();
-  sendMessage(messages, input, sendBtn, attachStrip).finally(() => {
-    // Whatever was being typed when the queued message went out stays put.
-    if (draft && !input.value) { input.value = draft; input.dispatchEvent(new Event('input')); }
+  const putBack = sent => {
+    const box = activeSessionId === sessionId && composerRefs?.input?.isConnected ? composerRefs : null;
+    if (!box) {   // another chat was opened meanwhile: it waits in the chat it was written in
+      if (draft.trim()) writeChatDraft(sessionId, [readChatDraft(sessionId), draft].filter(part => part.trim()).join('\n'));
+      if (held.length) filesKept.set(sessionId, [...held, ...(filesKept.get(sessionId) || [])]);
+      return;
+    }
+    // Under a queued message that did not go after all; above what was written while one that went was on its way.
+    const now = box.input.value;
+    if (draft) { box.input.value = !now ? draft : sent ? `${draft}\n${now}` : `${now}\n${draft}`; box.input.dispatchEvent(new Event('input')); }
     draftReferences.forEach(ref => chatReferences?.add(ref));
-  });
+    if (held.length) { stagedAttachments = [...held, ...stagedAttachments]; renderAttachStrip(box.attachStrip); }
+  };
+  return sendMessage(messages, input, sendBtn, attachStrip, { part: queued.part })
+    .then(sent => { putBack(!!sent); return sent; }, error => { putBack(false); throw error; });
 }
 
 // Drives a reply card's DOM from chatStream's shared state instead of a
@@ -733,6 +955,11 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   // The turn's steps in one collapsed strip, with the model's notes folded in and a card for each file it wrote (chatWorkStrip.js).
   const workStrip = liveWorkStrip({ onOpenFile: (path, view) => openWorkFile(sessionId, path, view) });
   replyCard.insertBefore(workStrip.node, replyBody); replyBody.after(workStrip.files);
+  // The turn's one card in place of its file cards, while host feature chat_turn_card is on (chatTurnCard.js).
+  const turnCard = mountTurnCard({ sessionId, host: workStrip.files, after: workStrip.files });
+  // What connected apps make, under the words; nothing until the first one (chatAppResult.js).
+  const appResults = mountAppResults({ sessionId, live: true, surface: { words: true } });
+  replyBody.after(appResults.node);
   // Deliberately not touching sendBtn.disabled here: syncChatBusy() below
   // owns that control now and flips it into stop mode, so disabling it would
   // remove the only way to end the turn this function is rendering.
@@ -742,6 +969,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   const paint = (entry) => {
     activity.update(entry);
     const shown = workStrip.update(entry);   // what the body shows: the answer, the notes being in the strip
+    turnCard.update(entry);
     replyCard.classList.toggle('has-work-strip', shown.has);
     if (entry.status === 'done') replyCard.dataset.done = '1';
     // A tool asked for something it has not been granted. Show it here, in
@@ -749,11 +977,14 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     // Only on its own chat's screen (review M3); the card names the chat it belongs to.
     if (entry.permission && entry.permission.id !== shownPermission && sessionId === activeSessionId) {
       const request = entry.permission;
+      if (shownPermission && shownPermissionSession === sessionId) dismissPermissionPrompt(shownPermission);      // the reply asks for something else now
       shownPermission = request.id; shownPermissionSession = sessionId;
       const title = document.querySelector(`.session-item[data-session-id="${CSS.escape(sessionId)}"]`)?.dataset.title || entry.sessionTitle || 'this chat';
       showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question'
-        ? { dock: composerRefs?.questionHost }
-        : { modeless: true, sessionId, context: `Chat: ${title}`, focus: composerRefs?.input,
+        ? { dock: composerRefs?.questionHost, returns: true }
+        // Chats spec 2026-12-16: on a wide window the card sits in the transcript, under the reply that asked.
+        : { returns: true, modeless: true, sessionId, context: `Chat: ${title}`, focus: composerRefs?.input,
+            ...(matchMedia('(max-width: 768px)').matches ? {} : { mount: replyCard }),
             typed: words => answerApprovalInWords(sessionId, words, request.id) });
     } else if (!entry.permission && shownPermission && shownPermissionSession === sessionId) {
       dismissPermissionPrompt(shownPermission);
@@ -761,6 +992,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     }
     const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
     const current = sessionId === activeSessionId && replyCard.isConnected;
+    if (entry.appResults?.length) appResults.update(entry.appResults);
     if (current) syncChatBusy(entry.status === 'processing');
     replyCard.setAttribute('aria-busy', String(entry.status === 'processing'));
     // An approval answered in words while this reply runs: its line, for every open window (2026-11-30).
@@ -774,6 +1006,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     if (entry.text && !entry.textControl) {
       renderMessageBody(replyBody, shown.answer, sessionId, true, { live: entry.status === 'processing' });
       if (entry.status === "processing") replyBody.appendChild(cursor);
+      if (!drewText) usageDetails?.replying(sessionId);
       drewText = true;
     } else if (!entry.text && drewText && entry.status === 'processing') {
       // What was typed so far turned out to be narration (an `interim` packet, chatStream.js): it leaves the reply
@@ -791,7 +1024,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       replyCard.removeAttribute('data-live-turn');
       cursor.remove();
       if (entry.handoffs) replyCard.remove();
-      else if (!entry.text) replyBody.textContent = 'No text response was returned.';
+      else if (!entry.text) replyBody.textContent = appResults.has() ? '' : 'No text response was returned.';
       const actionRow = replyCard.querySelector(".msg-actions");
       if (!actionRow.classList.contains("has-done")) {
         const doneIcon = el("span", { class: "msg-done" });
@@ -809,6 +1042,8 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       renderMessageBody(replyBody, shown.answer, sessionId);
       if (!entry.text) replyBody.textContent = 'Stopped before a response started.';
       replyCard.append(el('div', { class: 'msg-stopped', role: 'status', text: 'Stopped · partial reply saved' }));
+      // None of the bot's models could be used: nothing was stopped, the message waits and its card says so (chatBot.js).
+      if (!entry.text && current && activeChatBot?.holding()) { replyCard.remove(); activeChatBot.markWaiting(); }
       unsubscribe();
     } else if (entry.status === "failed") {
       replyCard.removeAttribute('data-live-turn');
@@ -817,7 +1052,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       replyCard.append(el('div', { class: 'msg-interrupted', role: 'status',
         text: `${entry.error || 'The selected model failed.'}${entry.text ? ' The partial reply was saved.' : ''}` }));
       replyCard.classList.add("msg-failed");
-      toast(`Message failed: ${entry.error || "connection dropped"}`, "error");
+      if (entry.turnId) toast(`Message failed: ${entry.error || "connection dropped"}`, "error");   // one that never began: `arrived` says it
       unsubscribe();
     }
     // Guarded on still-being-the-active-session: this callback keeps firing
@@ -841,12 +1076,13 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
         if (sessionsList) refreshSessions(sessionsList, messages);
         // The turn that just finished is what produced the new reading.
         refreshContextMeter(sessionId);
+        if (sessionId === activeSessionId) usageDetails?.refresh();
         document.dispatchEvent(new Event(REPLY_EVENT));  // and moved the usage ring's quotas
         // A finished reply sends the next queued message; a stopped or
         // failed one pauses the queue until Resume.
         refreshRewindActions(sessionId, messages);
         refreshChatFiles(sessionId);
-        if (entry.status === "done") setTimeout(() => sendNextQueued(sessionId), 0);
+        if (entry.status === "done" || sendNextAfterStop.delete(sessionId)) setTimeout(() => sendNextQueued(sessionId), 0);
         else if (queuedBySession.get(sessionId)?.length) { pausedQueues.add(sessionId); renderQueue(); }
       }
     }
@@ -868,6 +1104,23 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
 // with dock.getAnimations(), which makes the browser work out the whole page's styles first: 5 to 10 ms in the middle of
 // a tab switch (2026-12-11, round 5).
 let dockSlide = null;
+// A long chat brought in by a window tab: until the movement is over only the messages on the screen are laid out
+// (chat.css .is-arriving); then all the newest ones, with what is on the screen kept where it is. At its end the chat stays at its
+// end. For a person who has scrolled up meanwhile the message at the top edge stays: heights change below them too, and keeping
+// the distance to the end threw them far down the chat (2026-12-25).
+function arriving(messages) {
+  if (!document.documentElement.classList.contains('tab-fade') || messages.childElementCount < 12) return;
+  messages.classList.add('is-arriving');
+  document.addEventListener('kairos:tab-fade-end', () => {
+    if (!messages.classList.contains('is-arriving')) return;
+    const rest = messages.scrollHeight - messages.scrollTop, edge = messages.getBoundingClientRect().top;
+    const read = rest - messages.clientHeight > 2 ? [...messages.children].find(node => node.getBoundingClientRect().bottom > edge + 1) : null;
+    const stood = read?.getBoundingClientRect().top;
+    messages.classList.remove('is-arriving');
+    if (read) messages.scrollTop += read.getBoundingClientRect().top - stood;
+    else messages.scrollTop = messages.scrollHeight - rest;
+  }, { once: true });
+}
 // Keep one live composer: moving it never replaces its input or attachments.
 function syncChatLayout(messages, title) {
   const main = messages.closest('#chat-main');
@@ -878,23 +1131,28 @@ function syncChatLayout(messages, title) {
     // Leaving the start screen: the cards and the greeting drop away (homeCards.js), before the layout changes.
     // `detail.animated` comes back true when the New chat cards drop away (homeCards.js leave()).
     const left = { animated: false };
-    if (!empty) main.dispatchEvent(new CustomEvent('kairos:chat-leave', { detail: left }));
+    // A window tab change shows another page, nothing is sent: no cards dropping away.
+    if (!empty && !tabShowing) main.dispatchEvent(new CustomEvent('kairos:chat-leave', { detail: left }));
     dockSlide?.cancel(); dockSlide = null;
-    const before = dock.getBoundingClientRect();
+    // Another tab's page: its prompt is in its place at once (app.js tabFade fades it there), and nothing is measured for it.
+    const fresh = tabShowing || document.documentElement.classList.contains('wt-fade-wait');
+    const before = fresh ? null : dock.getBoundingClientRect();
     main.classList.toggle('is-empty', empty);
     activeBackdrop?.show(empty ? 'figure' : 'sky', { animate: !backdropInstant });
-    const after = dock.getBoundingClientRect();
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const after = fresh ? null : dock.getBoundingClientRect();
+    if (!fresh && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       // Leaving the New chat screen with its cards, the composer settles on the app's sheet spring (redesign-motion.css),
       // like everything that lands. Any other change (opening a chat) keeps the short ease: a longer slide would keep the
       // page's scroll area changing under the chat's pane layout.
-      const spring = left.animated ? motionCurve('--rd-spring-sheet', '') : '', length = spring ? motionMs('--rd-dur-spring-sheet', 640) : 0;
+      const spring = left.animated ? motionCurve('--rd-spring-sheet', '') : '';
+      const length = !spring ? 0 : motionMs('--rd-dur-spring-sheet', 640);
       // 2026-11-23 motion exception: the short 380 ms slide keeps its length (the shared sheet token is 320, 60 ms away); and its own curve (.22,1,.36,1).
       dockSlide = dock.animate([
         { transform: `translateY(${before.top - after.top}px)` },
         { transform: 'translateY(0)' },
       ], { duration: length > 0 ? length : 380, easing: spring || 'cubic-bezier(.22,1,.36,1)' });
     }
+    paintHomeWords();
   }
   if (title !== undefined) {
     const label = main.querySelector('.chat-title');
@@ -907,7 +1165,9 @@ function renderWelcome(messages) {
   messages.replaceChildren();
   delete messages.dataset.sessionId;
   syncChatLayout(messages, 'New chat');
-  paintPromptProject(activeProjectFilter);
+  paintPromptProject(newChatProjectId());
+  syncNewChatMode();
+  paintHomeWords();
 }
 
 // The prompt card's project tab: the open chat's project, or for a new chat the one it will join.
@@ -919,6 +1179,48 @@ async function paintPromptProject(projectId) {
   if (name.isConnected) name.textContent = projects.find(project => project.id === projectId)?.name || 'Project';
 }
 
+// The chat page on screen, for a window tab that goes from one chat to another, or to the New chat screen and back (app.js
+// tabFade): the page stays and only its conversation changes, as when a chat is picked in its own list. Anything the
+// address asks for beyond that (a design, a make, a draft from the phone) builds the page as before.
+const HERE = new Set(['sessionId', 'projectId', 'home']);
+const TAB_EAGER = 6;   // replies drawn whole at once; the rest a few milliseconds a frame (chatLazyBodies.js)
+let activeBlur = null;
+const blurred = new Map();   // how much of the top blur a chat opened with the last time
+let chatVisit = 0;   // moves when another chat opens: what was still on its way goes to the one it was for
+let tabShowing = false;   // a window tab change is putting its conversation in
+let openView = null;   // { container, messages, parts(), leave(), show(options) }, from landing to unmount
+export const canShowHere = (options = {}) => !!openView?.container.isConnected && !isPhoneShell() && !backdropInstant
+  && !sessionStorage.getItem('jarvis:pendingChatHandoff') && Object.keys(options).every(key => HERE.has(key) || options[key] === undefined);
+// `late`: the conversation has been waited for already and is not here, so the page opens and says it is on its way.
+export const showHere = (options, { late = false } = {}) => { tabShowing = true; return openView.show({ ...options, late }).finally(() => { tabShowing = false; }); };
+export const isShownHere = ({ sessionId } = {}) => (openView?.messages.dataset.sessionId || '') === (sessionId || '');
+export const isOpening = () => !!document.querySelector('#chat-messages > .chat-opening');
+// What a chat page says while its conversation is on its way, and when it does not come. Never the chat that was open
+// before: its messages, its permissions and its bot would stand under another chat's tab.
+const OPEN_QUIET_MS = 1000, OPEN_GIVE_UP_MS = 20000;
+function showOpening(messages, sessionId, { failed = '', again = null } = {}) {
+  stopLazyBodies(); stopLazyBodies = () => {};
+  activeArchiveBar?.show(null);
+  activeChatBot?.show(null);
+  // Its model, its access and whether it runs are not known yet either: nothing is said of them.
+  modelPickerGeneration += 1; modelNotYet(document.getElementById('model-picker-menu')); quietPermission(true);
+  syncChatBusy(chatStream.getInFlight(sessionId)?.status === 'processing');
+  messages.replaceChildren(el('div', { class: failed ? 'chat-opening is-failed' : 'chat-opening', role: failed ? 'alert' : 'status' }, failed
+    ? [el('span', { text: failed }), el('button', { type: 'button', class: 'ds-btn', text: 'Try again', onclick: again })]
+    : [el('i', { class: 'ds-ring', 'aria-hidden': 'true' }), el('span', { text: 'Opening this chat…' })]));
+  messages.dataset.sessionId = sessionId;
+  syncChatLayout(messages);
+  chatCall?.letGo({ locked: true });   // the prompt is locked with its call bar in it: the floating call can still be muted and ended
+  holdComposer(true);
+}
+// Nothing is written or sent before the chat is there: its prompt would show the permissions and model of the one before.
+function holdComposer(on) { const dock = document.querySelector('#chat-main .chat-composer-dock'); if (dock) dock.inert = on; }
+
+// What changes with the conversation: its messages, or the start screen's words and cards. From one to the other (`turning`) the
+// prompt has another place too: it goes with them, and does not slide across the cards.
+export const pageParts = turning => openView?.parts(turning) || [];
+export const turns = ({ sessionId } = {}) => !!openView && !sessionId !== !openView.messages.childElementCount;
+
 export async function render(container, tabId, options = {}) {
   closeDocumentsMenu?.(); closeConnectorsPopup();
   closeChatFiles();
@@ -927,12 +1229,13 @@ export async function render(container, tabId, options = {}) {
   container.innerHTML = "";
   container.classList.add("chat-layout");
   activeBackdrop?.dispose();
-  const backdrop = activeBackdrop = mountChatBackdrop(container);
+  const backdrop = activeBackdrop = mountChatBackdrop(container, { homeScenes: true });
   backdropInstant = true;
   // A chat opened by id (e.g. from Home) almost always has messages: start on
   // the sky rather than drawing the figure first.
   backdrop.show(options.sessionId ? 'sky' : 'figure');
-  clearStagedAttachments();
+  setFilesAside(activeSessionId);
+  chatVisit += 1;
   // Belt-and-suspenders reset (David's ask 2026-09-12): app.js's switchTab()
   // already calls the previous mount's returned unmount — see the bottom of
   // this function — which drains this same array before a fresh render()
@@ -949,6 +1252,8 @@ export async function render(container, tabId, options = {}) {
   // silently resuming wherever you left off.
   activeSessionId = null;
   setArtifactContext(null);
+  newChatMode = 'auto';
+  rollHomeWords();
 
   const sessionsPanel = el("div", { id: "chat-sessions" });
 
@@ -959,10 +1264,10 @@ export async function render(container, tabId, options = {}) {
   // createSession() below). Gear only shows once a specific project is
   // selected — "All Chats" has no settings of its own to edit.
   activeProjectFilter = options.projectId || null;
+  newChatProject = undefined;
   const projectPickerBtn = el("button", { type: "button", class: "model-picker-btn", id: "project-picker-btn" }, [
     el("span", { id: "project-picker-label", text: "All Chats" }),
   ]);
-  projectPickerBtn.insertAdjacentHTML("beforeend", ICON_CHEVRON);
   const projectPickerMenu = el("div", { class: "overflow-menu rd-menu below hidden", id: "project-picker-menu" });
   projectPickerBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -997,7 +1302,6 @@ export async function render(container, tabId, options = {}) {
     el('span', { class: 'chat-title', text: 'New chat' }),
     el('span', { class: 'conversation-caption', text: 'Kairos · Conversations' }),
   ]));
-  openSessionsBtn.insertAdjacentHTML('beforeend', ICON_CHEVRON);
   // 2026-10-14: no separate New chat "+" here. The header's "..." menu starts
   // a new chat as its first item, and two controls for one action was one
   // too many (David). The buttons below are appended in their old order.
@@ -1077,8 +1381,10 @@ export async function render(container, tabId, options = {}) {
         messages.dataset.sessionId !== sessionId || messages.querySelector('[data-live-turn]')) return;
     // A reader at the end stays there as the turn arrives (Jump to latest, 2026-12-17: it is not "new" to them).
     const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
-    messages.appendChild(messageCard('user', entry.prompt));
-    const replyCard = messageCard('assistant', '');
+    // A message that waited for a busy bot is in the chat already (chatBot.js).
+    const waited = messages.querySelector('.msg.user[data-cb-waiting]');
+    if (waited) waited.removeAttribute('data-cb-waiting'); else messages.appendChild(liveMessageCard(entry));
+    const replyCard = messageCard('assistant', '', undefined, 'complete', [], { answered_by: activeChatBot?.next(entry) });
     replyCard.dataset.liveTurn = 'true';
     messages.appendChild(replyCard);
     if (atEnd) messages.scrollTop = messages.scrollHeight;
@@ -1092,7 +1398,11 @@ export async function render(container, tabId, options = {}) {
   // The bar itself (its elements, ids and classes) is chatComposerBar.js, shared with Kip's conversation; everything it does is wired here.
   const promptBar = createComposerBar({ placeholder: "Ask, build, or describe a change…", label: "Message Kairos", menuId: 'overflow-menu' });
   const input = promptBar.input;
-  resetDraft();  // a new composer starts with no draft (re-review R-H1)
+  // What was typed and not sent comes back with its chat (chatDrafts.js). Text put back was not typed under a card.
+  chatDraft?.dispose();
+  const ownDraft = chatDraft = chatDraftBox(input, options.sessionId ? undefined : null);
+  ownDraft.show();
+  resetDraft(input.value);  // a new composer starts with no draft bound to a card (re-review R-H1)
   // One model control (David, 2026-10-14: "a little off visually and UX"). It
   // used to be two buttons stacked in one pill, connection above and version
   // below, each opening its own menu, with nothing telling them apart. Now one
@@ -1103,18 +1413,40 @@ export async function render(container, tabId, options = {}) {
     el("span", { class: "model-pill-mark", id: "model-picker-mark" }),
     el("span", { id: "model-picker-label", text: "Set up a model" }),
   ]);
-  modelBtn.insertAdjacentHTML("beforeend", ICON_CHEVRON);
   const modelMenu = el("div", { class: "model-picker-menu model-picker-unified rd-menu hidden", id: "model-picker-menu", role: 'dialog', 'aria-label': 'Model for this chat' });
   const modelWrap = el("div", { class: "model-picker-wrap" }, [modelBtn, modelMenu]);
+  // The model button under the prompt bar (2.4.0 prompt bar, modelEffortPopup.js): the model and its effort in one button,
+  // a popup with the effort slider that turns into the model card. refreshModelPicker fills it. On a phone the header's
+  // pill and its sheet stay as they were. The card's last row, All models, opens the full menu above from this button.
+  modelShown = '';
+  modelButton = createModelButton({ id: 'chat-model-btn', label: 'Model for this chat',
+    placement: () => document.getElementById('chat-main')?.classList.contains('is-empty') ? 'down' : 'up',
+    clear: () => promptBar.bar,
+    onEffort: effort => effortPick?.(effort),
+    loadModels: () => activeChatBot?.models() || modelCardGroups?.() || [],
+    loadAllModels: () => modelCardAll?.() || [],
+    onPick: item => activeChatBot?.models() ? activeChatBot.pickModel(item) : modelCardPick?.(item),
+    onSetup: () => setupChatModel() });
+  modelButton.wrap.classList.add('chat-model-mep');
+  const ownModelButton = modelButton;
+  openAllModels = () => {
+    if (modelMenu.classList.contains('hidden')) toggleMenu(modelMenu);
+    modelMenu._opener = modelButton.button;
+    focusFirstRow(modelMenu);
+  };
+  // On a desktop the old pill is hidden under the model button (2.4.0 prompt bar): closing the menu returns focus there.
+  const keepOpenerVisible = () => {
+    if (!modelMenu.classList.contains('hidden') && !modelBtn.getClientRects().length && modelButton?.button.getClientRects().length) modelMenu._opener = modelButton.button;
+  };
   const openModelMenu = (focusFirst = false) => {
     if (mobileModelSheet.open()) return;
-    if (modelMenu.classList.contains('hidden')) toggleMenu(modelMenu, modelBtn);
+    if (modelMenu.classList.contains('hidden')) { toggleMenu(modelMenu, modelBtn); keepOpenerVisible(); }
     if (focusFirst) {
       const items = [...modelMenu.querySelectorAll('.model-picker-item')].filter(item => item.getClientRects().length);
       (items.find(item => item.classList.contains('active')) || items[0])?.focus();
     }
   };
-  modelBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(modelMenu, modelBtn); });
+  modelBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(modelMenu, modelBtn); keepOpenerVisible(); });
   modelBtn.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !modelBtn.disabled) { e.preventDefault(); openModelMenu(true); }
   });
@@ -1127,7 +1459,11 @@ export async function render(container, tabId, options = {}) {
     rows: menu => [...menu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary, #chat-model-id, .model-version-form [type="submit"]')].filter(node => !node.disabled && node.getClientRects().length) });
 
   const inputTop = promptBar.top;
-  chatReferences = mountChatReferences(input, inputTop, () => activeSessionId);
+  chatReferences = mountChatReferences(input, inputTop, () => activeSessionId, {
+    empty: () => !input.value.trim() && !stagedAttachments.length,     // a file with no words is a message being written too
+    // As Enter does: while a reply runs it is queued. Pressing the Send button from code would stop that reply, for it is Stop then.
+    send: () => { options.onBeforeSend?.(); return sendMessage(messages, input, sendBtn, attachStrip); },
+  });
   let slashAdmin = false;
   const slashSuggestions = mountSlashSuggestions(input, inputTop, { isAdmin: () => slashAdmin });
 
@@ -1209,24 +1545,83 @@ export async function render(container, tabId, options = {}) {
     closeMenu(phoneToolsMenu); main.querySelector('.chat-summary-trigger')?.click();
   });
   const phoneModel = menuItem(ICONS.settings, 'Model and reasoning', () => {
-    closeMenu(phoneToolsMenu); openModelMenu(true);
+    closeMenu(phoneToolsMenu); if (activeChatBot?.models()) activeChatBot.openModels(); else openModelMenu(true);   // a bot uses its own list only
   });
   // Only a chat with a reason for a workspace offers it (it works in a folder, or it made or changed files).
   const phoneWorkspace = menuItem(ICON_DOC, 'Workspace', () => { closeMenu(phoneToolsMenu); phoneToolsBtn.focus(); if (activeSessionId) openChatWorkspace(activeSessionId); });
+  // Chats spec 2026-12-16, the Chat tools menu as drawn: New chat, Find in chat; Rename, Star, Move to Project; Chat
+  // summary, Files in this chat, Generated documents; Open in new window; Delete. Model and reasoning and Workspace stay on
+  // the phone, where the top bar and the prompt bar do not carry them. The rows act on the chat that is open.
+  const toolsSession = () => activeSessionId ? api(`/api/sessions/${activeSessionId}`).catch(() => null) : Promise.resolve(null);
+  const toolsRow = (icon, label, run, cls = '') => {
+    const row = menuItem(icon, label, async () => { closeMenu(phoneToolsMenu); await run(); });
+    if (cls) row.classList.add(cls);
+    return row;
+  };
+  const STAR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
+  const toolsRename = toolsRow(ICONS.edit, 'Rename', async () => {
+    const session = await toolsSession();
+    if (!session || !container.isConnected) return;
+    const target = el('button', { text: session.title });
+    const panel = openPanelDialog({ title: 'Rename chat', owner: container, body: target });
+    startRename(target, session, sessionsList, messages, async () => { panel.close(); await refreshSessions(sessionsList, messages); });
+  }, 'chat-tools-rename');
+  const toolsStar = toolsRow(STAR, 'Star', async () => {
+    const session = await toolsSession();
+    if (!session) return;
+    await api(`/api/sessions/${session.id}/star`, { method: 'POST', body: JSON.stringify({ starred: !session.starred }) });
+    await refreshSessions(sessionsList, messages);
+  }, 'chat-tools-star');
+  const toolsMove = toolsRow(ICONS.folder, 'Move to Project', async () => {
+    const [session, projects] = await Promise.all([toolsSession(), api('/api/projects').catch(() => [])]);
+    if (!session || !phoneToolsBtn.isConnected) return;
+    showConversationMenu({ row: phoneToolsBtn, session, actions: [{ id: null, name: 'No Project' }, ...projects].map(project => ({
+      label: project.name, icon: session.project_id === project.id ? '\u2713' : '\u25a1', run: async () => {
+        await api(`/api/sessions/${session.id}/project`, { method: 'POST', body: JSON.stringify({ project_id: project.id }) });
+        await refreshSessions(sessionsList, messages);
+      } })) });
+  }, 'chat-tools-move');
+  const toolsDelete = toolsRow(ICONS.trash, 'Delete', async () => {
+    const session = await toolsSession();
+    if (session && await deleteSession(session) && container.isConnected) startNewChat();
+  }, 'chat-tools-delete');
+  toolsDelete.classList.add('danger');
+  const toolsBot = toolsRow(BOT_ICON, 'Bot', () => activeChatBot?.openPick(), 'chat-tools-bot');
+  // Archive, or Restore in an archived chat (chatArchive.js). The chat stays open either way.
+  const toolsArchive = toolsRow(ARCHIVE_ICONS.archive, 'Archive', async () => {
+    const session = await toolsSession();
+    if (session) await (session.archived_at ? restoreChat : archiveChats)({ ...session, id: session.id || activeSessionId });
+  }, 'chat-tools-archive');
+  const toolsSep = () => el('div', { class: 'overflow-menu-divider', role: 'separator' });
+  const toolsChatRows = [toolsRename, toolsStar, toolsMove, toolsDelete];
   phoneToolsMenu.append(
     menuItem(ICON_PLUS, 'New chat', () => { closeMenu(phoneToolsMenu); startNewChat(); }),
-    phoneModel,
+    toolsRow(ICONS.search, 'Find in chat', () => chatFind.open(), 'chat-tools-find'),
+    toolsSep(), toolsRename, toolsStar, toolsMove, toolsBot,
+    toolsSep(), phoneSummary,
     menuItem(ICON_DOC, 'Files in this chat', () => { closeMenu(phoneToolsMenu); filesBtn.click(); }),
-    phoneWorkspace,
     menuItem(ICON_DOC, 'Generated documents', () => { closeMenu(phoneToolsMenu); showArtifactPane(phoneToolsBtn); }),
-    phoneSummary,
+    phoneModel, phoneWorkspace,
   );
+  // The pane toolbar adds Open chat in new window after this (chatPaneToolbar.js); Delete goes last, under its own line.
+  const toolsTail = [toolsSep(), toolsArchive, toolsDelete], windowSep = toolsSep();
   keyed(phoneToolsMenu, phoneToolsBtn); arrowOpens(phoneToolsBtn, phoneToolsMenu);
   phoneToolsBtn.addEventListener('click', event => {
     event.stopPropagation();
     phoneModel.disabled = modelBtn.disabled;
     phoneSummary.hidden = !main.querySelector('.chat-summary-trigger:not([hidden])');
-    phoneWorkspace.hidden = !hasWorkspace(activeSessionId);
+    phoneModel.hidden = !matchMedia('(max-width: 768px)').matches;
+    // Workspace is a row here wherever the header has no Workspace button (1100 px and narrower).
+    phoneWorkspace.hidden = !matchMedia('(max-width: 1100px)').matches || !hasWorkspace(activeSessionId);
+    // Open in new window sits under its own line, then Delete; the chat's own rows wait for a saved chat.
+    const windowRow = phoneToolsMenu.querySelector('.chat-window-menu-item');
+    if (windowRow) { windowRow.classList.add('rd-menu-row'); windowSep.hidden = windowRow.hidden; phoneToolsMenu.append(windowSep, windowRow, ...toolsTail); }
+    else phoneToolsMenu.append(...toolsTail);
+    for (const row of toolsChatRows) row.hidden = !activeSessionId;
+    toolsBot.hidden = !activeSessionId || !chatBotIsOn() || !accountIsAdmin || !activeChatBot?.canChange;
+    toolsArchive.hidden = !activeSessionId || !archiveIsOn();
+    toolsArchive.querySelector('span').textContent = main.dataset.archived ? 'Restore' : 'Archive';
+    toolsSession().then(session => { toolsStar.querySelector('span').textContent = session?.starred ? 'Unstar' : 'Star'; });
     toggleMenu(phoneToolsMenu);
     phoneToolsBtn.setAttribute('aria-expanded', String(!phoneToolsMenu.classList.contains('hidden')));
   });
@@ -1300,7 +1695,6 @@ export async function render(container, tabId, options = {}) {
     'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': 'chat-permission-menu', 'aria-label': 'Permissions: Supervised' }, [
     el('span', { class: 'chat-permission-pill-name', text: PERMISSION_NAMES.base })]);
   permissionPill.insertAdjacentHTML('afterbegin', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>');
-  permissionPill.insertAdjacentHTML('beforeend', ICON_CHEVRON);
   const permissionMenu = el('div', { id: 'chat-permission-menu', class: 'overflow-menu rd-menu chat-permission-menu hidden', role: 'menu', 'aria-label': 'Permissions' });
   const SHIELD = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
   for (const [mode, detail] of [['base', 'Uses your current permissions and asks when a tool needs one.'],
@@ -1326,6 +1720,7 @@ export async function render(container, tabId, options = {}) {
     permissionMenu.querySelector('[data-mode="auto"]').disabled = !status.is_admin;
     slashAdmin = !!status.is_admin;
     accountIsAdmin = slashAdmin;
+    syncNewChatMode();
     if (input.isConnected) slashSuggestions.update();
   }).catch(() => {});
   permissionMode.addEventListener('change', () => { headerModeSave = savePermissionMode(); });
@@ -1333,9 +1728,11 @@ export async function render(container, tabId, options = {}) {
     const requested = permissionMode.value;
     const previous = permissionMode.dataset.saved || 'base';
     let target = activeSessionId;
+    // No chat yet (Home): the mode waits for the chat, which createSession makes with it. No empty chat is made for it.
+    if (!target) { newChatMode = requested; syncPermissionMode(newChatModeShown());
+      if (refocusPill) permissionPill.focus(); refocusPill = false; return; }
     permissionMode.disabled = true; permissionPill.disabled = true;
     try {
-      if (!target) target = (await createSession({ preserveAttachments: true })).id;
       const result = await api(`/api/sessions/${target}/permission-mode`, { method: 'POST',
         body: JSON.stringify({ mode: requested }) });
       if (activeSessionId === target) syncPermissionMode(result.mode);
@@ -1366,17 +1763,25 @@ export async function render(container, tabId, options = {}) {
   openMicBtn.hidden = !isRecordingSupported();
   // Open Mic is a switch, so its state is told to a screen reader too; chat.js flips the "active" class when it starts and ends.
   openMicBtn.setAttribute("aria-pressed", "false");
-  // The name says what a press does next, as Forge's and Bots' Dictate do, and aria-pressed is the state.
-  new MutationObserver(() => {
+  // The name says what a press does next, as Forge's and Bots' Dictate do, and aria-pressed is the state. Where a press
+  // starts a call in this chat (host feature chat_calls), it is Voice chat.
+  const openMicWord = el('span', { text: 'Open Mic' });
+  let startsCall = false;
+  const nameOpenMic = () => {
     const live = openMicBtn.classList.contains("active");
     openMicBtn.setAttribute("aria-pressed", String(live));
-    openMicBtn.setAttribute("aria-label", live ? "Stop the Open Mic conversation" : "Start an Open Mic conversation");
-  }).observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
-  openMicBtn.addEventListener("click", () => {
+    openMicBtn.setAttribute("aria-label", live ? "Stop the Open Mic conversation" : startsCall ? "Start a voice chat" : "Start an Open Mic conversation");
+  };
+  new MutationObserver(nameOpenMic).observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
+  chatCallsOn().then(on => { if (!on) return; startsCall = true; openMicBtn.title = openMicWord.textContent = 'Voice chat'; nameOpenMic(); });
+  openMicBtn.addEventListener("click", async () => {
+    // Where this Kairos takes a call from a chat (host feature chat_calls), Voice chat starts the call in the open
+    // chat and the prompt bar becomes the call bar (chatCall.js). Elsewhere it is Open Mic, as before.
+    if (!isOpenMicActive() && chatCall && await chatCallsOn()) { options.onBeforeSend?.(); chatCall.start(); return; }
     if (!isOpenMicActive()) options.onBeforeSend?.();
     setOpenMic(!isOpenMicActive(), openMicBtn);
   });
-  const modelPill = el("div", { class: "model-pill", role: "group", "aria-label": "Model for this chat" }, [modelWrap]);
+  const modelPill = el("div", { class: "model-pill", role: "group", "aria-label": "Model for this chat" }, [modelWrap, modelButton.wrap]);
   modelPill.classList.add('chat-header-model');
   mobileHeader.insertBefore(modelPill, filesBtn);
   // The same controls keep their listeners, draft and permissions. Secondary
@@ -1385,7 +1790,7 @@ export async function render(container, tabId, options = {}) {
   const phoneDictation = menuItem(ICON_MIC, 'Dictate a message', () => { closeMenu(overflowMenu); micBtn.click(); });
   phoneDictation.classList.add('rd-chat-dictation-action'); phoneDictation.hidden = micBtn.hidden;
   composerOptions.append(phoneDictation);
-  openMicBtn.append(el('span', { text: 'Open Mic' }));
+  openMicBtn.append(openMicWord);
   const composerDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
   // Desktop's + menu (desktop redesign): grouped. 2026-11-30: Dictate and Open Mic are no longer rows in it; on desktop they are
   // the two round buttons beside Send (David's ask), so the same controls are never offered twice in one prompt.
@@ -1412,6 +1817,13 @@ export async function render(container, tabId, options = {}) {
   const backgroundTasks = activeBackgroundTasks = mountBackgroundTasks({ host: bgHost, messages, getSessionId: () => activeSessionId, onOpenComputer: () => { syncComputer().then(showComputer); } });
   // The chat's ONE right-side panel (chatSidePanel.js): the Session view and the workspace are both shown in it.
   const sidePanel = mountChatSidePanel({ host: container, main });
+  // Chat details as the Fable 2.4.0 right-pane screens (host feature usage_screens): Context, Usage and Controls in this
+  // same side panel. While off, or without the context inspector, the popover below stays as it was.
+  usageDetails = null;
+  usageFeatures().then(on => {
+    if (!on.has('usage_screens') || !on.has('context_inspector') || !container.isConnected) return;
+    usageDetails = mountChatDetails(sidePanel, { sessionId: () => activeSessionId, compact: () => { const target = document.getElementById('chat-compact'); if (target?.querySelector('span')) runCompact(target); }, details: button => openUsageMeter(button) });
+  });
   const disposePaneToolbar = mountChatPaneToolbar({ header: mobileHeader, host: container, getSessionId: () => activeSessionId,
     backgroundTasks, getComputer: () => computerInfo, openComputer: showComputer, menu: phoneToolsMenu });
   // Nested chats (2026-12-02): this chat's parent and children in a rail beside it (chatSessionRail.js).
@@ -1421,8 +1833,87 @@ export async function render(container, tabId, options = {}) {
     openSettings: openConnectorSettings, workspaceInfo: workspaceTotals, compact: button => runCompact(button),
     openWorkspace: view => { if (activeSessionId) openChatWorkspace(activeSessionId, { view }); } });
   const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
+  // -- A call in this chat (2.4.0 step D) -----------------------------------------------------------------------------
+  const callTranscript = mountCallTranscript(sidePanel);
+  const endedCard = message => callEndedCard(message, { onOpen: found => callTranscript.open(found) });
+  openCallCard = endedCard;
+  let callReplyCard = null;
+  const dropCallReply = () => { callReplyCard?.remove(); callReplyCard = null; };
+  // A call follows the chat's own rule (Jump to latest, 2026-12-17): it keeps a reader at the end there, and leaves one
+  // who scrolled up where they are, with the reply counted on the control.
+  const atEnd = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+  // What is said, written into the chat as it is said: your words when the sentence ends, the reply while it is spoken.
+  const callLineSaid = event => {
+    if (event.detail.sessionId !== activeSessionId) return;
+    const msg = event.detail.message || {};
+    const follow = atEnd();
+    if (msg.role === 'assistant') { dropCallReply(); activeJump?.setStreaming(false); }
+    const said = entering(messageCard(msg.role, msg.content, msg.ts, 'complete', [], msg));
+    said.dataset.callLine = String(msg.call_id || event.detail.callId || '');   // it leaves the chat when the call ends
+    messages.appendChild(said);
+    if (follow || msg.role === 'user') messages.scrollTop = messages.scrollHeight;
+    if (msg.role === 'assistant') activeJump?.addNew(said);
+    activeJump?.refresh();
+  };
+  const callReplySaid = event => {
+    if (event.detail.sessionId !== activeSessionId || !event.detail.text) return;
+    const follow = atEnd();
+    if (!callReplyCard?.isConnected) { callReplyCard = entering(messageCard('assistant', '')); callReplyCard.dataset.callReply = 'true'; messages.appendChild(callReplyCard); }
+    const body = callReplyCard.querySelector('.msg-body');
+    if (body) body.textContent = event.detail.text;
+    if (follow) messages.scrollTop = messages.scrollHeight;
+    activeJump?.setStreaming(true); activeJump?.refresh();
+  };
+  const callSummarySaved = async event => {
+    if (event.detail.sessionId !== activeSessionId) return;
+    dropCallReply();
+    const id = event.detail.record?.id;
+    try {
+      const saved = await api(`/api/sessions/${activeSessionId}`, { toast: false });
+      const message = saved.messages.find(item => item.call_summary_id === id);
+      if (!message || event.detail.sessionId !== activeSessionId) return;
+      const old = messages.querySelector(`[data-call-summary="${CSS.escape(String(id))}"]`)?.closest('.chat-call-ended-row');
+      const card = endedCard(message);
+      // The call is over (David, 2026-12-17): what was said leaves the chat and only the card stays; the talk is in
+      // the transcript. Only the visible list changes: the lines stay in the chat's saved messages, which is what the
+      // model reads on later turns. A reply that did work in the call is a normal reply and stays, with its files.
+      for (const line of messages.querySelectorAll('.msg[data-call-line]')) if (line.dataset.callLine === String(id)) line.remove();
+      // The Call ended card is not a reply: it never counts on Jump to latest, and a reader above stays where they are.
+      if (old) old.replaceWith(card); else { const follow = atEnd(); messages.appendChild(entering(card)); if (follow) messages.scrollTop = messages.scrollHeight; }
+      activeJump?.setStreaming(false); activeJump?.refresh();
+    } catch { /* the card is there the next time the chat opens */ }
+  };
+  document.addEventListener('kairos:call-line', callLineSaid);
+  // The chat on screen continued in a new one: go there, and say so with a way back.
+  const chatHandedOff = event => {
+    const { sessionId, newSessionId } = event.detail || {};
+    if (!newSessionId || sessionId !== activeSessionId || messages.dataset.sessionId !== sessionId) return;
+    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'chat', sessionId: newSessionId } }));
+    handoffMoved(sessionId);
+  };
+  document.addEventListener('kairos:chat-handoff', chatHandedOff);
+  document.addEventListener('kairos:chat-call-reply', callReplySaid);
+  document.addEventListener('kairos:chat-call-summary', callSummarySaved);
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
   document.addEventListener('kairos:bg-followup', backgroundFollowup);
+  // Line notes from the Workspace (2.4.0, host feature workspace_line_notes; chatWorkingFiles.js): every waiting note goes
+  // as one message of this chat, through the same send as typing (queued while a reply runs). What was being typed stays.
+  const sendWorkspaceNotes = event => {
+    const detail = event.detail || {};
+    if (!composerRefs || detail.sessionId !== activeSessionId || !detail.text) return;
+    const { messages: list, input, sendBtn, attachStrip } = composerRefs;
+    const draft = input.value, draftReferences = chatReferences?.getSelected() || [];
+    chatReferences?.clear();
+    input.value = detail.text;
+    detail.sent = sendMessage(list, input, sendBtn, attachStrip).then(sent => sent === true, () => false).then(sent => {
+      if (!sent && input.value.trim() === detail.text.trim()) input.value = '';   // refused: the notes stay in the Workspace
+      return sent;
+    }).finally(() => {
+      if (draft && !input.value) { input.value = draft; input.dispatchEvent(new Event('input')); }
+      draftReferences.forEach(ref => chatReferences?.add(ref));
+    });
+  };
+  document.addEventListener('kairos:send-workspace-notes', sendWorkspaceNotes);
   const questionHost = el('div', { class: 'chat-question-host', hidden: true, 'aria-live': 'polite' });
   const queueHost = el('div', { class: 'chat-queue', hidden: true, 'aria-live': 'polite' });
   const composerHint = el('div', { class: 'composer-hint' });
@@ -1437,20 +1928,212 @@ export async function render(container, tabId, options = {}) {
     text: 'Auto approves chat permission requests, including after reading outside content. Codex and Antigravity Auto also remove their workspace sandbox.' });
   composerOptions.append(permissionNotice);
   const inputHelp = el('details', { class: 'composer-input-help' }, [el('summary', { text: 'Input help' }), composerHint]);
-  const dock = el('div', { class: 'chat-composer-dock' }, [bgHost, questionHost, queueHost, attachStrip, composer]);
+  // Files and references show inside the bar, in one row across its top: the bar grows upward (David, 2026-12-16). The
+  // phone composer still moves the files strip where it wants it (mobileComposer.js).
+  const referenceChips = inputTop.querySelector(':scope > .chat-reference-chips');
+  const stagedRow = el('div', { class: 'chat-input-staged' }, [attachStrip, referenceChips].filter(Boolean));
+  composer.prepend(stagedRow);
+  const fitHost = el('div', { class: 'chat-fit', hidden: true });
+  const dock = el('div', { class: 'chat-composer-dock' }, [bgHost, questionHost, queueHost, fitHost, composer]);
+  // An archived chat that is open says so over the prompt; Restore, or a message, brings it back (chatArchive.js).
+  activeArchiveBar = archiveBar({ getSessionId: () => activeSessionId, onPlaceholder: archived => {
+    if (archived) main.dataset.archived = 'true'; else delete main.dataset.archived;
+    paintHomeWords();
+  } });
+  dock.insertBefore(activeArchiveBar.bar, composer);
+  mountSubscriptions.push(activeArchiveBar.dispose);
+  const onArchive = () => refreshSessions(sessionsList, messages).catch(() => {});
+  document.addEventListener(ARCHIVE_EVENT, onArchive);
+  mountSubscriptions.push(() => document.removeEventListener(ARCHIVE_EVENT, onArchive));
+  // Who answers here: Kairos, or one of the person's bots (chatBot.js).
+  const chatBot = activeChatBot = mountChatBot({ dock, composer, input, main, messages, wrap: modelPill, model: modelButton, sessionId: () => activeSessionId,
+    ensureSession: async () => activeSessionId || (await createSession({ preserveAttachments: true })).id, usual: paintHomeWords,
+    modelChanged: session => refreshModelPicker(session.model_endpoint_id, session.model_override ?? null, session.model_effort ?? null),
+    sent: () => sendMessage(messages, input, sendBtn, attachStrip), onPhone: () => phoneComposer.matches, phoneModels: () => phoneModel.click() });
+  const onBotQueued = event => {   // the bot is busy: no reply is coming yet, so its empty card goes and the message waits
+    if (!event.detail?.queued || event.detail.sessionId !== activeSessionId) return;
+    messages.querySelector('[data-live-turn]')?.remove();
+    [...messages.querySelectorAll('.msg.user')].at(-1)?.setAttribute('data-cb-waiting', '');
+    syncChatBusy(false);
+  };
+  const onBotModel = () => { if (chatBot.has) chatBot.refresh(); };
+  const onMovedBack = event => { if (event.detail?.sessionId === activeSessionId) { paintPromptProject(event.detail.projectId); refreshSessions(sessionsList, messages).catch(() => {}); } };
+  document.addEventListener(BOT_EVENT, onBotQueued);
+  document.addEventListener(MODEL_EVENT, onBotModel);
+  document.addEventListener('kairos:chat-moved', onMovedBack);
+  mountSubscriptions.push(() => { chatBot.dispose(); document.removeEventListener(BOT_EVENT, onBotQueued); document.removeEventListener(MODEL_EVENT, onBotModel);
+    document.removeEventListener('kairos:chat-moved', onMovedBack); if (activeChatBot === chatBot) activeChatBot = null; });
   // .has-attachments while files or references are staged: Send turns gold (redesign-chat.css; a class, not :has(), 2026-12-11).
-  const stagedRows = [attachStrip, inputTop.querySelector(':scope > .chat-reference-chips')].filter(Boolean);
+  const stagedRows = [attachStrip, referenceChips].filter(Boolean);
   const syncStaged = () => dock.classList.toggle('has-attachments', stagedRows.some(row => row.firstChild));
   const stagedWatch = new MutationObserver(syncStaged);
   for (const row of stagedRows) stagedWatch.observe(row, { childList: true });
   syncStaged();
   const phoneComposer = matchMedia('(max-width: 768px)');
-  const projectChip = el('span', { class: 'chat-prompt-chip chat-prompt-project', title: 'Project' }, [el('span', { class: 'chat-prompt-project-name', text: 'No project' })]);
+  // The project under the bar (David 2026-12-16: "you can't change the project from the project name under the prompt
+  // bar"): a menu of No project and each project. An open chat moves there; a new chat starts there.
+  const projectChip = el('button', { type: 'button', class: 'chat-prompt-chip chat-prompt-project', title: 'Project',
+    'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': 'chat-project-menu' }, [el('span', { class: 'chat-prompt-project-name', text: 'No project' })]);
   projectChip.insertAdjacentHTML('afterbegin', ICON_FOLDER);
+  const projectMenu = el('div', { id: 'chat-project-menu', class: 'overflow-menu rd-menu chat-project-menu hidden', role: 'menu', 'aria-label': 'Project' });
+  const projectWrap = el('div', { class: 'overflow-wrapper chat-project-wrap' }, [projectChip, projectMenu]);
+  const pickProject = async projectId => {
+    closeMenu(projectMenu); projectChip.focus();
+    const session = activeSessionId ? await api(`/api/sessions/${activeSessionId}`).catch(() => null) : null;
+    if (session) {
+      if ((session.project_id || null) === projectId) return;
+      await api(`/api/sessions/${session.id}/project`, { method: 'POST', body: JSON.stringify({ project_id: projectId }) });
+      paintPromptProject(projectId);
+      const list = document.getElementById('sessions-list');
+      if (list) await refreshSessions(list, document.getElementById('chat-messages'));
+      return;
+    }
+    newChatProject = projectId;
+    paintPromptProject(projectId);
+  };
+  projectChip.addEventListener('click', async event => {
+    event.stopPropagation();
+    if (!projectMenu.classList.contains('hidden')) { closeMenu(projectMenu); return; }
+    const [projects, session] = await Promise.all([apiRecent('/api/projects').catch(() => []),
+      activeSessionId ? api(`/api/sessions/${activeSessionId}`).catch(() => null) : null]);
+    const current = session ? session.project_id || null : newChatProjectId();
+    projectMenu.replaceChildren(...[{ id: null, name: 'No project' }, ...projects].map(project => {
+      const row = menuRow({ role: 'menuitemradio', className: 'chat-project-choice', icon: ICON_FOLDER, label: project.name,
+        checked: project.id === current, onclick: () => pickProject(project.id) });
+      row.dataset.project = project.id || '';
+      return row;
+    }));
+    // New project (David, 2026-12-18): the app's own project dialog; the project it makes becomes this chat's.
+    const create = menuRow({ role: 'menuitem', className: 'chat-project-new', icon: ICON_PLUS_SMALL, label: 'New project',
+      onclick: () => { closeMenu(projectMenu); openProjectModal(null, projectChip, { onSaved: saved => { clearSharedReads(); return pickProject(saved.id); } }); } });
+    projectMenu.append(create);
+    if (projectChip.isConnected) toggleMenu(projectMenu);
+  });
+  projectMenu.addEventListener('click', event => event.stopPropagation());
+  keyed(projectMenu, projectChip); arrowOpens(projectChip, projectMenu);
   const placeChip = el('span', { class: 'chat-prompt-chip chat-prompt-place', title: 'Runs on this device' }, [el('span', { text: 'Local' })]);
   placeChip.insertAdjacentHTML('afterbegin', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg>');
-  const promptContext = el('div', { class: 'chat-prompt-context', 'aria-label': 'Where this chat runs' }, [projectChip, placeChip]);
+  const promptContext = el('div', { class: 'chat-prompt-context', 'aria-label': 'Where this chat runs' }, [projectWrap, placeChip]);
   const promptFoot = el('div', { class: 'chat-prompt-foot' });
+  // The row under the bar (2.4.0 prompt bar, desktop): where the chat runs on the left (project, permission mode, folder,
+  // place; David 2026-12-15: "Under-row, left"), usage and the model button on the right (redesignChat.js moves the model
+  // pill in). No box around it.
+  const underStart = el('div', { class: 'chat-under-start' });
+  const underEnd = el('div', { class: 'chat-under-end' });
+  const underRow = el('div', { class: 'chat-under', 'aria-label': 'Where this chat runs and its model' }, [underStart, underEnd]);
+  // The + card (Chats spec 2026-12-16), desktop: a card as wide as the prompt bar, 6 px above it, at most 372 px tall.
+  // One 36 px row per item: icon, name, a few faint words, and at the right a key, "On" in gold, or the current value.
+  // Sections Add, From your tabs, Let Kairos use, This chat, Connectors. The first row is highlighted on open; typing
+  // filters the rows. Web and Computer open their panes (David 2026-12-16), "On" while the pane is open. The phone
+  // keeps its own + menu: the same elements, so each row's words are set for the layout it is in.
+  const PLUS = new Map([
+    [attachItem, ['Files and folders', '', '', 'Attach files']], [captureItem, ['Screenshot', 'Capture the screen', '', 'Capture screen']],
+    [agentItem, ['Agent', 'Mention an agent', '@', 'Mention an agent']], [skillItem, ['Skill', 'Use a skill', '/', 'Use a skill']],
+    [noteItem, ['Vault note', 'Attach a note', '', 'Vault note']], [docItem, ['Documents', 'Attach from Library', '', 'Documents']],
+    [browseItem, ['Web', 'Browse the web', '', 'Browse the web']], [computerBtn, ['Computer', 'Click and type on this computer', '', 'Computer']],
+    [workspaceItem, ['Workspace', '', '', 'Workspace']], [designItem, ['Design mode', 'Point at the page to change it', '', 'Design mode']],
+    [compactBtn, ['Compact', '', '', 'Compact']],
+  ]);
+  const botItem = menuItem(BOT_ICON, 'Bot', () => { closeMenu(overflowMenu); chatBot.openPick(); });
+  botItem.classList.add('chat-plus-bot');
+  PLUS.set(botItem, ['Bot', 'Choose who answers here', '', 'Bot']);
+  const syncBotItem = () => { botItem.hidden = !chatBotIsOn() || !accountIsAdmin || !chatBot.canChange; };
+  syncBotItem(); overflowBtn.addEventListener('click', syncBotItem, true);
+  const plusPermissions = menuItem(ICON_SHIELD, 'Permissions', () => { closeMenu(overflowMenu); (chatBot.has ? dock.querySelector('.cb-level') : permissionPill)?.click(); });
+  plusPermissions.classList.add('chat-plus-permissions');
+  PLUS.set(plusPermissions, ['Permissions', '', '', 'Permissions']);
+  const thisChatHeading = menuHeading('This chat'), connectorsHeading = menuHeading('Connectors');
+  const connectorRowsHost = el('div', { class: 'chat-plus-connectors', role: 'none' });
+  // Manage connectors opens this chat's connectors list (its own Manage goes on to Settings > Connectors).
+  const manageConnectors = menuItem(ICON_PLUG, 'Manage connectors', () => { closeMenu(overflowMenu); closeDocumentsMenu?.();
+    openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings }); });
+  manageConnectors.classList.add('chat-plus-manage');
+  const plusFilter = el('div', { class: 'rd-menu-empty chat-plus-none', text: 'Nothing matches.', hidden: true });
+  const plusWords = (row, [name, words, key, phone], desktop) => {
+    const label = row.querySelector(':scope > span:not(.chat-plus-words):not(.chat-plus-end)');
+    if (label) label.textContent = desktop ? name : phone;
+    row.querySelector(':scope > .chat-plus-words')?.remove(); row.querySelector(':scope > .chat-plus-end')?.remove();
+    row.classList.toggle('chat-plus-row', desktop);
+    if (!desktop) return;
+    row.append(el('span', { class: 'chat-plus-words', text: words }), el('span', { class: `chat-plus-end${key ? ' is-key' : ''}`, text: key }));
+  };
+  const plusEnd = (row, text, on = false) => {
+    const end = row.querySelector(':scope > .chat-plus-end');
+    if (!end || end.classList.contains('is-key')) return;
+    end.textContent = text; end.classList.toggle('is-on', on);
+  };
+  const paneOpen = kind => document.querySelector(`.chat-pane-icon[data-pane-button="${kind}"]`)?.getAttribute('aria-pressed') === 'true';
+  async function paintPlusCard() {
+    if (phoneComposer.matches) return;
+    plusEnd(browseItem, paneOpen('browser') ? 'On' : '', paneOpen('browser'));
+    plusEnd(computerBtn, paneOpen('computer') ? 'On' : '', paneOpen('computer'));
+    plusEnd(designItem, designItem.getAttribute('aria-pressed') === 'true' ? 'On' : '', designItem.getAttribute('aria-pressed') === 'true');
+    const project = projectChip.textContent.trim();
+    plusEnd(workspaceItem, project && project !== 'No project' ? project : '');
+    plusEnd(plusPermissions, (chatBot.has ? dock.querySelector('.cb-level') : permissionPill.querySelector('.chat-permission-pill-name'))?.textContent || '');
+    plusEnd(botItem, chatBot.name);
+    plusEnd(compactBtn, Number.isFinite(plusContextPercent) ? `Context ${Math.round(plusContextPercent)}%` : '');
+    const sessionId = activeSessionId;
+    const rows = await connectorSummary(sessionId).catch(() => []);
+    if (sessionId !== activeSessionId) return;
+    connectorRowsHost.replaceChildren(...rows.map(c => {
+      const row = el('button', { type: 'button', class: 'overflow-menu-item rd-menu-row chat-plus-row chat-plus-connector', role: 'menuitem', 'data-key': c.key,
+        onclick: () => { closeMenu(overflowMenu); openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings, focusKey: c.key }); } });
+      row.append(connectorMark(c.mark, 16), el('span', { text: c.title }), el('span', { class: 'chat-plus-words', text: c.hint }),
+        el('span', { class: `chat-plus-end${c.on ? ' is-on' : ''}`, text: c.on ? 'On' : '' }));
+      return row;
+    }));
+    filterPlus();
+  }
+  // Typing while the card is open goes into the prompt and narrows the rows; a section with no match goes with them.
+  // Only what is typed after it opens counts, so a draft already in the prompt never hides anything.
+  let plusTyped = '';
+  function filterPlus() {
+    const words = phoneComposer.matches || overflowMenu.classList.contains('hidden') ? '' : plusTyped.trim().toLowerCase();
+    let shown = 0, heading = null, headingShown = false;
+    for (const node of overflowMenu.querySelectorAll(':scope > *, :scope > .chat-plus-connectors > *')) {
+      if (node.classList.contains('overflow-menu-heading')) { if (heading) heading.hidden = !headingShown; heading = node; headingShown = false; continue; }
+      if (!node.classList.contains('chat-plus-row')) continue;
+      const match = !words || node.textContent.toLowerCase().includes(words);
+      node.classList.toggle('chat-plus-filtered', !match);
+      if (match && !node.hidden) { shown++; headingShown = true; }
+    }
+    if (heading) heading.hidden = !headingShown;
+    plusFilter.hidden = !words || shown > 0;
+    const first = [...overflowMenu.querySelectorAll('.chat-plus-row')].find(r => !r.hidden && !r.classList.contains('chat-plus-filtered'));
+    overflowMenu.querySelectorAll('.chat-plus-row.is-first').forEach(r => r.classList.remove('is-first'));
+    first?.classList.add('is-first');
+  }
+  overflowMenu.addEventListener('keydown', event => {
+    if (phoneComposer.matches || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Backspace' && plusTyped) { plusTyped = plusTyped.slice(0, -1); input.value = input.value.slice(0, -1); }
+    else if (event.key.length === 1 && event.key !== ' ') { plusTyped += event.key; input.value += event.key; }
+    else return;
+    event.preventDefault(); input.dispatchEvent(new Event('input', { bubbles: true }));
+    filterPlus();
+    overflowMenu.querySelector('.chat-plus-row.is-first')?.focus({ preventScroll: true });
+  });
+  // As wide as the prompt bar and lined up with it, whatever box the + button sits in.
+  const placePlusCard = () => {
+    const bar = composer.getBoundingClientRect(), from = (overflowMenu.offsetParent || overflowWrap).getBoundingClientRect();
+    overflowMenu.style.setProperty('--chat-plus-width', `${bar.width}px`);
+    overflowMenu.style.setProperty('--chat-plus-left', `${bar.left - from.left}px`);
+    // It opens just tall enough to show every row under Add (the rest scrolls), and stays inside the window: above the
+    // bar while that fits, below it when that side has more room (Home's bar sits mid-window), never taller than its room.
+    const edge = 8, gap = 6, view = document.documentElement.clientHeight || innerHeight;
+    const above = Math.max(0, bar.top - gap - edge), below = Math.max(0, view - bar.bottom - gap - edge);
+    const addEnd = tabsHeading.offsetParent === overflowMenu ? tabsHeading.offsetTop : 0;
+    const wanted = addEnd > 0 ? addEnd : Math.min(372, overflowMenu.scrollHeight || 372);
+    const down = above < wanted && below > above;
+    overflowMenu.classList.toggle('chat-plus-below', down);
+    overflowMenu.style.setProperty('--chat-plus-max', `${Math.floor(Math.min(wanted, down ? below : above))}px`);
+    overflowMenu.style.setProperty('--chat-plus-top', down ? `${bar.bottom - from.top + gap}px` : 'auto');
+    overflowMenu.style.setProperty('--chat-plus-bottom', down ? 'auto' : `${from.bottom - bar.top + gap}px`);
+  };
+  overflowBtn.addEventListener('click', () => { if (!overflowMenu.classList.contains('hidden') && !phoneComposer.matches) { plusTyped = ''; const painted = paintPlusCard(); placePlusCard(); Promise.resolve(painted).then(() => { if (!overflowMenu.classList.contains('hidden')) placePlusCard(); }, () => {}); } });
+  // Removed in cleanup (2026-12-18): left on the window, it kept every chat view ever opened in memory with it.
+  const replacePlusCard = () => { if (!overflowMenu.classList.contains('hidden') && overflowMenu.classList.contains('chat-plus-card')) placePlusCard(); };
+  addEventListener('resize', replacePlusCard);
   const syncComposerMenu = () => {
     // Re-parent the same controls so state and handlers survive live resizing.
     // Desktop keeps David's flat + menu order from 1aaf1a8; only phones group tools.
@@ -1460,35 +2143,47 @@ export async function render(container, tabId, options = {}) {
       // Dictate sits where it always did on a phone; Open Mic is the row in More just above.
       if (micBtn.parentNode !== inputRight) inputRight.insertBefore(micBtn, sendBtn);
       // Phones keep the workspace in the composer and the meter in the header.
-      promptContext.remove(); promptFoot.remove();
+      promptContext.remove(); promptFoot.remove(); underRow.remove();
       inputLeft.append(workspacePill);
       mobileHeader.insertBefore(usageRing.button, mobileHeader.querySelector(':scope > .chat-phone-tools'));
       inputHelp.append(composerHint);
       extraTools.append(captureItem, docItem, workspaceItem, browseItem, computerBtn, integrationsItem, compactBtn, computerWatch, inputHelp);
-      overflowMenu.replaceChildren(attachItem, cameraItem, skillItem, composerDivider, composerOptions, extraTools);
+      for (const [row, words] of PLUS) plusWords(row, words, false);
+      plusPermissions.remove();
+      overflowMenu.replaceChildren(attachItem, cameraItem, skillItem, botItem, composerDivider, composerOptions, extraTools);
+      overflowMenu.classList.remove('chat-plus-card');
     } else {
+      for (const [row, words] of PLUS) plusWords(row, words, true);
       overflowMenu.replaceChildren(addHeading, attachItem, captureItem, agentItem, skillItem,
         tabsHeading, noteItem, docItem, useHeading, browseItem, computerBtn,
-        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn);
+        thisChatHeading, botItem, workspaceItem, designItem, plusPermissions, compactBtn,
+        connectorsHeading, connectorRowsHost, manageConnectors, plusFilter);
+      overflowMenu.classList.add('chat-plus-card');
       // The select stays the saved value; the pill is what shows.
       composerOptions.replaceChildren(permissionControl); permissionControl.hidden = true;
       // Desktop: Dictate, Open Mic, then Send, as round buttons in that order (2026-11-30). They are the same elements the phone
       // uses, so their handlers, state and permission prompts come along when the window is resized.
       inputRight.insertBefore(openMicBtn, sendBtn); inputRight.insertBefore(micBtn, openMicBtn);
       permissionWrap.append(composerOptions); permissionMenu.append(permissionNotice);
-      inputLeft.insertBefore(permissionWrap, workspacePill);
-      inputLeft.append(computerWatch);
-      // Desktop prompt card (desktop redesign, 2026-10-28): where the chat runs sits on a tab above
-      // the card, and the hint and the Model usage button sit under it.
-      promptContext.append(workspacePill);
-      dock.insertBefore(promptContext, composer);
-      promptFoot.replaceChildren(composerHint, usageRing.button);
-      dock.append(promptFoot);
+      // The bar holds only +, the prompt, Dictate, Voice chat and Send (2.4.0 prompt bar). Where the chat runs moves to the
+      // row under it; the input hint is gone from the desktop.
+      promptContext.remove(); promptFoot.remove();
+      // No "Local" label here (David 2026-12-16): the row keeps the project, permission mode and folder.
+      underStart.replaceChildren(projectWrap, permissionWrap, workspacePill, computerWatch);
+      underEnd.prepend(usageRing.button);
+      dock.append(underRow);
     }
+    chatBot.place();
   };
   syncComposerMenu();
   phoneComposer.addEventListener('change', syncComposerMenu);
-  composerRefs = { messages, input, sendBtn, attachStrip, queueHost, questionHost };
+  composerRefs = { messages, input, sendBtn, attachStrip, queueHost, questionHost, fitHost };
+  const ownCall = chatCall = mountChatCall({ bar: composer, plus: overflowBtn, dock, button: composer.querySelector('#chat-openmic'), hooks: {
+    sessionId: () => activeSessionId,
+    // Another tab pressed meanwhile: no call, so no microphone opens for a chat that is not on the screen.
+    ensureSession: async () => { if (!activeSessionId && (await createSession({ preserveAttachments: true })).id !== activeSessionId) return null; return activeSessionId; },
+  } });
+  chatCallsOn();   // read once now, so pressing Voice chat starts inside the tap
   main.append(messages, dock);
   const timeline = mountChatTimeline(main, messages, () => activeSessionId);
   activeTimeline = timeline;
@@ -1533,16 +2228,20 @@ export async function render(container, tabId, options = {}) {
   });
   headObserver.observe(mobileHeader);
   // Jump to latest (jumpLatest.js, 2026-12-17): 12 px above whatever the dock shows on top (the background-tasks pill, a
-  // question card, the queue, an attachment strip, the "where this chat runs" tab, else the prompt bar), so it never covers
-  // any of them; centred on the prompt bar; the last stop before the dock in the Tab order. A keyboard jump hands focus to
-  // the prompt.
-  const dockTop = () => [bgHost, questionHost, queueHost, attachStrip, promptContext].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
+  // question card, the queue, else the prompt bar, which holds the call bar in a call), so it never covers any of them;
+  // centred on the prompt bar; the last stop before the dock in the Tab order. A keyboard jump hands focus to the
+  // prompt, except in a call, where it stays put.
+  const dockTop = () => [bgHost, questionHost, queueHost].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
   const jump = activeJump = mountJumpLatest({ scroller: messages, host: main, before: dock, bar: dockTop, column: () => composer,
-    keyScope: main, ownsPage: () => main.isConnected, focusTarget: () => input,
+    keyScope: main, ownsPage: () => main.isConnected, focusTarget: () => (dock.classList.contains('is-in-call') ? null : input),
     topInset: () => parseFloat(main.style.getPropertyValue('--chat-head-h')) || 0 });
+  // "While you read" (2.4.0 Chats item 6, peek A; chatPeek.js; host feature chat_peek, on by default): hovering or holding the jump
+  // control while Kairos works shows the turn's three newest steps; a press still jumps.
+  const peek = mountPeek({ jump, host: main, column: () => composer, sessionId: () => activeSessionId,
+    enabled: () => desktopStateNow(activeSessionId).peek, ready: () => desktopStates(activeSessionId), seeFailure: step => openFailedStep(step.id) });
   // Messages run to the top and dissolve under the header (David, 2026-12-01): the shared top blur (topBlur.js, top-blur.css),
   // one blur layer behind the header and one mask on the transcript. A chat read from its top shows its first message whole.
-  const topBlur = mountTopBlur({ scroller: messages, host: main, layerHost: mobileHeader });
+  const topBlur = activeBlur = mountTopBlur({ scroller: messages, host: main, layerHost: mobileHeader });
   sendBtn.setAttribute("aria-label", "Send message");
   const syncBeam = () => { composer.dataset.active = String(!document.hidden); };
   document.addEventListener("visibilitychange", syncBeam);
@@ -1563,6 +2262,37 @@ export async function render(container, tabId, options = {}) {
   sessionsList.addEventListener("click", () => closeSessionsDrawer(true));
 
   function startNewChat() {
+    freshChat();
+    closeSessionsDrawer();
+    refreshSessions(sessionsList, messages).catch(error => toast(error.message, 'error'));
+    input.focus();
+    noteRoute(document.documentElement.dataset.view === 'home' ? 'home' : 'chat', activeProjectFilter ? { projectId: activeProjectFilter } : {});
+  }
+  // Another chat comes into this page: what the person had going in the one before ends or closes, as when the page goes.
+  // What belongs to the conversation itself is put away in openSession and freshChat.
+  function leave() {
+    // A window tab change ends them, as it did when it built the page again; a chat picked inside the page never has.
+    if (tabShowing) micBtn.dispatchEvent(new CustomEvent('kairos:cancel-dictation'));
+    if (tabShowing && openMic) {
+      openMic.stop(); openMic = null;
+      openMicBtn.classList.remove('active'); openMicBtn.removeAttribute('data-mic-state'); main.classList.remove('open-mic');
+    }
+    chatFind.close();
+    dismissMenus();
+    slashSuggestions.hide();
+    historyIndex = -1; historyDraft = '';
+    computerInfo = null; computerBtn.hidden = true; computerWatch.hidden = true;
+    // Only what is marked in this page: a field elsewhere would lose its caret, and with it the letters typed there (AR483).
+    const marked = getSelection();
+    if (marked?.rangeCount && main.contains(marked.anchorNode)) marked.removeAllRanges();
+    sendMoved(sendBtn);
+  }
+  // The page goes back to the New chat screen. `clean`: a new chat asked for from a new chat empties the box.
+  function freshChat({ clean = true } = {}) {
+    const hadChat = !!activeSessionId;
+    keepPlace(messages);
+    if (hadChat) { chatVisit += 1; setFilesAside(activeSessionId); leave(); }
+    holdComposer(false);
     closeMediaViewer();
     activeWebCapture?.();
     closeChatFiles();
@@ -1575,23 +2305,46 @@ export async function render(container, tabId, options = {}) {
     activeUnsubscribers.length = 0;
     hideChatApproval();
     activeSessionId = null;
+    if (hadChat) syncChatBusy(false);   // the chat left may answer on: nothing runs here, and that does not wait for the model list
     setArtifactContext(null);
-    syncPermissionMode();
+    activeArchiveBar?.show(null);
+    // The page stays, the chat is gone from it: its call goes on in the floating call, and its bot, its background tasks and its
+    // context reading are not this prompt's.
+    chatCall?.attach();
+    activeChatBot?.show(null);
+    activeBackgroundTasks?.setSession(null);
+    refreshContextMeter(null);
+    openHomeFresh();
     renderQueue();
-    clearStagedAttachments();
+    if (hadChat) takeFiles(null, attachStrip); else { if (clean) clearStagedAttachments(); renderAttachStrip(attachStrip); }
     chatReferences?.clear();
-    renderAttachStrip(attachStrip);
-    input.value = '';
-    resetDraft();
+    // From another chat: its words stay with it, and a new chat begun earlier shows its own. Already new: a clean box.
+    if (hadChat) chatDraft?.open(null);
+    else if (clean) { input.value = ''; chatDraft?.sent(); }
+    resetDraft(input.value);
     input.style.height = 'auto';
     jump.reset();
     timeline.reset();
     renderWelcome(messages);
-    closeSessionsDrawer();
-    refreshSessions(sessionsList, messages).catch(error => toast(error.message, 'error'));
-    input.focus();
-    noteRoute(document.documentElement.dataset.view === 'home' ? 'home' : 'chat', activeProjectFilter ? { projectId: activeProjectFilter } : {});
   }
+  const ownView = {
+    container, messages, leave,
+    parts: turning => [...(messages.childElementCount ? [messages] : main.querySelectorAll('.rd-chat-idle, .nc-host')), ...(turning ? main.querySelectorAll('.chat-composer-dock, .chat-timeline') : [])].filter(node => !node.hidden),
+    async show({ sessionId = null, projectId = null, home = false, late = false } = {}) {
+      if (projectId !== activeProjectFilter) { activeProjectFilter = projectId; newChatProject = undefined; refreshProjectPicker(sessionsList, messages).catch(() => {}); }
+      if (sessionId) {
+        await openSession(sessionId, sessionsList, messages, { eager: TAB_EAGER, late });
+        if (activeSessionId === sessionId && !disposed) await mountArtifactPane(container);
+        return;
+      }
+      closeBrowser();
+      hideArtifact({ navigation: true });   // a document open beside a conversation does not follow the person to a new chat
+      freshChat({ clean: false });
+      if (!home) mountArtifactPane(container).catch(() => {});
+      await refreshSessions(sessionsList, messages, true);
+      if (!activeSessionId && !disposed) syncWorkspacePill(null);
+    },
+  };
 
   sendBtn.addEventListener("click", () => {
     if (sendBtn.dataset.mode === 'stop') { chatStream.stopTurn(activeSessionId); return; }
@@ -1703,7 +2456,9 @@ export async function render(container, tabId, options = {}) {
     if (disposed) return;
     const selected = main.querySelector('.model-connection-item.active');
     const current = selected?.dataset.endpointId || null;
-    refreshModelPicker(current).catch(() => {});
+    // The chat's own model and effort stay: without them a changed effort was saved with the connection's usual model.
+    const own = chosen?.endpointId && chosen.sessionId === activeSessionId ? chosen : { endpointId: current };
+    refreshModelPicker(own.endpointId, own.modelOverride, own.modelEffort).catch(() => {});
   };
   document.addEventListener('kairos:models-changed', onModelsChanged);
   const currentSession = () => activeSessionId ? api(`/api/sessions/${activeSessionId}`) : Promise.resolve(null);
@@ -1725,11 +2480,14 @@ export async function render(container, tabId, options = {}) {
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    keepPlace(messages);   // measured before the side panel goes and the column widens
+    if (openView === ownView) openView = null;
+    ownDraft.dispose(); if (chatDraft === ownDraft) chatDraft = null;
     disposePaneToolbar(); usageRing.dispose();
     // Park the open document before the side panel goes: the panel holds the pane, and removing it first would detach (and reload) an HTML frame.
     hideArtifact({ navigation: true });
     sessionRail.dispose(); closeChatWorkspace(); sidePanel.dispose(); offFold();
-    backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
+    backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup); document.removeEventListener('kairos:send-workspace-notes', sendWorkspaceNotes);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
     document.removeEventListener('kairos:models-changed', onModelsChanged);
     handoffs.dispose();
@@ -1742,6 +2500,7 @@ export async function render(container, tabId, options = {}) {
     if (activeCommandActions === commandActions) activeCommandActions = null;
     timeline.dispose();
     if (activeTimeline === timeline) activeTimeline = null;
+    peek.dispose();
     jump.dispose();
     if (activeJump === jump) activeJump = null;
     chatReferences?.dispose();
@@ -1749,6 +2508,7 @@ export async function render(container, tabId, options = {}) {
     document.removeEventListener("click", dismissMenus);
     document.removeEventListener("keydown", escapeMenus);
     document.removeEventListener("visibilitychange", syncBeam);
+    removeEventListener('resize', replacePlusCard);
     desktopChat.removeEventListener('change', onChatBreakpoint);
     desktopChat.removeEventListener('change', syncComposerHint);
     phoneComposer.removeEventListener('change', syncComposerMenu);
@@ -1764,6 +2524,7 @@ export async function render(container, tabId, options = {}) {
     cancelAnimationFrame(headFrame);
     dockSlide?.cancel(); dockSlide = null;
     closeSessionMenu();
+    ownModelButton.close();      // open, it listens on the document and would hold this view until the next press
     closeDocumentsMenu?.(); closeConnectorsPopup();
     closeMediaViewer();
     activeWebCapture?.();
@@ -1775,7 +2536,14 @@ export async function render(container, tabId, options = {}) {
     closeBrowser();
     // A live microphone must never outlive the view that owns it.
     if (openMic) { openMic.stop(); openMic = null; }
-    disposeAnchor(); topBlur.dispose();
+    // A call in a chat does outlive it (the spec: the call goes on while you are elsewhere): only its bar leaves.
+    // This view's own bar and card only: a chat view drawn before this one was put away keeps its own.
+    ownCall.dispose(); if (chatCall === ownCall) chatCall = null; if (openCallCard === endedCard) openCallCard = null; callTranscript.remove();
+    document.removeEventListener('kairos:call-line', callLineSaid);
+    document.removeEventListener('kairos:chat-handoff', chatHandedOff);
+    document.removeEventListener('kairos:chat-call-reply', callReplySaid);
+    document.removeEventListener('kairos:chat-call-summary', callSummarySaved);
+    disposeAnchor(); topBlur.dispose(); if (activeBlur === topBlur) activeBlur = null;
     mountSubscriptions.forEach((unsub) => unsub());
     turnSubscriptions.forEach((unsub) => unsub());
     if (activeUnsubscribers === turnSubscriptions) activeUnsubscribers = [];
@@ -1786,12 +2554,15 @@ export async function render(container, tabId, options = {}) {
   // A view opened on a conversation goes straight to it: the New chat screen's welcome and default model menu (built for no
   // chat, and built again for this one a moment later) are skipped, and only drawn if the conversation does not open.
   holdNewChatScreen = !!options.sessionId;
+  // The conversation is asked for now, beside the list, not after it: openSession's own read shares this answer (api.js).
+  if (options.sessionId) api(`/api/sessions/${options.sessionId}`, { toast: false }).catch(() => {});
   try {
     await refreshSessions(sessionsList, messages);
     if (disposed || !container.isConnected) return cleanup;
     await refreshProjectPicker(sessionsList, messages);
     if (disposed || !container.isConnected) return cleanup;
     if (options.sessionId) await openSession(options.sessionId, sessionsList, messages);
+    else takeFiles(null, attachStrip);
   } finally { holdNewChatScreen = false; }
   if (disposed || !container.isConnected) return cleanup;
   if (options.sessionId && !activeSessionId) {
@@ -1809,16 +2580,17 @@ export async function render(container, tabId, options = {}) {
   if (/^[a-f0-9]{12}$/.test(options.openMake || '') && options.sessionId) openArtifact(options.sessionId, `/makes/${options.openMake}`, 'Make', null).catch(() => {});
   // Landed: from here on, gaining or losing messages dissolves the background.
   backdropInstant = false;
+  openView = ownView;
   main.dispatchEvent(new Event('kairos:chat-landed'));  // redesignChatParts.js mounts deferred New chat cards
   backdrop.ready.then(() => options.transitionReady?.());
 
   if (options.mobileDraft !== undefined) {
-    input.value = options.mobileDraft;
+    input.value = options.mobileDraft || input.value;
     input.dispatchEvent(new Event('input'));
     try {
       if (options.mobileModelEndpointId) {
         const session = await createSession({ preserveAttachments: true });
-        if (disposed || !container.isConnected) return cleanup;
+        if (disposed || !container.isConnected || activeSessionId !== session.id) return cleanup;
         await api(`/api/sessions/${session.id}/model`, { method: 'POST', body: JSON.stringify({ model_endpoint_id: options.mobileModelEndpointId }) });
         await refreshModelPicker(options.mobileModelEndpointId);
       }
@@ -1896,7 +2668,13 @@ function toggleMenu(menu, headerAnchor = null) {
   // Composer menus open clear of the whole prompt card, never over the text being typed.
   // 2.2.1: on phones the + menu also clears the whole composer (its last row was hidden under it) and may be taller.
   const phoneMenu = !matchMedia('(min-width: 769px)').matches && menu.id === 'overflow-menu';
-  fitMenu(menu, menu.parentElement, { prefer: menu.classList.contains('below') ? 'below' : 'above', gap: 8, cap: phoneMenu ? 460 : 320, keepSide: true, clear: (phoneMenu || matchMedia('(min-width: 769px)').matches) ? menu.closest('.chat-input-bar') : null });
+  // On Home the row under the bar opens its menus downward, 8 px under the chip, as the model card does (prompt bar spec),
+  // flipping up only when there is no room.
+  const underHome = !!menu.closest('.chat-under') && !!menu.closest('#chat-main')?.classList.contains('is-empty');
+  if (underHome) { fitMenu(menu, menu.parentElement, { prefer: 'below', gap: 8, cap: 320, keepSide: true }); focusFirstRow(menu); return; }
+  fitMenu(menu, menu.parentElement, { prefer: menu.classList.contains('below') ? 'below' : 'above', gap: 8, cap: phoneMenu ? 460 : menu.closest('.chat-phone-tools') ? 520 : 320, keepSide: true, clear: (phoneMenu || matchMedia('(min-width: 769px)').matches)
+    // A menu in the row under the bar (2.4.0 prompt bar: the permission pill) clears the bar above it too.
+    ? (menu.closest('.chat-input-bar') || (menu.closest('.chat-under') && menu.closest('.chat-composer-dock')?.querySelector('.chat-input-bar'))) : null });
   focusFirstRow(menu);
 }
 // A menu opened from the keyboard or the mouse puts focus on its first row (the checked one for a model), so the arrow keys work at once.
@@ -1928,7 +2706,9 @@ async function handleFilePicked(fileInput, attachStrip) {
   await stageFiles(files, attachStrip);
 }
 
-async function stageFiles(files, attachStrip) {
+// `from`: the chat the files were picked in. It may not be the open one by the time they are here: then they wait there.
+const openChatNow = () => ({ chat: activeSessionId, visit: chatVisit });
+async function stageFiles(files, attachStrip, from = openChatNow()) {
   let added = 0;
   for (const file of files) {
     const form = new FormData();
@@ -1939,7 +2719,8 @@ async function stageFiles(files, attachStrip) {
         staged.preview = URL.createObjectURL(file);
         staged.file = file;
       }
-      stagedAttachments.push(staged);
+      if (from.visit === chatVisit || from.chat === activeSessionId) stagedAttachments.push(staged);
+      else filesKept.set(from.chat, [...(filesKept.get(from.chat) || []), staged]);
       added += 1;
     } catch (e) {
       // Was a raw window.alert() — unstyleable OS chrome that blocked the
@@ -1947,7 +2728,7 @@ async function stageFiles(files, attachStrip) {
       toast(`Couldn't attach ${file.name}: ${e.message}`, "error");
     }
   }
-  renderAttachStrip(attachStrip);
+  renderAttachStrip(attachStrip.isConnected ? attachStrip : document.getElementById('attach-strip') || attachStrip);
   return added;
 }
 
@@ -1961,9 +2742,10 @@ async function captureScreenshot(attachStrip) {
     return;
   }
   try {
+    const from = openChatNow();
     const dataUrl = await window.jarvis.screenGrab.capture();
     if (!dataUrl) return;
-    await stageFiles([screenshotFile(dataUrl)], attachStrip);
+    await stageFiles([screenshotFile(dataUrl)], attachStrip, from);
   } catch (error) {
     toast(`Couldn't capture screen: ${error.message}`, "error");
   }
@@ -1990,9 +2772,17 @@ function imageDataUrl(file) {
 function renderAttachStrip(attachStrip) {
   attachStrip.innerHTML = "";
   for (const a of stagedAttachments) {
-    const chip = el("div", { class: "attach-chip" }, [el("span", { text: a.filename })]);
+    // A card (David, 2026-12-16): a tile (the picture, or the file's type), the name, and its size under it. The size is drawn
+    // from data-detail so the chip's one <span> stays the file name.
+    const chip = el("div", { class: "attach-chip", "data-detail": formatBytes(a.size) }, [el("span", { text: a.filename, title: a.filename })]);
+    if (!a.preview) {
+      const word = (/\.([a-z0-9]{1,4})$/i.exec(a.filename || '')?.[1] || 'file').toUpperCase();
+      const tile = el("i", { class: "attach-tile", "data-word": word, "aria-hidden": "true" });
+      tile.insertAdjacentHTML("beforeend", ICON_FILE_TILE);
+      chip.prepend(tile);
+    }
     if (a.preview) {
-      const preview = el("button", { type: "button", class: "attach-chip-preview-button",
+      const preview = el("button", { type: "button", class: "attach-chip-preview-button attach-tile",
         title: "Preview image", "aria-label": `Preview ${a.filename}` });
       preview.append(el("img", { src: a.preview, alt: "", class: "attach-chip-preview" }));
       preview.addEventListener("click", () => openMediaViewer([{ kind: "image", name: a.filename, src: a.preview }], 0, { opener: preview }));
@@ -2135,7 +2925,7 @@ async function openWorkspaceModal(opener = document.activeElement) {
     if (!activeSessionId) return;
     const res = await api(`/api/sessions/${activeSessionId}/workspace`, { method: "POST", body: JSON.stringify({ path: workspaceCurPath }) });
     dialog.close();
-    syncWorkspacePill(res.workspace_dir);
+    syncWorkspacePill(res.workspace_dir); refreshWorkspace(activeSessionId);
   });
   const session = activeSessionId ? await api(`/api/sessions/${activeSessionId}`) : null;
   if (!dialog.panel.isConnected) return;
@@ -2158,7 +2948,7 @@ function syncWorkspacePill(path) {
     e.stopPropagation();
     if (!activeSessionId) return;
     await api(`/api/sessions/${activeSessionId}/workspace`, { method: "POST", body: JSON.stringify({ path: null }) });
-    syncWorkspacePill(null);
+    syncWorkspacePill(null); refreshWorkspace(activeSessionId);
   });
   pill.appendChild(clearBtn);
   slot.appendChild(pill);
@@ -2231,8 +3021,9 @@ function wireMic(micBtn, input) {
 
     // Starting: check the model is actually there before opening the mic, so
     // the failure arrives before recording rather than after.
+    const asked = turn;
     const status = await getSpeechStatus();
-    if (disposed) return;
+    if (disposed || asked !== turn) return;   // cancelled, or another chat opened, while it was asked
     if (!status || !status.engine_available) {
       toast('Speech recognition is not available in this build.', 'error');
       return;
@@ -2243,9 +3034,9 @@ function wireMic(micBtn, input) {
     }
     const mine = ++turn;
     const words = dictationDraft(input);
-    // Live words only on the warm GPU recognizer (liveRecognition, Open Mic's rule); elsewhere nothing shows until Stop.
+    // Live words are new in 2.4.0: behind host feature chat_calls, as the rest of the call work.
     const listening = liveDictation({ onWords: text => { if (mine === turn) words.interim(text); },
-      recognize: liveRecognition });
+      recognize: async () => ((await chatCallsOn()) ? liveRecognition() : null) });
     const active = createRecorder({ onLevel: level => micBtn.style.setProperty('--mic-level', level.toFixed(2)), onPcm: pcm => listening.push(pcm) });
     try {
       await active.start();
@@ -2280,6 +3071,8 @@ function wireMic(micBtn, input) {
 // then folded into a summary server-side so a long exchange does not occupy
 // the whole context window.
 let openMic = null;
+let chatCall = null;       // this chat view's call bar (chatCall.js), while the view is mounted
+let openCallCard = null;   // draws a finished call's card, bound to this view's transcript side card
 
 export function isOpenMicActive() { return !!openMic; }
 
@@ -2346,7 +3139,7 @@ async function setOpenMic(active, button) {
     // separate control that would duplicate this one.
     if (!activeSessionId) {
       try {
-        await createSession();
+        if ((await createSession()).id !== activeSessionId) return;   // another tab was pressed meanwhile: nobody listens there
       } catch (error) {
         toast(`Couldn't start chat: ${error.message}`, 'error');
         return;
@@ -2406,6 +3199,8 @@ async function setOpenMic(active, button) {
 // Claude included, is a real endpoint the user added in Settings > Add
 // Models; an empty list means truly nothing's configured yet.
 const NO_MODEL_LABEL = "Set up a model";
+// The list only failed to load: nothing says that no model is connected.
+const UNREAD_LABEL = "Models could not be read";
 
 // With no model connected, Home and Chat ask once per run in a popup (David, 2026-12-10: it was a card
 // pinned to the top of the page). "Not now" leaves it to the model menu's own "Set up a model". Asked is kept for this
@@ -2454,8 +3249,11 @@ function setupChatModel() {
 const COMPACT_SHOW_THRESHOLD = 70;
 
 let contextShownFor = null;
+// The open chat's context in use, for the + card's Compact row.
+let plusContextPercent = null;
 function paintContext(sessionId, reading) {
   contextShownFor = reading ? sessionId : null;
+  plusContextPercent = reading?.percent ?? null;
   document.dispatchEvent(new CustomEvent(CONTEXT_EVENT, { detail: { reading } }));
 }
 
@@ -2489,7 +3287,15 @@ async function refreshContextMeter(sessionId) {
 // The usage meter (Session Usage and Model Tracking, unit 1): the Model usage popover's Chat details, with this chat's recorded
 // figures and a Compact button. Read fresh on every open; a stale reading is never painted onto another chat.
 let closeUsageMeter = null;
-async function toggleUsageMeter(pill) {
+let usageDetails = null;   // usageScreens.js mountChatDetails, set while host feature usage_screens is on
+function toggleUsageMeter(pill) {
+  if (usageDetails) usageDetails.open();
+  else return openUsageMeter(pill);
+}
+
+// The recorded figures: Chat details itself while usage_screens is off, else what its "Model and compaction details" and
+// "View session usage" open, beside the button pressed.
+async function openUsageMeter(pill) {
   if (closeUsageMeter) { closeUsageMeter(); return; }
   const sessionId = activeSessionId;
   if (!sessionId) return;
@@ -2508,6 +3314,7 @@ async function toggleUsageMeter(pill) {
   pill.setAttribute('aria-expanded', 'true');
   menu.append(el('p', { class: 'usage-meter-empty', text: "Reading this chat's usage…" }));
   document.body.append(menu);
+  if (pill.closest('.side-panel')) { menu.tabIndex = -1; menu.focus({ preventScroll: true }); }   // one Escape closes this, not the panel behind it too
   // A phone gets a full sheet (Hermes mobile's Session Details); a wider window a popover by the pill.
   const place = () => matchMedia('(max-width: 768px)').matches ? menu.classList.add('is-sheet')
     : fitMenu(menu, pill, { prefer: 'above', fixed: true, cap: 560 });
@@ -2546,8 +3353,8 @@ async function runCompact(button) {
   button.title = 'Compacting…';
   label.textContent = 'Compacting…';
   try {
-    await api('/api/chat/compact', { method: 'POST', body: JSON.stringify({ session_id: sessionId }) });
-    toast('Chat compacted. The full conversation is still above.', 'success');
+    const done = await api('/api/chat/compact', { method: 'POST', body: JSON.stringify({ session_id: sessionId }) });
+    toast(`Chat compacted. The full conversation is still above.${compactWaits(done)}`, 'success');
     if (activeSessionId === sessionId) {
       const sessionsList = document.getElementById('sessions-list');
       const messages = document.getElementById('chat-messages');
@@ -2579,6 +3386,7 @@ function syncChatBusy(busy) {
     send.disabled = false;
     paintSend(send, busy);  // chatComposerBar.js: the icon is swapped only when the mode really changes
   }
+  modelButton?.update({ disabled: busy });
   if (busy) document.querySelectorAll('.model-picker-menu').forEach(m => m.classList.add('hidden'));
 }
 
@@ -2598,23 +3406,50 @@ async function loadModelCatalog(endpoint) {
 const signInLabel = ep => ep.sign_in && !String(ep.name || '').includes(ep.sign_in) ? ep.sign_in : '';
 
 let modelPickerGeneration = 0;
+// The chat's effort knob and what a pick does for the model shown (refreshModelPicker sets it).
+// modelCardGroups, modelCardAll and modelCardPick: the model card's rows (newest, every model) and what a pick does; openAllModels: the full menu.
+let modelButton = null, effortPick = null, modelCardGroups = null, modelCardAll = null, modelCardPick = null, openAllModels = null;
 // The header's height as last written on a chat page (renderChat's observer).
 const shownHeights = { head: '' };
+// The connections as they last came, and the chat and model the button shows. While the list is on its way (it is shared, and a page does
+// not wait for it) the button says this chat's own model when it is known from before, and nothing when it is not: never the model of the
+// chat before, and never that there is none.
+const MODEL_LIST = "/api/models/choices";
+let knownConnections = null, modelShown = '', chosen = null;   // chosen: the chat's own connection, model and effort
+if (typeof document !== 'undefined') document.addEventListener('kairos:models-changed', () => { knownConnections = null; });
+function modelNotYet(menu) {
+  if (!menu) return;
+  modelShown = menu.builtKey = '';   // the button is no chat's now: whoever comes next, the chat before included, paints it anew
+  document.getElementById("model-picker-mark")?.replaceChildren();
+  const label = document.getElementById("model-picker-label");
+  label.replaceChildren(); label.closest('button').title = '';
+  activeChatBot?.setMark('');
+  modelButton?.update({ mark: '', name: '', levels: [], current: null, defaultEffort: '', setup: false, choose: false, disabled: true });
+}
 async function refreshModelPicker(currentEndpointId, modelOverride = null, modelEffort = null) {
   const generation = ++modelPickerGeneration;
   const label = document.getElementById("model-picker-label");
   const menu = document.getElementById("model-picker-menu");
   if (!label || !menu) return;
   const sessionId = activeSessionId;
+  chosen = { sessionId, endpointId: currentEndpointId, modelOverride, modelEffort };
   document.dispatchEvent(new CustomEvent(MODEL_EVENT, { detail: { endpointId: currentEndpointId || null } }));  // the usage ring follows the model
-  const endpoints = await apiRecent("/api/models/choices").catch(() => []);
+  const wanted = JSON.stringify([sessionId, currentEndpointId || null, modelOverride]);
+  if (!atHand(MODEL_LIST) && modelShown !== wanted) {
+    modelNotYet(menu);
+    const mine = knownConnections?.find(item => item.id === currentEndpointId), name = mine && (modelOverride === null || modelOverride === mine.model) && (mine.model || mine.name);
+    if (name) modelButton?.update({ mark: mine.mark || '', name });
+  }
+  const listed = await apiRecent(MODEL_LIST).catch(() => null);
+  const unread = !Array.isArray(listed), endpoints = unread ? [] : listed;
+  if (!unread) knownConnections = listed;
   if (generation !== modelPickerGeneration || sessionId !== activeSessionId || !menu.isConnected) return;
   // Focus is restored after a rebuild, so choosing a connection with the
   // keyboard lands on its versions rather than dropping focus to the page.
   const hadFocus = menu.contains(document.activeElement);
   // The same chat, model and connections as the menu was last built for in full: it stands as it is (2026-12-11). A chat
   // opening asked for it two or three times, and each rebuild made the browser work out the whole menu again.
-  const builtKey = JSON.stringify([sessionId, currentEndpointId || null, modelOverride, modelEffort, endpoints]);
+  const builtKey = JSON.stringify([sessionId, currentEndpointId || null, modelOverride, modelEffort, listed]);
   if (menu.builtKey === builtKey && menu.firstChild) {
     syncChatBusy(chatStream.getInFlight(activeSessionId)?.status === 'processing');
     return;
@@ -2622,10 +3457,10 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
   menu.builtKey = '';
   menu.dispatchEvent(new Event('kairos:model-menu-rebuilt'));
   menu.replaceChildren();
-  if (!endpoints.length) promptModelSetup();
+  if (!unread && !endpoints.length) promptModelSetup();
 
   // -- connections
-  menu.appendChild(el("div", { class: "model-picker-heading", text: endpoints.length ? "Connection" : "No models yet. Set up a model." }));
+  menu.appendChild(el("div", { class: "model-picker-heading", text: endpoints.length ? "Connection" : unread ? "The models could not be read. Try again." : "No models yet. Set up a model." }));
   const connectionList = el("div", { class: "model-connection-list" });
   menu.appendChild(connectionList);
   for (const ep of endpoints) {
@@ -2643,9 +3478,7 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
         // and this used to `return` — so the dropdown listed every model and
         // silently ignored every click (David, 2026-09-04). Create the session
         // the same way sendMessage() lazily does, then apply the choice.
-        if (!activeSessionId) await createSession({ preserveAttachments: true });
-        if (!activeSessionId) return; // creation genuinely failed
-        const target = activeSessionId;
+        const target = activeSessionId || (await createSession({ preserveAttachments: true })).id;   // its own, also when another tab was pressed meanwhile
         try {
           await api(`/api/sessions/${target}/model`, { method: "POST", body: JSON.stringify({ model_endpoint_id: ep.id }) });
           // The menu stays open on the chosen connection's versions.
@@ -2694,11 +3527,57 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
     if (version) label.append(el('span', { class: 'model-label-sep', text: ' · ' }), el('span', { class: 'model-label-version', text: version }));
     label.closest('button').title = label.textContent;
   };
-  setLabel(ep ? ep.name : endpoints.length ? 'Choose model' : NO_MODEL_LABEL);
-  const setupItem = () => el("button", { type: "button", class: "model-picker-item model-add-item", text: "Set up a model",
-    onclick: () => { closeMenu(menu); setupChatModel(); } });
+  setLabel(ep ? ep.name : unread ? UNREAD_LABEL : endpoints.length ? 'Choose model' : NO_MODEL_LABEL);
+  const readAgain = () => refreshModelPicker(currentEndpointId, modelOverride, modelEffort);
+  const setupItem = () => el("button", { type: "button", class: "model-picker-item model-add-item", text: unread ? "Try again" : "Set up a model",
+    onclick: () => { if (unread) { readAgain(); return; } closeMenu(menu); setupChatModel(); } });
 
   const selectable = ep && ['claude_cli', 'codex_cli', 'antigravity_cli', 'api'].includes(ep.kind);
+  effortPick = null;
+  // The model card (2.4.0 prompt bar): every connection with the newest model of each family; the one in use is checked.
+  // A connection with no model list shows its one model. The last row opens the full menu (David 2026-12-15: "All models").
+  const busyNow = () => chatStream.getInFlight(activeSessionId)?.status === 'processing';
+  let cardModelId = '';
+  // `every`: the card's All models face (David, 2026-12-18), older models too, in the catalog's order.
+  const cardGroups = async (every = false) => {
+    const lists = await Promise.all(endpoints.map(async other =>
+      ['claude_cli', 'codex_cli', 'antigravity_cli', 'api'].includes(other.kind) ? loadModelCatalog(other) : []));
+    return endpoints.map((other, at) => {
+      const here = other.id === ep?.id;
+      const catalog = lists[at] || [];
+      const items = catalog.length
+        ? (every ? catalog : newestPerFamily(catalog, here ? cardModelId : '')).map(m => ({ key: `${other.id}:${m.id}`, endpointId: other.id, model: m.id,
+          name: m.display_name || m.id, mark: other.mark, current: here && !!cardModelId && (m.id === cardModelId || m.alias === cardModelId) }))
+        : [{ key: other.id, endpointId: other.id, name: other.model || other.name, mark: other.mark, current: here }];
+      // A model in use that the list does not carry (a custom ID) still shows, checked, at the top of its connection.
+      if (here && catalog.length && !items.some(item => item.current)) {
+        items.unshift({ key: `${other.id}:${cardModelId || 'default'}`, endpointId: other.id, model: cardModelId || undefined,
+          name: cardModelId || other.model || other.name, mark: other.mark, current: true });
+      }
+      return { label: [other.name, signInLabel(other)].filter(Boolean).join(' · '), items };
+    });
+  };
+  const unreadRows = () => Object.assign([{ label: 'Models', note: 'The models could not be read.' }, { action: true, label: 'Try again', onClick: readAgain }], { only: true });
+  modelCardGroups = () => (unread ? unreadRows() : cardGroups(false));
+  // The full list ends with More options: the full menu's custom model ID, sign-ins and set-up stay one click away.
+  modelCardAll = async () => unread ? unreadRows() : [...await cardGroups(true), { action: true, label: 'More options', className: 'mep-full-menu', onClick: () => openAllModels?.() }];
+  modelCardPick = async item => {
+    if (busyNow()) return;
+    const target = activeSessionId || (await createSession({ preserveAttachments: true })).id;
+    const body = { model_endpoint_id: item.endpointId, effort: null };
+    if (item.model !== undefined) body.model_override = item.model;
+    try {
+      const result = await api(`/api/sessions/${target}/model`, { method: 'POST', body: JSON.stringify(body) });
+      if (activeSessionId === target) await refreshModelPicker(item.endpointId, result.model_override ?? null, result.effort ?? null);
+    } catch (_) { /* api() shows the reason */ }
+  };
+  activeChatBot?.setMark(ep?.mark || '');
+  // A model of the chat's own is named once its connection's catalog is read (below), not the connection's usual one until then.
+  const ownModel = selectable && modelOverride !== null && modelOverride !== ep.model;
+  if (modelShown !== wanted) modelShown = '';
+  modelButton?.update({ mark: ep?.mark || '', name: ownModel ? (modelShown ? undefined : '') : ep ? (ep.model || ep.name) : unread ? UNREAD_LABEL : endpoints.length ? 'Choose model' : NO_MODEL_LABEL,
+    levels: [], current: null, defaultEffort: '', setup: !unread && !endpoints.length, choose: unread || (!ep && !!endpoints.length), disabled: busyNow() });
+  modelButton?.refreshModels();
   if (!selectable) {
     if (ep) {
       menu.append(el('div', { class: 'model-version-section' }, [el('div', { class: 'model-catalog-list' }, [
@@ -2712,6 +3591,7 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
     if (hadFocus) (menu.querySelector('.model-picker-item.active') || menu.querySelector('.model-picker-item'))?.focus();
     menu.dispatchEvent(new Event('kairos:model-menu-updated'));
     syncChatBusy(chatStream.getInFlight(activeSessionId)?.status === 'processing');
+    modelShown = wanted;
     // Built in full: the same chat, model and connections reuse it (this path used to leave the key unset, so every
     // open of such a chat built the menu again).
     if (generation === modelPickerGeneration) menu.builtKey = builtKey;
@@ -2724,10 +3604,12 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
   const catalog = await loadModelCatalog(ep);
   if (generation !== modelPickerGeneration || sessionId !== activeSessionId || !menu.isConnected) return;
   const known = catalog.find(m => m.id === effectiveModel || m.alias === effectiveModel) || null;
+  cardModelId = known ? known.id : effectiveModel;
+  modelButton?.refreshModels();  // a card read before the model in use was known would check nothing
   const versionText = ((known ? known.display_name : effectiveModel) || 'CLI default') + (modelEffort ? ` · ${modelEffort}` : '');
   setLabel(ep.name, versionText);
 
-  const save = async (value, effort = null) => {
+  const save = async (value, effort = null, quiet = false) => {
     if (activeSessionId !== sessionId || chatStream.getInFlight(sessionId)?.status === 'processing') return;
     try {
       const result = await api(`/api/sessions/${sessionId}/model`, {
@@ -2737,7 +3619,7 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
       if (activeSessionId === sessionId) {
         closeMenu(menu);
         await refreshModelPicker(ep.id, result.model_override, result.effort ?? null);
-        toast('Model updated for this chat', 'success');
+        if (!quiet) toast('Model updated for this chat', 'success');
       }
     } catch (_) { /* keep the menu open on error — api() shows the reason */ }
   };
@@ -2783,7 +3665,12 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
   // are actually known; a custom/unlisted ID gets no effort row rather
   // than a guessed one, since the server would reject an unadvertised
   // value anyway (core/model_catalog.py's validate_effort).
-  if (known && known.supported_efforts.length) {
+  // On desktop the model button's popup is the effort control (2.4.0 prompt bar); the phone's model sheet keeps its row here.
+  modelButton?.update({ mark: ep.mark || '', name: known ? known.display_name : (effectiveModel || ep.name), levels: known ? known.supported_efforts : [],
+    current: modelEffort ?? null, defaultEffort: known?.default_effort || '', setup: false, choose: false, disabled: busyNow() });
+  modelShown = wanted;
+  effortPick = effort => save(modelOverride, effort, true);
+  if (known && known.supported_efforts.length && matchMedia('(max-width: 768px)').matches) {
     const effortRow = el('div', { class: 'model-effort-row', role: 'group', 'aria-label': 'Reasoning' },
       [el('span', { class: 'model-effort-label', text: 'Reasoning' })]);
     effortRow.dataset.defaultEffort = known.default_effort || '';
@@ -2867,7 +3754,7 @@ async function refreshProjectPicker(sessionsList, messages) {
     text: "All Chats",
     onclick: () => {
       closeMenu(menu);
-      activeProjectFilter = null;
+      activeProjectFilter = null; newChatProject = undefined;
       if (!activeSessionId) noteRoute('chat', {}, { replace: true });
       label.textContent = "All Chats";
       if (gearBtn) gearBtn.style.display = "none";
@@ -2880,7 +3767,7 @@ async function refreshProjectPicker(sessionsList, messages) {
     item.appendChild(el("span", { text: project.name }));
     item.addEventListener("click", () => {
       closeMenu(menu);
-      activeProjectFilter = project.id;
+      activeProjectFilter = project.id; newChatProject = undefined;
       if (!activeSessionId) noteRoute('chat', { projectId: project.id }, { replace: true });
       label.textContent = project.name;
       if (gearBtn) gearBtn.style.display = "";
@@ -2913,7 +3800,8 @@ let accountIsAdmin = false;
 
 // project === null means "create" — everything else here handles both
 // modes with the same panel rather than a separate creation form.
-async function openProjectModal(project, opener = document.activeElement) {
+// `onSaved(project)`: told once the project is saved (the Project menu under the prompt bar picks a new one).
+async function openProjectModal(project, opener = document.activeElement, { onSaved } = {}) {
   const wasNew = !project;
   const nameInput = el("input", { class: "workspace-path-input", placeholder: "Project name", "aria-label": "Project name" });
   const instructionsInput = el("textarea", { class: "workspace-path-input", rows: "3", placeholder: "Custom instructions every chat in this project should follow (optional)", "aria-label": "Project instructions" });
@@ -2946,24 +3834,38 @@ async function openProjectModal(project, opener = document.activeElement) {
   deleteBtn.style.display = project ? "" : "none";
 
   // Only an admin sees the folder: an existing project reads it (403 for anyone else), a new one asks the account.
-  const [allDocs, folder] = await Promise.all([api("/api/documents").catch(() => []),
-    project ? api(`/api/projects/${project.id}/folder`).catch(() => null) : Promise.resolve(accountIsAdmin ? { workspace_dir: null } : null)]);
-  if (!dialog.panel.isConnected) return;
-  if (folder) { savedFolder = folder.workspace_dir || null; folderInput.value = savedFolder || ""; folderRow.hidden = false; }
+  // Save and Delete work from the moment the dialog shows: a Save pressed while the Library documents and the folder
+  // are still loading waits for them, so a quick click is never lost.
   const checks = {};
-  if (allDocs.length === 0) {
-    docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
-  }
-  for (const doc of allDocs) {
-    const cb = el("input", { type: "checkbox" });
-    cb.checked = !!(project && project.document_ids.includes(doc.id));
-    checks[doc.id] = cb;
-    docsBody.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [cb, el("span", { text: doc.title })]));
-  }
+  let docsRead = true;   // a Library that did not answer: Save then leaves the linked documents as they are
+  const loaded = Promise.all([api("/api/documents").catch(() => { docsRead = false; return []; }),
+    project ? api(`/api/projects/${project.id}/folder`).catch(() => null) : Promise.resolve(accountIsAdmin ? { workspace_dir: null } : null)])
+    .then(([allDocs, folder]) => {
+      if (!dialog.panel.isConnected) return;
+      if (folder) { savedFolder = folder.workspace_dir || null; folderInput.value = savedFolder || ""; folderRow.hidden = false; }
+      if (!docsRead) docsBody.appendChild(el("div", { class: "workspace-empty", role: "status", text: "The Library could not load." }));
+      else if (allDocs.length === 0) {
+        docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
+      }
+      for (const doc of allDocs) {
+        const cb = el("input", { type: "checkbox" });
+        cb.checked = !!(project && project.document_ids.includes(doc.id));
+        checks[doc.id] = cb;
+        docsBody.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [cb, el("span", { text: doc.title })]));
+      }
+    });
 
+  let saving = false;
   saveBtn.onclick = async () => {
     const name = nameInput.value.trim();
     if (!name) { toast("Project name is required", "error"); return; }
+    if (saving) return;
+    saving = true;
+    try { await save(name); } finally { saving = false; }
+  };
+  const save = async name => {
+    await loaded;
+    if (!dialog.panel.isConnected) return;
     const instructions = instructionsInput.value.trim();
     const saved = project
       ? await api(`/api/projects/${project.id}`, { method: "PATCH", body: JSON.stringify({ name, instructions }) })
@@ -2985,14 +3887,15 @@ async function openProjectModal(project, opener = document.activeElement) {
     // Reconcile document membership against whatever was checked — cheap
     // enough to just diff against the saved state rather than track dirty
     // checkboxes individually.
-    const wantedIds = Object.entries(checks).filter(([, cb]) => cb.checked).map(([id]) => id);
     const hadIds = project ? project.document_ids : [];
+    const wantedIds = docsRead ? Object.entries(checks).filter(([, cb]) => cb.checked).map(([id]) => id) : hadIds;
     await Promise.all([
       ...wantedIds.filter((id) => !hadIds.includes(id)).map((id) => api(`/api/projects/${saved.id}/documents/${id}`, { method: "POST" })),
       ...hadIds.filter((id) => !wantedIds.includes(id)).map((id) => api(`/api/projects/${saved.id}/documents/${id}`, { method: "DELETE" })),
     ]);
 
     dialog.close();
+    if (onSaved) { await onSaved(saved); return; }
     const sessionsList = document.getElementById("sessions-list");
     const messages = document.getElementById("chat-messages");
     if (sessionsList && messages) {
@@ -3198,6 +4101,7 @@ function showSessionMenu(x, y, session, item, sessionsList, messages) {
         })) });
       } },
       ...(sideItem ? [{ label: 'Open side by side', icon: '\u25eb', run: invoke(sideItem) }] : []),
+      ...(!session.forge && archiveIsOn() ? [{ label: 'Archive', svg: ARCHIVE_ICONS.archive, run: () => archiveChats([session]) }] : []),
       { label: 'Delete', icon: '\u00d7', danger: true, run: invoke(deleteItem) },
     ] });
     return;
@@ -3263,15 +4167,35 @@ export function startRename(item, session, sessionsList, messages, refresh = () 
   input.addEventListener("click", (e) => e.stopPropagation());
 }
 
+// Where the person is when something begins that takes a moment. `still(chat)`: the same window tab, and that chat (null: the New chat
+// screen) in this very page. The page alone does not say it: a tab of another chat puts that one in it.
+function placeNow(messages) {
+  const tab = activeTab(), here = () => !!messages?.isConnected && activeTab()?.id === tab?.id;
+  return { tab, here, still: chat => here() && activeSessionId === chat };
+}
+// Makes the chat, and opens it where it was asked for. Another tab, chat or page chosen meanwhile stays: then the tab it was asked for in
+// holds the new chat, and `activeSessionId` is not the one returned.
 async function createSession({ preserveAttachments = false } = {}) {
+  const page = document.getElementById("chat-messages"), at = placeNow(page), from = activeSessionId, startMode = newChatModeShown();
   const draftFiles = preserveAttachments ? stagedAttachments : [];
   const draftReferences = preserveAttachments && isPhoneShell() ? chatReferences?.getSelected() || [] : [];
   // A chat created while a project is selected joins it automatically
   // (David's ask 2026-09-12, matching Claude/ChatGPT's "new chat inside
   // this project" behavior), at creation, so it starts in the project's
   // folder when it has one (PJ1, 2026-12-05).
-  const session = await api("/api/sessions", { method: "POST", body: JSON.stringify(activeProjectFilter ? { project_id: activeProjectFilter } : {}) });
+  const startIn = newChatProjectId();
+  const session = await api("/api/sessions", { method: "POST", body: JSON.stringify(startIn ? { project_id: startIn } : {}) });
+  newChatProject = undefined;
+  // Home's mode (Full access unless changed there): the chat starts with it, through the pill's own route.
+  if (startMode === 'auto') {
+    await api(`/api/sessions/${session.id}/permission-mode`, { method: 'POST', body: JSON.stringify({ mode: 'auto' }) })
+      .then(result => { session.permission_mode = result.mode; }).catch(() => {});
+  }
+  const inItsTab = () => { if (at.tab) readdressTab(at.tab.id, at.tab.route, formatRoute('chat', { sessionId: session.id }), { title: session.title }); return session; };
+  if (page && !at.still(from)) return inItsTab();
+  const carry = !activeSessionId;   // words typed before the chat existed go along with it
   activeSessionId = session.id;
+  chatDraft?.open(session.id, { carry }); session.carried = carry;
   setArtifactContext(session.id);
   renderQueue();
   const sessionsList = document.getElementById("sessions-list");
@@ -3279,8 +4203,10 @@ async function createSession({ preserveAttachments = false } = {}) {
   // The chat exists either way; it is shown only if the Chat view is still on screen after the wait.
   if (!sessionsList || !messages) return session;
   await refreshSessions(sessionsList, messages);
+  if (!at.still(session.id)) return inItsTab();
   if (preserveAttachments) stagedAttachments = [];
   await openSession(session.id, sessionsList, messages);
+  if (!at.still(session.id)) return inItsTab();
   if (preserveAttachments && activeSessionId === session.id && messages.isConnected) {
     stagedAttachments = draftFiles;
     renderAttachStrip(document.getElementById('attach-strip'));
@@ -3289,7 +4215,41 @@ async function createSession({ preserveAttachments = false } = {}) {
   return session;
 }
 
-async function openSession(sessionId, sessionsList, messages) {
+// The call goes on while the person is elsewhere: the chat comes back where they were reading.
+const keepPlace = messages => leaveReadingPlace(messages.dataset.sessionId, messages, liveChatCall()?.sessionId === messages.dataset.sessionId);
+
+// A chat's saved messages, or an error when Kairos does not answer in time.
+async function readSession(sessionId) {
+  let giveUp = 0;
+  try {
+    return await Promise.race([api(`/api/sessions/${sessionId}`, { toast: false }),
+      new Promise((_, reject) => { giveUp = setTimeout(() => reject(Object.assign(new Error('Kairos did not answer.'), { unanswered: true })), OPEN_GIVE_UP_MS); })]);
+  } finally { clearTimeout(giveUp); }
+}
+const chatIsGone = error => /^40[0134]:|^410:/.test(error?.message || '');
+
+// Another window tab was pressed (app.js tabFade): a chat still being read for the page that is left stops there. Its answer, however
+// late, draws nothing, writes no address and goes nowhere.
+let tabChanges = 0;
+document.addEventListener('kairos:tab-change', () => { tabChanges += 1; });
+async function openSession(sessionId, sessionsList, messages, { eager = EAGER_MESSAGES, late = false, keep = false } = {}) {
+  // The chat on the screen, read again: it stays as it is, its live reply and its call with it, until the answer is there. No answer:
+  // it goes on as it was, and that is said.
+  let reading = null;
+  const begun = tabChanges, stale = () => !messages.isConnected || activeSessionId !== sessionId || begun !== tabChanges;
+  if (activeSessionId === sessionId && messages.dataset.sessionId === sessionId && messages.childElementCount && !isOpening()) {
+    reading = readSession(sessionId);
+    const error = await reading.then(() => null, failure => failure);
+    if (stale()) return;
+    if (error && !chatIsGone(error)) { toast('This chat could not be refreshed.', 'error'); return; }
+  }
+  // Kairos reads it again of itself (`arrived`): what the person picked for the next message meanwhile, and where they read, stay.
+  keep &&= !!reading;
+  const chosen = keep && chatReferences?.getSelected() || [];
+  if (keep) { setFilesAside(sessionId); leaveReadingPlace(sessionId, messages, true); }
+  const another = activeSessionId !== sessionId;   // not a chat just made from this very prompt, or this one read again
+  if (another) { chatVisit += 1; setFilesAside(activeSessionId); openView?.leave(); }
+  if (messages.dataset.sessionId !== sessionId) keepPlace(messages);
   activeTimeline?.reset();
   activeJump?.reset();
   closeMediaViewer();
@@ -3297,7 +4257,7 @@ async function openSession(sessionId, sessionsList, messages) {
   closeChatFiles();
   closeChatWorkspace();
   closeChatComputer();
-  chatReferences?.clear();
+  chatReferences?.clear(); chosen.forEach(ref => chatReferences?.add(ref));
   // Disposed on session switch, not carried across: the pane belongs to the
   // conversation it was opened from, and in the desktop app leaving it
   // running would keep a native view (and its scripts and audio) alive over
@@ -3306,28 +4266,45 @@ async function openSession(sessionId, sessionsList, messages) {
   activeUnsubscribers.forEach(unsub => unsub());
   activeUnsubscribers.length = 0;
   hideChatApproval();
+  composerRefs?.fitHost?._cancelFit?.();   // the "too big" card belongs to the chat it was asked in
   activeSessionId = sessionId;
+  chatCall?.letGo();   // the call of the chat before: the floating call has it now, not only once this chat has answered
+  chatDraft?.open(sessionId);
   setArtifactContext(sessionId);
   mainOpened(sessionId);
   // A queue whose reply finished while this chat was not on screen waits
   // for Resume rather than sending on its own.
   if (queuedBySession.get(sessionId)?.length && chatStream.getInFlight(sessionId)?.status !== 'processing') pausedQueues.add(sessionId);
   renderQueue();
-  clearStagedAttachments();
   const attachStrip = document.getElementById("attach-strip");
-  if (attachStrip) attachStrip.innerHTML = "";
+  if (another || keep) takeFiles(sessionId, attachStrip);
+  else { clearStagedAttachments(); if (attachStrip) attachStrip.innerHTML = ""; }
   [...sessionsList.children].forEach((c) => c.classList.remove("active"));
   let session;
-  try { session = await api(`/api/sessions/${sessionId}`, { toast: false }); }
+  const opening = () => { if (!reading && !stale()) showOpening(messages, sessionId); };
+  // Built for a window tab: the page before stayed while this chat was awaited (app.js tabFade). Not here yet, it says so at once.
+  late ||= document.documentElement.classList.contains('wt-fade-wait') && !warmValue(`/api/sessions/${sessionId}`);
+  if (late) opening();
+  const soon = late ? 0 : setTimeout(opening, OPEN_QUIET_MS);
+  try { session = await (reading || readSession(sessionId)); }
   catch (error) {
     // A chat that is gone, or is another account's (an old address, Back to a deleted chat): Chats, with a note.
-    if (!messages.isConnected || activeSessionId !== sessionId) return;
+    if (stale()) return;
+    // Anything else (no connection, a server in trouble, no answer) is said where the chat would be, and can be tried again.
+    if (!chatIsGone(error)) {
+      clearTimeout(soon);
+      showOpening(messages, sessionId, { failed: error.unanswered ? 'This chat did not open: Kairos is not answering.' : 'This chat could not be opened.',
+        again: () => { clearSharedReads(); openSession(sessionId, sessionsList, messages, { eager, late: true }); } });
+      return;
+    }
+    holdComposer(false);
     activeSessionId = null; setArtifactContext(null);
     toast('That chat is gone or is not in this account.');
     document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'chat', navHistory: 'replace' } }));
     return;
-  }
-  if (!messages.isConnected || activeSessionId !== sessionId) return;
+  } finally { clearTimeout(soon); }
+  if (stale()) return;
+  holdComposer(false);
   // Its own place for a Forge or bot chat; the address is replaced, not added to, so Back does not bounce here.
   if (session.forge) {
     document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'forgeSession', sessionId, navHistory: 'replace' } }));
@@ -3342,22 +4319,44 @@ async function openSession(sessionId, sessionsList, messages) {
   // The address is this chat's (router.js): a chat opened from the list, a new chat or a fork pushes it.
   noteRoute('chat', { sessionId }, { title: session.title || '' });
   syncPermissionMode(session.permission_mode);
+  activeArchiveBar?.show({ ...session, id: sessionId });
+  activeChatBot?.show({ ...session, id: sessionId });
   stopLazyBodies(); stopLazyBodies = () => {};
   messages.innerHTML = "";
   messages.dataset.sessionId = sessionId;
+  chatCall?.attach();   // a call that is on in this chat takes the prompt bar again
   // A header change typed in words is one line; only the newest such line can still undo (2026-11-30).
+  const answererLines = session.messages.filter(msg => msg.kind === 'answerer' && msg.answerer);
   const lastControl = session.messages.map(msg => msg.kind).lastIndexOf('text_control');
+  // A finished call shows as its one card: its spoken lines are saved (the model reads them) but not listed.
+  const endedCalls = new Set(openCallCard ? session.messages.filter(msg => msg.call_summary_id).map(msg => String(msg.call_summary_id)) : []);
   session.messages.forEach((msg, index) => {
+    if (msg.call_line && endedCalls.has(String(msg.call_id))) return;
     if (msg.kind === 'text_control' && msg.role === 'assistant') {
       const card = el('div', { class: 'msg assistant' });
       card.dataset.ts = String(msg.ts || Date.now() / 1000);
       messages.appendChild(textControlLine(card, { ...(msg.text_control || {}), line: msg.content }, sessionId, { live: index === lastControl }));
       return;
     }
-    messages.appendChild(messageCard(msg.role, msg.content, msg.ts, msg.status,
-      (msg.image_attachment_ids || []).map(id => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(id)}`), msg,
-      { defer: index < session.messages.length - EAGER_MESSAGES }));
+    if (msg.kind === 'answerer' && msg.answerer && activeChatBot) { messages.appendChild(activeChatBot.line(msg, msg === answererLines.at(-1))); return; }
+    if (msg.kind === 'stopped' && msg.display_only) { messages.appendChild(stoppedLine(msg)); return; }
+    if (msg.call_summary_id && openCallCard) { messages.appendChild(openCallCard(msg)); return; }
+    // A long chat that continued in a new one (2.4.0 field reports): the old chat's closing card, the new chat's summary card.
+    if (msg.handed_off_to && msg.role === 'assistant') { messages.appendChild(handoffNote(msg)); return; }
+    if (msg.handoff_summary && msg.role === 'assistant') {
+      const row = el('div', { class: 'msg assistant chat-handoff-summary-row' }, [handoffSummary(msg)]);
+      row.dataset.ts = String(msg.ts || Date.now() / 1000);
+      messages.appendChild(row);
+      return;
+    }
+    const drawn = eager === TAB_EAGER && cardAhead(session, index) || savedCard(sessionId, msg, index < session.messages.length - eager);
+    if (msg.call_line && msg.call_id) drawn.dataset.callLine = String(msg.call_id);   // a call still on: its lines show
+    if (index === activeChatBot?.waitingIndex()) drawn.dataset.cbWaiting = '';
+    messages.appendChild(drawn);
   });
+  cardsAhead = null;
+  const kept = hasReadingPlace(sessionId);
+  if (!kept) arriving(messages);   // a kept place is found by the messages' real heights
   stopLazyBodies = drawDeferredBodies(messages);
   activeUnsubscribers.push(stopLazyBodies);
   addRewindActions(messages, session);
@@ -3371,9 +4370,9 @@ async function openSession(sessionId, sessionsList, messages) {
     const current = chatStream.getInFlight(sessionId);
     if (current.prompt && !session.messages.some(message => message.role === 'user' &&
         message.content === current.prompt && message.ts >= current.startedAt - 1)) {
-      messages.appendChild(messageCard('user', current.prompt));
+      messages.appendChild(liveMessageCard(current));
     }
-    const replyCard = messageCard("assistant", "");
+    const replyCard = messageCard("assistant", "", undefined, 'complete', [], { answered_by: activeChatBot?.next(current) });
     replyCard.dataset.liveTurn = 'true';
     const replyBody = replyCard.querySelector(".msg-body");
     messages.appendChild(replyCard);
@@ -3383,13 +4382,22 @@ async function openSession(sessionId, sessionsList, messages) {
   const main = messages.closest('#chat-main');
   if (main) main.dataset.projectId = session.project_id || '';
   paintPromptProject(session.project_id || null);
-  messages.scrollTop = messages.scrollHeight;
-  await refreshModelPicker(session.model_endpoint_id, session.model_override ?? null, session.model_effort ?? null);
-  if (!messages.isConnected || activeSessionId !== sessionId) return;
+  if (blurred.has(sessionId) && document.documentElement.classList.contains('wt-fade-wait')) activeBlur?.expect(blurred.get(sessionId));
+  onceBuilt(messages, () => {
+    if (activeSessionId !== sessionId || !messages.isConnected) return;
+    if (!backToReadingPlace(sessionId, messages)) messages.scrollTop = messages.scrollHeight;
+    if (!kept) activeUnsubscribers.push(followPictures(messages));
+    activeBlur?.sync();   // the words that now run under the tabs dissolve there from their first frame
+    if (activeBlur) blurred.set(sessionId, activeBlur.amount());
+  }, { now: kept });   // a kept place is found from the messages round it, and once more in the next frame
+  syncChatBusy(chatStream.getInFlight(sessionId)?.status === 'processing');   // Send or Stop is this chat's own at once, not with the model list
+  // The model list is not this chat's answer: nothing here, nor a message that goes out next, waits for it.
+  refreshModelPicker(session.model_endpoint_id, session.model_override ?? null, session.model_effort ?? null).catch(error => console.error('Model button', error));
   syncWorkspacePill(session.workspace_dir);
   // Read from the session record, so the meter is correct straight after a
   // page reload or a switch between chats — not only after a fresh turn.
   refreshContextMeter(sessionId);
+  usageDetails?.refresh();
   await refreshSessions(sessionsList, messages, true);
   if (activeSessionId === sessionId && messages.isConnected) activeBackgroundTasks?.setSession(sessionId);
 }
@@ -3398,24 +4406,29 @@ async function openSession(sessionId, sessionsList, messages) {
 // switchTab("chat") has already run and rebuilt this view's DOM by the
 // time floatingProgress.js calls this, so the ids below are guaranteed
 // fresh, same assumption createSession() above already makes.
-export function openSessionById(sessionId) {
+export function openSessionById(sessionId, options) {
   const sessionsList = document.getElementById("sessions-list");
   const messages = document.getElementById("chat-messages");
-  if (sessionsList && messages) return openSession(sessionId, sessionsList, messages);
+  if (sessionsList && messages) return openSession(sessionId, sessionsList, messages, options);
 }
 
 export async function acceptQuickEntryDraft(draft) {
   const refs = composerRefs;
   if (!refs?.input?.isConnected) throw new Error("Chat is still loading. Try again.");
-  if (!draft.modelEndpointId) throw new Error("Choose a model before sending.");
+  if (!draft.modelEndpointId) {
+    const any = await api("/api/models/choices", { toast: false }).catch(() => null);
+    if (any && !any.length) setupChatModel();       // nothing is connected: the guide opens in the main window
+    throw new Error(any && !any.length ? "Connect a model first. The guide is open in Kairos." : "Choose a model before sending.");
+  }
   if ((draft.text || "").trim().startsWith("/")) {
     throw new Error("Send slash commands from the main chat composer.");
   }
   try {
     // Quick Entry starts a fresh chat. createSession opens it and clears the
     // composer, so populate the draft only after the new chat is ready.
-    await createSession();
-    await api(`/api/sessions/${activeSessionId}/model`, {
+    const made = await createSession();
+    if (made.id !== activeSessionId) throw new Error("Another chat was opened meanwhile. Send it again.");
+    await api(`/api/sessions/${made.id}/model`, {
       method: "POST", body: JSON.stringify({ model_endpoint_id: draft.modelEndpointId }),
     });
     await refreshModelPicker(draft.modelEndpointId);
@@ -3434,14 +4447,87 @@ export async function acceptQuickEntryDraft(draft) {
   }
 }
 
-async function sendMessage(messages, input, sendBtn, attachStrip) {
+// What is still to be sent of what a box holds, once `sent` has gone: what was written after it, or all of it when the words are others.
+function stillUnsent(held, sent) {
+  const now = held.trim();
+  return now.startsWith(sent) ? now.slice(sent.length).trimStart() : now;
+}
+// What went out is nowhere left to be sent again: not in the box, nor kept with the chat, or the New chat screen, it was written in.
+function forgetUnsent(chats, words, fileIds) {
+  const rest = files => files.filter(item => { const gone = fileIds.includes(item.id); if (gone && item.preview) URL.revokeObjectURL(item.preview); return !gone; });
+  for (const chat of chats) {
+    const mine = activeSessionId === chat, box = mine && composerRefs?.input?.isConnected ? composerRefs : null;
+    if (box && words && box.input.value.trim().startsWith(words)) { box.input.value = stillUnsent(box.input.value, words); box.input.style.height = 'auto'; resetDraft(); chatDraft?.sent(); box.input.dispatchEvent(new Event('input')); }
+    if (!box && words && readChatDraft(chat).trim().startsWith(words)) writeChatDraft(chat, stillUnsent(readChatDraft(chat), words));
+    if (mine) stagedAttachments = rest(stagedAttachments);   // also on a page that has left the chat: they are set aside when the next chat is drawn
+    if (box) renderAttachStrip(box.attachStrip);
+    const files = rest(filesKept.get(chat) || []);
+    if (files.length) filesKept.set(chat, files); else filesKept.delete(chat);
+  }
+}
+// A message that did not go, back to the chat it was for, before what may have been written there meanwhile: in its box when that chat is
+// open, else as its draft.
+const notSent = reason => `Your message was not sent. ${reason.replace(/([^.!?])$/, '$1.')} It waits in its chat as a draft.`;
+function giveBack(chat, { draft, files: sent }, said) {
+  const files = sent.map(item => item.file ? { ...item, preview: URL.createObjectURL(item.file) } : item);   // the one it had was let go when it was sent
+  const box = activeSessionId === chat && composerRefs?.input?.isConnected ? composerRefs : null;
+  const words = [draft, box ? box.input.value : readChatDraft(chat)].filter(part => part.trim()).join('\n\n');
+  if (box) { box.input.value = words; box.input.dispatchEvent(new Event('input')); stagedAttachments = [...files, ...stagedAttachments]; renderAttachStrip(box.attachStrip); }
+  else { writeChatDraft(chat, words); if (files.length) filesKept.set(chat, [...files, ...(filesKept.get(chat) || [])]); }
+  toast(said, 'error');
+}
+// On its way is not arrived: a turn that was started may still be refused. Never sent a second time from here.
+async function arrived(chat, entry, { draft, files }) {
+  await entry.startPromise;
+  if (entry.taken) return true;
+  if (entry.refused) { giveBack(chat, { draft, files }, notSent(entry.error || 'Kairos refused it.')); return false; }
+  // No answer, or not Kairos's own: it may have been taken all the same, also a moment later. Kairos is asked by the request's number, not by
+  // the words or the time (the same words may have been sent before, and two clocks differ). Never "not sent" without its own word.
+  for (const after of [0, 1500, 2500]) {
+    await new Promise(done => setTimeout(done, after));
+    const said = await Promise.race([api(`/api/chat/live/taken?${new URLSearchParams({ session_id: chat, request_id: entry.requestId })}`, { toast: false }).catch(() => null), new Promise(done => setTimeout(done, 4000))]);
+    if (!said?.taken) continue;
+    if (chat === activeSessionId && composerRefs?.messages?.isConnected) { await chatStream.sync().catch(() => {}); await openSessionById(chat, { keep: true }); }   // its question and its running reply, in place of the failed card
+    return true;
+  }
+  giveBack(chat, { draft, files }, 'Kairos did not answer, so it is not known whether your message arrived. It waits in its chat as a draft: look there before you send it again.');
+  return false;
+}
+// Another tab, chat or page was chosen between Send and the message going out: it goes to its own chat all the same, and nothing of it
+// touches the page the person is on. What cannot go waits in that chat as a draft, and that is said.
+async function sendBehind(chat, at, { fromHome, draft, text, references, files, answerBy, modelKey, asked = false, checked = false }) {
+  const attachmentIds = files.map(item => item.id);
+  let why = '', entry = null;
+  try {
+    if (!asked && await askFit(chat, draft, references, files.filter(item => item.file).length)) why = 'It is too long for the space left.';
+    if (!why && files.length && !checked) await api("/api/chat/validate-attachments", { method: "POST", body: JSON.stringify({ session_id: chat, attachment_ids: attachmentIds,
+      ...chatStream.answerFields({ answerBy, modelKey }) }) });
+  } catch (error) { why = error.message.replace(/^\d+: /, ""); }
+  if (!why) {
+    try {
+      const title = document.querySelector(`.session-item[data-session-id="${chat}"]`)?.dataset.title || "Chat";
+      entry = chatStream.startTurn(chat, title, text, attachmentIds, references, { answerBy, modelKey });
+    } catch (error) { why = error.message; }
+  }
+  forgetUnsent(fromHome ? [null, chat] : [chat], draft, attachmentIds);
+  if (why) giveBack(chat, { draft, files }, notSent(why));
+  // Back on the tab it was sent from, on a New chat screen drawn anew meanwhile: the chat opens there.
+  const now = activeTab();
+  if (at.tab && now?.id === at.tab.id && now.route === at.tab.route && !activeSessionId && composerRefs?.messages?.isConnected && at.tab.route === '/')
+    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'chat', sessionId: chat, navHistory: 'replace' } }));
+  return entry ? arrived(chat, entry, { draft, files }) : false;
+}
+
+// True once the message has gone, or waits in the queue behind the running reply. Anything else: it was refused (a notice or
+// a card says why) and is still in the box.
+async function sendMessage(messages, input, sendBtn, attachStrip, { part = false, modelKey = null } = {}) {
   if (sendBtn.disabled) return;
+  composerRefs?.fitHost?._cancelFit?.();   // Send again while the "too big" card shows: it is asked about anew
   // Dictating: stop listening first; the box is sent as it is and nothing more is written into it.
   input._stopDictation?.();
   const draft = input.value.trim();
   const references = chatReferences?.getSelected() || [];
-  const referenceLabels = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');
-  const text = [draft, referenceLabels].filter(Boolean).join('\n\n');
+  const text = withReferenceLines(draft, references);
   if (chatStream.getInFlight(activeSessionId)?.status === 'processing') {
     // This chat's approval card is on screen: "yes" or "no" answers that card, naming it; anything else runs
     // nothing and stays in the box (2026-11-30, security review H2). Enter here never presses a card button.
@@ -3455,7 +4541,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       const result = await answerApprovalInWords(activeSessionId, draft, cardNow);
       if (result.done) { if (input.value.trim() === draft) { input.value = ''; input.style.height = 'auto'; input.dispatchEvent(new Event('input')); } }
       else toast(result.line, 'error');
-      return;
+      return !!result.done;
     }
     // A reply is still running: queue it (see queuedBySession).
     if (!text) return;
@@ -3464,13 +4550,16 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
     if (!queuedBySession.has(activeSessionId)) queuedBySession.set(activeSessionId, []);
     queuedBySession.get(activeSessionId).push({ text: draft, references });
     input.value = '';
-    resetDraft();
+    resetDraft(); chatDraft?.sent();
     chatReferences?.clear();
     input.style.height = 'auto';
     renderQueue();
-    return;
+    return true;
   }
   if (!text && stagedAttachments.length === 0) return;
+  // The bot that answers here cannot now (off, archived, no model, or a message already waits): nothing is sent, and the
+  // bar over the prompt says why with what to press (chatBot.js).
+  if (!draft.startsWith('/') && activeChatBot?.blocked()) return;
 
   if (draft.startsWith("/") && !references.length) {
     if (stagedAttachments.length) {
@@ -3478,14 +4567,14 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       return;
     }
     input.value = "";
-    resetDraft();
+    resetDraft(); chatDraft?.sent();
     input.style.height = "auto";
     chatReferences?.hide();
     activeCommandActions?.hideSuggestions();
     input.focus();
     messages.appendChild(entering(messageCard("user", text)));
     syncChatLayout(messages);
-    const sessionsList = document.getElementById("sessions-list");
+    const sessionsList = document.getElementById("sessions-list"), at = placeNow(messages), asked = activeSessionId;
     const { output } = await runSlashCommand(text, {
       ...activeCommandActions,
       sessionId: () => activeSessionId,
@@ -3495,41 +4584,77 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       onCurrentSessionDeleted: () => { activeSessionId = null; activeTimeline?.reset(); messages.innerHTML = ""; chatTrashChanged(); },
       onWorkspaceCleared: () => syncWorkspacePill(null),
     });
-    messages.appendChild(entering(messageCard("assistant", output)));
-    syncChatLayout(messages);
-    messages.scrollTop = messages.scrollHeight;
+    // Another tab was pressed meanwhile: the command and its answer are kept with the chat they were asked in.
+    const page = at.here(), landed = page ? activeSessionId : asked;
+    if (page) messages.appendChild(entering(messageCard("assistant", output)));
+    if (page) syncChatLayout(messages);
+    if (page) messages.scrollTop = messages.scrollHeight;
     // Persist so the command + its reply survive leaving and reopening this
     // chat — real bug found live: they were only ever appended to the DOM,
     // never saved, so they vanished on reopen. activeSessionId may have
     // changed by now (e.g. /new), which is correct: log into whichever
     // session the command actually landed in.
-    if (activeSessionId) {
-      await api(`/api/sessions/${activeSessionId}/messages`, { method: "POST", body: JSON.stringify({ role: "user", content: text }) });
-      await api(`/api/sessions/${activeSessionId}/messages`, { method: "POST", body: JSON.stringify({ role: "assistant", content: output }) });
-      await refreshSessions(sessionsList, messages);
+    if (landed) {
+      await api(`/api/sessions/${landed}/messages`, { method: "POST", body: JSON.stringify({ role: "user", content: text }) });
+      await api(`/api/sessions/${landed}/messages`, { method: "POST", body: JSON.stringify({ role: "assistant", content: output }) });
+      if (page) await refreshSessions(sessionsList, messages);
     }
-    return;
+    return true;
   }
 
   // Lazy session creation opens a fresh session and clears staged UI files.
   // Capture IDs first so the first message keeps its attachments.
   const attachmentIds = stagedAttachments.map((a) => a.id);
-  if (!activeSessionId) {
+  const at = placeNow(messages), files = stagedAttachments, answerBy = activeChatBot?.answerBy();
+  let chat = activeSessionId;
+  let fromHome = false;   // the words still stand in the New chat draft: only then is that one touched
+  const behind = known => sendBehind(chat, at, { fromHome, draft, text, references, files, answerBy, modelKey, asked: part, ...known });
+  if (!chat) {
     sendBtn.disabled = true;
-    try { await createSession({ preserveAttachments: true }); }
+    try { const made = await createSession({ preserveAttachments: true }); chat = made.id; fromHome = !made.carried; }
     catch (error) { sendBtn.disabled = false; toast(`Couldn't start chat: ${error.message}`, 'error'); return; }
     sendBtn.disabled = false;
-    if (!messages.isConnected) return;
+    if (!at.still(chat)) return behind();
+  }
+  // A message too big for what is left of the chat is asked about first (chatFitCard.js; host feature fit_offer). A part of one
+  // that was split is not asked about again.
+  if (!part && composerRefs?.fitHost) {
+    const host = composerRefs.fitHost;
+    sendBtn.disabled = true;
+    const big = await askFit(chat, draft, references, stagedAttachments.filter(item => item.file).length);
+    sendBtn.disabled = false;
+    if (!at.still(chat) && !big) return behind({ asked: true });
+    if (!at.still(chat)) return behind();
+    if (big) {
+      const chosen = await fitCard(host, big, Object.fromEntries(references.map(ref => [ref.id, ref.label])));
+      if (!chosen || !at.still(chat)) return;
+      if (chosen.how === 'references') {
+        const still = chatReferences?.getSelected() || [];
+        chatReferences?.clear();
+        still.filter(ref => !ref.id || chosen.keep.includes(ref.id)).forEach(ref => chatReferences?.add(ref));
+        return sendMessage(messages, input, sendBtn, attachStrip, { part: true, modelKey });
+      }
+      if (chosen.how === 'parts') {
+        const total = big.parts.length, waiting = queuedBySession.get(chat) || [];
+        // The later parts wait in the queue in order, ahead of anything queued before them; each goes when the last reply is done.
+        queuedBySession.set(chat, [...big.parts.slice(1).map((words, i) => ({ text: partText(words, i + 2, total), references: [], part: true })), ...waiting]);
+        renderQueue();
+        input.value = partText(big.parts[0], 1, total);
+      }
+      return sendMessage(messages, input, sendBtn, attachStrip, { part: true, modelKey });
+    }
   }
   if (stagedAttachments.length) {
     try {
       await api("/api/chat/validate-attachments", {
-        method: "POST", body: JSON.stringify({ session_id: activeSessionId, attachment_ids: attachmentIds }),
+        method: "POST", body: JSON.stringify({ session_id: chat, attachment_ids: attachmentIds,
+          ...chatStream.answerFields({ answerBy, modelKey }) }),
       });
     } catch (error) {
       toast(error.message.replace(/^\d+: /, ""), "error");
       return;
     }
+    if (!at.still(chat)) return behind({ asked: true, checked: true });
   }
   let imageSources;
   const sentAttachments = stagedAttachments.map(({ id, filename, url }) => ({ id, filename, url }));
@@ -3540,16 +4665,27 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
     toast(`Couldn't preview the attached image: ${error.message}`, "error");
     return;
   }
+  if (!at.still(chat)) return behind({ asked: true, checked: true });
   clearStagedAttachments();
   renderAttachStrip(attachStrip);
 
-  input.value = "";
-  resetDraft();
+  input.value = stillUnsent(input.value, draft);
+  resetDraft(); chatDraft?.sent();
   chatReferences?.clear();
   input.style.height = "auto";
+  if (input.value) input.dispatchEvent(new Event('input'));   // written on while this was being sent: it waits, in the box and as the draft
+  const entry = beginTurn(messages, sendBtn, { text, attachmentIds, references, imageSources, sentAttachments, sentImageIds, modelKey });
+  arrived(chat, entry, { draft, files });
+  input.focus();
+  return true;
+}
+
+// The question and its reply's empty card in the chat, and the turn itself. Returns the turn's shared state (chatStream.js).
+function beginTurn(messages, sendBtn, { text, attachmentIds = [], references = [], imageSources = [], sentAttachments = [], sentImageIds = [], modelKey = null, replaceFrom = null }) {
   messages.appendChild(entering(messageCard("user", text || (imageSources.length ? "" : "(attachment)"),
     undefined, "complete", imageSources, { references, attachments: sentAttachments, image_attachment_ids: sentImageIds })));
-  const replyCard = entering(messageCard("assistant", ""));
+  const replyCard = entering(messageCard("assistant", "", undefined, 'complete', [], { answered_by: activeChatBot?.next() }));
+  const answerBy = activeChatBot?.take();   // "kairos": this one message, given to Kairos
   replyCard.dataset.liveTurn = 'true';
   const replyBody = replyCard.querySelector(".msg-body");
   messages.appendChild(replyCard);
@@ -3565,8 +4701,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   // or is being reattached to on reopen.
   const sessionItem = document.querySelector(`.session-item[data-session-id="${activeSessionId}"]`);
   const sessionTitle = sessionItem?.dataset.title || "Chat";
-  chatStream.startTurn(activeSessionId, sessionTitle, text, attachmentIds, references);
+  const entry = chatStream.startTurn(activeSessionId, sessionTitle, text, attachmentIds, references, { answerBy, modelKey, replaceFrom });
   activeUnsubscribers.push(attachToInFlight(activeSessionId, messages, replyCard, replyBody, sendBtn));
-
-  input.focus();
+  return entry;
 }

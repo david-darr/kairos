@@ -236,7 +236,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- Recently deleted chats (2026-12-06): see TRASH_COLUMNS. Null on a live chat.
     trashed_at        REAL,
     trashed_by        TEXT,
-    trash_group       TEXT
+    trash_group       TEXT,
+    -- Archived chats (2026-12-22): see ARCHIVE_COLUMNS. Null on a chat that is not archived.
+    archived_at       REAL,
+    archived_by       TEXT,
+    archive_group     TEXT,
+    archive_waiting   TEXT,
+    archive_waiting_by TEXT
 );
 
 -- list_sessions() orders starred-first then newest-updated; this is that
@@ -386,6 +392,45 @@ CREATE TABLE IF NOT EXISTS run_events (
     seconds REAL,
     PRIMARY KEY (run_id, seq)
 );
+
+-- The steps of a run that has no row in `runs` yet (host feature rerun_guard), saved as each begins and gone once the run
+-- is recorded: what is left belongs to a run that Kairos was closed or killed in.
+CREATE TABLE IF NOT EXISTS live_steps (
+    run_id     TEXT NOT NULL,
+    seq        INTEGER NOT NULL,
+    at         REAL NOT NULL,
+    kind       TEXT NOT NULL,
+    name       TEXT,
+    detail     TEXT,
+    session_id TEXT,
+    task_id    TEXT,
+    parent_id  TEXT,
+    started_at REAL NOT NULL,
+    PRIMARY KEY (run_id, seq)
+);
+
+-- A run's provider calls (2.4.0, Token and Context §1; core/runs.py attempts): one row per call whose usage the
+-- provider reported, numbers only. id is run id plus the provider's response id, or plus the call's number when it
+-- gave none, so a run recorded again replaces its rows. Every token count is null when not reported. Added by
+-- name, not by a version number, so an older build that opens this database ignores it.
+CREATE TABLE IF NOT EXISTS run_attempts (
+    id                 TEXT PRIMARY KEY,
+    run_id             TEXT NOT NULL,
+    seq                INTEGER NOT NULL,
+    response_id        TEXT,
+    at                 REAL,
+    model              TEXT,
+    transport          TEXT,
+    input_tokens       INTEGER,
+    fresh_input_tokens INTEGER,
+    output_tokens      INTEGER,
+    cache_read_tokens  INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens   INTEGER,
+    total_tokens       INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_attempts_run ON run_attempts (run_id, seq);
 """
 
 _conns: dict = {}  # database path -> its connection, one per account (all under _LOCK)
@@ -417,6 +462,8 @@ def _connect() -> sqlite3.Connection:
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
         (str(SCHEMA_VERSION),),
     )
+    # Since when a run's steps are kept while it runs (live_steps): what an older version was closed in left none.
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('live_steps_since', ?)", (str(time.time()),))
     conn.commit()
     # Assigned BEFORE the upgrade/migration run, so the save_session() calls
     # inside them re-enter _connect() and get this same connection instead of
@@ -425,10 +472,14 @@ def _connect() -> sqlite3.Connection:
     _upgrade_schema(conn)
     _ensure_family_columns(conn)
     _ensure_trash_columns(conn)
+    _ensure_archive_columns(conn)
     _ensure_usage_columns(conn)
+    _ensure_chain_columns(conn)
     if _legacy_owner(path):
         _migrate_if_needed(conn)
     _migrate_compaction_data(conn)
+    _mark_channel_families(conn)
+    _bring_back_used(conn)
     return conn
 
 
@@ -455,6 +506,33 @@ def _ensure_usage_columns(conn: sqlite3.Connection) -> None:
         if not marker:
             pending = conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is not None
             conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (USAGE_UPGRADE_MARKER, "pending" if pending else "1"))
+
+
+# The run's chain, trigger and transport (2.4.0, Token and Context §1), each null when unknown, as every run
+# recorded before it is. By what the table has, like the usage columns, so no version bump and no upgrade copy.
+CHAIN_COLUMNS = (("root_id", "TEXT"), ("trigger_kind", "TEXT"), ("transport", "TEXT"))
+# Each provider call's outcome, duration and purpose (2.4.0 Token §1), null on rows recorded before them.
+ATTEMPT_DETAIL_COLUMNS = (("status", "TEXT"), ("seconds", "REAL"), ("purpose", "TEXT"))
+
+
+def _ensure_chain_columns(conn: sqlite3.Connection) -> None:
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    missing = [(name, kind) for name, kind in CHAIN_COLUMNS if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name, kind in missing:
+                conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_root ON runs (root_id)")
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(run_attempts)").fetchall()}
+    gaps = [(name, kind) for name, kind in ATTEMPT_DETAIL_COLUMNS if name not in have]
+    if gaps:
+        with _atomic(conn):
+            for name, kind in gaps:
+                conn.execute(f"ALTER TABLE run_attempts ADD COLUMN {name} {kind}")
+    # A build older than 2.4.0 that opened this database deleted runs without knowing their attempts: those go now,
+    # once per connection.
+    conn.execute("DELETE FROM run_attempts WHERE run_id NOT IN (SELECT id FROM runs)")
+    conn.commit()
 
 
 def usage_upgrade_pending() -> bool:
@@ -513,6 +591,24 @@ def _ensure_trash_columns(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
         logger.info("session store: added %s to sessions (recently deleted chats)", ", ".join(n for n, _ in missing))
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_trashed ON sessions (trashed_at)")
+    conn.commit()
+
+
+ARCHIVE_COLUMNS = (("archived_at", "REAL"), ("archived_by", "TEXT"), ("archive_group", "TEXT"),
+                   ("archive_waiting", "TEXT"), ("archive_waiting_by", "TEXT"))
+
+
+def _ensure_archive_columns(conn: sqlite3.Connection) -> None:
+    """Archived chats' columns (core/chat_archive.py), by what the table has, like the trash's. `archive_waiting` holds
+    the group a chat will be archived in once its reply ends. Every chat already stored keeps null."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    missing = [(name, kind) for name, kind in ARCHIVE_COLUMNS if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name, kind in missing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
+        logger.info("session store: added %s to sessions (archived chats)", ", ".join(n for n, _ in missing))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_archived ON sessions (archived_at)")
     conn.commit()
 
 
@@ -617,6 +713,7 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
         )
 
 
+CHANNEL_MARKER = "channel_families_marked_v1"
 NOTICE_MIGRATION_MARKER = "compaction_notices_display_only_v1"
 TOOL_INDEX_MIGRATION_MARKER = "search_index_tool_text_v1"
 COMPACTION_NOTICE_HEAD = "**Conversation compacted**"
@@ -825,12 +922,14 @@ def _run_tool_index_migration(stop: threading.Event) -> None:
         except Exception:
             # Not fatal: the marker stays "pending", so the next start tries again.
             logger.exception("session store: background check of older CLI usage failed")
-        from core import context_results  # expired and orphaned saved tool results (never raises)
+        from core import app_results, context_results  # expired and orphaned saved tool results and app files (never raise)
         if account_id is None:
             context_results.sweep()
+            app_results.sweep()
         else:
             with accounts.as_account(account_id):
                 context_results.sweep()
+                app_results.sweep()
 
 
 def start_background_migration() -> Optional[threading.Thread]:
@@ -1153,6 +1252,38 @@ def get_message(session_id: str, index: int) -> Optional[dict]:
     return json.loads(row["doc"]) if row else None
 
 
+def reply_for_run(session_id: str, run_id: str, scan: int = 400) -> Optional[tuple[int, dict]]:
+    """The saved assistant reply a run wrote, with its row index, looked for among the chat's last `scan` rows only
+    (2.4.0 Chat §1, gap fill for an earlier turn). None when it is not there."""
+    if not run_id:
+        return None
+    with _LOCK:
+        rows = _connect().execute(
+            "SELECT m.idx, m.doc FROM messages m JOIN sessions s ON s.id = m.session_id "
+            "WHERE m.session_id = ? AND s.trashed_at IS NULL AND m.doc LIKE ? ORDER BY m.idx DESC LIMIT ?",
+            (session_id, f"%{run_id}%", scan)).fetchall()
+    for row in rows:
+        message = json.loads(row["doc"])
+        if message.get("role") == "assistant" and message.get("run_id") == run_id:
+            return row["idx"], message
+    return None
+
+
+def reply_containing(session_id: str, words: str) -> Optional[dict]:
+    """The newest assistant reply of a chat whose stored row holds `words` (an id, never the person's text)."""
+    found = reply_row_containing(session_id, words)
+    return found[1] if found else None
+
+
+def reply_row_containing(session_id: str, words: str) -> Optional[tuple[int, dict]]:
+    """The same with its row index, for update_message_fields."""
+    with _LOCK:
+        row = _connect().execute(
+            "SELECT m.idx, m.doc FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ? AND s.trashed_at IS NULL "
+            "AND m.role = 'assistant' AND instr(m.doc, ?) > 0 ORDER BY m.idx DESC LIMIT 1", (session_id, words)).fetchone()
+    return (row["idx"], json.loads(row["doc"])) if row else None
+
+
 def update_document(session_id: str, mutate, include_trashed: bool = False) -> Optional[dict]:
     """Change the session document alone (never its message rows) under one
     savepoint: for metadata edits that must stay cheap and compose with a
@@ -1190,6 +1321,27 @@ def _thread_json(value) -> Optional[dict]:
     return parsed if isinstance(parsed, dict) else None
 
 
+def chat_marks() -> list[dict]:
+    """Every chat that is not in Recently deleted, with what tells whether it changed (updated_at, message_count) and who
+    may open it. No message is read (services/finished_videos.py)."""
+    with _LOCK:
+        rows = _connect().execute(
+            "SELECT id, title, agent_id, created_at, updated_at, message_count, json_extract(doc, '$.owner_user') AS owner_user, "
+            "json_extract(doc, '$.forge') IS NOT NULL AS forge FROM sessions WHERE trashed_at IS NULL").fetchall()
+    return [dict(row) for row in rows]
+
+
+def replies_containing(session_ids: list[str], text: str) -> list[dict]:
+    """The saved answers in these chats that contain `text`, oldest first in each: {session_id, idx, ts, content}."""
+    if not session_ids:
+        return []
+    with _LOCK:
+        rows = _connect().execute(
+            f"SELECT session_id, idx, ts, content FROM messages WHERE session_id IN ({', '.join('?' * len(session_ids))}) "
+            "AND role = 'assistant' AND instr(content, ?) ORDER BY session_id, idx", (*session_ids, text)).fetchall()
+    return [dict(row) for row in rows]
+
+
 def agent_session_ids(agent_id: str, include_trashed: bool = True) -> list[str]:
     """Every chat of one agent, those in Recently deleted too by default: what changes with the agent (it is deleted,
     its approval level is reset) must reach a chat that is restored later."""
@@ -1199,19 +1351,45 @@ def agent_session_ids(agent_id: str, include_trashed: bool = True) -> list[str]:
     return [r["id"] for r in rows]
 
 
+def attached_session_ids(agent_id: str, include_trashed: bool = False) -> list[str]:
+    """The ordinary chats a bot answers in (core/chat_bot.py), newest first."""
+    with _LOCK:
+        rows = _connect().execute("SELECT id FROM sessions WHERE agent_id IS NULL AND json_extract(doc, '$.attached_agent_id') = ?"
+                                  f"{_live(include_trashed)} ORDER BY updated_at DESC", (agent_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def pending_attach_ids(agent_id: str) -> list[str]:
+    """Chats waiting for a reply to end before this bot joins them."""
+    with _LOCK:
+        rows = _connect().execute("SELECT id FROM sessions WHERE json_extract(doc, '$.attached_pending.agent_id') = ?",
+                                  (agent_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def attach_waiting_ids() -> list[str]:
+    """Chats with a change of who answers, or a message for a busy bot, still waiting (after a restart)."""
+    with _LOCK:
+        rows = _connect().execute("SELECT id FROM sessions WHERE trashed_at IS NULL AND (json_type(doc, '$.attached_pending') "
+                                  "IS NOT NULL OR json_type(doc, '$.attached_wait') IS NOT NULL)").fetchall()
+    return [r["id"] for r in rows]
+
+
 def run_of_trashed_chat(run_id: str) -> bool:
     """Whether a run belongs to a chat in Recently deleted (its steps are the chat's own and stay out of sight)."""
     with _LOCK:
-        # The run itself, or a run above it (a helper's run has no chat of its own, its parent's has).
+        # The run's own chat, or for a run with none (a helper's) the nearest chat above it, and no further: work done
+        # in a chat that is still there is that chat's, whoever asked for it.
         return _connect().execute(
             "WITH RECURSIVE up(id, parent_id, session_id) AS (SELECT id, parent_id, session_id FROM runs WHERE id = ? "
-            "UNION SELECT r.id, r.parent_id, r.session_id FROM runs r JOIN up ON r.id = up.parent_id) "
+            "UNION SELECT r.id, r.parent_id, r.session_id FROM runs r JOIN up ON r.id = up.parent_id "
+            "WHERE up.session_id IS NULL) "
             "SELECT 1 FROM up JOIN sessions s ON s.id = up.session_id WHERE s.trashed_at IS NOT NULL LIMIT 1",
             (run_id,)).fetchone() is not None
 
 
 def first_user_messages(session_ids) -> dict:
-    """{session id: its first user message's text} for these chats, in one read (Kip's chat search, 2.3.3). Text
+    """{session id: its first user message's text} for these chats, in one read (Kip's chat search, 2.3.2). Text
     only: a message whose content is not a string (attachment blocks) gives ''. Never filters by owner: the caller
     has already chosen ids the person owns."""
     ids = [str(i) for i in session_ids or [] if i]
@@ -1232,13 +1410,21 @@ def first_user_messages(session_ids) -> dict:
 
 
 def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
-                  owner_user: Optional[str] = None) -> list[dict]:
+                  owner_user: Optional[str] = None, archived: Optional[bool] = False) -> list[dict]:
     """Sidebar metadata only — never message bodies. Field set matches what
     the old `sessions_index.json` carried, because static/js reads these keys
     by name. Chats with agents are left out unless asked for: agent_id lists
-    one agent's chats, include_agents lists every chat."""
+    one agent's chats, include_agents lists every chat. Archived chats (core/chat_archive.py) are left out unless asked
+    for: archived=True lists only those, archived=None lists both. With archiving switched off there is no page to find them
+    on, so they are listed like any chat."""
+    if archived is False:
+        from core import host_features
+        if not host_features.enabled("chat_archive"):
+            archived = None
     where, params = ("WHERE trashed_at IS NULL AND agent_id = ?", (agent_id,)) if agent_id else \
         ("WHERE trashed_at IS NULL", ()) if include_agents else ("WHERE trashed_at IS NULL AND agent_id IS NULL", ())
+    if archived is not None:
+        where += f" AND archived_at IS {'NOT ' if archived else ''}NULL"
     if owner_user is not None:  # a member's list: only the chats they own
         where += " AND json_extract(doc, '$.owner_user') = ?"
         params += (owner_user,)
@@ -1247,12 +1433,16 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
         rows = conn.execute(
             f"""SELECT id, title, starred, created_at, updated_at, message_count,
                        model_endpoint_id, project_id, open_mic, agent_id, parent_id, root_id,
+                       archived_at, archive_waiting,
                        json_extract(doc, '$.forge') AS forge,
                        json_extract(doc, '$.launch_dir') AS launch_dir,
+                       json_extract(doc, '$.attached_agent_id') AS attached_agent_id,
                        json_extract(doc, '$.thread') AS thread
                 FROM sessions {where}
                 ORDER BY starred DESC, updated_at DESC""", params
         ).fetchall()
+    from core import chat_bot
+    bots = any(r["attached_agent_id"] for r in rows) and chat_bot.enabled()
     return [
         {
             "id": r["id"],
@@ -1265,9 +1455,14 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
             "project_id": r["project_id"],
             "open_mic": bool(r["open_mic"]),
             "agent_id": r["agent_id"],
+            # The bot that answers in this ordinary chat (core/chat_bot.py); null when Kairos does.
+            "attached_agent_id": r["attached_agent_id"] if bots else None,
             # A nested chat's parent and family root (services/chat_family.py); null on a top-level chat.
             "parent_id": r["parent_id"],
             "root_id": r["root_id"],
+            # When it was archived (null: not), and whether it archives once its reply ends (core/chat_archive.py).
+            "archived_at": r["archived_at"],
+            "archive_waiting": bool(r["archive_waiting"]),
             "is_forge": bool(r["forge"]),
             "launch_dir": r["launch_dir"],
             # A bot's conversation-list record (services/bot_threads.py); null on a chat that has none.
@@ -1307,6 +1502,7 @@ def set_family(session_id: str, parent_id: Optional[str], root_id: Optional[str]
             if row is None:
                 return
             doc = json.loads(row["doc"])
+            _mark_leaving(conn, doc, root_id)
             doc["parent_id"], doc["root_id"] = parent_id, root_id
             conn.execute("UPDATE sessions SET doc = ?, parent_id = ?, root_id = ? WHERE id = ?",
                          (json.dumps(doc, ensure_ascii=False), parent_id, root_id, session_id))
@@ -1322,7 +1518,10 @@ def _delete_rows(conn: sqlite3.Connection, session_id: str) -> None:
     """Everything the store holds for one chat, inside the caller's transaction."""
     conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+    conn.execute("DELETE FROM live_steps WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)",
+                 (session_id,))
+    conn.execute("DELETE FROM run_attempts WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)",
                  (session_id,))
     conn.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM helpers WHERE parent = ?", (f"chat:{session_id}",))
@@ -1340,6 +1539,78 @@ def delete_session(session_id: str) -> None:
             _delete_rows(conn, session_id)
 
 
+# ------------------------------------------------------------------ archived
+
+def archive_sessions(session_ids: list[str], now: float, by: str, group: str) -> list[str]:
+    """Archive these chats in one transaction, sharing `group`. One already archived, trashed or gone is left as it is.
+    Returns the ids archived now. Nothing but the row's own archive columns changes."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            return [i for i in dict.fromkeys(session_ids) if conn.execute(
+                "UPDATE sessions SET archived_at = ?, archived_by = ?, archive_group = ?, archive_waiting = NULL, "
+                "archive_waiting_by = NULL WHERE id = ? AND archived_at IS NULL AND trashed_at IS NULL",
+                (now, str(by or "")[:80], group, i)).rowcount]
+
+
+def unarchive_sessions(session_ids: list[str]) -> list[str]:
+    """Bring archived chats back, in one transaction. Returns the ids that were archived."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            return [i for i in dict.fromkeys(session_ids) if conn.execute(
+                "UPDATE sessions SET archived_at = NULL, archived_by = NULL, archive_group = NULL "
+                "WHERE id = ? AND archived_at IS NOT NULL AND trashed_at IS NULL", (i,)).rowcount]
+
+
+def _bring_back_used(conn: sqlite3.Connection) -> None:
+    """At each start: an archived chat the person wrote in afterwards comes back. Here their message does that at once
+    (core/chat_archive.py person_wrote), but a Kairos from before archiving shows those chats as ordinary ones and never
+    takes the mark off, so what they wrote there would be hidden. Messages Kairos wrote for itself do not count."""
+    try:
+        with _atomic(conn):
+            conn.execute("""UPDATE sessions SET archived_at = NULL, archived_by = NULL, archive_group = NULL
+                WHERE archived_at IS NOT NULL AND trashed_at IS NULL AND EXISTS (SELECT 1 FROM messages m
+                    WHERE m.session_id = sessions.id AND m.role = 'user' AND m.ts > sessions.archived_at AND NOT CASE
+                        WHEN json_valid(m.doc) THEN COALESCE(json_extract(m.doc, '$.from_parent'), json_extract(m.doc, '$.child_report'),
+                            json_extract(m.doc, '$.from_kip')) IS NOT NULL ELSE 0 END)""")
+    except sqlite3.Error:
+        logger.exception("session store: archived chats written in since could not be brought back; tried again at the next start")
+
+
+def set_archive_waiting(session_ids: list[str], group: Optional[str], by: str = "") -> list[str]:
+    """Mark live chats to be archived in `group` once their replies end, or (None) take the mark off."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            return [i for i in dict.fromkeys(session_ids) if conn.execute(
+                "UPDATE sessions SET archive_waiting = ?, archive_waiting_by = ? WHERE id = ? AND trashed_at IS NULL "
+                "AND archived_at IS NULL" + (" AND archive_waiting IS NOT NULL" if group is None else ""),
+                (group, str(by or "")[:80] if group else None, i)).rowcount]
+
+
+def archive_rows(session_ids: Optional[list[str]] = None, group: Optional[str] = None,
+                 waiting: bool = False) -> list[dict]:
+    """The archive columns of chats not in the trash, without message bodies: those named, those of one group (archived
+    or waiting), those waiting, or with no argument every archived chat, newest first."""
+    where, params = "archived_at IS NOT NULL", []
+    if session_ids is not None:
+        where, params = f"id IN ({','.join('?' * len(session_ids))})", list(session_ids)
+    elif group is not None:
+        where, params = "(archive_group = ? OR archive_waiting = ?)", [group, group]
+    elif waiting:
+        where = "archive_waiting IS NOT NULL"
+    with _LOCK:
+        rows = _connect().execute(
+            f"""SELECT id, title, starred, created_at, updated_at, message_count, project_id, agent_id, parent_id, root_id,
+                       archived_at, archived_by, archive_group, archive_waiting, archive_waiting_by,
+                       json_extract(doc, '$.attached_agent_id') AS attached_agent_id,
+                       model_endpoint_id, json_extract(doc, '$.owner_user') AS owner_user, json_extract(doc, '$.forge') AS forge
+                  FROM sessions WHERE {where} AND trashed_at IS NULL
+                 ORDER BY archived_at DESC, updated_at DESC, id""", params).fetchall()
+    return [{**dict(r), "forge": bool(r["forge"]), "starred": bool(r["starred"])} for r in rows]
+
+
 # ---------------------------------------------------------- Recently deleted
 
 def trash_sessions(session_ids: list[str], now: float, by: str, group: str) -> list[str]:
@@ -1352,7 +1623,7 @@ def trash_sessions(session_ids: list[str], now: float, by: str, group: str) -> l
         with _atomic(conn):
             for session_id in dict.fromkeys(session_ids):
                 changed = conn.execute(
-                    "UPDATE sessions SET trashed_at = ?, trashed_by = ?, trash_group = ? "
+                    "UPDATE sessions SET trashed_at = ?, trashed_by = ?, trash_group = ?, archive_waiting = NULL "
                     "WHERE id = ? AND trashed_at IS NULL", (now, str(by or "")[:80], group, session_id)).rowcount
                 if changed:
                     done.append(session_id)
@@ -1416,6 +1687,7 @@ def restore_sessions(session_ids: list[str], top: Optional[str] = None, detach: 
                     continue
                 doc = json.loads(row["doc"])
                 parent = None if to_top_level else row["parent_id"]
+                _mark_leaving(conn, doc, root_id)
                 doc["parent_id"], doc["root_id"] = parent, root_id
                 conn.execute("UPDATE sessions SET doc = ?, parent_id = ?, root_id = ? WHERE id = ?",
                              (json.dumps(doc, ensure_ascii=False), parent, root_id, session_id))
@@ -1448,7 +1720,9 @@ def delete_all_sessions() -> None:
             conn.execute("DELETE FROM messages")
             conn.execute("DELETE FROM sessions")
             conn.execute("DELETE FROM channel_sessions")
+            conn.execute("DELETE FROM live_steps WHERE session_id IS NOT NULL")
             conn.execute("DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE session_id IS NOT NULL)")
+            conn.execute("DELETE FROM run_attempts WHERE run_id IN (SELECT id FROM runs WHERE session_id IS NOT NULL)")
             conn.execute("DELETE FROM runs WHERE session_id IS NOT NULL")
             conn.execute("DELETE FROM helpers WHERE parent LIKE 'chat:%'")
 
@@ -1458,29 +1732,90 @@ def delete_all_sessions() -> None:
 _RUN_COLUMNS = ("id", "parent_id", "surface", "session_id", "agent_id", "task_id", "endpoint_id", "model",
                 "started_at", "ended_at", "outcome", "stop_confirmed", "tool_calls", "total_tokens",
                 "cache_read_tokens", "usage_complete", "detail", "input_tokens", "output_tokens",
-                "cache_write_tokens", "first_output_at", "last_output_at", "usage_status", "fresh_input_tokens", *(name for name, _ in RUN_V10_COLUMNS))
+                "cache_write_tokens", "first_output_at", "last_output_at", "usage_status", "fresh_input_tokens", *(name for name, _ in RUN_V10_COLUMNS),
+                *(name for name, _ in CHAIN_COLUMNS))
+_ATTEMPT_COLUMNS = ("id", "run_id", "seq", "response_id", "at", "model", "transport", "input_tokens",
+                    "fresh_input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
+                    "total_tokens", *(name for name, _ in ATTEMPT_DETAIL_COLUMNS))
 
 
-def record_run(run: dict, timeline: Optional[list] = None) -> None:
-    """Save one finished run (core/runs.py record) and its timeline, keeping
-    the newest RUNS_KEPT runs; an older run's timeline goes with it."""
+def write_attempt(attempt: dict) -> None:
+    """One provider call's row, saved as it happens (2.4.0 Token §1, attempt_rows_live). The same id replaces it, so
+    the run's final record (record_run) rewrites it rather than adding a second."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            conn.execute(f"INSERT OR REPLACE INTO run_attempts ({', '.join(_ATTEMPT_COLUMNS)}) "
+                         f"VALUES ({', '.join('?' for _ in _ATTEMPT_COLUMNS)})",
+                         tuple(attempt.get(c) for c in _ATTEMPT_COLUMNS))
+
+
+LIVE_STEPS_DAYS = 7
+
+
+def write_live_step(run: dict, seq: int, step: dict) -> None:
+    """One step of a run still going (host feature rerun_guard). `run`: id, session_id, task_id, parent_id, started_at."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            conn.execute("DELETE FROM live_steps WHERE at < ?", (step["at"] - LIVE_STEPS_DAYS * 86400,))
+            conn.execute("INSERT OR REPLACE INTO live_steps (run_id, seq, at, kind, name, detail, session_id, task_id, parent_id, started_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (run["id"], seq, step["at"], step["kind"], step.get("name"), step.get("detail") or "", run.get("session_id"),
+                          run.get("task_id"), run.get("parent_id"), run["started_at"]))
+
+
+def steps_kept_since() -> float:
+    """A run that began before this and has no steps here may have had some: an older version ran it, or they were too old to keep."""
+    oldest = time.time() - LIVE_STEPS_DAYS * 86400
+    with _LOCK:
+        row = _connect().execute("SELECT value FROM meta WHERE key = 'live_steps_since'").fetchone()
+        return max(oldest, float(row["value"])) if row else time.time()
+
+
+def live_steps(run_id: str) -> list[dict]:
+    with _LOCK:
+        return [{**dict(r), "ok": None, "seconds": None} for r in _connect().execute(
+            "SELECT at, kind, name, detail FROM live_steps WHERE run_id = ? ORDER BY seq", (run_id,))]
+
+
+def live_runs(*, session_id: Optional[str] = None, task_id: Optional[str] = None, parent_id: Optional[str] = None) -> list[dict]:
+    """The runs with steps and no record, newest first, by exactly one of chat, task or parent."""
+    column, value = next((c, v) for c, v in (("session_id", session_id), ("task_id", task_id), ("parent_id", parent_id)) if v)
+    with _LOCK:
+        return [dict(r) for r in _connect().execute(
+            f"SELECT run_id AS id, session_id, task_id, parent_id, started_at FROM live_steps WHERE {column} = ? "
+            "GROUP BY run_id ORDER BY started_at DESC", (value,))]
+
+
+def record_run(run: dict, timeline: Optional[list] = None, attempts: Optional[list] = None) -> None:
+    """Save one finished run (core/runs.py record), its timeline and its provider calls, keeping
+    the newest RUNS_KEPT runs; an older run's timeline and calls go with it. Recording a run again
+    replaces both, so a replay never adds a second set."""
     with _LOCK:
         conn = _connect()
         with _atomic(conn):
             conn.execute(f"INSERT OR REPLACE INTO runs ({', '.join(_RUN_COLUMNS)}) "
                          f"VALUES ({', '.join('?' for _ in _RUN_COLUMNS)})",
                          tuple(run.get(c) for c in _RUN_COLUMNS))
+            conn.execute("DELETE FROM live_steps WHERE run_id = ?", (run["id"],))
             conn.execute("DELETE FROM run_events WHERE run_id = ?", (run["id"],))
             conn.executemany("INSERT INTO run_events (run_id, seq, at, kind, name, ok, detail, seconds) "
                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                              [(run["id"], n, e["at"], e["kind"], e.get("name"),
                                None if e.get("ok") is None else int(bool(e["ok"])), e.get("detail") or "",
                                e.get("seconds")) for n, e in enumerate(timeline or [])])
+            conn.execute("DELETE FROM run_attempts WHERE run_id = ?", (run["id"],))
+            conn.executemany(f"INSERT OR REPLACE INTO run_attempts ({', '.join(_ATTEMPT_COLUMNS)}) "
+                             f"VALUES ({', '.join('?' for _ in _ATTEMPT_COLUMNS)})",
+                             [tuple({**a, "run_id": run["id"]}.get(c) for c in _ATTEMPT_COLUMNS)
+                              for a in attempts or []])
             old = [r["id"] for r in conn.execute("SELECT id FROM runs ORDER BY started_at DESC LIMIT -1 OFFSET ?",
                                                  (RUNS_KEPT,))]
             if old:
                 marks = ", ".join("?" for _ in old)
                 conn.execute(f"DELETE FROM run_events WHERE run_id IN ({marks})", old)
+                conn.execute(f"DELETE FROM run_attempts WHERE run_id IN ({marks})", old)
                 conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", old)
 
 
@@ -1518,6 +1853,15 @@ def run_events(run_id: str) -> list[dict]:
     return [{**dict(r), "ok": None if r["ok"] is None else bool(r["ok"])} for r in rows]
 
 
+def run_attempts(run_id: str) -> list[dict]:
+    """A run's provider calls in order (2.4.0). Empty for a run recorded before 2.4.0, or one whose provider
+    reported no usage: read with the run's usage_complete, never as "no calls"."""
+    with _LOCK:
+        rows = _connect().execute(f"SELECT {', '.join(c for c in _ATTEMPT_COLUMNS if c != 'run_id')} "
+                                  "FROM run_attempts WHERE run_id = ? ORDER BY seq", (run_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
 # A run of a chat in Recently deleted is not listed or opened (its tool inputs and results are the chat's own). It still
 # counts in runs_since: what the model cost was spent whether or not the chat is kept.
 _NOT_TRASHED_RUN = "(session_id IS NULL OR session_id NOT IN (SELECT id FROM sessions WHERE trashed_at IS NOT NULL))"
@@ -1525,14 +1869,17 @@ _NOT_TRASHED_RUN = "(session_id IS NULL OR session_id NOT IN (SELECT id FROM ses
 
 def find_runs(session_id: Optional[str] = None, task_id: Optional[str] = None, agent_id: Optional[str] = None,
               outcome: Optional[str] = None, parent_id: Optional[str] = None, limit: int = 100,
-              purpose: Optional[str] = None) -> list[dict]:
-    """Newest first, filtered by any of chat, task, agent, outcome, parent."""
+              purpose: Optional[str] = None, turns: bool = False) -> list[dict]:
+    """Newest first, filtered by any of chat, task, agent, outcome, parent. `turns`: a chat's own turns only, no summary
+    or other side work, however much of that came after them."""
     where, params = [], []
     for column, value in (("session_id", session_id), ("task_id", task_id), ("agent_id", agent_id),
                           ("outcome", outcome), ("parent_id", parent_id), ("purpose", purpose)):
         if value:
             where.append(f"{column} = ?")
             params.append(value)
+    if turns:
+        where.append("surface = 'chat' AND COALESCE(purpose, '') = ''")
     where.append(_NOT_TRASHED_RUN)
     clause = f"WHERE {' AND '.join(where)}"
     with _LOCK:
@@ -1602,12 +1949,120 @@ def get_channel_session(channel_key: str) -> Optional[str]:
     return row["session_id"] if row else None
 
 
+def is_channel_session(session_id: str) -> bool:
+    """Whether a channel (Discord, Telegram ...) reaches this session (chat_auto_handoff never moves one)."""
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT 1 FROM channel_sessions WHERE session_id = ? LIMIT 1", (session_id,)).fetchone()
+    return row is not None
+
+
+OUTSIDERS = "messages that came through a channel"   # the untrusted_context of a chat that holds them: true for a person's own texts too
+
+
 def outsiders_write_here(session_id: str) -> bool:
     """Whether people outside Kairos reach this session: Discord or a messaging connector. A tab's own chat, which has a
     channel key too, is not one (core/tab_api.py marks it itself when it holds outside text)."""
     with _LOCK:
         rows = _connect().execute("SELECT channel_key FROM channel_sessions WHERE session_id = ?", (session_id,)).fetchall()
     return any(str(row["channel_key"]).startswith(("discord:", "conn:")) for row in rows)
+
+
+def outside_mark(session: dict) -> Optional[str]:
+    """The mark for outside text a chat made from this one must carry (a copy, a nested chat, a continuation): its own, or
+    that people outside write in it or in the chat at the top of its family, which carries no mark itself."""
+    return session.get("untrusted_context") or (
+        OUTSIDERS if any(outsiders_write_here(i) for i in {session.get("id"), session.get("root_id")} if i) else None)
+
+
+def turn_mark(session: dict) -> Optional[str]:
+    """Why a turn in this chat starts as one that read outside text, or None. The same mark as `outside_mark`: never read
+    `untrusted_context` alone to decide what asks. One chat differs: a bot's own chat with its owner on a channel
+    (core/channels/agent_routing.py direct) is reached only by the senders the owner trusts to direct bots, so what they
+    ask the bot for there is not a stranger's text. The bot is checked too: a channel's name cannot pass for one."""
+    if session.get("untrusted_context"):
+        return session["untrusted_context"]
+    if session.get("agent_id") and not session.get("root_id"):
+        with _LOCK:
+            keys = [str(row["channel_key"]) for row in _connect().execute(
+                "SELECT channel_key FROM channel_sessions WHERE session_id = ?", (session.get("id"),))]
+        if keys and all(key.endswith(f":agent:{session['agent_id']}") for key in keys):
+            return None
+    return outside_mark(session)
+
+
+def _mark_leaving(conn: sqlite3.Connection, doc: dict, root_id: Optional[str]) -> None:
+    """A chat about to leave the family it was in takes that family's mark with it: until now the chat at the top said it.
+    The top may be in Recently deleted, and its channel may have another chat by now; then the top's own mark says it."""
+    old = doc.get("root_id")
+    if not old or old == root_id or doc.get("untrusted_context"):
+        return
+    row = conn.execute("SELECT json_extract(doc, '$.untrusted_context') AS mark FROM sessions WHERE id = ?", (old,)).fetchone()
+    if outsiders_write_here(old) or (row and row["mark"] == OUTSIDERS):
+        doc["untrusted_context"] = OUTSIDERS
+
+
+def _channel_descendants(conn: sqlite3.Connection) -> list[str]:
+    """The older chats without a mark that hold what came through a channel, each way a record can tell. The chats a channel
+    had before were never written down: they are the older chats with the very title its chat has now, for the same bot (one
+    renamed since is not found). From those and the channels' chats on: what is nested below, copied from it (`forked_from`)
+    or continued from it (`thread.continued_from`), and so on. A record that is not valid JSON is passed over."""
+    keys = conn.execute("SELECT channel_key, session_id FROM channel_sessions").fetchall()
+    any_channels = {row["session_id"] for row in keys}         # a tab's own chat has a key too
+    channels = {row["session_id"] for row in keys if str(row["channel_key"]).startswith(("discord:", "conn:"))}
+    if not channels:
+        return []
+    # One read of the table: a chat's record can be large. CASE, not AND: SQLite may take the parts of an AND in any order,
+    # and json_extract fails on a damaged record.
+    rows = conn.execute(
+        """SELECT id, title, agent_id, created_at, parent_id, project_id, root_id,
+                  CASE WHEN json_valid(doc) THEN json_extract(doc, '$.forked_from.session_id') END AS copied,
+                  CASE WHEN json_valid(doc) THEN json_extract(doc, '$.thread.continued_from') END AS continued,
+                  CASE WHEN json_valid(doc) THEN json_type(doc) = 'object' AND json_extract(doc, '$.untrusted_context') IS NULL
+                       ELSE 0 END AS unmarked FROM sessions""").fetchall()
+    newest = {}                                                # (title, bot) -> when the channel's chat of that name was made
+    for row in rows:
+        if row["id"] in channels and row["title"] is not None:
+            named = (row["title"], row["agent_id"])
+            newest[named] = max(newest.get(named, 0), row["created_at"] or 0)
+    before, made_from, unmarked = set(), {}, set()
+    for row in rows:
+        if row["id"] not in any_channels and row["parent_id"] is None and row["project_id"] is None and \
+                row["created_at"] is not None and row["created_at"] < newest.get((row["title"], row["agent_id"]), 0):
+            before.add(row["id"])
+        if row["unmarked"]:
+            unmarked.add(row["id"])
+        for source in {row["root_id"], row["copied"], row["continued"]} - {None}:
+            made_from.setdefault(source, []).append(row["id"])
+    found, queue = channels | before, list(channels | before)
+    while queue:
+        for made in made_from.get(queue.pop(), ()):
+            if made not in found:
+                found.add(made)
+                queue.append(made)
+    return sorted((found - channels) & unmarked)
+
+
+def _mark_channel_families(conn: sqlite3.Connection) -> None:
+    """Chats made before a channel's outside text was marked get the mark new ones have (`_channel_descendants`), when
+    this Kairos first opens the database and again when a channel's chat is another one than at the last look (2026-12-24):
+    a Kairos from before the mark may have used the same data since. Nothing else in a chat is touched. A failure is logged and tried again at the next start: it
+    must never keep the person's chats from opening."""
+    try:
+        chats_now = json.dumps([list(row) for row in conn.execute(
+            "SELECT channel_key, session_id FROM channel_sessions ORDER BY channel_key")])
+        looked = conn.execute("SELECT value FROM meta WHERE key = ?", (CHANNEL_MARKER,)).fetchone()
+        if looked and looked["value"] == chats_now:
+            return
+        with _atomic(conn):
+            chats = _channel_descendants(conn)
+            conn.executemany("UPDATE sessions SET doc = json_set(doc, '$.untrusted_context', ?) WHERE id = ?",
+                             [(OUTSIDERS, session_id) for session_id in chats])
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (CHANNEL_MARKER, chats_now))
+        if chats:
+            logger.info("session store: marked %d older chat(s) as holding what came through a channel", len(chats))
+    except sqlite3.Error:
+        logger.exception("session store: older chats of a channel could not be marked; tried again at the next start")
 
 
 def channel_chats(channel_key: str, without: tuple = ()) -> list[str]:
@@ -1639,9 +2094,14 @@ def tool_results(chats: list[str]) -> list[dict]:
 
 
 def set_channel_session(channel_key: str, session_id: str) -> None:
+    """The channel's chat from now on. One it had before still holds what people outside wrote, so that one is marked, in
+    Recently deleted too: it may be restored."""
     with _LOCK:
         conn = _connect()
         with _atomic(conn):
+            before = get_channel_session(channel_key)
+            if before and before != session_id and outsiders_write_here(before):
+                update_document(before, lambda doc: doc.get("untrusted_context") or doc.update(untrusted_context=OUTSIDERS), include_trashed=True)
             conn.execute(
                 """INSERT INTO channel_sessions (channel_key, session_id) VALUES (?, ?)
                    ON CONFLICT(channel_key) DO UPDATE SET session_id = excluded.session_id""",
@@ -1724,7 +2184,7 @@ def search_messages(query: str, exclude_session_id: Optional[str] = None,
         conn = _connect()
         try:
             rows = conn.execute(
-                f"""SELECT f.session_id, f.role, f.idx, s.title AS session_title,
+                f"""SELECT f.session_id, f.role, f.idx, s.title AS session_title, s.archived_at AS archived_at,
                           snippet(messages_fts, 0, '', '', '...', 24) AS snippet,
                           bm25(messages_fts) AS rank, m.ts AS ts
                    FROM messages_fts f
@@ -1756,6 +2216,7 @@ def search_messages(query: str, exclude_session_id: Optional[str] = None,
             "snippet": r["snippet"],
             "index": r["idx"],
             "ts": r["ts"],
+            **({"archived_at": r["archived_at"]} if r["archived_at"] else {}),
         })
         if len(results) >= max_results:
             break

@@ -42,7 +42,8 @@ def resolve(session_id: str, url: str) -> tuple[Path, dict]:
         if len(name) != 24 or any(char not in "0123456789abcdef" for char in name):
             raise HTTPException(400, "invalid chat file id")
         target = chat_files.resolve_local(session_id, name)
-        name = target.name
+        record = chat_files.local_record(session_id, name) or {}
+        name = record["name"] if record.get("origin") == "app" else target.name    # an app's file is kept under its content's name
     else:
         allowed = {unquote(match) for m in session.get("messages", []) if m["role"] == "assistant" for match in LINK.findall(m["content"])}
         allowed.update(unquote(item) for item in session.get("artifact_urls", []))

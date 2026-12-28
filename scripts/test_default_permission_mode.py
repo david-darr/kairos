@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi import HTTPException  # noqa: E402
 from core.auth import auth_manager  # noqa: E402
 from core.codex_brain import CodexBrain  # noqa: E402
+from core import session_manager_store as store  # noqa: E402
 from core.session_manager import default_permission_mode, session_manager  # noqa: E402
 from services import chat_controls  # noqa: E402
 
@@ -73,8 +74,28 @@ class DefaultModeTests(unittest.TestCase):
         self.assertEqual(kept, "school tab: course material")
         self.assertEqual(fork_of(copy_id)[0], kept, "a copy of the copy too")
         for key in ("discord:b1", "conn:c1:room"):
-            self.assertEqual(fork_of(session_manager.get_or_create_channel_session(key, "Room"))[0], "messages from people outside Kairos")
+            self.assertEqual(fork_of(session_manager.get_or_create_channel_session(key, "Room"))[0], "messages that came through a channel")
         self.assertIsNone(fork_of(session_manager.get_or_create_channel_session("school:c1", "Course chat"))[0], "a tab marks its own")
+
+    def test_a_channels_old_chat_is_marked_when_the_channel_gets_a_new_one(self):
+        """2026-12-23: deleted, replaced, then restored, the old chat was no channel's any more, and nothing marked it."""
+        for key, mark in (("discord:b2", "messages that came through a channel"), ("school:c2", None)):
+            old = session_manager.get_or_create_channel_session(key, "Room")
+            self.assertEqual(session_manager.get_or_create_channel_session(key, "Room"), old)
+            self.assertIsNone(session_manager.get_session(old).get("untrusted_context"), "nothing moved yet")
+            store.trash_sessions([old], 1.0, "david", old)
+            new = session_manager.get_or_create_channel_session(key, "Room")
+            self.assertNotEqual(new, old)
+            store.restore_sessions([old], top=old)
+            for sid in (old, new):
+                self.addCleanup(session_manager.delete_session, sid)
+            self.assertEqual([session_manager.get_session(i).get("untrusted_context") for i in (old, new)], [mark, None], key)
+        marked = session_manager.create_session("Its own words")["id"]
+        self.addCleanup(session_manager.delete_session, marked)
+        session_manager.set_untrusted_context(marked, "school tab: course material")
+        store.set_channel_session("discord:b3", marked)
+        store.set_channel_session("discord:b3", session_manager.get_or_create_channel_session("discord:b2", "Room"))
+        self.assertEqual(session_manager.get_session(marked)["untrusted_context"], "school tab: course material")
 
     def test_forks_start_like_new_chats_not_like_the_source(self):
         for owner, source_mode, expected in ((ADMIN, "base", "auto"), (ADMIN, "auto", "auto"),

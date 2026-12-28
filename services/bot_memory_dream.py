@@ -191,7 +191,7 @@ async def run_bot(bot_id: str, now: Optional[float] = None) -> Optional[dict]:
         kept = accept(answer.text, chats, entries, bot_memory_capture.known_keys(bot_id), owner, now)
     except bot_side_jobs.SideJobUnavailable:
         report["note"] = "No model can run in the background, so there was no dream today."
-        return _finish(bot_id, now, report, None, [])
+        return _finish(bot_id, now, report, None, [], counted=not bot_side_jobs.waits_for_key(bot_id))
     except Exception as error:
         logger.warning("dream of bot %s failed: %s", bot_id, error)
         report["note"] = "The dream did not finish and will try again tomorrow."

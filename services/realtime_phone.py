@@ -44,6 +44,8 @@ class RealtimePhoneBridge:
         self.item_ms = 0.0
         self.sender: Optional[asyncio.Task] = None
         self.ended = asyncio.Event()
+        self.generation = 0                        # moves on at every barge-in; a frame of an older one is never sent
+        self.stale_frames = 0
 
     # -- the session's events ---------------------------------------------------------------------------------
 
@@ -64,11 +66,12 @@ class RealtimePhoneBridge:
             self.outbound = phone_audio.SpeechToPhone(rate)
         frames = self.outbound.frames(base64.b64decode(event["data"]))
         if frames:
-            self.queue.put_nowait((event.get("item_id"), frames))
+            self.queue.put_nowait((event.get("item_id"), frames, self.generation))
 
     async def _barge_in(self, event: dict) -> None:
         """The caller talked over the bot: drop what is queued, clear the provider's buffer, report what was heard."""
         dropped = 0
+        self.generation += 1
         while not self.queue.empty():
             dropped += len(self.queue.get_nowait()[1])
         self.outbound = None
@@ -85,8 +88,11 @@ class RealtimePhoneBridge:
 
     async def _send_loop(self) -> None:
         while True:
-            item_id, frames = await self.queue.get()
+            item_id, frames, generation = await self.queue.get()
             for frame in frames:
+                if generation != self.generation:        # an interruption came while this batch was being sent
+                    self.stale_frames += 1
+                    continue
                 now = self.clock()
                 if self.pace and self.play_end - now > phone_bridge.LEAD_SECONDS:
                     await self.sleep(self.play_end - now - phone_bridge.LEAD_SECONDS)

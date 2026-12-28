@@ -2,14 +2,15 @@
 // so the nav skeleton may land separately. No fixture ids or shared rooms used.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const checkRingButtons = require('./usage-ring-buttons.cjs');
 
-module.exports = async ({ js, waitFor, win, demoState, base }) => {
+module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
   const q = JSON.stringify;
   const call = (path, method = 'GET', body) => js(`fetch(${q(path)}, {method:${q(method)},headers:{'Content-Type':'application/json'},body:${body === undefined ? 'undefined' : q(JSON.stringify(body))}}).then(async r=>({status:r.status,body:await r.json()}))`);
   const click = selector => js(`(() => { const n=document.querySelector(${q(selector)}); if(!n) throw Error('Missing '+${q(selector)}); n.click(); })()`);
   const fill = (selector, value) => js(`(() => { const n=document.querySelector(${q(selector)}); if(!n) throw Error('Missing '+${q(selector)}); n.value=${q(value)}; n.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   const button = (selector, label) => js(`(() => { const n=[...document.querySelectorAll(${q(selector)})].find(n=>n.textContent.trim()===${q(label)}); if(!n) throw Error('Missing '+${q(label)}); n.click(); })()`);
-  const restore = await isolateBotsCheck({ js, demoState }, { botsRooms: {} });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsRooms: {} });
   const originalSize = win.getContentSize();
   const botIds = [], roomIds = [];
   let preferences = null;
@@ -61,7 +62,29 @@ module.exports = async ({ js, waitFor, win, demoState, base }) => {
     await waitFor("!document.querySelector('.bots-room-setup')");
     assert.equal((await call(`/api/bot-rooms/${second.body.id}`)).body.setup_state, 'skipped');
     await mount(room.id);
-    const send = async text => { await fill('.bots-room .bots-composer-input', text); await click('.bots-room .bots-composer-primary'); };
+    // 2026-12-16: a desktop room has the Chats prompt bar (#chat-input, #chat-send), with "To …" and the usage ring under it.
+    const send = async text => { await fill('.bots-room #chat-input', text); await click('.bots-room #chat-send'); };
+    const toLabel = () => js("document.querySelector('.bots-room .bots-room-under .bots-room-to')?.textContent");
+    await waitFor("!!document.querySelector('.bots-room .bots-composer.is-bar .chat-input-bar + .bots-room-under')");
+    assert.equal(await js("!!document.querySelector('.bots-room .bots-room-under .usage-ring')"), true, 'the usage ring sits under the bar');
+    await checkRingButtons({ js, waitFor, where: 'a room', ring: '.bots-room-under .usage-ring' });
+    assert.equal(await js("!!document.querySelector('.bots-room #bots-model-btn, .bots-room .bots-room-under .mep')"), false, 'no model button: each bot has its own');
+    assert.equal(await toLabel(), 'To everyone', 'the room answers as everyone (its setup), so the chip says so');
+    const names = (await call(`/api/bot-rooms/${room.id}`)).body.members.map(m => m.name);
+    await fill('.bots-room #chat-input', `@${names[1]} a question`);
+    await waitFor(`document.querySelector('.bots-room .bots-room-to')?.textContent === ${q('To ' + names[1])}`);
+    await fill('.bots-room #chat-input', 'take the cover');
+    await click('.bots-room .bots-room-to');
+    await waitFor("!document.querySelector('.bots-room .bots-room-to-menu').hidden");
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-room .bots-room-to-row')].map(n => n.textContent)"), [...names, 'Everyone'], 'the chip offers every member and Everyone');
+    assert.equal(await js("document.querySelector('.bots-room .bots-room-to').getAttribute('aria-expanded')"), 'true');
+    await capture('desktop-room-bar-to-menu');
+    await js(`[...document.querySelectorAll('.bots-room .bots-room-to-row')].find(n => n.textContent === ${q(names[0])}).click()`);
+    assert.equal(await js("document.querySelector('.bots-room #chat-input').value"), `@${names[0]} take the cover`, 'a pick addresses the draft with an @mention');
+    assert.equal(await toLabel(), `To ${names[0]}`);
+    assert.equal(await js("document.querySelector('.bots-room .bots-room-to-menu').hidden"), true, 'the menu closes on a pick');
+    await capture('desktop-room-bar');
+    await fill('.bots-room #chat-input', '');
     await send('Hello [slow]');
     await waitFor("!!document.querySelector('.bots-room-face[data-state=working]')");
     // U2 fixture has no model transport; inject canonical SSE frames into its
@@ -118,7 +141,12 @@ module.exports = async ({ js, waitFor, win, demoState, base }) => {
     await fill('.bots-room-find input', 'Hello');
     await waitFor("document.querySelector('.bots-room-find [role=status]')?.textContent.includes('of')");
     await button('.bots-room-find button', 'Close find');
-    await click('.bots-room .bots-goal-chip'); await send('Finish the room goal');
+    // The goal is offered from the bar's + menu.
+    await click('.bots-room #overflow-plus-btn'); await waitFor("!!document.querySelector('[role=menu] [role=menuitem]')");
+    // The desktop bar's + is the drawn + card now (botsPlusCard.js, 1ba8bc4b): each row is a name span then a words span, so the
+    // row is found by its name (as bots-chat-checks.cjs does since 7dfa504e), not by the whole row's text.
+    await js("[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(n => [...n.children].some(c => c.tagName === 'SPAN' && c.textContent.trim() === 'Work until done')).click()");
+    await send('Finish the room goal');
     await waitFor("!!document.querySelector('.bots-room-goal[data-status=working]')");
     await button('.bots-room-goal button', 'Stop goal');
     await waitFor("!!document.querySelector('.bots-room-goal[data-status=stopped]')");

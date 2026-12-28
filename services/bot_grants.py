@@ -24,6 +24,7 @@ Exports: effective(scope), catalogue(scope), verdict(scope, tool, args), revisio
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -266,7 +267,10 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
             return _refuse("read_only", f"{name} is blocked because {why}.", rev, app, effect)
     # The Google tools are opt-in only where they are newly unlocked (2026-12-02): unattended runs and non-admin chats.
     # In an admin's chat a bot keeps exactly what it had before ("all tools" still covers them); nothing is migrated.
-    if kind == "native" and name in catalog.OPT_IN and (name not in catalog.GOOGLE_TOOLS or not scope.is_admin):
+    # Kip with full access (on unless the owner turned it off) reaches every connected app's tools until the person's own
+    # Access choices name them (an explicit record is read as before); his approval level still answers each call.
+    if kind == "native" and name in catalog.OPT_IN and (name not in catalog.GOOGLE_TOOLS or not scope.is_admin) \
+            and not _kip_reaches_all(record):
         picked = (record.get("connector_tools") or {}).get(app) if mode_explicit else None
         tools = (picked or {}).get("tools")
         if not (isinstance(tools, list) and name in tools):
@@ -287,6 +291,13 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
             if not isinstance(chosen, str) or chosen not in accounts:
                 return _refuse("account", "name one of the accounts this bot may use.", rev, app, effect)
     return Verdict(True, "", "ok", rev, app, effect)
+
+
+def _kip_reaches_all(record: dict) -> bool:
+    if record.get("builtin") != "front_desk" or explicit(record):
+        return False
+    from services import kip_full_access
+    return kip_full_access.enabled()
 
 
 def _mailbox_id(address: str):
@@ -328,6 +339,29 @@ def _named(selector: str, row: dict, name: str) -> bool:
                 and match.group(1) != row["id"])
 
 
+def _named_refusal(scope: Scope, record: dict, ident: dict, args, rev: int) -> Optional[Verdict]:
+    """A tool that carries out another tool of its app, by the name in the call (Atlassian's `executeRead`): the bot needs its access to
+    that one too. Only ever a refusal. An operation the app does not list goes by the tool that carries it out, unless the bot's own
+    selection blocks it by name. Without a name there is nothing to judge: no call, or one the app cannot carry out."""
+    if not isinstance(args, dict) or "name" not in args:
+        return None
+    from core import app_spend, integrations
+    item = integrations._load().get(ident["server_id"]) or {}
+    if not app_spend.names_another(item, ident["name"]):
+        return None
+    said = app_spend.named_in(args)
+    if not said:
+        return _refuse("named", f"{ident['name']} was given a name that cannot be read.", rev, ident["app"])
+    listed = [str(name) for name in {**(item.get("discovered_tools") or {}), **(item.get("held_tools") or {})} if app_spend._bare(str(name)) in said]
+    if any(app_spend.names_another(item, name) for name in listed):
+        return _refuse("named", f"{ident['name']} may not carry out another tool of its kind.", rev, ident["app"])
+    for name in listed or [args["name"], re.split(r"[.:/]|__", args["name"])[-1]]:
+        found = _evaluate(scope, record, {**ident, "name": name}, args, rev)
+        if not found.allowed and (listed or found.code == "denied"):
+            return found
+    return None
+
+
 def verdict(scope, tool: str, args=None, *, mcp: Optional[tuple] = None, call_id: Optional[str] = None) -> Verdict:
     """May this bot make this call now? Fails closed on a missing or stale scope."""
     try:
@@ -343,6 +377,8 @@ def verdict(scope, tool: str, args=None, *, mcp: Optional[tuple] = None, call_id
     ident = identify(tool, mcp)
     try:
         result = _evaluate(scope, record, ident, args, rev)
+        if result.allowed and ident["kind"] == "mcp":
+            result = _named_refusal(scope, record, ident, args, rev) or result
     except Exception:
         return Verdict(False, "Not allowed: this bot's access could not be checked.", "error", rev)
     if result.allowed and call_id:

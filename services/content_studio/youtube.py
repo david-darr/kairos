@@ -406,6 +406,19 @@ def unlink(kind, user=None, channel_id=None, store=None):
         _forget_if_unused(ident, user)
 
 
+def forget_channel(channel_id):
+    """A channel removed for good (core/content_trash.py): its links for numbers and posting go, and a Google account
+    added only for it."""
+    for kind in KINDS:
+        state = _load(kind)
+        link = (state.get("channels") or {}).pop(str(channel_id), None)
+        refused = (state.get("sign_in_refused") or {}).pop(str(channel_id), None)
+        if link or refused:
+            _save(state, kind)
+        if (link or {}).get("google_account"):
+            _forget_if_unused(link["google_account"], None)
+
+
 def connect(redirect_uri, user, channel_id, google_account=None, new_account=False, store=None):
     return connect_channel("analytics", redirect_uri, user, channel_id, google_account, new_account, store)
 

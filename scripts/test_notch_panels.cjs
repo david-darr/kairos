@@ -113,6 +113,22 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
     assert.match(main, /focusable: false, show: false/, 'the notch starts non-focusable');
     assert.match(main, /setOverlayFocus\(usageOverlay, false\);\s+usageOverlay\.hide\(\);/, 'hiding the notch gives the keyboard back');
   });
+  await check('the notch starts again when another account signs in, once it has finished loading', () => {
+    const main = read('electron/main.js');
+    assert.match(main, /cookie\.name === "jarvis_session"[^}]*restartOverlayPage\(\);\s+\}/, 'whoever is signed in changed');
+    const source = main.match(/function restartOverlayPage\(\) \{[\s\S]*?\n\}/)[0];
+    const did = [], waiting = [];
+    let loading = false, gone = false;
+    const win = { isDestroyed: () => gone, setIgnoreMouseEvents: (...args) => did.push(['clicks', ...args]),
+      webContents: { isLoadingMainFrame: () => loading, once: (name, run) => waiting.push([name, run]), reload: () => did.push(['reload']) } };
+    const make = overlay => new Function('usageOverlay', 'setOverlayFocus', 'overlayTracking', `${source}; return restartOverlayPage;`)(
+      overlay, (_win, on) => did.push(['focus', on]), { setDragging: on => did.push(['dragging', on]) });
+    const started = [['focus', false], ['clicks', true, { forward: true }], ['dragging', false], ['reload']];
+    make(win)(); assert.deepEqual(did.splice(0), started);
+    loading = true; make(win)(); assert.deepEqual(did, [], 'not over a page still loading');
+    assert.equal(waiting[0][0], 'did-finish-load'); loading = false; waiting[0][1](); assert.deepEqual(did.splice(0), started);
+    gone = true; make(win)(); make(null)(); assert.deepEqual(did, [], 'no notch, nothing to do');
+  });
   const D = await import(pathToFileURL(path.join(root, 'static/js/notchDrop.js')).href);
   const C = await import(pathToFileURL(path.join(root, 'static/js/notchComposer.js')).href);
   await check('a drop splits files from folders; a folder needs its path', () => {
@@ -149,11 +165,25 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
     assert.deepEqual(second, { session_id: 's1', message: 'Plan Friday', attachment_ids: ['att-1'], request_id: first.request_id,
       references: [{ kind: 'folder', id: 'g1', session_id: 's1', label: 'project' }] }, 'a folder goes as its grant, never as a raw path');
     await assert.rejects(C.sendDraft({ ...draft, sessionId: 's2', modelSet: false }, { post, models: [] }), /Add a model in Kairos first/);
+    // The redesign's knobs: the folder and the permission mode reach the new chat once, before its first turn.
+    calls.length = 0;
+    const knobbed = { text: 'Go', files: [], folders: [], sessionId: null, requestId: null, modelSet: false, marked: false, model: 0,
+      folder: 'C:\\work\\launch', folderSet: false, mode: 'auto', modeSet: false };
+    await C.sendDraft(knobbed, { post, models: [{ id: 'm1' }] }); await C.sendDraft(knobbed, { post, models: [{ id: 'm1' }] });
+    assert.deepEqual(calls.map(([url, body]) => [url, url.endsWith('/workspace') || url.endsWith('/permission-mode') ? body : null]),
+      [['/api/sessions', null], ['/api/sessions/s1/model', null], ['/api/sessions/s1/workspace', { path: 'C:\\work\\launch' }],
+        ['/api/sessions/s1/permission-mode', { mode: 'auto' }], ['/api/chat/live', null], ['/api/chat/live', null]], 'each knob once, then the send');
+    calls.length = 0;
+    await C.sendDraft({ ...knobbed, sessionId: null, modelSet: false, folderSet: false, modeSet: false, folder: null, mode: 'base' }, { post, models: [{ id: 'm1' }] });
+    assert.ok(!calls.some(([url]) => /workspace|permission-mode/.test(url)), 'the defaults (no folder, Ask first) set nothing');
   });
   await check('the composer never sends by itself and has no global hotkey', () => {
     const composer = read('static/js/notchComposer.js'), shell = read('static/js/notchShell.js'), main = read('electron/main.js');
     assert.ok(!/navigator\.clipboard|readText\(|clipboardData|'paste'/.test(composer + shell), 'nothing pre-filled from the clipboard');
-    assert.equal((composer.match(/(?<!function )\bsend\(\)/g) || []).length, 2, 'Send is the Enter key or the Send button, nothing else');
+    // Two composers (the 2.3 one and the redesign's, notch_redesign), each the Enter key or the Send button.
+    assert.equal((composer.match(/(?<!function )\bsend\(\)/g) || []).length, 4, 'Send is the Enter key or the Send button, nothing else');
+    const panels = read('static/js/notchPanels.js');
+    assert.equal((panels.match(/(?<!function )\bsubmit\(\)/g) || []).length, 2, 'a reply is sent by the Enter key or the Send button, nothing else');
     assert.ok(!/globalShortcut\.register\([^)]*(notch|composer|usage)/i.test(main), 'no global hotkey for the notch');
     assert.match(shell, /function openComposer\(\) \{ if \(!identity\.signedIn\) return;/, 'signed-in people only');
   });

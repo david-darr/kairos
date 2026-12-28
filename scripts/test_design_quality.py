@@ -124,6 +124,54 @@ class LookTests(unittest.TestCase):
         self.assertEqual(design_look.measured({"w": 1440, "h": 3000, "elements": [
             el("h1", 100, 100, 800, 120, "Hello"), el("p9", 100, 500, 800, 60, "More")]}, {**page, "h": 700}), [])
 
+    def test_a_look_is_one_job_and_an_app_that_answers_only_the_picture_is_asked_for_the_layout(self):
+        """2026-12-22: the picture and the layout came from two windows, one after the other, between a model's calls."""
+        sid = chat()
+        with worker():
+            call("design_create", {"title": "One window", "look": "editorial", "boards": POSTER}, sid)
+        design_id = next(d["id"] for d in design_store.list_designs() if d["title"] == "One window")
+        found = {"w": 1200, "h": 1800, "elements": [el("h1", 80, 80, 1300, 200, "Jazz brunch")]}
+
+        async def look(knows_layout_id):
+            design_render_bridge._queue, design_render_bridge._workers = None, 1
+            jobs = []
+            try:
+                task = asyncio.ensure_future(design_render_bridge.look(design_id, "poster"))
+                while not task.done():
+                    try:
+                        job = await asyncio.wait_for(design_render_bridge._q().get(), 0.5)
+                    except asyncio.TimeoutError:
+                        continue
+                    jobs.append(job["kind"])
+                    if job["kind"] == "layout":
+                        design_render_bridge.complete(job["id"], json.dumps(found).encode())
+                        continue
+                    if knows_layout_id:
+                        self.assertTrue(design_render_bridge.complete(job["layout_id"], json.dumps(found).encode()))
+                    design_render_bridge.complete(job["id"], png(1200, 1800))
+                picture, layout = await task
+                self.assertTrue(picture.startswith(b"\x89PNG"))
+                self.assertEqual(layout, found)
+                self.assertEqual(design_render_bridge._pending, {}, "nothing is left waiting")
+                return jobs
+            finally:
+                design_render_bridge._queue, design_render_bridge._workers = None, 0
+        self.assertEqual(run(look(True)), ["png"])
+        self.assertEqual(run(look(False)), ["png", "layout"], "an older desktop app")
+
+    def test_cutting_a_tall_page_does_not_hold_up_the_other_chats(self):
+        import threading
+        seen, real = [], design_look.cut
+
+        def cut(*args):
+            seen.append(threading.current_thread())
+            return real(*args)
+        sid = chat()
+        with worker(), patch.object(design_look, "cut", cut):
+            call("design_create", {"title": "Off the loop", "look": "editorial", "boards": POSTER}, sid)
+        self.assertTrue(seen)
+        self.assertNotIn(threading.main_thread(), seen)
+
     def test_every_board_a_model_writes_comes_back_as_a_picture_with_the_checklist(self):
         sid = chat()
         with worker({"w": 1200, "h": 1800, "elements": [el("h1", 80, 80, 1300, 200, "Jazz brunch")]}):
@@ -178,6 +226,65 @@ class LookTests(unittest.TestCase):
         h1 = next(n.kd for n in design_html.parse(design_store.board_html(design_id, "poster")).elements() if n.tag == "h1")
         edited = call("design_edit", {"board": "poster", "ops": [{"op": "set_text", "id": h1, "text": "Brunch"}]}, sid)
         self.assertNotIn("No picture", edited, "said once, when the board was made")
+
+    def test_a_model_that_cannot_see_is_never_told_to_judge_a_picture(self):
+        """The same results as they reach an API or local model without pictures, and a CLI with no folder to open them from."""
+        from core.providers import openai_compatible
+
+        def blind(result):
+            self.assertIsInstance(result, tool_registry.ToolResult)
+            text, messages = openai_compatible._tool_messages(result, False, None)
+            self.assertEqual(messages, [])
+            self.assertEqual(text, tool_registry.without_images(result))
+            for words in ("LOOK at the picture", "what you see", "What you made, rendered", "image attached", "picture 1", "pictures 1"):
+                self.assertNotIn(words, text)
+            self.assertIn("No picture", text)
+            return text
+        sid = chat()
+        with worker({"w": 1200, "h": 1800, "elements": [el("h1", 80, 80, 1300, 200, "Jazz brunch")]}):
+            made = call("design_create", {"title": "Brunch", "look": "editorial", "boards": POSTER}, sid)
+            self.assertIn(design_look.CHECK, openai_compatible._tool_messages(made, True, None)[0], "one that sees is still asked to look")
+            text = blind(made)
+            self.assertIn("read design_outline closely", text)
+            self.assertIn("say in your reply that you could not check it as an image", text)
+            self.assertIn('- Measured: "Jazz brunch" (h1) runs off the right edge', text, "what was measured still helps")
+            self.assertIn("your whole reply is the design link and one line", text)
+            design_id = design_store.designs_for_chat(sid)[0]["id"]
+            h1 = next(n.kd for n in design_html.parse(design_store.board_html(design_id, "poster")).elements() if n.tag == "h1")
+            blind(call("design_edit", {"board": "poster", "ops": [{"op": "set_text", "id": h1, "text": "Brunch"}]}, sid))
+            blind(call("design_snapshot", {"board": "poster"}, sid))
+        with worker({"w": 1200, "h": 1800, "elements": [el(h1, 100, 200, 400, 100, "Jazz")]}):
+            text = blind(call("design_snapshot", {"board": "poster", "id": h1}, sid))
+            self.assertIn("You have not seen it", text)
+        kit = call("design_create", {"title": "Kairos website", "look": "kairos", "kit": "kairos"}, chat())
+        self.assertIn("You have not seen", tool_registry.without_images(kit))
+
+    def test_the_cli_route_with_no_folder_for_pictures_says_nothing_was_seen(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from core import tool_access
+        from routes import tool_routes
+        app = FastAPI()
+        app.include_router(tool_routes.router)
+        client, sid = TestClient(app, client=("127.0.0.1", 50000)), chat()
+
+        def create(token):
+            with worker():
+                answer = client.post("/api/tools/design_create", headers={"X-JARVIS-Tool-Token": token},
+                                     json={"arguments": {"title": "Brunch", "look": "editorial", "boards": POSTER}})
+            self.assertEqual(answer.status_code, 200, answer.text)
+            return answer.json()["result"]
+        with patch.object(tool_access, "safe_screenshot_dir", return_value=None):
+            blind = create(tool_access.issue(sid, is_admin=True))
+        self.assertNotIn("LOOK at the picture", blind)
+        self.assertIn("say in your reply that you could not check it as an image", blind)
+        seeing = create(tool_access.issue(sid, is_admin=True))
+        self.assertIn("Look at it with view_image", seeing)
+        self.assertIn("LOOK at the picture", seeing)
+
+    def test_a_long_result_cut_on_its_way_still_says_nothing_was_seen(self):
+        cut = tool_registry.ToolResult("Boards: ... (cut) ...", [b"x"], image_fallback="", unseen=((design_look.CHECK, "gone"),))
+        self.assertIn("You have not seen it", tool_registry.without_images(cut))
 
 
 class GroundingTests(unittest.TestCase):

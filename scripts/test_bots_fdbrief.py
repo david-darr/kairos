@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
+import no_real_models  # noqa: F401  (a real model's program is refused)
 from test_bots_fdwatch import Harness
 from core import front_desk_checks as checks, front_desk_watch_adapter as adapter
 from services import front_desk_watch as watch, front_desk_brief as brief, front_desk_ledger as ledger, front_desk_drafts as drafts
@@ -37,6 +38,7 @@ class BriefTests(Harness):
         self.assertEqual(prompt.taint, "unread email headers")
 
     def test_daily_brief_never_opens_native_codex_or_antigravity(self):
+        """It goes to them only as a side job, tools off, and is never handed to another connection, which could be a paid key."""
         from core import builtin_tasks, model_endpoints, task_scheduler as scheduler
         from services import bot_side_jobs
         from services.agent_service import BackgroundPrompt
@@ -47,7 +49,7 @@ class BriefTests(Harness):
         for kind in ("codex_cli", "antigravity_cli"):
             with self.subTest(kind=kind):
                 endpoints = {"native": {"id": "native", "kind": kind}, "safe": {"id": "safe", "kind": "api", "model": "fixture"}}
-                answer = bot_side_jobs.SideResult("summary", None, "safe", "api", "fixture", False, "run-fixture")
+                answer = bot_side_jobs.SideResult("summary", None, "native", kind, None, False, "run-fixture")
                 with (patch.dict(builtin_tasks.BUILTIN_TASKS["daily_brief"], {"build_prompt": AsyncMock(return_value=prompt)}),
                       patch.object(model_endpoints, "get_endpoint", side_effect=endpoints.get),
                       patch.object(model_endpoints, "list_endpoints", return_value=list(endpoints.values())),
@@ -59,7 +61,7 @@ class BriefTests(Harness):
                     self.run_async(scheduler._run_builtin_task(task, "daily_brief"))
                 brain.assert_not_called()
                 generate.assert_awaited_once()
-                self.assertEqual(generate.call_args.kwargs["engine"]["endpoint"]["id"], "safe")
+                self.assertEqual(generate.call_args.kwargs["engine"]["endpoint"]["id"], "native")
                 self.assertTrue(generate.call_args.kwargs["taint"].tainted)
                 deliver.assert_called_once_with(task, "summary")
 

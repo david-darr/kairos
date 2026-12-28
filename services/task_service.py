@@ -64,8 +64,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from core import bot_schedules, store_writer
-from core.atomic_io import read_json, write_json_atomic
+from core import bot_schedules, full_autonomy, store_writer
+from core.atomic_io import read_store, write_json_atomic
 from core.constants import DATA_DIR
 import os
 
@@ -113,6 +113,19 @@ CARD_RESULT_INSTRUCTION = (
 )
 
 
+
+
+class CardMoved(ValueError):
+    """The card is no longer where the caller saw it (set_card_status's expect)."""
+
+    def __init__(self, now: str):
+        super().__init__(f"this card has already moved to {now}")
+        self.now = now
+
+def _fencing() -> bool:
+    from core import host_features
+    return host_features.enabled("card_lease_fencing")
+
 class TaskService:
     def __init__(self, file: str = None) -> None:
         self._file = file or tasks_file()
@@ -120,8 +133,8 @@ class TaskService:
         # A save of an earlier instance may still be waiting (core/store_writer.py): land it before reading.
         store_writer.flush(self._file)
         store_writer.flush(self._runs_file)
-        self._tasks: dict = read_json(self._file, {})
-        self._runs: list = read_json(self._runs_file, [])
+        self._tasks: dict = read_store(self._file, {})
+        self._runs: list = read_store(self._runs_file, [])
         # Builds through 1.15 wrote run records without an id; everything
         # since looks records up by it, so one left over stopped startup
         # (2.1.0, 2026-10-15). Give each one an id once, on load.
@@ -307,6 +320,7 @@ class TaskService:
         # the person's own words (services/bot_turn_context.py background_done reads it).
         if as_person:
             task["authored_by"] = "person"
+        full_autonomy.carry_taint(task, as_person)
         if routine is not None:
             task["routine"] = {k: v for k, v in routine.items() if k != "next_run_at"}
         self._tasks[task_id] = task
@@ -358,12 +372,8 @@ class TaskService:
                 stamp = _stamp_seconds(task.get("next_run_at"))
                 if stamp is None or stamp <= time.time():
                     raise ValueError("This one-time schedule has ended. Use Run now or schedule a new task.")
-            elif task.get("routine"):
-                task["next_run_at"] = self.routine_next(task)
-            elif kind == "daily":
-                task["next_run_at"] = _next_daily(task["run_time"], candidate.get("time_zone"), candidate.get("weekdays"))
-            elif kind == "interval":
-                task["next_run_at"] = _iso_in(task["interval_seconds"])
+            elif task.get("routine") or kind in ("daily", "interval"):
+                task["next_run_at"] = self.time_after_now(candidate)
         if "allowed_connectors" in fields:
             # Which Claude connectors an unattended run may load (core/brain.py). Only the person's own edit sets it:
             # a tool or a model can never widen what its own runs reach (field report item 41, 2026-12-02).
@@ -380,11 +390,48 @@ class TaskService:
                 task["allowed_connectors"] = cleaned
             else:
                 task.pop("allowed_connectors", None)
+        if "needs" in fields:
+            # The tools or connectors this task declares it needs (task_declared_tools, services/task_needs.py): the
+            # owner's own edit only, so a model cannot hide a missing one by clearing the list.
+            if not as_person:
+                raise ValueError("only the task's owner says what it needs")
+            if task["schedule_kind"] == "card":
+                raise ValueError("a card does not declare needs")
+            from services import task_needs
+            cleaned = task_needs.clean(fields["needs"] or [])
+            if cleaned:
+                task["needs"] = cleaned
+            else:
+                task.pop("needs", None)
+        if "connectors_run_unattended" in fields:
+            # "Allowed connectors run unattended" (task_connectors_unattended, core/permissions.py decide): the owner's own
+            # edit only, on a plain task; a tool or a model can never switch it on for its own runs.
+            if not as_person:
+                raise ValueError("only the task's owner chooses whether its connectors run unattended")
+            if task.get("agent_id") or task["schedule_kind"] == "card":
+                raise ValueError("connectors are chosen per bot in its Access, not per task")
+            if fields["connectors_run_unattended"]:
+                task["connectors_run_unattended"] = True
+            else:
+                task.pop("connectors_run_unattended", None)
         for key in ("name", "prompt", "enabled", "deliver_to_channel", "endpoint_id", "depends_on", "report_when"):
             if key in fields:
                 task[key] = list(fields[key] or []) if key == "depends_on" else fields[key]
+        if fields.get("enabled") is False:
+            task.pop("access_paused", None)   # off by choice now: the access sweep never turns it back on
         if "prompt" in fields and fields["prompt"] != old_prompt:
-            task["authored_by"] = "person" if as_person else "bot"
+            # The person's own words stay theirs; those of a bot do not become theirs by a small change (core/own_words.py).
+            from core import job_origin
+            theirs = as_person and not full_autonomy.bots_words(task, fields["prompt"], old_prompt)
+            if not as_person:
+                task.pop("bots_text", None)
+            task["authored_by"] = "person" if theirs else "bot"
+            if not as_person and not job_origin.hands_on():     # other words than the person's: no longer the job they started
+                task.pop("by_hand_on", None)
+                if (task.get("requester") or {}).get("by_hand"):
+                    task["requester"] = {**task["requester"], "by_hand": False}
+            if theirs or not as_person:
+                full_autonomy.carry_taint(task, theirs)
         if schedule_changed:
             for key in ("time_zone", "weekdays"):
                 if key in fields:
@@ -397,8 +444,31 @@ class TaskService:
         if task.get("routine") and any(k in fields for k in ("name", "prompt", "enabled", "report_when")):
             # A configuration change: a stale editor or a stale Undo must see it.
             task["routine"]["revision"] = int(task["routine"].get("revision") or 0) + 1
+            if fields.get("enabled") is False:
+                from services import bot_routines
+                bot_routines.drop_waiting(task)
+        if fields.get("enabled") is False:   # the person's no: what waited to run again is dropped with it
+            from services import task_recovery
+            task_recovery.drop_waiting(task)
         self._save_tasks()
         return task
+
+    @staticmethod
+    def may_go_on(task: dict) -> bool:
+        """Whether work this task began may go on by itself (a retry, a run held until a reset, a step the person approved):
+        it is on, or it is a one-time task that went off only because its time was used. One used by an older Kairos has no
+        `once_used`; there the time that is gone says it."""
+        used = task.get("once_used", task.get("schedule_kind") == "once" and not task.get("next_run_at"))
+        return bool(task.get("enabled", True) or used)
+
+    @classmethod
+    def time_after_now(cls, task: dict) -> Optional[str]:
+        """The next time of a task that repeats, as one that is turned on gets it: what it missed while it was off is not made up for."""
+        if task.get("routine"):
+            return cls.routine_next(task)
+        if task["schedule_kind"] == "daily":
+            return _next_daily(task["run_time"], task.get("time_zone"), task.get("weekdays"))
+        return _iso_in(task["interval_seconds"])
 
     @staticmethod
     def routine_next(task: dict, after: Optional[float] = None) -> Optional[str]:
@@ -420,7 +490,30 @@ class TaskService:
         self._save_runs()
         return run
 
+    def drop_active_run(self, task_id: str) -> None:
+        """The run just claimed never started: its bot waits for a model (services/bot_model_holds.py). Its empty
+        record goes; the one run made afterwards leaves its own."""
+        task = self._tasks.get(task_id)
+        if task is None:
+            return
+        active_id = task.pop("active_run_id", None)
+        self._runs = [r for r in self._runs if r["id"] != active_id]
+        for key in ("run_started_at", "run_for", "run_source", "run_id", "run_extra", "stop_asked"):
+            task.pop(key, None)
+        self._save_runs()
+        self._save_tasks()
+
     # -- cards ----------------------------------------------------------------
+
+    def hold_card(self, card_id: str, epoch: Optional[int] = None) -> Optional[dict]:
+        """A claimed card that could not start on any model its bot may use: Ready again, the attempt given back."""
+        if self._stale(card_id, epoch, "wait"):
+            return None
+        card = self._tasks[card_id]
+        card.update(status="ready", claimed_until=None, attempts=max(0, int(card.get("attempts") or 0) - 1))
+        self.drop_active_run(card_id)
+        self._sync_handoff(card)
+        return card
 
     def _check_dependencies(self, card_id: Optional[str], depends_on: list[str]) -> None:
         for dep in depends_on:
@@ -448,7 +541,8 @@ class TaskService:
         """Dependencies not yet Done."""
         return [d for d in card.get("depends_on") or [] if (self._tasks.get(d) or {}).get("status") != "done"]
 
-    def set_card_status(self, card_id: str, status: str, note: Optional[str] = None, by: str = "user") -> dict:
+    def set_card_status(self, card_id: str, status: str, note: Optional[str] = None, by: str = "user",
+                        expect: Optional[str] = None) -> dict:
         """A person (or an agent) moving a card. Running is the dispatcher's
         alone, so a running card cannot be moved and nothing can be moved to
         it. Review -> Ready with a note is "request changes": the note goes
@@ -460,28 +554,36 @@ class TaskService:
             raise ValueError(f"a card can be moved to backlog, ready, review, done or blocked, not {status!r}")
         if card["status"] == "running":
             raise ValueError("this card is running; wait for it to finish")
+        if expect is not None and card["status"] != expect:
+            # 2.4.0, Bots §3 "one winning approval": a decision made on a card as it was (another device, a
+            # channel reply) loses to the one that already moved it.
+            raise CardMoved(card["status"])
         if note:
             kind = "feedback" if card["status"] == "review" and status == "ready" else "note"
             self._comment(card, kind, note, by)
-            if kind == "feedback" and card.get("agent_id"):
-                # A correction is something the agent should carry from now on,
-                # not only on this card's re-run.
-                from services.agent_service import agent_service
-                if agent_service.get(card["agent_id"]):
-                    try:
-                        agent_service.remember(card["agent_id"], "Corrections", f"On \"{card['name']}\": {note}")
-                    except ValueError as exc:
-                        # Feedback still reaches this run, but the person must
-                        # see why it will not carry forward (2026-10-13).
-                        self._comment(card, "note", f"Correction could not be saved to agent memory: {exc}. "
-                                      "Your feedback is kept on this card for its next run.", "jarvis")
+            if kind == "feedback":
+                self.keep_correction(card, note)
         if status == "ready" and card["status"] == "blocked":
             card["attempts"] = 0
+        if status != "blocked":
+            card.pop("blocker", None)   # the person moved it on: they have dealt with what blocked it
         card["status"] = status
         card["status_changed_at"] = time.time()
         self._save_tasks()
         self._sync_handoff(card)
         return card
+
+    def keep_correction(self, card: dict, note: str) -> None:
+        """A correction is something the agent should carry from now on, not only on this card's re-run."""
+        from services.agent_service import agent_service
+        if not card.get("agent_id") or not agent_service.get(card["agent_id"]):
+            return
+        try:
+            agent_service.remember(card["agent_id"], "Corrections", f"On \"{card['name']}\": {note}")
+        except ValueError as exc:
+            # Feedback still reaches this run, but the person must see why it will not carry forward (2026-10-13).
+            self._comment(card, "note", f"Correction could not be saved to agent memory: {exc}. "
+                          "Your feedback is kept on this card for its next run.", "jarvis")
 
     def claim_next_card(self, now: Optional[float] = None, card_id: Optional[str] = None,
                         eligible=None, source: Optional[str] = None) -> Optional[dict]:
@@ -495,6 +597,7 @@ class TaskService:
         if card is None:
             return None
         card["status"] = "running"
+        card.pop("access_check", None)     # started by hand while it waited for a yes to its API key
         card["attempts"] += 1
         if card.pop("revision_pending", None):
             # Marks this one run's record as a revision: it takes no daily run slot (agent_service._runs_today).
@@ -502,8 +605,19 @@ class TaskService:
             card["run_extra"] = {**(card.get("run_extra") or {}), "revision": card.get("revision") or 1}
         card["claimed_until"] = now + CARD_LEASE_SECONDS
         card["run_started_at"] = now
+        if _fencing():
+            card["lease_epoch"] = int(card.get("lease_epoch") or 0) + 1
+        if card.get("assignment_id"):
+            from services import bot_card_concurrency, bot_card_states
+            bot_card_states.note_claim(card)   # host feature card_state_flow; nothing while off
+            bot_card_concurrency.note_claim(card)   # card_write_serialize
         if source is not None:
             card["run_source"] = source
+        from core import job_origin
+        if job_origin.pressed(card, source):
+            # The person started it, on this connection: a later try on another one is not theirs (services/key_consent.py).
+            from core import task_scheduler
+            card["by_hand_on"] = task_scheduler.task_endpoint_id(card)
         self._start_run_record(card, "queued")
         self._save_tasks()
         self._sync_handoff(card)
@@ -523,11 +637,52 @@ class TaskService:
                  and (card_id is None or c["id"] == card_id) and (eligible is None or eligible(c))]
         return sorted(ready, key=lambda c: c["created_at"])
 
-    def finish_card(self, card_id: str, output: str) -> dict:
+    def holds_lease(self, card_id: str, epoch: Optional[int]) -> bool:
+        """Whether a run that claimed this card at `epoch` still owns it (2.4.0, host feature card_lease_fencing).
+        Off, or for a caller that did not say which claim it ran under, every caller owns it, as before."""
+        if epoch is None or not _fencing():
+            return True
+        card = self._tasks.get(card_id)
+        return bool(card) and card.get("status") == "running" and card.get("lease_epoch") == epoch
+
+    def _stale(self, card_id: str, epoch: Optional[int], what: str) -> bool:
+        if self.holds_lease(card_id, epoch):
+            return False
+        card = self._tasks.get(card_id) or {}
+        logger.warning("card %s: a %s from lease %s was dropped (card is %s at lease %s)", card_id, what, epoch,
+                       card.get("status"), card.get("lease_epoch"))
+        return True
+
+    def finish_card(self, card_id: str, output: str, epoch: Optional[int] = None,
+                    outside: Optional[str] = None) -> Optional[dict]:
+        """None when `epoch` is an older claim than the card's (fencing on): the later claim owns the card.
+        `outside`: the outside content the run read, "" for none, None when it cannot be told (outside_in_prompt)."""
+        if self._stale(card_id, epoch, "finish"):
+            return None
         card = self._tasks[card_id]
+        if card.get("assignment_id"):
+            from services import bot_card_states
+            if bot_card_states.stale_completion(card):
+                logger.warning("card %s: a finish from generation %s was dropped (card is at %s)", card_id,
+                               card.get("claim_generation"), card.get("generation"))
+                return None
+            from services import bot_card_concurrency
+            conflict = bot_card_concurrency.finish_conflict(card)   # card_write_serialize; None while off
+            if conflict:
+                self._comment(card, "error", conflict, "jarvis")
+                card["status"] = "ready"
+                card["claimed_until"] = None
+                self._check_before_retry(card)
+                self._append_run(card, output, conflict, "failed")
+                self._save_tasks()
+                self._sync_handoff(card)
+                return None
         self._comment(card, "result", output, "jarvis")
+        card["comments"][-1]["outside"] = outside
         card["status"] = "review"
         card["claimed_until"] = None
+        card.pop("restart_note", None)
+        card.pop("blocker", None)
         self._append_run(card, output, None, "succeeded")
         self._save_tasks()
         self._sync_handoff(card)
@@ -536,15 +691,54 @@ class TaskService:
                               "trigger": (card.get("trigger") or {}).get("name")})
         return card
 
-    def fail_card(self, card_id: str, error: str, lost: bool = False) -> dict:
+    def fail_card(self, card_id: str, error: str, lost: bool = False, epoch: Optional[int] = None) -> Optional[dict]:
+        if self._stale(card_id, epoch, "failure"):
+            return None
         card = self._tasks[card_id]
         self._comment(card, "error", error, "jarvis")
         card["status"] = "blocked" if card["attempts"] >= CARD_MAX_ATTEMPTS else "ready"
         card["claimed_until"] = None
+        self._check_before_retry(card)
         self._append_run(card, "", error, "lost" if lost else "failed")
         self._save_tasks()
         self._sync_handoff(card)
         return card
+
+    def _check_before_retry(self, card: dict) -> None:
+        """2.4.0 Bots §2 (host feature card_heartbeat_reconcile): a run that failed, whose finish was refused, whose lease
+        ran out or that Kairos closed on is checked against what it actually did before it is retried. A step that may have acted
+        outside Kairos (services/task_recovery.py beyond_reading: a send, a post, an invitation, a command that does more than look) is never
+        repeated by a retry: the card is blocked for the person, who is named as the one to act. Files it changed are named in the retry's prompt, so the next run checks
+        them instead of redoing the work blind. Without evidence (no run recorded), the retry is as before."""
+        from core import host_features
+        if not host_features.enabled("card_heartbeat_reconcile"):
+            return
+        from services import task_recovery
+        run_id = card.get("run_id")     # saved a moment after the run began: one ended in that moment is known by its start
+        if not run_id and not (task_recovery.guards_reruns() and card.get("run_started_at")):
+            return
+        try:
+            from core import bot_assignments
+            outward = task_recovery.cut_off(card["id"], card.get("run_started_at") or 0)
+            if not outward and run_id and task_recovery.guards_reruns():
+                outward = task_recovery.beyond_reading(None, 0, run_id=run_id)
+            proof = {} if outward else bot_assignments.evidence(run_id)
+        except Exception:
+            logger.exception("card %s: could not read its last run's steps", card.get("id"))
+            return
+        files = proof.get("files_changed") or []
+        if outward:
+            card["status"] = "blocked"
+            card["blocker"] = {"kind": "outward_effects", "party": "person", "at": time.time(),
+                               "reason": f"The run stopped after steps that may have acted outside Kairos "
+                                         f"({', '.join(outward[:5])}). A retry could repeat them, so you decide.",
+                               "actions": outward[:20]}
+            self._comment(card, "note", card["blocker"]["reason"], "jarvis")
+        elif files:
+            from core.untrusted import wrap_untrusted
+            card["restart_note"] = ("Restart note: the previous run was cut off after changing these files. Check "
+                                    "them before redoing any work:\n" + wrap_untrusted(
+                                        "the previous run's recorded steps", "\n".join(str(f)[:300] for f in files[:30])))
 
     @staticmethod
     def _sync_handoff(card: dict) -> None:
@@ -573,6 +767,8 @@ class TaskService:
         cards it waited on, and, on a re-run, its last result with the
         feedback on it."""
         parts = [card["prompt"]]
+        if card.get("restart_note"):
+            parts.insert(0, card["restart_note"])
         if card.get("done_when") and (card.get("requester") or {}).get("kind") == "bot":
             # The delegating bot's words: fenced like the brief, and never the person's instruction.
             from core.untrusted import wrap_untrusted
@@ -585,18 +781,37 @@ class TaskService:
             result = self._latest(self._tasks.get(dep) or {}, "result")
             if result:
                 parts.append(f"[Result of the card this one depends on, \"{self._tasks[dep]['name']}\":]\n{result['text']}")
-        # Comments are appended in order, even when the wall clock ties or moves backwards.
-        comments = reversed(card.get("comments") or [])
-        latest = next((c for c in comments if c["kind"] in ("feedback", "result")), None)
-        if latest and latest["kind"] == "feedback":
-            previous = next((c for c in comments if c["kind"] == "result"), None)
-            if previous:
-                parts.append(f"[Your previous result:]\n{previous['text']}\n\n[Feedback on it, to address now:]\n{latest['text']}")
+        previous, feedback = self._sent_back(card)
+        if previous:
+            # What a model wrote, perhaps from a page or an email: fenced. The feedback is the reviewer's, and is not.
+            from core.untrusted import wrap_untrusted
+            parts.append("[Your previous result:]\n" + wrap_untrusted("the previous result of this card", previous["text"])
+                         + f"\n\n[Feedback on it, to address now:]\n{feedback['text']}")
         # Without this, a model with tools filed the work elsewhere (a note)
         # and returned "the note has been created" as the card's result
         # (seen live on qwen2.5-coder, 2026-09-23).
         parts.append(CARD_RESULT_INSTRUCTION)
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _sent_back(card: dict) -> tuple:
+        """(the result that was sent back, the feedback on it), or (None, None)."""
+        # Comments are appended in order, even when the wall clock ties or moves backwards.
+        comments = reversed(card.get("comments") or [])
+        latest = next((c for c in comments if c["kind"] in ("feedback", "result")), None)
+        previous = next((c for c in comments if c["kind"] == "result"), None) if latest and latest["kind"] == "feedback" else None
+        return (previous, latest) if previous else (None, None)
+
+    def outside_in_prompt(self, card: dict) -> str:
+        """Why this card's run starts as one that read outside content: what an earlier run of it left in card_prompt.
+        "" when nothing did, or when that run is known to have read none. Not known counts as read."""
+        if card.get("restart_note"):
+            return "an earlier run's steps"
+        previous, _feedback = self._sent_back(card)
+        if not previous:
+            return ""
+        read = previous.get("outside")
+        return "this card's previous result" if read is None else read
 
     @staticmethod
     def _latest(card: dict, kind: str) -> Optional[dict]:
@@ -608,6 +823,7 @@ class TaskService:
         """Finish the claimed record, or append a legacy/missed receipt."""
         now = time.time()
         active_id = task.pop("active_run_id", None)
+        task.pop("stop_asked", None)
         active = next((r for r in self._runs if r["id"] == active_id), None) if active_id else None
         claimed_at = task.pop("run_started_at", None)
         # A record claimed but cut off before mark_running() has no execution
@@ -673,6 +889,14 @@ class TaskService:
             self._runs.append(record)
         if missed_reason:
             record["missed_reason"] = missed_reason
+        else:       # a missed time is no run: what the one going on was told is not its
+            from core import older_accounts
+            kept = [run for run in self._runs if run["task_id"] == task["id"] and run is not record and run is not active]
+            note = older_accounts.once(task["id"], kept[1 - MAX_RUNS_PER_TASK:])      # with this one, what the history holds
+            if note:
+                record["accounts_note"] = note
+                if active is not None:
+                    active["accounts_note"] = note
         task["last_run_at"] = now
         if save:
             self._save_runs()
@@ -737,6 +961,14 @@ class TaskService:
                 active["run_id"] = run_id
                 self._save_runs()
 
+    def note_made(self, task_id: str, kind: str, ident: str) -> None:
+        """What a tool made in the task's current run, on that run's record (services/bot_run_made.py)."""
+        task = self._tasks.get(task_id) or {}
+        active = next((r for r in self._runs if r["id"] == task.get("active_run_id")), None)
+        if active is not None and active.get("run_id") == task.get("run_id"):
+            active.setdefault("made", []).append({"kind": kind, "id": ident})
+            self._save_runs()
+
     def mark_started(self, task_id: str, source: str = "manual") -> None:
         """A run outside the schedule begins (Run now, a trigger, an answer).
         Persisted, so a run cut off by the app closing is still found and
@@ -775,8 +1007,10 @@ class TaskService:
             if active is not None and active.get("outcome") not in ("queued", "running"):
                 # The run may have saved its finish before the task stamps
                 # were cleared. Do not turn that result into a loss (2026-10-13).
-                for key in ("run_started_at", "run_for", "run_source", "run_id", "active_run_id"):
+                for key in ("run_started_at", "run_for", "run_source", "run_id", "active_run_id", "stop_asked"):
                     task.pop(key, None)
+                continue
+            if self._stopped_before(task):
                 continue
             if "run_source" not in task and self.is_due(task["id"]):
                 skipped = self._advance(task)
@@ -797,10 +1031,13 @@ class TaskService:
                     card["status"] = "blocked"
                 else:
                     card["status"] = "ready"
+                    self._check_before_retry(card)
                 card["claimed_until"] = None
-                for key in ("run_started_at", "run_for", "run_source", "run_id", "active_run_id"):
+                for key in ("run_started_at", "run_for", "run_source", "run_id", "active_run_id", "stop_asked"):
                     card.pop(key, None)
                 restored_cards = True
+                continue
+            if self._stopped_before(card):
                 continue
             self.fail_card(card["id"], "The run did not finish (Kairos closed while it ran).", lost=True)
         # A write interrupted between the record and the task stamp is also
@@ -816,6 +1053,31 @@ class TaskService:
         if stamped or restored_cards:
             self._save_tasks()
         return lost
+
+    def stop_asked(self, task_id: str, **why) -> None:
+        """A stop was pressed: on disk now, not only once the run has ended. Windows ends the backend at once when Kairos
+        closes, and the next start would take the run for one that was cut off, and may start it again."""
+        task = self._tasks.get(task_id)
+        if task is not None and task.get("active_run_id"):
+            task["stop_asked"] = {"run": task["active_run_id"], **why}
+            self._save_tasks()
+            store_writer.soon(self._file)
+
+    def stop_ended(self, task_id: str) -> None:
+        """That run is over: its stop is no other run's."""
+        if (self._tasks.get(task_id) or {}).pop("stop_asked", None) is not None:
+            self._save_tasks()
+
+    def _stopped_before(self, task: dict) -> bool:
+        """At startup: whether the run that was cut off had been stopped before that. Then it is recorded as stopped."""
+        asked = task.pop("stop_asked", None)
+        if not asked or asked.get("run") != task.get("active_run_id"):
+            return False
+        self.record_stopped(task["id"])
+        if task.get("routine"):
+            from core import bot_routine_resume
+            bot_routine_resume.stopped_before(task, asked)
+        return True
 
     def record_stopped(self, task_id: str) -> Optional[dict]:
         """A run a person stopped. A card goes to Blocked, not back to Ready:
@@ -837,17 +1099,18 @@ class TaskService:
             self._sync_handoff(task)
         return task
 
-    def skip_overdue_occurrence(self, task_id: str) -> bool:
-        """Reject stale work before admission, so missed checks spend no slot."""
+    def skip_overdue_occurrence(self, task_id: str, *, runs_late: bool = False) -> bool:
+        """Reject stale work before admission, so missed checks spend no slot. `runs_late`: the caller runs it once now
+        (services/task_recovery.py catch_up), so the owner is not told that it was skipped."""
         task = self._tasks.get(task_id)
         if not self.is_due(task_id):
             return False
         if time.time() - datetime.fromisoformat(task["next_run_at"]).timestamp() <= MISSED_GRACE_SECONDS:
             return False
-        self.skip_occurrence(task_id, "the app was not running or could not start this check within twelve hours")
+        self.skip_occurrence(task_id, "the app was not running or could not start this check within twelve hours", tell=not runs_late)
         return True
 
-    def skip_occurrence(self, task_id: str, reason: Optional[str] = None) -> None:
+    def skip_occurrence(self, task_id: str, reason: Optional[str] = None, *, tell: bool = True) -> None:
         """Leave a missed receipt and move on once, never build a backlog."""
         task = self._tasks.get(task_id)
         if task is None or not self.is_due(task_id):
@@ -861,6 +1124,13 @@ class TaskService:
         skipped = self._advance(task)
         self._save_tasks()
         self._record_missed(task, [due_at, *skipped], reason)
+        if not tell:
+            return
+        try:
+            from services import watchdog
+            watchdog.late_skip(task, due_at, reason)   # more than 12 hours late: the owner is told (late_skip_alert)
+        except Exception:  # noqa: BLE001 - an alert never breaks the schedule
+            logger.exception("could not raise the late-skip alert")
 
     def _record_missed(self, task: dict, occurrences: list[str], reason: str) -> None:
         # A manual run may still own the task's start stamps. A receipt did
@@ -900,6 +1170,7 @@ class TaskService:
         if task["schedule_kind"] == "once":
             task["enabled"] = False
             task["next_run_at"] = None
+            task["once_used"] = True    # off by design, not by the person: see may_go_on
         elif task["schedule_kind"] == "daily":
             cursor = datetime.fromisoformat(task["next_run_at"])
             kept = deque(maxlen=MAX_RUNS_PER_TASK)
@@ -1018,7 +1289,7 @@ class TaskService:
 # survive the record's finish (services/bot_routines.py, core/bot_routine_runner.py).
 _ROUTINE_RUN_KEYS = ("trigger_type", "event_ref", "retry_cause", "retry_count", "execution_thread_id", "destination",
                      "attention", "seen", "report_state", "wait_seconds", "model_ran", "waiting", "routine_id",
-                     "check_note", "deferred_seconds", "summary", "steps")
+                     "check_note", "deferred_seconds", "summary", "steps", "model_pick")
 AUTOMATION_STATUSES = ("queued", "running", "waiting", "completed", "failed", "cancelled", "missed")
 
 

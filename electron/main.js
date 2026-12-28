@@ -20,7 +20,7 @@
 // freeze (custom tabs are imported at runtime, so a frozen module graph
 // would break them).
 
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, nativeImage, nativeTheme, screen, session, powerMonitor, safeStorage } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, shell, nativeImage, nativeTheme, screen, session, powerMonitor, safeStorage, webContents } = require("electron");
 const { isAddressCheckUrl } = require("./addressCheck");
 const { spawn, execFile } = require("child_process");
 const fs = require("fs");
@@ -178,6 +178,9 @@ let isQuitting = false;
 let usageOverlay = null;
 let screenGrab = null;
 let usageOverlayVisible = false;
+// Whether the notch page shows calls (its host feature notch_calls; usage-overlay:calls). With "Show calls in the
+// notch" on, a call then shows there instead of in the floating call (electron/call-float.js).
+let overlayCalls = false;
 let backendReady = false;
 // The notch's own settings (Appearance): which monitor and screen edge it sits
 // on, where along that edge (0 = top/left end, 1 = bottom/right end), and
@@ -250,7 +253,7 @@ async function setUsageOverlayVisible(visible) {
         if (url !== `${BACKEND_URL}/usage-overlay`) event.preventDefault();
       });
       overlayTracking = trackOverlay(usageOverlay, screen, overlayBounds);
-      usageOverlay.on("closed", () => { usageOverlay = null; overlayTracking = null; });
+      usageOverlay.on("closed", () => { usageOverlay = null; overlayTracking = null; overlayCalls = false; try { callFloat.changed(); } catch { /* during start-up */ } });
       await usageOverlay.loadURL(`${BACKEND_URL}/usage-overlay`);
     }
     overlayTracking.place();
@@ -261,7 +264,19 @@ async function setUsageOverlayVisible(visible) {
     overlayTracking.setDragging(false);
   }
   notifyOverlayState();
+  try { callFloat.changed(); } catch { /* during start-up */ }   // the notch shown or hidden: a call in it moves to the floating call, or back
   return overlayState();
+}
+// Another account signed in, or this one out: the notch is a page of its own, so it starts again as whoever is here now,
+// with the keyboard and the clicks given back as on its first start.
+function restartOverlayPage() {
+  if (!usageOverlay || usageOverlay.isDestroyed()) return;
+  const page = usageOverlay.webContents;
+  if (page.isLoadingMainFrame()) { page.once("did-finish-load", restartOverlayPage); return; }
+  setOverlayFocus(usageOverlay, false);
+  usageOverlay.setIgnoreMouseEvents(true, { forward: true });
+  overlayTracking?.setDragging(false);
+  page.reload();
 }
 function setOverlayConfig(changes) {
   if (changes && OVERLAY_EDGES.includes(changes.edge)) overlayConfig.edge = changes.edge;
@@ -366,10 +381,10 @@ const BACKEND_TIMEOUT_MS = 120000;
 // restore), it may take as long as it needs; only this long with no progress at all counts as stuck.
 const UPDATE_STALL_MS = 5 * 60 * 1000;
 
-function waitForBackend({ onWaiting, onUpdating } = {}) {
+function waitForBackend({ onWaiting, onUpdating, onBlocked } = {}) {
   return backendWait.waitForBackend({
     fetchImpl: (url) => fetch(url, { signal: AbortSignal.timeout(5000) }),
-    baseUrl: BACKEND_URL, timeoutMs: BACKEND_TIMEOUT_MS, stallMs: UPDATE_STALL_MS, onWaiting, onUpdating,
+    baseUrl: BACKEND_URL, timeoutMs: BACKEND_TIMEOUT_MS, stallMs: UPDATE_STALL_MS, onWaiting, onUpdating, onBlocked,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
   });
 }
@@ -720,6 +735,11 @@ async function createWindow() {
         progress(state.total > 0 ? Math.min(1, state.done / state.total) : null);
       }
     },
+    // Another program holds one of Kairos's files. The backend names it and starts by itself once it is free.
+    onBlocked: (state) => {
+      say(backendWait.BLOCKED_HEADLINE, state.detail, true);
+      progress(null);
+    },
   });
   progress(null);
 
@@ -805,6 +825,20 @@ require('./bot-approvals').install({ ipcMain, dialog, BrowserWindow, backendUrl:
 // An exact match of a reference video: the Studio card asks, this shell prompts natively and sends it with its secret.
 require('./exact-choice').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET,
   fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame });
+// The floating call (2.4.0 step D): a call in a chat stays in reach, in a small always-on-top window, while the person
+// is out of the Kairos window.
+const callFloat = require('./call-float').install({ app, BrowserWindow, ipcMain, screen, backendUrl: BACKEND_URL, mainWindow: () => mainWindow, showWindow,
+  notch: { taking: () => overlayCalls && usageOverlayVisible && !!usageOverlay && !usageOverlay.isDestroyed(),
+    send: (channel, value) => { if (usageOverlay && !usageOverlay.isDestroyed()) usageOverlay.webContents.send(channel, value); } },
+  fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame });
+// The call setup card (2.4.0): the system's microphone page and the updater. Only an installed copy updates itself
+// (setupAutoUpdate's own rule); anything else answers no and the page opens the download page.
+require('./call-setup').install({ ipcMain, shell, fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame,
+  checkForUpdate: async () => { if (!app.isPackaged || !INSTANCE.machineWide) return false; autoUpdater.checkForUpdates().catch(() => {}); return true; } });
+// The still picture of a connected app's screen in an old chat: this window's own page, of this window only.
+require('./app-picture').install({ ipcMain, windowOf: event => (fromAppWindow(event) || chatWindows.owns(event) ? BrowserWindow.fromWebContents(event.sender) : null) });
+// What the connected apps' pages in this window cost, so one that runs without end can be stopped.
+require('./app-pages').install({ ipcMain, windowOf: event => (fromAppWindow(event) || chatWindows.owns(event) ? BrowserWindow.fromWebContents(event.sender) : null), all: () => webContents.getAllWebContents(), created: follow => app.on('web-contents-created', (_event, contents) => follow(contents)), metrics: () => app.getAppMetrics() });
 // Deleting, restoring and purging characters and styles: the Studio card asks, this shell prompts natively and acts with its secret.
 require('./content-trash').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET,
   fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame });
@@ -895,8 +929,24 @@ for (const kind of ["chat", "agent"]) {
     mainWindow?.webContents.send(`usage-overlay:open-${kind}`, id);
   });
 }
+// The call in the notch (2.4.0 Notch redesign, host feature notch_calls): whether the notch shows calls, what the
+// call is now, and the notch's presses, each carried out by the app's window as the floating call's are.
+ipcMain.on("usage-overlay:calls", (event, on) => {
+  if (!fromOverlayWindow(event) || typeof on !== "boolean" || on === overlayCalls) return;
+  overlayCalls = on; callFloat.changed();
+});
+ipcMain.handle("usage-overlay:call-state", (event) => (fromOverlayWindow(event) ? callFloat.notchState() : null));
+ipcMain.handle("usage-overlay:call-ask", (event, name, value) => (fromOverlayWindow(event) && callFloat.inNotch() ? callFloat.ask(name, value) : null));
 ipcMain.on("usage-overlay:focus", (event, on) => {
   if (fromOverlayWindow(event) && typeof on === "boolean") setOverlayFocus(usageOverlay, on);
+});
+// The redesigned composer's "Choose a folder" (2.4.0, host feature notch_redesign): the system's own folder dialog, so
+// the page learns only the folder the person picked there. The server still vets it, admin only
+// (POST /api/sessions/{id}/workspace).
+ipcMain.handle("usage-overlay:pick-folder", async (event) => {
+  if (!fromOverlayWindow(event)) return null;
+  const result = await dialog.showOpenDialog(usageOverlay, { title: "Choose a folder for the new chat", properties: ["openDirectory"] });
+  return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
 });
 
 ipcMain.handle("google:open-sign-in", async (event, url) => {
@@ -1024,33 +1074,56 @@ function setupAutoUpdate() {
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
-  // electron-updater turns prereleases on for a prerelease install and then
-  // follows only that channel, so 2.0.0-rc.1 never saw 2.0.0 or 2.1.0 (found
-  // 2026-10-15). Kairos has no beta channel: every install follows stable.
-  autoUpdater.allowPrerelease = false;
+  // A beta install is offered newer betas and the finished version; every other
+  // install only finished versions (update-channel.js says why).
+  autoUpdater.allowPrerelease = require("./update-channel").followsBetas(app.getVersion());
 
+  // What the updater cannot do by itself is said once per version (update-notice.js).
+  const noticeFile = path.join(app.getPath("userData"), "update-notice.json");
+  const notice = require("./update-notice").create({
+    current: app.getVersion(), log: console.log,
+    readFeed: async (address) => {
+      const response = await session.defaultSession.fetch(address, { signal: AbortSignal.timeout(15000), credentials: "omit" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    },
+    load: () => { try { return JSON.parse(fs.readFileSync(noticeFile, "utf8")); } catch { return null; } },
+    save: (state) => { try { fs.writeFileSync(noticeFile, JSON.stringify(state)); } catch (error) { console.log(`[updater] ${error.message}`); } },
+    ask: async (words) => (await dialog.showMessageBox({ type: "info", buttons: ["Open the page", "Close"], defaultId: 0, cancelId: 1, ...words })).response === 0,
+    open: (address) => shell.openExternal(address),
+    offer: async (info) => {
+      remoteUpdate?.downloaded(info.version);
+      await offerUpdate(info.version, () => autoUpdater.quitAndInstall());
+    },
+  });
+  const quietly = (work) => Promise.resolve(work).catch((error) => console.log(`[updater] ${error.message}`));
+  autoUpdater.on("checking-for-update", () => notice.checking());
   autoUpdater.on("error", (err) => {
-    // Never surfaced to the user: being offline, or GitHub being briefly
-    // unreachable, is not something they need a dialog about.
+    // A single failure is never surfaced: being offline, or GitHub being briefly
+    // unreachable, is not something anybody needs a dialog about.
     console.log(`[updater] ${err == null ? "unknown error" : err.message}`);
+    quietly(notice.failed(err));
   });
-  autoUpdater.on("update-available", (info) => console.log(`[updater] downloading ${info.version}`));
-  autoUpdater.on("update-not-available", () => console.log("[updater] up to date"));
+  autoUpdater.on("update-available", (info) => { console.log(`[updater] downloading ${info.version}`); notice.available(info); });
+  autoUpdater.on("update-not-available", () => { console.log("[updater] up to date"); quietly(notice.upToDate()); });
 
-  autoUpdater.on("update-downloaded", async (info) => {
-    const { response } = await dialog.showMessageBox({
-      type: "info",
-      buttons: ["Restart now", "Later"],
-      defaultId: 0,
-      cancelId: 1,
-      title: "Update ready",
-      message: `Kairos ${info.version} is ready to install.`,
-      detail: "It will be applied automatically the next time you quit, or you can restart now.",
-    });
-    // Both flags: quitAndInstall closes the windows before before-quit, and the main window's close only hides it
-    // unless isQuitting is set.
-    if (response === 0) { quitConfirmed = true; isQuitting = true; autoUpdater.quitAndInstall(); }
+  // The same restart, asked for by the owner from another device (remote-update.js). Silent: nobody is at this screen.
+  const remoteUpdate = DESKTOP_SECRET && require("./remote-update").install({
+    post: async (body) => {
+      const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/internal/desktop/update`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Kairos-Desktop": DESKTOP_SECRET },
+        body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    },
+    restart: () => restartForUpdate(() => autoUpdater.quitAndInstall(true, true), { confirmed: true }),
+    log: console.log,
   });
+
+  autoUpdater.on("update-downloaded", (info) => quietly(notice.downloaded(info)));
+  // After electron-updater's own listener (made with autoUpdater above), which then knows the update can be installed.
+  if (process.platform === "darwin") require("electron").autoUpdater.on("update-downloaded", () => quietly(notice.macTookIt()));
 
   autoUpdater.checkForUpdates().catch(() => {});
   // Long-running desktop app: check again periodically so someone who never
@@ -1084,8 +1157,8 @@ if (!gotTheLock) {
       // Shutting down or restarting the Mac is not a question for Kairos to ask. If another app cancels the shutdown,
       // Cmd-Q asks again a minute later.
       powerMonitor.on("shutdown", () => {
-        quitConfirmed = true;
-        setTimeout(() => { if (!isQuitting) quitConfirmed = false; }, 60000).unref?.();
+        quitConfirmed = true; leaveSettled = true;
+        setTimeout(() => { if (!isQuitting) quitConfirmed = leaveSettled = false; }, 60000).unref?.();
       });
     }
     // Detached windows must lose the old profile as soon as the signed-in
@@ -1095,6 +1168,7 @@ if (!gotTheLock) {
       if (cookie.name === "jarvis_session" && cookie.domain?.replace(/^\./, "") === backendHost) {
         browseProfiles.close();
         sideBrowser.close();
+        restartOverlayPage();
       }
     });
     // Kairos Browser U0 (browser-engine.js): Widevine for DRM video, and the
@@ -1109,6 +1183,7 @@ if (!gotTheLock) {
     const testCert = !app.isPackaged && process.env.KAIROS_REMOTE_TEST_CERT;
     remote = createRemoteWindows({ app, BrowserWindow, session, ipcMain, shell, fs, safeStorage, textMenu,
       windowOptions: windowChrome, getMainWindow: () => mainWindow, startLocal: () => launch(), isQuitting: () => isQuitting,
+      letGo: (contents) => leaving.free(contents),
       onChange: () => {
         for (const win of remote.broadcastTargets()) win.webContents.send("accounts:changed");
         updateTrayMenu();
@@ -1150,7 +1225,41 @@ app.on("window-all-closed", () => {});
 let quitConfirmed = false;
 let quitAsking = false;
 let lastQuitCheck = null;
-function quitNow() { quitConfirmed = true; isQuitting = true; app.quit(); }
+// A call that is on, or unsaved files in Forge, on any page of the app (leave-question.js): every way out asks once,
+// before anything is stopped. leaveSettled: nothing is lost or the person said yes, so no page may hold a window now.
+let leaveSettled = false;
+const shownMainWindow = () => (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null);
+const appWindows = () => [...new Set([mainWindow, ...chatWindows.all(), ...(remote ? remote.broadcastTargets() : [])])].filter((win) => win && !win.isDestroyed());
+const { create: createLeaving, lostLines } = require("./leave-question");
+const leaving = createLeaving({ dialog, settled: () => leaveSettled, parent: shownMainWindow,
+  beforeAsk: () => { if (process.platform === "darwin") app.focus({ steal: true }); },
+  appPages: () => appWindows().map((win) => win.webContents) });
+app.on("browser-window-created", (_event, win) => leaving.watch(win));
+function quitNow() { quitConfirmed = true; app.quit(); }
+// An update's restart. quitAndInstall starts the installer (Windows) or closes the windows (a Mac) before before-quit, so
+// the question comes first; isQuitting because the main window's close otherwise only hides it. `confirmed`: asked for
+// and confirmed on another device, so a call here ends without a question.
+async function restartForUpdate(install, { confirmed = false, told } = {}) {
+  if (confirmed) await leaving.letGo();
+  else if (!await leaving.mayLeave("restart", { told })) return false;
+  quitConfirmed = true; leaveSettled = true; isQuitting = true;
+  install();
+  return true;
+}
+// "Update ready": the one question of an update, so it says what a restart ends now.
+async function offerUpdate(version, install) {
+  const told = await leaving.holds();
+  const { response } = await dialog.showMessageBox({
+    type: "info",
+    buttons: ["Restart now", "Later"],
+    defaultId: 0,
+    cancelId: 1,
+    title: "Update ready",
+    message: `Kairos ${version} is ready to install.`,
+    detail: ["It will be applied automatically the next time you quit, or you can restart now.", ...lostLines(told)].join("\n"),
+  });
+  if (response === 0) await restartForUpdate(install, { told });
+}
 function watchQuitCheck() {
   const refresh = async () => { lastQuitCheck = await quitCheck(); };
   refresh();
@@ -1163,23 +1272,24 @@ async function quitCheck() {
     return response.ok ? await response.json() : null;
   } catch { return null; }
 }
-async function askBeforeQuit() {
-  const question = macHost.quitQuestion(await quitCheck());
-  if (!question) return true;
-  app.focus({ steal: true });
-  const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
-  const { response } = parent ? await dialog.showMessageBox(parent, question) : await dialog.showMessageBox(question);
-  return response === 0;
+// `mac`: this Mac's own question comes with it, as one.
+async function askBeforeQuit({ mac }) {
+  const also = mac ? macHost.quitQuestion(await quitCheck()) : null;
+  return leaving.mayLeave("quit", { also });
 }
 
 let previewShutdownComplete = false;
 app.on("before-quit", (event) => {
-  if (process.platform === "darwin" && !quitConfirmed && backendReady && DESKTOP_SECRET
-      && macHost.quitQuestion(lastQuitCheck)) {
+  if (!leaveSettled && (backendReady || (remote && remote.localOff))) {
     event.preventDefault();
     if (!quitAsking) {
       quitAsking = true;
-      askBeforeQuit().catch(() => true).then((go) => { quitAsking = false; if (go) quitNow(); });
+      const mac = process.platform === "darwin" && !quitConfirmed && !!DESKTOP_SECRET && !!macHost.quitQuestion(lastQuitCheck);
+      askBeforeQuit({ mac }).catch(() => true).then((go) => {
+        quitAsking = false;
+        quitConfirmed = leaveSettled = go;
+        if (go) app.quit();
+      });
     }
     return;
   }
@@ -1190,7 +1300,7 @@ app.on("before-quit", (event) => {
       .catch(console.error).finally(() => app.quit());
     return;
   }
-  isQuitting = true;
+  isQuitting = true; leaveSettled = true;   // from here on no page may hold its window
   browseProfiles.close();
   // Destroyed, not hidden — a hidden view keeps running scripts and audio.
   sideBrowser.close();
@@ -1198,5 +1308,7 @@ app.on("before-quit", (event) => {
   designRender.stop();
   studioPages.stop();
   if (usageOverlay && !usageOverlay.isDestroyed()) usageOverlay.destroy();
-  stopBackend();
+  callFloat.close();
 });
+// Only when every window has closed: a window must never stay open on a stopped backend.
+app.on("will-quit", stopBackend);

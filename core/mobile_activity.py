@@ -87,6 +87,13 @@ def create_run(run_id, session, owner, request_id, fingerprint, *, who="", from_
     return snapshot
 
 
+def drop_run(run_id) -> None:
+    """A turn that never started: no "running" entry stays for a phone, and the same request can be sent again."""
+    with database() as db:
+        for table, column in (("events", "run_id"), ("outbox", "run_id"), ("activity", "id")):
+            db.execute(f"DELETE FROM {table} WHERE {column}=?", (run_id,))
+
+
 def find_request(owner, session_id, request_id):
     if not request_id:
         return None
@@ -302,7 +309,7 @@ def revoke(*, owner=None, session_binding=None):
 # last hop: its `subscription` holds the phone's Apple tokens and its registration at the Kairos push relay
 # (core/phone_push.py), and services/mobile_notifications.py posts to the relay instead of a browser push
 # service. Its row id is the paired phone's id (core/phone_devices.py) and its binding is "phone:<id>": it is
-# valid exactly as long as that phone stays paired. With no relay address set, nothing is queued for a phone.
+# valid exactly as long as that phone stays paired. With no relay (phone_push.relay_url), nothing is queued for a phone.
 PHONE_ENDPOINT = "kairos-phone:"
 PHONE_ROWS = PHONE_ENDPOINT + "%"
 MAX_ACTIVITIES = 8
@@ -391,6 +398,21 @@ def phone_registration(device_id) -> dict | None:
     with database() as db:
         row = _phone_row(db, device_id)
         return json.loads(row["subscription"]) if row else None
+
+
+def phone_notice_state(device_id) -> str:
+    """Whether notifications can reach this paired phone, as far as this desktop knows: "off" (none are sent from this
+    Kairos), "not_allowed" (the phone has not sent its push token: it does once the person allows notifications),
+    "refused" (the relay would not take this phone's token) or "on"."""
+    from core import phone_push
+    url = phone_push.relay_url()
+    if not url:
+        return "off"
+    registration = phone_registration(device_id)
+    if not registration:
+        return "not_allowed"
+    relay = registration.get("relay") or {}
+    return "refused" if relay.get("refused") and relay.get("url") == url else "on"
 
 
 def phone_set_relay(device_id, relay) -> None:
@@ -594,9 +616,16 @@ def enqueue_bot(kind, agent_id, allowed_owner, who=None, account=None, turn_id=N
     "could not finish") was queued, or was held back because the person started
     the turn at the desktop and it was short (they are there). When the chat
     push was skipped for any other reason (hand-offs, no device took it), this
-    notice goes, so a finished turn is never silent."""
-    if kind not in BOT_KINDS - {"bot_call_end"}:
+    notice goes, so a finished turn is never silent.
+
+    "failed" is a bot's failure (2026-12-26): the kind and the switch of a chat that could not finish. A chat run
+    always sends its own, to every device that wants it, so for its turn nothing is added here."""
+    if kind not in (BOT_KINDS | {"failed"}) - {"bot_call_end"}:
         raise ValueError(kind)
+    if kind == "failed" and turn_id:
+        run = read_run(str(turn_id))
+        if run and run["snapshot"].get("push"):
+            return
     if kind == "bot_results" and turn_id:
         run = read_run(str(turn_id))
         if run and run["snapshot"].get("push") in ("queued", "quiet"):

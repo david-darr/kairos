@@ -125,6 +125,20 @@ def _record_for(kind: str, source_id: str) -> Optional[dict]:
     return trigger_service.get(source_id)
 
 
+def source_state(source: str, owner: str) -> str:
+    """"on", "off" (the person's switch) or "gone" (deleted) for a routine's event source, "webhook:<id>" or "app:<id>".
+    A source nothing is known about is "on": what comes from it was never the person's to switch."""
+    kind, _, ident = str(source or "").partition(":")
+    if kind == "app":
+        record = _store().get_subscription(ident)   # a deleted one too: it is kept for seven days
+    else:
+        record = _record_for(kind, ident) if kind == "webhook" else None
+    if record is None:
+        buried = kind == "webhook" and any(row["id"] == ident for row in _store().deleted_webhooks(owner))
+        return "gone" if buried else "on"
+    return "gone" if record.get("deleted_at") else "off" if record.get("enabled") is False else "on"
+
+
 def _card_pending(receipt: dict) -> bool:
     ref = receipt.get("run_ref") or ""
     if ref.startswith("card:"):

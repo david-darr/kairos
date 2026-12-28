@@ -52,7 +52,7 @@
 /* -- Update banner ----------------------------------------------------------- */
 .kairos-redesign .tool-store-update-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0 4px; padding: 12px 16px;
-  border-radius: 14px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong);
+  border-radius: var(--k-r); background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong);
 }
 .kairos-redesign .tool-store-update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--point); flex: none; }
 .kairos-redesign .tool-store-update-text { flex: 1 1 240px; font-size: 14px; }
@@ -67,7 +67,7 @@
 
 /* -- Cards ---------------------------------------------------------------------- */
 .kairos-redesign .tool-store-card {
-  gap: 0; padding: 14px 16px; border-radius: 14px; background-color: var(--rd-surface);
+  gap: 0; padding: 14px 16px; border-radius: var(--k-r); background-color: var(--rd-surface);
   border: 1px solid var(--rd-line); box-shadow: var(--rd-shadow);
 }
 .kairos-redesign .tool-store-card:hover { border-color: var(--rd-line-strong); }
@@ -121,7 +121,7 @@
 .kairos-redesign .tool-store-health.health-working span { color: var(--rd-ink-dim); }
 .kairos-redesign .tool-store-health .btn { min-height: 26px; padding: 0 10px; }
 .kairos-redesign .tool-store-held {
-  margin: 0 0 10px; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--rdt-warn-fill); color: var(--rd-ink); font-size: 12px;
+  margin: 0 0 10px; padding: 8px 10px; border: 0; border-radius: var(--k-r); background: var(--rdt-warn-fill); color: var(--rd-ink); font-size: 12px;
 }
 .kairos-redesign .tool-store-held .title { color: var(--rd-ink); font-size: 12px; font-weight: 500; }
 .kairos-redesign .tool-store-held-tool { padding-top: 6px; border-top: 1px solid var(--rdt-divider); }
@@ -138,13 +138,13 @@
 .kairos-redesign .tool-store-broken { border-color: rgba(var(--danger-rgb), .35); }
 
 .kairos-redesign .tool-store-notice, .kairos-redesign .tool-store-empty {
-  border-radius: 14px; border: 1px solid var(--rd-line); background: var(--rd-surface); color: var(--rd-ink-dim);
+  border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-surface); color: var(--rd-ink-dim);
 }
 
 /* -- GitHub account chip and submissions -------------------------------------- */
 .kairos-redesign .store-github { margin: 0 0 14px; }
 .kairos-redesign .store-github-strip {
-  display: inline-flex; margin-bottom: 8px; padding: 6px 12px; border-radius: 14px; font-size: 12px;
+  display: inline-flex; margin-bottom: 8px; padding: 6px 12px; border-radius: var(--k-r); font-size: 12px;
   background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong);
 }
 .kairos-redesign .store-github-strip .btn { min-height: 26px; padding: 0 10px; font-size: 12px; }
@@ -163,7 +163,7 @@
   background: rgba(var(--shade-rgb), .32);
 }
 .kairos-redesign .panel-dialog:is(.tool-store-dialog, .store-publish-panel, :has(.tab-build-form)) {
-  gap: 12px; padding: 20px 22px; border-radius: 20px; background: var(--rd-surface-solid);
+  gap: 12px; padding: 20px 22px; border-radius: var(--k-r); background: var(--rd-surface-solid);
   border: 1px solid var(--rd-line-strong); box-shadow: 0 24px 60px rgba(var(--shade-rgb), .22);
   font-size: 13px; color: var(--rd-ink);
 }
@@ -187,7 +187,7 @@
 .kairos-redesign .tool-store-dialog .tool-store-install > p.meta,
 .kairos-redesign .tool-store-dialog .tool-store-action,
 .kairos-redesign .store-publish-body > .muted {
-  padding: 8px 10px; border-radius: 10px; background: var(--rdt-note); color: var(--rd-ink-dim); font-size: 12px; margin: 0 0 12px;
+  padding: 8px 10px; border-radius: var(--k-r); background: var(--rdt-note); color: var(--rd-ink-dim); font-size: 12px; margin: 0 0 12px;
 }
 .kairos-redesign .tool-store-dialog .tool-store-action:empty { display: none; }
 .kairos-redesign .tool-store-dialog .tool-store-action { justify-content: flex-start; flex-wrap: wrap; }
@@ -197,35 +197,35 @@
 .kairos-redesign .tool-store-form-row { gap: 8px; align-items: stretch; }
 .kairos-redesign .tool-store-form-row > .btn:not(.quiet):not(.primary):not(.danger) { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
 .kairos-redesign .tool-store-form-row > .btn:not(.quiet):not(.primary):not(.danger):hover:not(:disabled) { background: var(--rd-primary-hover); }
-.kairos-redesign .tool-store-form-row > :is(input, select) { min-height: 34px; border-radius: 10px; font-size: 13px; }
+.kairos-redesign .tool-store-form-row > :is(input, select) { min-height: 34px; border-radius: var(--k-r); font-size: 13px; }
 .kairos-redesign .tool-store-install > .btn.quiet { background: transparent; border: 0; padding: 0; min-height: 0; color: var(--rd-ink); text-decoration: underline; text-underline-offset: 2px; }
 .kairos-redesign .tool-store-install input[type="file"] { padding: 6px 10px; font-size: 12.5px; }
 
 /* Scan reports and reviews. */
-.kairos-redesign .tool-store-scan { padding: 12px; border-radius: 12px; border: 1px solid var(--rd-line-strong); background: transparent; }
+.kairos-redesign .tool-store-scan { padding: 12px; border-radius: var(--k-r); border: 1px solid var(--rd-line-strong); background: transparent; }
 .kairos-redesign .tool-store-scan .title { font-weight: 500; margin-bottom: 6px; }
 .kairos-redesign .tool-store-scan pre, .kairos-redesign .tool-store-skill-body, .kairos-redesign .tool-store-tab-files {
   font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); font-size: 12px; line-height: 1.55; color: var(--rd-ink);
 }
 .kairos-redesign .tool-store-skill-body, .kairos-redesign .tool-store-tab-files {
-  padding: 12px; border-radius: 12px; background: var(--rdt-note); max-height: 260px; overflow: auto;
+  padding: 12px; border-radius: var(--k-r); background: var(--rdt-note); max-height: 260px; overflow: auto;
 }
 .kairos-redesign .tool-store-tab-review .tool-store-tab-hash {
-  padding: 8px 10px; border-radius: 10px; background: var(--rdt-note); font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); font-size: 12px; color: var(--rd-ink);
+  padding: 8px 10px; border-radius: var(--k-r); background: var(--rdt-note); font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); font-size: 12px; color: var(--rd-ink);
 }
 .kairos-redesign .tool-store-dialog .modal-footer .tool-store-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 
 /* Skill manager: create row, list rows, editor and findings. */
 .kairos-redesign .tool-store-manager > .tool-store-heading { display: none; }
 .kairos-redesign .tool-store-manager .glass.card {
-  background-color: var(--rdt-note); border: 1px solid var(--rdt-divider); border-radius: 14px; box-shadow: none; padding: 12px;
+  background-color: var(--rdt-note); border: 1px solid var(--rdt-divider); border-radius: var(--k-r); box-shadow: none; padding: 12px;
 }
 .kairos-redesign .tool-store-manager :is(.card-row > input[placeholder] ~ .btn, .card-row:has(> .btn + .btn) > .btn:first-child:not(.danger)):not(.primary):not(.quiet) { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
 .kairos-redesign .tool-store-manager #skills-list { margin-top: 12px !important; }
 .kairos-redesign .tool-store-manager #skills-list > .glass.card { margin-bottom: 8px; background-color: transparent; border-color: var(--rdt-divider); }
 .kairos-redesign .tool-store-manager #skills-list .title { font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); font-size: 13px; font-weight: 600; }
-.kairos-redesign .tool-store-manager textarea { font-size: 12px; line-height: 1.5; border-radius: 10px; }
-.kairos-redesign .tool-store-manager details { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--rd-surface-solid); }
+.kairos-redesign .tool-store-manager textarea { font-size: 12px; line-height: 1.5; border-radius: var(--k-r); }
+.kairos-redesign .tool-store-manager details { margin-top: 6px; padding: 6px 8px; border-radius: var(--k-r); background: var(--rd-surface-solid); }
 .kairos-redesign .tool-store-manager details summary { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .kairos-redesign .tool-store-manager .btn.danger { color: var(--danger); background: transparent; }
 .kairos-redesign .tool-store-manager .btn.danger[class*=""]:where(:not(.row-action-btn)) { border-color: var(--rd-line-strong); }
@@ -252,7 +252,7 @@
 .kairos-redesign .store-publish-fields { gap: 10px; }
 .kairos-redesign .store-publish-fields .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--rd-ink-dim); }
 .kairos-redesign .store-publish-fields .field:has(textarea) { grid-column: 1 / -1; }
-.kairos-redesign .store-publish-preview { border-radius: 12px; border: 0; background: var(--rdt-note); }
+.kairos-redesign .store-publish-preview { border-radius: var(--k-r); border: 0; background: var(--rdt-note); }
 .kairos-redesign .store-publish-preview h5 { font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); font-size: 12px; font-weight: 500; }
 .kairos-redesign .store-publish-preview pre { font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); }
 
@@ -374,12 +374,12 @@
   .kairos-redesign .tool-store-manage { display: none; }
   .kairos-redesign .tool-store-view[data-ts-menu] .tool-store-manage {
     display: flex; flex-direction: column; align-items: stretch; gap: 2px; position: fixed; right: 12px; z-index: 30;
-    width: min(300px, calc(100vw - 24px)); padding: 6px; border-radius: 16px;
+    width: min(300px, calc(100vw - 24px)); padding: 6px; border-radius: var(--k-r);
     background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); box-shadow: 0 18px 44px rgba(var(--shade-rgb), .26);
   }
   .kairos-redesign .tool-store-manage .btn,
   .kairos-redesign .tool-store-manage .btn.quiet {
-    justify-content: flex-start; min-height: 44px; width: 100%; padding: 0 14px; border: 0; border-radius: 10px; text-align: left;
+    justify-content: flex-start; min-height: 44px; width: 100%; padding: 0 14px; border: 0; border-radius: var(--k-r); text-align: left;
     background: transparent; color: var(--rd-ink); font-size: 14px;
   }
   .kairos-redesign .tool-store-manage .btn.primary { background: transparent; color: var(--rd-ink); font-weight: 500; }
@@ -388,16 +388,16 @@
   .kairos-redesign .tool-store-manage .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
 
   /* Banner and GitHub account: compact rows. */
-  .kairos-redesign .tool-store-update-banner { flex-wrap: nowrap; gap: 10px; margin: 10px 0 0; padding: 4px 4px 4px 14px; border-radius: 12px; }
+  .kairos-redesign .tool-store-update-banner { flex-wrap: nowrap; gap: 10px; margin: 10px 0 0; padding: 4px 4px 4px 14px; border-radius: var(--k-r); }
   .kairos-redesign .tool-store-update-text { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kairos-redesign .tool-store-update-banner .btn { flex: none; min-height: 44px; padding: 0 16px; }
   .kairos-redesign .store-github { margin: 0 0 8px; }
-  .kairos-redesign .store-github-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin: 0; padding: 0 4px 0 14px; border-radius: 12px; font-size: 13px; }
+  .kairos-redesign .store-github-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin: 0; padding: 0 4px 0 14px; border-radius: var(--k-r); font-size: 13px; }
   .kairos-redesign .store-github-strip .btn { flex: none; }
 
   /* List: one rounded group per section, a row per card. */
   .kairos-redesign .tool-store-grid {
-    display: block; overflow: hidden; border-radius: 16px; background: var(--rd-surface); border: 1px solid var(--rd-line); box-shadow: var(--rd-shadow);
+    display: block; overflow: hidden; border-radius: var(--k-r); background: var(--rd-surface); border: 1px solid var(--rd-line); box-shadow: var(--rd-shadow);
   }
   .kairos-redesign .tool-store-card:not(.ts-in-sheet) {
     position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 16px; column-gap: 12px; row-gap: 1px; align-items: center;
@@ -406,7 +406,7 @@
   .kairos-redesign .tool-store-grid > .tool-store-card:last-child { border-bottom: 0; }
   .kairos-redesign .tool-store-card:not(.ts-in-sheet) > * { display: none; }
   .kairos-redesign .tool-store-card:not(.ts-in-sheet) > .ts-row-tile {
-    display: grid; place-items: center; grid-column: 1; grid-row: 1 / span 2; width: 40px; height: 40px; border-radius: 12px;
+    display: grid; place-items: center; grid-column: 1; grid-row: 1 / span 2; width: 40px; height: 40px; border-radius: var(--k-r);
     background: var(--rd-surface-2); border: 1px solid var(--rd-line); color: var(--rd-ink); font-size: 16px; font-weight: 500;
   }
   .kairos-redesign .ts-row-tile svg { width: 20px; height: 20px; }

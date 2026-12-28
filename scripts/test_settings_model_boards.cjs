@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../static/js/views/settings.js'), 'utf8');
-const context = { cachedStatus: { is_admin: true } };
+const context = { cachedStatus: { is_admin: true }, cachedFeatures: new Set() };
 for (const [, name] of source.matchAll(/render: (\w+)/g)) context[name] = () => {};
 vm.createContext(context);
 const definitions = source.slice(source.indexOf('const SECTION_GROUPS = ['), source.indexOf('\n];', source.indexOf('const SECTION_GROUPS = [')) + 3);
@@ -14,7 +14,7 @@ const ids = groups => groups.flatMap(group => group.sections.map(section => sect
 for (const admin of [true, false]) {
   context.cachedStatus.is_admin = admin;
   const originalGroups = context.registry.filter(group => !group.admin || admin)
-    .map(group => ({ ...group, sections: group.sections.filter(section => (!section.admin || admin) && (admin || (context.sectionScope(section) === 'mine' && section.id !== 'bot-computers'))) }))
+    .map(group => ({ ...group, sections: group.sections.filter(section => !section.feature && (!section.admin || admin) && (admin || (context.sectionScope(section) === 'mine' && section.id !== 'bot-computers'))) }))
     .filter(group => group.sections.length);
   const board = context.groups();
   assert.deepEqual(ids(board), ids(originalGroups), 'Every authorized section remains reachable exactly once');
@@ -36,6 +36,12 @@ for (const admin of [true, false]) {
   }
   if (!admin) for (const id of ['permissions', 'agent-tools', 'system', 'file-checkpoints', 'logs', 'computer-use', 'forge']) assert.ok(!ids(board).includes(id));
 }
+// A field-report section shows only while its feature is on; Standing rules then leads General.
+context.cachedStatus.is_admin = true;
+context.cachedFeatures = new Set(['standing_rules']);
+assert.equal(context.groups().find(group => group.id === 'general').sections[0].id, 'standing-rules');
+context.cachedFeatures = new Set();
+assert.ok(!ids(context.groups()).includes('standing-rules'));
 const appearance = fs.readFileSync(path.join(__dirname, '../static/js/appearance.js'), 'utf8');
 const nameFunction = appearance.slice(appearance.indexOf('export function appearanceName'), appearance.indexOf('export function getAppearance'));
 vm.runInContext(nameFunction.replace('export ', '') + '\nthis.themeName = appearanceName;', context);

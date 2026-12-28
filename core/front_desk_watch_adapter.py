@@ -133,6 +133,18 @@ def _mail_summary(plan):
     return ids, json.dumps({"mail": rows, "dismissed": dismissed}, ensure_ascii=False)
 
 
+def plan_revision(name, plan):
+    """What a check read, as an opaque revision (2.4.0 Token §2, for scheduled_check_skip): the check's name and the
+    sorted ids of the records its plan holds. The same unread mail gives the same revision, so an occurrence that would
+    hand the model exactly what the last successful run was given is skipped. None when the plan names no records:
+    unproven, and an unproven finding always runs."""
+    import hashlib
+    ids = sorted(str(row.get("id")) for row in (plan or {}).get("records") or () if isinstance(row, dict) and row.get("id"))
+    if not ids:
+        return None
+    return name + ":" + hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()[:24]
+
+
 def _engine_check(name):
     """A front-desk check in the engine's shape (see the module docstring)."""
     from core import front_desk_checks as checks
@@ -157,9 +169,11 @@ def _engine_check(name):
         if name == "mail" and plan.get("needs_model") and plan.get("records"):
             ids, summary = _mail_summary(plan)
             _pending[getattr(context, "routine_id", None)] = {"plan": plan, "ids": ids, "at": time.time()}
-            return {"changed": True, "summary": summary}
+            revision = plan_revision(name, plan)
+            return {"changed": True, "summary": summary, "data": {"revision": revision} if revision else {}}
         await checks.deliver(plan)
-        return {"changed": False}
+        revision = plan_revision(name, plan)
+        return {"changed": False, "data": {"revision": revision} if revision else {}}
     return check
 
 

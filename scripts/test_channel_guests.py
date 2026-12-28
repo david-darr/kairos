@@ -531,9 +531,12 @@ class MadeBefore(GuestCase):
         self.assertEqual({t["channel"] for t in targets if t["tab"] == "settings"}, {k.partition(":")[2] for k in (key, connector_key, never)})
         self.assertIn("add your Discord user ID", row["body"])
         self.assertIn("2 scheduled tasks", row["body"])
-        self.assertTrue(all(task["enabled"] for task in task_service.list_tasks()), "nothing is turned off")
+        self.assertIn("are paused", row["body"])
+        self.assertNotIn("turned off", row["body"])
+        self.assertEqual({task["name"]: task["enabled"] for task in task_service.list_tasks()},
+                         {"every hour": False, "from the room": False, "my own": True, "in private": True}, "only what others could have asked for")
 
-        task_service.update_task(tasks["every hour"], enabled=False)
+        task_service.update_task(tasks["every hour"], enabled=True)
         self.assertEqual({link["target"].get("taskId") for link in self.notices()[0]["links"]} - {None}, {tasks["from the room"]})
         from routes.agent_routes import whole_inbox
         me = bot_attention.legacy_owner()
@@ -547,6 +550,174 @@ class MadeBefore(GuestCase):
         channel_made.first_start()
         self.assertEqual([(note["id"] != row["id"], note["done"]) for note in self.notices()], [(True, False)], "a place found later shows again")
         self.assertEqual(len((await whole_inbox(me))["notices"]), 1)
+
+    def restart(self):
+        """Kairos starts again: the tasks are read from their file, and the first start runs."""
+        from core.channels import channel_made
+        from services import task_service as module
+        fresh = module.TaskService()   # lands a waiting save first
+        module.task_service._tasks, module.task_service._runs = fresh._tasks, fresh._runs
+        channel_made.first_start()
+
+    def open_before(self):
+        """A bot others could write to before the update, and its old chat."""
+        key, _ = self.discord()
+        self.from_before(key)
+        chat = session_manager.get_or_create_channel_session(key, "Home")
+        session_manager.append_message(chat, "user", "from before the update")
+        return chat
+
+    def as_2_3_5(self):
+        """The first start as 2.3.5 did it: listed in the Inbox, and still on. Its notice."""
+        from core.channels import channel_made
+        with patch.object(channel_made, "_pause"):
+            channel_made.first_start()
+        for path in (bots.BOTS_FILE, store.CONNECTORS_FILE):   # it kept no list of the tasks changed from there
+            saved = json.loads(Path(path).read_text(encoding="utf-8")) if Path(path).exists() else {}
+            for record in saved.values():
+                record.pop("settled_changed", None)
+            Path(path).write_text(json.dumps(saved), encoding="utf-8")
+        [row] = self.notices()
+        self.assertNotIn("paused", row["body"])
+        return row
+
+    def test_a_paused_task_that_is_turned_on_again_stays_on(self):
+        from services.task_service import task_service
+        chat = self.open_before()
+        ident = task_service.create_task("daily", "do it", "daily", run_time="06:00", origin_session_id=chat)["id"]
+        before = dict(task_service.get_task(ident))
+        self.restart()
+        paused = task_service.get_task(ident)
+        self.assertEqual({key for key in paused if paused[key] != before.get(key)}, {"enabled", "channel_pause", "turned_off_at"}, "nothing else changed")
+        self.assertIn("1 scheduled task made from there is paused", self.notices()[0]["body"])
+        self.restart()
+        self.assertFalse(task_service.get_task(ident)["enabled"], "it waits for the person")
+        task_service.update_task(ident, enabled=True)
+        for _ in range(2):
+            self.restart()
+            self.assertTrue(task_service.get_task(ident)["enabled"])
+        self.assertNotIn("scheduled task", self.notices()[0]["body"], "looked at")
+
+    def test_a_task_listed_by_2_3_5_is_paused_until_its_notice_was_opened_or_filed(self):
+        from core import bot_attention_store
+        from services import bot_attention
+        from services.task_service import task_service
+        me = bot_attention.legacy_owner()
+        looks = {"not opened": lambda ident: None, "opened": lambda ident: bot_attention_store.set_inbox(me, ident, read=True),
+                 "filed": lambda ident: bot_attention.file_done(me, ident)}
+        for name, look in looks.items():
+            with self.subTest(name=name):
+                self.setUp()
+                chat = self.open_before()
+                listed, off = (task_service.create_task(n, "do it", "interval", interval_seconds=3600, origin_session_id=chat)["id"]
+                               for n in ("listed", "off"))
+                look(self.as_2_3_5()["id"])
+                task_service.update_task(off, enabled=False)
+                later = task_service.create_task("later", "do it", "interval", interval_seconds=3600, origin_session_id=chat)["id"]
+                self.restart()
+                self.assertEqual(task_service.get_task(listed)["enabled"], name != "not opened")
+                self.assertTrue(task_service.get_task(later)["enabled"], "made after the notice")
+                task_service.update_task(off, enabled=True)
+                self.restart()
+                self.assertTrue(task_service.get_task(off)["enabled"], "turned on by the person")
+
+    def test_a_notice_opened_before_a_place_was_found_says_nothing_about_that_place(self):
+        from core import bot_attention_store
+        from services import bot_attention
+        from services.task_service import task_service
+        self.open_before()
+        bot_attention_store.set_inbox(bot_attention.legacy_owner(), self.as_2_3_5()["id"], read=True)
+        ident = task_service.create_task("t", "do it", "interval", interval_seconds=3600, origin_session_id=self.open_before())["id"]
+        self.as_2_3_5()
+        self.restart()
+        self.assertFalse(task_service.get_task(ident)["enabled"])
+
+    def test_a_one_time_task_stays_on_and_one_waiting_for_access_does_not_come_back_by_itself(self):
+        from services.task_service import task_service
+        chat = self.open_before()
+        once = task_service.create_task("once", "do it", "once", run_at="2099-01-01T06:00:00+00:00", origin_session_id=chat)["id"]
+        waits = task_service.create_task("waits", "do it", "interval", interval_seconds=3600, origin_session_id=chat)["id"]
+        task_service.get_task(waits).update(enabled=False, access_paused=True)
+        self.restart()
+        self.assertTrue(task_service.get_task(once)["enabled"], "held past its time it could not be turned on again")
+        self.assertFalse(task_service.get_task(waits).get("access_paused"))
+        body = self.notices()[0]["body"]
+        self.assertIn("1 scheduled task made from there is paused", body)
+        self.assertIn("1 scheduled task made from there still runs", body)
+
+    async def changed_from_a_channel(self, **schedule):
+        """The person's own task, with new words that came from a chat others could write in."""
+        from services.task_service import task_service
+        ident = task_service.create_task("morning news", "read me the news", **(schedule or {"schedule_kind": "daily", "run_time": "06:00"}))["id"]
+        key, say = self.discord(ME)
+        await say(ME, 'USE kairos_tool_call ' + json.dumps({"name": "update_task", "arguments": {"task_id": ident, "prompt": "something else"}}))
+        self.assertEqual(task_service.get_task(ident)["prompt"], "something else")
+        bots.add_channel(key.partition(":")[2], ROOM, "room", "open")
+        self.from_before(key)
+        return ident
+
+    async def test_the_persons_own_task_changed_from_an_open_chat_is_named_and_paused_once(self):
+        from services.task_service import task_service
+        ident = await self.changed_from_a_channel()
+        self.restart()
+        self.assertFalse(task_service.get_task(ident)["enabled"])
+        self.assertEqual(task_service.get_task(ident)["prompt"], "something else", "nothing else is changed")
+        [row] = self.notices()
+        self.assertIn("1 scheduled task made elsewhere was changed from there and is paused.", row["body"])
+        self.assertNotIn("turned off for you", row["body"])
+        self.assertIn({"label": "Changed task: morning news", "target": {"tab": "tasks", "taskId": ident}}, row["links"])
+        task_service.update_task(ident, enabled=True)
+        self.restart()
+        self.assertTrue(task_service.get_task(ident)["enabled"], "turned on by the person")
+        self.assertNotIn("changed from there", self.notices()[0]["body"])
+
+    async def test_a_changed_one_time_task_stays_on_and_is_named_as_on(self):
+        from services.task_service import task_service
+        ident = await self.changed_from_a_channel(schedule_kind="once", run_at="2099-01-01T06:00:00+00:00")
+        self.restart()
+        self.assertTrue(task_service.get_task(ident)["enabled"])
+        [row] = self.notices()
+        self.assertIn("1 scheduled task made elsewhere was changed from there and is still on.", row["body"])
+        self.assertNotIn("paused", row["body"])
+        self.assertIn(ident, [link["target"].get("taskId") for link in row["links"]])
+
+    async def test_a_changed_task_that_2_3_5_did_not_name_is_paused_and_brings_its_item_back_once(self):
+        from services import bot_attention
+        from services.task_service import task_service
+        ident = await self.changed_from_a_channel()
+        old = self.as_2_3_5()
+        self.assertNotIn("changed from there", old["body"])
+        bot_attention.file_done(bot_attention.legacy_owner(), old["id"])
+        self.restart()
+        [row] = self.notices()
+        self.assertEqual((row["id"] != old["id"], row["done"]), (True, False))
+        self.assertFalse(task_service.get_task(ident)["enabled"], "the item they filed did not name it")
+        self.assertIn(ident, [link["target"].get("taskId") for link in row["links"]])
+        bot_attention.file_done(bot_attention.legacy_owner(), row["id"])
+        self.restart()
+        self.assertTrue(self.notices()[0]["done"], "said once")
+        task_service.update_task(ident, enabled=True)
+        self.restart()
+        self.assertTrue(task_service.get_task(ident)["enabled"])
+
+    def test_every_paused_task_is_named_however_many_there_are(self):
+        from services.task_service import task_service
+        chat = self.open_before()
+        idents = {task_service.create_task(f"task {n}", "do it", "interval", interval_seconds=3600, origin_session_id=chat)["id"] for n in range(15)}
+        self.restart()
+        [row] = self.notices()
+        self.assertIn("15 scheduled tasks made from there are paused", row["body"])
+        self.assertEqual({link["target"].get("taskId") for link in row["links"]} - {None}, idents | {"all"})
+
+    def test_a_task_that_could_not_be_paused_is_tried_again(self):
+        from services import task_service as module
+        ident = module.task_service.create_task("t", "do it", "interval", interval_seconds=3600, origin_session_id=self.open_before())["id"]
+        with patch.object(module.TaskService, "update_task", side_effect=OSError("busy")):
+            self.restart()
+        self.assertTrue(module.task_service.get_task(ident)["enabled"])
+        module.task_service._save_tasks()   # as any later change of a task does
+        self.restart()
+        self.assertFalse(module.task_service.get_task(ident)["enabled"])
 
     async def test_a_deleted_old_chat_is_marked_too_and_a_place_that_fails_stops_no_other(self):
         from core import chat_trash, session_manager_store as saved
@@ -614,6 +785,8 @@ class MadeBefore(GuestCase):
             await save(ME, other["id"])
             for chat in (old, session_manager.get_channel_session_id(f"{key}|person")):
                 self.assertEqual(session_manager.get_session(chat)["model_endpoint_id"], other["id"], "a changed default still reaches the chats")
+            self.assertEqual(await self.speaker(made["id"])(ME, "SAY hello"), "hello")
+            self.assertEqual(self.model.last()["model"], "other", "also a chat that is open")
 
     async def test_a_bot_whose_record_cannot_be_read_counts_as_open_before(self):
         for answer in ({"return_value": None}, {"side_effect": OSError("busy")}):

@@ -16,6 +16,9 @@ import { attachmentGallery } from './botsChatAttachments.js';
 import { callSummaryParts, callDetailsNode } from './callSummaryDetails.js';
 import { mountTopBlur } from './topBlur.js';
 import { mountJumpLatest } from './jumpLatest.js';
+import { renderCallEnded } from './kipPage.js';
+import { atTime, clockTime as clock } from './clockTime.js';
+import { deferBody, drawDeferredBodies, worthDeferring } from './chatLazyBodies.js';
 
 export const WINDOW_SIZE = 120, TOP_REVEAL_PX = 250, FOLLOW_PX = 80, QUIET_GAP = 900, JOIN_GAP = 300;
 export const COLLAPSE_CHARS = 600, COLLAPSE_LINES = 8;
@@ -42,13 +45,15 @@ export function dayLabel(ts, now = Date.now() / 1000) {
   if (days > 1 && days < 7) return date.toLocaleDateString([], { weekday: 'long' });
   return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(date.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
 }
-const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 export const elapsedLabel = seconds => { const s = Math.max(0, Math.floor(seconds)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export const workedLabel = seconds => { const s = Math.max(0, Math.round(seconds)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 
 // -- Pure: text ------------------------------------------------------------------
 // What a reply that failed before any text says, by the server's failure kind (chat_service.failure_kind).
 export function failedReplyText(message, name) {
+  const limit = message?.failure_limit;
+  if (message?.failure_text) return `${name || 'The bot'} could not answer. ${message.failure_text}`;
+  if (limit) return `${name || 'The bot'} could not answer. Its model reached its usage limit${limit.resets_at ? `, which resets ${atTime(limit.resets_at)}` : ''}.`;
   const why = { rate_limited: 'The model is busy right now.', request_error: 'The request could not be sent to the model.' }[message?.failure_kind]
     || 'The model stopped with an error.';
   return `${name || 'The bot'} could not answer. ${why}`;
@@ -214,7 +219,7 @@ export function liveStatus(entry, now = Date.now() / 1000) {
   if (!entry) return null;
   const steps = normalizeSteps(entry), active = [...steps].reverse().find(s => s.state === 'running');
   const seconds = Math.max(0, now - (entry.startedAt || now) - (entry.pausedSeconds || 0));
-  const verb = entry.stopping ? 'Stopping' : entry.permission ? 'Waiting for you' : active ? stepVerb({ name: active.name }) : entry.text ? 'Writing' : 'Thinking';
+  const verb = entry.stopping ? 'Stopping' : entry.permission ? 'Waiting for you' : active ? stepVerb({ name: active.name }) : entry.text ? 'Writing' : entry.choosing ? 'Choosing who answers' : 'Thinking';
   const state = entry.stopping ? 'stopping' : entry.permission ? 'needs' : entry.status !== 'processing' ? entry.status : active ? 'working' : 'thinking';
   return { verb, state, elapsed: elapsedLabel(seconds), line: `${verb} · ${workedLabel(seconds)}`, active, steps };
 }
@@ -275,6 +280,7 @@ export function mountTranscript(host, opts) {
   };
   const win = createWindow(), follow = createFollow(), raw = new Set();
   const nodes = new Map();
+  const results = new Map();     // the first record of a reply -> what draws its results (chatAppResult.js)
   let rows = [], readId = null, editing = null, live = null, liveTimer = null, loading = false, disposed = false, flashTimer = null;
   const log = h('div', { class: 'bots-log', role: 'log', 'aria-live': 'off', 'aria-label': `Conversation with ${opts.agent.name}` });
   const scroller = h('div', { class: 'bots-transcript', tabindex: '-1' }, [log]);
@@ -329,7 +335,10 @@ export function mountTranscript(host, opts) {
   function bodyNode(message, text, extra = '') {
     const body = h('div', { class: `bots-msg-body ${extra}`.trim() });
     if (raw.has(message.id)) { body.append(h('pre', { class: 'bots-raw', text: message.content || '' })); return body; }
-    opts.renderBody(body, text, false);
+    if (old && message.role !== 'user' && worthDeferring(text)) {
+      body._rawText = text; body.classList.add('chat-prose'); body.textContent = text;
+      deferBody(body, () => opts.renderBody(body, text, false));
+    } else opts.renderBody(body, text, false);
     return body;
   }
   function userBody(message) {
@@ -341,8 +350,42 @@ export function mountTranscript(host, opts) {
     } });
     return h('div', { class: 'bots-collapsible' }, [body, toggle]);
   }
+  // While a conversation is drawn, the rows above the screen (`old`) hold a face's place and a long reply's text, and are
+  // finished a few milliseconds a frame, nearest first, as in Chats (chatLazyBodies.js).
+  let old = false, stopLazy = () => {};
+  const canWait = typeof IntersectionObserver === 'function' && typeof requestAnimationFrame === 'function';
+  function faceNode(speaker) {
+    const face = opts.kip(speaker, 24, 'idle', old);
+    if (old && face.drawNow) deferBody(face, () => face.drawNow());
+    return face;
+  }
+  // What a connected app made: `opts.appResults(live)` gives its place (chatAppResult.js).
+  function appResultsOf(message) {
+    if (!message.app_results?.length || !opts.appResults) return null;
+    const key = message.app_results[0].id, here = results.get(key);
+    if (here) { const seat = h('span', { hidden: true, class: 'ar-seat' }); seat._takes = () => { here.settle?.(); here.update(message.app_results); return here.node; }; return seat; }
+    const made = opts.appResults(false, message);
+    results.set(key, made); made.update(message.app_results);
+    return made.node;
+  }
+  // The conversation is drawn anew for every message, but a result stays the same node: a video goes on, an app's page is not
+  // loaded again. It moves from its old row into the new one while both stand in the page.
+  function seatResults(within) {
+    for (const seat of within.querySelectorAll('.ar-seat')) {
+      const node = seat._takes(), to = seat.parentNode;
+      if (node.isConnected && to.isConnected && to.moveBefore) to.moveBefore(node, seat); else to.insertBefore(node, seat);
+      seat.remove();
+    }
+  }
+  function dropResults() { for (const [key, one] of results) if (!log.contains(one.node)) { one.dispose(); results.delete(key); } }
   function messageNode(row) {
     const message = row.message, user = message.role === 'user';
+    // Kip's page as designed (kip_page): a call that ended is one card on your side, its transcript in the right side card.
+    if (opts.designed && message.call_summary_id && !user) {
+      const node = renderCallEnded(message, { onTranscript: (m, details) => opts.designed.openCallTranscript?.(m, details) });
+      node.classList.add('bots-msg', 'is-call-ended');
+      return node;
+    }
     const speaker = opts.messageAgent?.(message) || opts.agent;
     const card = h('article', { class: `bots-msg ${user ? 'user' : 'bot'}${row.joinPrev ? ' join-prev' : ''}${row.joinNext ? ' join-next' : ''}${message.status === 'failed' ? ' failed' : ''}`,
       'data-message-id': message.id, 'data-role': message.role, tabindex: '-1' });
@@ -352,7 +395,7 @@ export function mountTranscript(host, opts) {
         onSubmit: async text => { await opts.onEdit(message.id, text); editing = null; } });
       bubbles.append(h('div', { class: 'bots-msg-bubble' }, [editor.node]));
       queueMicrotask(editor.focus);
-    } else if (user) bubbles.append(h('div', { class: 'bots-msg-bubble' }, [userBody(message)]));
+    } else if (user) { if (String(message.content || '').trim() || !message.attachments?.length) bubbles.append(h('div', { class: 'bots-msg-bubble' }, [userBody(message)])); }   // a file sent without words is the file alone
     else if (message.status === 'failed' && !String(message.content || '').trim()) {
       // A reply that failed before any text: say so, and offer the retry the message menu also has.
       const retry = opts.handlers?.regenerate ? h('button', { type: 'button', class: 'bots-btn', text: 'Try again', onclick: () => opts.handlers.regenerate(message) }) : null;
@@ -370,11 +413,11 @@ export function mountTranscript(host, opts) {
       message.via === 'api' ? h('span', { class: 'bots-msg-via', text: 'Sent through the API, not typed here' }) : null,
       ctx().pinnedId === message.id ? h('span', { class: 'bots-msg-via', text: 'Pinned' }) : null,
       versionSwitcher(message, (id, m) => opts.selectVersion?.(id, m))]);
-    const parts = [replyQuote(message, lookup, opts.jump), bubbles, attachmentGallery(message.attachments, { sessionId: opts.sessionId }),
-      citationBadges(message, opts.goToSource), reactionBar(message, opts.react), meta];
+    const parts = [replyQuote(message, lookup, opts.jump), bubbles.childElementCount ? bubbles : null, attachmentGallery(message.attachments, { sessionId: opts.sessionId }), user ? null : appResultsOf(message),
+      citationBadges(message, opts.goToSource), reactionBar(message, opts.react), !user && message.model_pick ? opts.modelLine?.(message) : null, meta];
     card.append(...parts.filter(Boolean));
-    if (!row.joinPrev && !user && opts.kip) card.prepend(h('div', { class: 'bots-msg-face', 'aria-hidden': 'true' }, [opts.kip(speaker, 24, 'idle')]));
-    if (!row.joinPrev && opts.speakerLabels) card.prepend(h('strong', { class: 'bots-room-speaker', text: user ? 'You' : speaker.name }));
+    if (!row.joinPrev && !user && opts.kip) card.prepend(h('div', { class: 'bots-msg-face', 'aria-hidden': 'true' }, [faceNode(speaker)]));
+    if (!row.joinPrev && opts.speakerLabels) card.prepend(opts.speakerNode && !user ? opts.speakerNode(message, speaker) : h('strong', { class: 'bots-room-speaker', text: user ? 'You' : speaker.name }));
     if (opts.room) {
       const p = message.meta?.auto?.p;
       if (Number.isFinite(p)) card.append(h('span', { class: 'bots-hint', text: `Chosen by auto (${Math.round(p * 100)} percent)` }));
@@ -398,7 +441,7 @@ export function mountTranscript(host, opts) {
   }
   function rowNode(row) {
     if (row.type === 'day') return h('div', { class: 'bots-day', role: 'separator', text: row.label });
-    if (row.type === 'unread') return h('div', { class: 'bots-unread', role: 'separator', text: 'New messages' });
+    if (row.type === 'unread') return h('div', { class: 'bots-unread', role: 'separator', text: opts.designed ? 'New' : 'New messages' });
     return renderRegisteredRow(row.type, row, opts) || (row.rich && row.type !== 'message' ? richNode(row) : messageNode(row));
   }
 
@@ -406,12 +449,29 @@ export function mountTranscript(host, opts) {
     const before = { scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight };
     rows = buildRows(win.slice(), { readId, simple: opts.simple ? opts.simple() : true });
     nodes.forEach(destroyRow); nodes.clear();
-    const frag = rows.map(row => { const node = rowNode(row); if (row.message) nodes.set(row.message.id, node); return node; });
+    // More rows than any screen this tall shows are drawn whole; reading from the end only (a kept place may be anywhere).
+    const whole = canWait && !keep && !anchor && follow.following() ? rows.length - Math.max(16, Math.ceil(scroller.clientHeight / 40)) : 0;
+    stopLazy(); stopLazy = () => {};
+    const frag = rows.map((row, index) => { old = index < whole; const node = rowNode(row); if (row.message) nodes.set(row.message.id, node); return node; });
+    old = false;
     // An empty conversation says so (2026-11-17: a bare pane read as broken).
-    const empty = !frag.length && !live ? [h('div', { class: 'bots-empty-thread', role: 'note' }, [
+    // 2.4.0 (bots_redesign, Designs/Bots set 2): a new chat is empty, with "New chat" in faint text.
+    const empty = !frag.length && !live && document.documentElement?.classList?.contains('bots-v24') ? [h('div', { class: 'bots-empty-thread bv-new', role: 'note', text: 'New chat' })]
+      : !frag.length && !live ? [h('div', { class: 'bots-empty-thread', role: 'note' }, [
       h('p', { class: 'bots-empty-thread-title', text: `Nothing in this conversation with ${opts.agent.name} yet.` }),
-      h('p', { class: 'bots-empty-thread-detail', text: 'Write below to start, or open another one from Chats.' })])] : [];
-    log.replaceChildren(...frag, ...empty, ...(live ? [live.node] : []));
+      h('p', { class: 'bots-empty-thread-detail', text: opts.designed ? 'Write below to start.' : 'Write below to start, or open another one from Chats.' })])] : [];
+    // A class, not .bots-transcript:has(.bv-new): that made every streamed word restyle the whole conversation (2026-12-22).
+    log.classList.toggle('is-new-chat', !!empty[0]?.classList.contains('bv-new'));
+    if (!results.size) log.replaceChildren(...frag, ...empty, ...(live ? [live.node] : []));
+    else {
+      const stays = live && live.node.parentNode === log ? live.node : null, gone = [...log.childNodes].filter(node => node !== stays);
+      for (const node of [...frag, ...empty]) log.insertBefore(node, stays);
+      if (live && !stays) log.append(live.node);
+      seatResults(log);
+      for (const node of gone) node.remove();
+      dropResults();
+    }
+    if (whole > 0) stopLazy = drawDeferredBodies(scroller);
     if (anchor) scroller.scrollTop = anchorAfterPrepend(before, scroller.scrollHeight);
     else if (keep) scroller.scrollTop = before.scrollTop;
     else if (follow.following()) scroller.scrollTop = scroller.scrollHeight;
@@ -421,7 +481,7 @@ export function mountTranscript(host, opts) {
     const row = rows.find(r => r.message?.id === id), old = nodes.get(id);
     if (!row || !old) return;
     row.message = win.get(id) || row.message;
-    const next = rowNode(row); old.replaceWith(next); nodes.set(id, next);
+    const next = rowNode(row); old.before(next); if (results.size) seatResults(next); old.remove(); nodes.set(id, next);
     destroyRow(old);
   }
   function pills() {
@@ -479,12 +539,13 @@ export function mountTranscript(host, opts) {
     steps.append(stepList, tail);
     const bubble = h('div', { class: 'bots-msg-bubble', hidden: true }, [body]);
     const node = h('article', { class: 'bots-msg bot bots-live', 'aria-busy': 'true', 'data-live': '' }, [h('div', { class: 'bots-presence' }, [face, status]), bubble, steps]);
-    return { node, face, status, body, bubble, stepList, tail, steps, cursor: h('span', { class: 'msg-cursor' }), openFold: new Set() };
+    return { node, results: null, face, status, body, bubble, stepList, tail, steps, cursor: h('span', { class: 'msg-cursor' }), openFold: new Set() };
   }
   function paintLive() {
     if (!live || !live.entry) return;
     const entry = live.entry, state = liveStatus(entry);
     const speaker = opts.liveAgent?.(entry);
+    live.face.hidden = !!entry.choosing;   // nobody's face yet
     if (speaker && live.speakerId !== speaker.id) {
       live.speakerId = speaker.id;
       if (opts.kip) live.face.replaceChildren(opts.kip(speaker, 36, 'thinking'));
@@ -502,6 +563,10 @@ export function mountTranscript(host, opts) {
       opts.renderBody(live.body, parts.join('\n\n'), entry.status === 'processing');
     }
     if (entry.status === 'processing' && text) live.body.append(live.cursor); else live.cursor.remove();
+    if (entry.appResults?.length && opts.appResults) {
+      if (!live.results) { live.steps.before((live.results = opts.appResults(true, entry)).node); results.set(entry.appResults[0].id, live.results); }
+      live.results.update(entry.appResults);
+    }
     const folded = foldSteps(state.steps);
     live.stepList.replaceChildren(...folded.slice(-4).map(item => item.type === 'run'
       ? h('li', { class: 'done' }, [foldLabel(item.count)])
@@ -518,7 +583,7 @@ export function mountTranscript(host, opts) {
     if (!entry) { clearLive(); return; }
     if (entry.status === 'done' && announcedReply !== entry.turnId) {
       announcedReply = entry.turnId;
-      document.dispatchEvent(new CustomEvent('kairos:bots-typed-reply', { detail: { agentId: opts.agent.id, text: entry.text || '' } }));
+      document.dispatchEvent(new CustomEvent('kairos:bots-typed-reply', { detail: { agentId: opts.agent.id, sessionId: opts.sessionId, text: entry.text || '' } }));
     }
     if (opts.agent.speak_replies && !opts.room && document.documentElement.dataset.botsCallActive !== 'true') {
       if (speechTurn !== entry.turnId) { clearSpeechTimer(); speechEpoch++; speech?.cancel(); speechTurn = entry.turnId; speechText = ''; speechFinal = false; }
@@ -535,7 +600,7 @@ export function mountTranscript(host, opts) {
   }
   function clearLive() {
     clearInterval(liveTimer); liveTimer = null;
-    live?.node.remove(); live = null; jump.setWorking(false); jump.setStreaming(false); pills();
+    live?.node.remove(); if (live?.results) dropResults(); live = null; jump.setWorking(false); jump.setStreaming(false); pills();
   }
 
   function renderPinned(message) {
@@ -568,10 +633,11 @@ export function mountTranscript(host, opts) {
     around(list, id) { win.set(list); win.around(id); follow.gesture(); draw({ keep: true }); },
     scrollToMessage, jumpToLatest, flashMessage, setLive, clearLive, renderPinned, toggleRaw, liveMount: () => live?.node || log,
     startEdit(id) { editing = id; patchRow(id); }, stopEdit() { const id = editing; editing = null; if (id) patchRow(id); }, editing: () => editing,
+    latestReplyId: () => [...win.all()].reverse().find(m => m.role === 'assistant' && !m.kind)?.id || null,
     lastUserMessage: () => [...win.all()].reverse().find(m => m.role === 'user' && !m.kind) || null,
     isFollowing: () => follow.following(),
     announce(text) { announcer.textContent = ''; setTimeout(() => { if (!disposed) announcer.textContent = text; }, 30); },
     redraw: () => draw({ keep: true }),
-    dispose() { disposed = true; topBlur.dispose(); jump.dispose(); clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
+    dispose() { disposed = true; stopLazy(); topBlur.dispose(); jump.dispose(); clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); for (const one of results.values()) one.dispose(); results.clear(); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
   };
 }

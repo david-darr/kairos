@@ -1,0 +1,5 @@
+// The app's scrollbar (style.css "custom scrollbars everywhere") for a page Kairos draws in a frame of its own, where the
+// app's stylesheets do not reach. It takes the page's own text colour, so it reads on any ground. Put it first in the
+// page's styles, so a page's own scrollbar still wins. core/frame_style.py holds the same rules for pages the server builds;
+// scripts/test_kairos_theme.py keeps the two alike.
+export const FRAME_SCROLLBARS = '*::-webkit-scrollbar{width:12px;height:12px}*::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent}*::-webkit-scrollbar-button{display:none;width:0;height:0}*::-webkit-scrollbar-thumb{min-height:40px;border-radius:999px;border:4px solid transparent;background-clip:padding-box;background-color:color-mix(in srgb,currentColor 18%,transparent)}*:hover::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,currentColor 30%,transparent)}*::-webkit-scrollbar-thumb:hover,*::-webkit-scrollbar-thumb:active{border-width:3px;background-color:var(--k-accent,color-mix(in srgb,currentColor 55%,transparent))}';

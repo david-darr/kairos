@@ -60,4 +60,4 @@ class Mattermost(Connector):
         async with self.http(headers={"Authorization": f"Bearer {self.setting('token')}"}) as api:
             response = await api.post(f"{self.base}/api/v4/posts", json={"channel_id": conversation, "message": text})
             if response.status_code >= 400:
-                raise ConnectorError(f"Sending to Mattermost failed ({response.status_code})")
+                raise ConnectorError(f"Sending to Mattermost failed ({response.status_code})", status=response.status_code)

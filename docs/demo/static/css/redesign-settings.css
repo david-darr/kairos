@@ -21,7 +21,7 @@
 /* -- The window --------------------------------------------------------------- */
 .kairos-redesign .modal-backdrop:has(> .settings-window) { background: rgba(var(--shade-rgb), .32); }
 .kairos-redesign .settings-window {
-  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: 20px;
+  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
   box-shadow: 0 24px 80px rgba(var(--shade-rgb), .28);
 }
 .kairos-redesign .settings-window .settings-titlebar {
@@ -29,7 +29,7 @@
 }
 .kairos-redesign .settings-window .settings-titlebar .title { font-size: 14px; font-weight: 500; letter-spacing: .02em; color: var(--rd-ink); }
 .kairos-redesign .settings-window .settings-titlebar-btn {
-  width: 36px; height: 36px; border-radius: 10px; font-size: 16px; color: var(--rd-ink-dim);
+  width: 36px; height: 36px; border-radius: var(--k-r); font-size: 16px; color: var(--rd-ink-dim);
 }
 .kairos-redesign .settings-window .settings-titlebar-btn:hover { background: var(--rd-surface-2); color: var(--rd-ink); }
 .kairos-redesign .settings-window .settings-titlebar-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
@@ -40,7 +40,7 @@
   background: var(--rd-ground); border-right: 1px solid var(--rds-divider); padding: 16px 12px;
 }
 .kairos-redesign .settings-search {
-  min-height: 38px; padding: 0 12px; margin-bottom: 14px; font-size: 13px; border-radius: 10px;
+  min-height: 38px; padding: 0 12px; margin-bottom: 14px; font-size: 13px; border-radius: var(--k-r);
   background-color: var(--rd-surface-solid); border: 1px solid var(--rd-line);
 }
 .kairos-redesign .settings-nav-group {
@@ -49,7 +49,7 @@
 }
 .kairos-redesign .settings-nav-list > .settings-nav-group:first-child { padding-top: 0; }
 .kairos-redesign .settings-nav-item {
-  min-height: 34px; padding: 0 10px; gap: 10px; border-radius: 9px; font-size: 14px; color: var(--rd-ink-dim);
+  min-height: 34px; padding: 0 10px; gap: 10px; border-radius: var(--k-r); font-size: 14px; color: var(--rd-ink-dim);
 }
 .kairos-redesign .settings-nav-item:hover { background: rgba(var(--ink-rgb), .05); color: var(--rd-ink); }
 .kairos-redesign .settings-nav-item.active {
@@ -60,7 +60,7 @@
 .kairos-redesign .settings-window .settings-nav-group:has(> .settings-nav-fold) { margin-top: 10px; border-top: 1px solid var(--rds-divider); padding-top: 14px; }
 .kairos-redesign .settings-window .settings-nav-fold {
   position: absolute; inset: 6px 0 0 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-  padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--rd-ink-dim);
+  padding: 0 10px; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim);
   font: inherit; font-size: 12px; letter-spacing: 0; cursor: pointer;
 }
 .kairos-redesign .settings-window .settings-nav-fold:hover { background: rgba(var(--ink-rgb), .05); }
@@ -86,7 +86,7 @@
 
 /* -- Groups and rows ------------------------------------------------------------ */
 .kairos-redesign .set-group {
-  background-color: transparent; box-shadow: none; border: 1px solid var(--rd-line); border-radius: 14px;
+  background-color: transparent; box-shadow: none; border: 1px solid var(--rd-line); border-radius: var(--k-r);
 }
 .kairos-redesign .set-row { padding: 12px 16px; }
 .kairos-redesign .set-row + .set-row,
@@ -103,7 +103,7 @@
 .kairos-redesign .set-empty { color: var(--rd-ink-faint); }
 .kairos-redesign .set-link { color: var(--rd-focus); }
 .kairos-redesign .set-page :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), textarea, select),
-.kairos-redesign .set-page .custom-select-btn { border-radius: 10px; background-color: var(--rd-surface-solid); border-color: var(--rds-ring); }
+.kairos-redesign .set-page .custom-select-btn { border-radius: var(--k-r); background-color: var(--rd-surface-solid); border-color: var(--rds-ring); }
 .kairos-redesign .set-row-control > input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), .kairos-redesign .set-row-control > select { min-height: 40px; }
 
 /* -- Buttons in Settings ---------------------------------------------------------- */
@@ -136,15 +136,15 @@
 .kairos-redesign .set-switch:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 
 .kairos-redesign .set-badge {
-  width: 36px; height: 36px; border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--rd-ink);
+  width: 36px; height: 36px; border-radius: var(--k-r); font-size: 14px; font-weight: 500; color: var(--rd-ink);
   background: color-mix(in srgb, hsl(var(--badge-hue) 55% 62%) 26%, var(--rd-surface-solid));
 }
-.kairos-redesign .set-icon { border-radius: 10px; background: var(--rd-surface-2); color: var(--rd-ink-dim); }
+.kairos-redesign .set-icon { border-radius: var(--k-r); background: var(--rd-surface-2); color: var(--rd-ink-dim); }
 .kairos-redesign .set-kbd { background: var(--rd-ground); border-color: var(--rd-line-strong); color: var(--rd-ink); }
 
 /* -- Tiles, steps, nested pieces -------------------------------------------------- */
 .kairos-redesign .set-tile {
-  padding: 14px; border-radius: 12px; background: var(--rd-surface-solid); border-color: var(--rd-line);
+  padding: 14px; border-radius: var(--k-r); background: var(--rd-surface-solid); border-color: var(--rd-line);
 }
 .kairos-redesign .set-tile:hover { border-color: var(--rd-line-strong); background: var(--rd-ground); }
 .kairos-redesign .set-tile:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
@@ -154,27 +154,27 @@
 .kairos-redesign .set-steps a { color: var(--rd-focus); }
 .kairos-redesign .set-page .sandbox-change,
 .kairos-redesign .set-page .file-checkpoint {
-  border-color: var(--rd-line); border-radius: 14px; background: transparent;
+  border-color: var(--rd-line); border-radius: var(--k-r); background: transparent;
 }
-.kairos-redesign .set-page :is(pre, .set-mono) { background-color: var(--rd-ground); border-radius: 10px; }
+.kairos-redesign .set-page :is(pre, .set-mono) { background-color: var(--rd-ground); border-radius: var(--k-r); }
 .kairos-redesign .set-section details.disclosure-panel > summary { border: 0; background: transparent; border-radius: 0; }
 .kairos-redesign .set-section details.disclosure-panel > summary:hover { background: transparent; }
 
 /* Appearance and Layout pages */
 .kairos-redesign :is(.appearance-mode, .appearance-chat-style, .appearance-halftone-card, .appearance-dial) {
-  border-color: var(--rd-line); border-radius: 14px; background-color: var(--rd-surface-solid);
+  border-color: var(--rd-line); border-radius: var(--k-r); background-color: var(--rd-surface-solid);
 }
 .kairos-redesign :is(.appearance-mode, .appearance-chat-style)[aria-pressed='true'] {
   border-color: var(--rd-line-strong); box-shadow: 0 0 0 1px var(--rd-line-strong); background-color: var(--rd-ground);
 }
-.kairos-redesign .appearance-preview { border-color: var(--rd-line-strong); border-radius: 14px; }
+.kairos-redesign .appearance-preview { border-color: var(--rd-line-strong); border-radius: var(--k-r); }
 .kairos-redesign .appearance-panel h3 {
   margin: 0 0 8px; font-size: var(--rd-label-size); font-weight: 500; letter-spacing: var(--rd-label-tracking);
   text-transform: uppercase; color: var(--rd-ink-dim);
 }
-.kairos-redesign .layout-list { border-color: var(--rd-line); border-radius: 14px; }
-.kairos-redesign .layout-item { background: var(--rd-ground); border-radius: 10px; }
-.kairos-redesign .layout-move { border-color: var(--rd-line); border-radius: 999px; }
+.kairos-redesign .layout-list { border-color: var(--rd-line); border-radius: var(--k-r); }
+.kairos-redesign .layout-item { background: var(--rd-ground); border-radius: var(--k-r); }
+.kairos-redesign .layout-move { border-color: var(--rd-line); border-radius: var(--k-r); }
 .kairos-redesign .layout-group h4 {
   font-size: var(--rd-label-size); letter-spacing: var(--rd-label-tracking); text-transform: uppercase; color: var(--rd-ink-dim);
 }
@@ -183,7 +183,7 @@
 .kairos-redesign .settings-mobile-page .settings-titlebar { background: transparent; }
 .kairos-redesign .settings-mobile-page .settings-nav { background: transparent; border-right: 0; }
 .kairos-redesign .settings-mobile-page .settings-nav-block {
-  border-color: var(--rd-line); border-radius: 14px; background: var(--rd-surface);
+  border-color: var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface);
 }
 .kairos-redesign .settings-mobile-page .settings-nav-item {
   min-height: 52px; border-radius: 0; font-size: 15px; font-weight: 400; color: var(--rd-ink);
@@ -191,7 +191,7 @@
 }
 .kairos-redesign .settings-mobile-page .settings-nav-item + .settings-nav-item { border-top: 1px solid var(--rds-divider); }
 .kairos-redesign .settings-mobile-page .settings-nav-item::after { color: var(--rd-ink-faint); }
-.kairos-redesign .settings-mobile-page .settings-search:not(#_) { min-height: 44px; font-size: 16px; border-radius: 12px; margin-bottom: 4px; }
+.kairos-redesign .settings-mobile-page .settings-search:not(#_) { min-height: 44px; font-size: 16px; border-radius: var(--k-r); margin-bottom: 4px; }
 .kairos-redesign .settings-mobile-page .settings-nav-group { padding: 20px 4px 7px; font-size: var(--rd-label-size); }
 .kairos-redesign .settings-mobile-page .set-page { padding: 16px 16px 56px; }
 .kairos-redesign .settings-mobile-page .set-page .set-title { font-size: 34px; }
@@ -201,7 +201,7 @@
 .kairos-redesign .settings-mobile-page .settings-nav-group {
   text-shadow: 0 0 10px rgba(var(--wash-rgb), .95), 0 0 22px rgba(var(--wash-rgb), .8);
 }
-.kairos-redesign .settings-mobile-page .set-group { border-radius: 14px; background-color: var(--rd-surface); }
+.kairos-redesign .settings-mobile-page .set-group { border-radius: var(--k-r); background-color: var(--rd-surface); }
 .kairos-redesign .settings-mobile-page .set-row { padding: 14px; }
 .kairos-redesign .settings-mobile-page .set-row-title { font-size: 15px; }
 .kairos-redesign .settings-mobile-page .set-row-description { font-size: 13px; }
@@ -256,36 +256,36 @@
 }
 /* Phase 6: board frame. The window's move, resize and minimize controls stay. */
 .rd-settings-title, .rd-appearance-label { display: none; }
-.kairos-redesign .settings-window { background: var(--rd-ground); border-radius: 26px; }
+.kairos-redesign .settings-window { background: var(--rd-ground); border-radius: var(--k-r); }
 .kairos-redesign .settings-body { background-image: radial-gradient(rgba(var(--ink-rgb), .07) 1px, transparent 1.3px); background-size: 7px 7px; }
 .kairos-redesign:is([data-halftone='off'], [data-halftone='none']) .settings-body { background-image: none; }
 .kairos-redesign .settings-window .settings-nav { width: 248px; padding: 28px 14px 28px 28px; background: transparent; border: 0; }
 .kairos-redesign .settings-window .rd-settings-title { display: block; margin: 0 0 18px; font: italic 600 44px/1 var(--rd-font-title); color: var(--rd-ink); }
-.kairos-redesign .settings-search { border-radius: 999px; }
-.kairos-redesign .settings-nav-item { min-height: 40px; border-radius: 14px; color: var(--rd-ink); }
+.kairos-redesign .settings-search { border-radius: var(--k-r); }
+.kairos-redesign .settings-nav-item { min-height: 40px; border-radius: var(--k-r); color: var(--rd-ink); }
 .kairos-redesign .settings-nav-item.active { box-shadow: 0 1px 3px rgba(var(--shade-rgb), .1); }
 .kairos-redesign .set-page { max-width: 940px; padding: 32px 32px 40px 28px; }
 .kairos-redesign .set-page .set-title { font-size: 34px; font-weight: 600; }
-.kairos-redesign .set-group { background: var(--rd-surface-solid); border-radius: 26px; }
-.kairos-redesign .set-page :is(select, .custom-select-btn) { border-radius: 999px; }
+.kairos-redesign .set-group { background: var(--rd-surface-solid); border-radius: var(--k-r); }
+.kairos-redesign .set-page :is(select, .custom-select-btn) { border-radius: var(--k-r); }
 .kairos-redesign .set-page[data-page='appearance'] .set-description { display: none; }
 .kairos-redesign .set-page[data-page='appearance'] .set-header { margin-bottom: 22px; align-items: center; }
 .kairos-redesign .set-page[data-page='appearance'] .set-body { animation: none; }
 @media (max-width: 768px) {
   .kairos-redesign .settings-mobile-page .settings-titlebar { min-height: 92px; height: auto; padding: max(20px, var(--mobile-safe-top)) 20px 16px; border: 0; }
   .kairos-redesign .settings-mobile-page .settings-titlebar .title { gap: 12px; }
-  .kairos-redesign .settings-mobile-page .settings-mobile-back { width: 46px; height: 46px; min-width: 46px; min-height: 46px; margin: 0; border: 1px solid var(--rd-line); border-radius: 999px; background: var(--rd-surface-solid); font-size: 28px; }
+  .kairos-redesign .settings-mobile-page .settings-mobile-back { width: 46px; height: 46px; min-width: 46px; min-height: 46px; margin: 0; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); font-size: 28px; }
   .kairos-redesign .settings-mobile-title { font: italic 600 34px/1 var(--rd-font-title); }
   .kairos-redesign .settings-mobile-page[data-mobile-view='list'] .settings-mobile-title { font-size: 38px; }
   .kairos-redesign .settings-mobile-page .settings-nav { padding: 0 20px 40px; }
-  .kairos-redesign .settings-mobile-page .settings-search:not(#_) { min-height: 52px; border-radius: 999px; padding: 0 18px; font-size: 15px; margin: 0 0 4px; }
+  .kairos-redesign .settings-mobile-page .settings-search:not(#_) { min-height: 52px; border-radius: var(--k-r); padding: 0 18px; font-size: 15px; margin: 0 0 4px; }
   .kairos-redesign .settings-mobile-page .settings-nav-group { padding: 16px 6px 8px; font-size: 11px; letter-spacing: .16em; text-shadow: none; }
-  .kairos-redesign .settings-mobile-page .settings-nav-block { padding: 2px 14px; border-radius: 24px; background: var(--rd-surface-solid); }
+  .kairos-redesign .settings-mobile-page .settings-nav-block { padding: 2px 14px; border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign .settings-mobile-page .settings-nav-item { min-height: 56px; padding: 0; gap: 12px; }
-  .kairos-redesign .settings-mobile-page .settings-nav-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 38px; border-radius: 12px; border: 1px solid var(--rd-line); background: var(--rd-ground); color: var(--rd-focus); }
+  .kairos-redesign .settings-mobile-page .settings-nav-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 38px; border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-ground); color: var(--rd-focus); }
   .kairos-redesign .settings-mobile-page .settings-nav-icon svg { display: block; width: 18px; height: 18px; }
   .kairos-redesign .settings-mobile-page .set-page { padding: 6px 20px 48px; }
-  .kairos-redesign .settings-mobile-page .set-group { border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign .settings-mobile-page .set-group { border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign .settings-mobile-page .set-row { padding: 14px 16px; }
 }
 /* Appearance board: ordered full-width sections with responsive, equal card columns. */
@@ -294,7 +294,7 @@
 .kairos-redesign .appearance-panel > :is(.appearance-preview, .appearance-background-setting, .appearance-halftone-setting, .appearance-effect-section, .appearance-heading, .appearance-status) { grid-column: 1 / -1; }
 .kairos-redesign .appearance-panel .rd-appearance-label { display: block; }
 .kairos-redesign .appearance-panel :is(h3, legend, .appearance-palette > .title) { margin: 0 0 12px; padding: 0; font: italic 600 24px/1.1 var(--rd-font-title); letter-spacing: 0; text-transform: none; color: var(--rd-ink); }
-.kairos-redesign .appearance-panel .appearance-preview { height: 200px; border-radius: 26px; border-color: var(--rd-line); }
+.kairos-redesign .appearance-panel .appearance-preview { height: 200px; border-radius: var(--k-r); border-color: var(--rd-line); }
 .kairos-redesign .appearance-preview-copy { top: auto; bottom: 26px; left: 23%; gap: 6px; }
 .kairos-redesign .appearance-preview-copy span { font-size: 12px; letter-spacing: .3em; }
 .kairos-redesign .appearance-preview-copy strong { font-size: 28px; font-weight: 600; }
@@ -302,13 +302,13 @@
 .kairos-redesign .appearance-modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); margin: 0; gap: 12px; }
 /* Night's card: the night ground with the gold point (kairos-theme.css). */
 .kairos-redesign .appearance-mode-art.art-night { background: radial-gradient(circle at 78% 30%, var(--k-night-gold) 0 7px, transparent 8px), radial-gradient(120% 90% at 85% 0%, var(--k-night-glow), var(--k-night-ground) 70%); }
-.kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 20px; padding: 10px; height: 150px; text-align: center; background: var(--rd-surface-solid); }
+.kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: var(--k-r); padding: 10px; height: 150px; text-align: center; background: var(--rd-surface-solid); }
 /* Choice cards sit in aligned grids: a staggered rise would leave each row's cards at different heights while it plays. */
 .kairos-redesign .appearance-panel .rd-stagger > :is(.appearance-mode, .appearance-chat-style, .appearance-effect-choice, .appearance-halftone-card) { animation: none; }
 .kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style)[aria-pressed='true'] { background: var(--rd-surface-solid); border-color: var(--rd-ink); box-shadow: 0 0 0 1px var(--rd-ink); }
 .kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style) strong { margin: 0; font-size: 14px; font-weight: 500; }
 .kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style) > span:last-child { display: block; font-size: 12px; color: var(--rd-ink-dim); }
-.kairos-redesign .appearance-mode-art { width: 100%; height: 70px; border-radius: 12px; border: 0; margin-bottom: 4px; }
+.kairos-redesign .appearance-mode-art { width: 100%; height: 70px; border-radius: var(--k-r); border: 0; margin-bottom: 4px; }
 .kairos-redesign .appearance-mode-art.art-default { background: url('../img/home-figure.webp') 70% 40% / cover, var(--rd-ground); }
 .kairos-redesign .appearance-mode-art.art-image { background: url('../img/kairos-sky.jpg') center / cover, var(--rd-surface-2); }
 .kairos-redesign .appearance-mode-art.art-color { background: linear-gradient(135deg, var(--rd-ground) 0 25%, var(--k-powder) 25% 50%, var(--k-rose) 50% 75%, var(--rd-ink) 75%); }
@@ -323,21 +323,21 @@
 .kairos-redesign .appearance-color-value { font-size: 12px; }
 .kairos-redesign .appearance-halftone-setting .set-section { margin: 0 0 12px; }
 .kairos-redesign .appearance-halftone-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); margin: 0; gap: 12px; }
-.kairos-redesign .appearance-panel .appearance-halftone-card { border-radius: 26px; padding: 10px; gap: 8px; }
-.kairos-redesign .appearance-halftone-thumb-btn { height: 110px; border: 0; border-radius: 16px; overflow: hidden; }
+.kairos-redesign .appearance-panel .appearance-halftone-card { border-radius: var(--k-r); padding: 10px; gap: 8px; }
+.kairos-redesign .appearance-halftone-thumb-btn { height: 110px; border: 0; border-radius: var(--k-r); overflow: hidden; }
 .kairos-redesign .appearance-halftone-card-body { padding: 0 6px 4px; gap: 4px; }
 .kairos-redesign .appearance-halftone-card-body strong { font-size: 14px; font-weight: 500; }
 .kairos-redesign .appearance-halftone-card-body .meta { font-size: 13px; }
-.kairos-redesign .appearance-halftone-card-actions .btn { font-size: 13px; padding: 0 12px; min-height: 36px; border-radius: 999px; }
+.kairos-redesign .appearance-halftone-card-actions .btn { font-size: 13px; padding: 0 12px; min-height: 36px; border-radius: var(--k-r); }
 .kairos-redesign .appearance-panel :is(.meta, .appearance-status) { color: var(--rd-ink-dim); font-size: 12px; line-height: 1.45; }
 .kairos-redesign .appearance-halftone-setting > .meta { margin: 10px 0 0; }
 .kairos-redesign .appearance-effect-section { padding: 0; border: 0; border-radius: 0; background: transparent; }
 /* Five picture effects (Animated is a background style of its own): one row of five, or two
    columns with the last card spanning its row where the pane is narrow. */
 .kairos-redesign .appearance-effects-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; }
-.kairos-redesign .appearance-effect-choice { padding: 8px; border-radius: 20px; background: var(--rd-surface-solid); border-color: var(--rd-line); }
+.kairos-redesign .appearance-effect-choice { padding: 8px; border-radius: var(--k-r); background: var(--rd-surface-solid); border-color: var(--rd-line); }
 .kairos-redesign .appearance-effect-choice:has(input:checked) { border-color: var(--rd-ink); box-shadow: 0 0 0 1px var(--rd-ink); }
-.kairos-redesign .appearance-effect-thumb { height: 64px; border-radius: 12px; }
+.kairos-redesign .appearance-effect-thumb { height: 64px; border-radius: var(--k-r); }
 .kairos-redesign .appearance-effect-label { min-height: 28px; justify-content: center; text-align: center; font-size: 12px; }
 .kairos-redesign .appearance-effect-label input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 /* The hidden radio stays inside its card. Placed against the Settings window instead, focusing it
@@ -345,11 +345,11 @@
    picked (David, 2026-10-28); clip keeps the window itself from ever scrolling. */
 .kairos-redesign .appearance-effect-choice { position: relative; }
 .kairos-redesign .settings-window { overflow: clip; }
-.kairos-redesign .appearance-effect-controls { border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); padding: 4px 22px; }
+.kairos-redesign .appearance-effect-controls { border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); padding: 4px 22px; }
 .kairos-redesign .appearance-effect-control { flex-wrap: nowrap; gap: 12px; min-height: 56px; margin: 0; padding: 10px 0; border-bottom: 1px solid var(--rd-line); }
 .kairos-redesign .appearance-effect-control > span { flex: 1; min-width: 0; font-size: 15px; }
 .kairos-redesign .appearance-effect-control :is(select, input[type='range']) { flex: 0 1 220px; width: 220px; min-width: 0; min-height: 36px; }
-.kairos-redesign .appearance-effect-control select { border-radius: 999px; background: var(--rd-ground); }
+.kairos-redesign .appearance-effect-control select { border-radius: var(--k-r); background: var(--rd-ground); }
 .kairos-redesign .appearance-effect-controls > .set-section { margin: 0; }
 .kairos-redesign .appearance-effect-controls .set-group { border: 0; background: transparent; }
 .kairos-redesign .appearance-effect-controls .set-row { padding: 14px 0; }
@@ -360,7 +360,7 @@
 .kairos-redesign .appearance-style-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 22px 18px; align-items: stretch; }
 .kairos-redesign .appearance-style-row > * { min-width: 0; margin: 0; }
 .kairos-redesign .appearance-panel :is(.appearance-mascot-setting, .appearance-overlay-setting) .set-section { margin: 0; }
-.kairos-redesign .appearance-panel .appearance-dials { gap: 14px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
+.kairos-redesign .appearance-panel .appearance-dials { gap: 14px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
 .kairos-redesign .appearance-panel .appearance-dial { position: relative; display: grid; grid-template-columns: 40px 1fr; gap: 2px 10px; padding: 0; border: 0; background: transparent; }
 .kairos-redesign .appearance-dial .appearance-knob { grid-row: span 2; width: 40px; height: 40px; }
 /* The face and tick are decoration; the range owns pointer capture. */
@@ -368,12 +368,12 @@
 .kairos-redesign .appearance-dial p { display: none; }
 .kairos-redesign .appearance-panel .appearance-dial label { font-size: 14px; font-weight: 400; }
 .kairos-redesign .appearance-dial output { grid-column: 2; margin: 0; font-size: 12px; }
-.kairos-redesign .appearance-motion { min-height: 56px; padding: 4px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); font-size: 15px; }
+.kairos-redesign .appearance-motion { min-height: 56px; padding: 4px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); font-size: 15px; }
 .kairos-redesign .appearance-motion input { appearance: none; width: 44px; height: 26px; border-radius: 999px; flex: 0 0 44px; margin: 0 0 0 auto; order: 2; background: rgba(var(--ink-rgb), .2); position: relative; }
 .kairos-redesign .appearance-motion input:checked { background: var(--rd-ink); }
 .kairos-redesign .appearance-motion input::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 999px; background: var(--rd-surface-solid); }
 .kairos-redesign .appearance-motion input:checked::after { transform: translateX(18px); }
-.kairos-redesign .appearance-upload { border: 0; border-radius: 999px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
+.kairos-redesign .appearance-upload { border: 0; border-radius: var(--k-r); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
 .kairos-redesign .appearance-panel > .appearance-status { text-align: center; }
 @media (max-width: 768px) {
   .kairos-redesign .appearance-panel { gap: 22px; }
@@ -388,7 +388,7 @@
   .kairos-redesign .appearance-mode-art { height: 52px; }
   .kairos-redesign .appearance-halftone-grid { grid-template-columns: 1fr; gap: 8px; }
   .kairos-redesign .appearance-panel .appearance-halftone-card { flex-direction: row; align-items: center; gap: 12px; padding: 10px; }
-  .kairos-redesign .appearance-halftone-thumb-btn { width: 76px; height: 56px; flex: 0 0 76px; border-radius: 14px; }
+  .kairos-redesign .appearance-halftone-thumb-btn { width: 76px; height: 56px; flex: 0 0 76px; border-radius: var(--k-r); }
   .kairos-redesign .appearance-halftone-card-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; padding: 0; }
   .kairos-redesign .appearance-halftone-card-body strong { align-self: end; }
   .kairos-redesign .appearance-halftone-card-body .meta { display: block; grid-column: 1; font-size: 12px; }
@@ -425,7 +425,7 @@
 .kairos-redesign .appearance-preview-scene { display: block; position: absolute; inset: 0 0 0 16%; pointer-events: none; mask-image: linear-gradient(90deg, transparent, currentColor 70%); }
 .kairos-redesign .appearance-preview-scene canvas { position: absolute; inset: 0; }
 .kairos-redesign .appearance-preview-copy, .kairos-redesign .appearance-preview-badge { z-index: 1; }
-.kairos-redesign .appearance-image-options { border: 1px solid var(--rd-line); border-radius: 26px; padding: 16px; background: var(--rd-surface-solid); }
+.kairos-redesign .appearance-image-options { border: 1px solid var(--rd-line); border-radius: var(--k-r); padding: 16px; background: var(--rd-surface-solid); }
 @media (max-width: 768px) {
   .kairos-redesign .settings-mobile-page .settings-nav-block { display: block; border: 1px solid var(--rd-line); }
   .kairos-redesign .settings-mobile-page .settings-nav-item { background: transparent; border-radius: 0; border: 0; }
@@ -484,16 +484,16 @@
 .kairos-redesign .settings-nav :is(.settings-nav-item, .settings-nav-group, .settings-nav-block)[hidden] { display: none !important; }
 
 /* The phone list reset must not square off the selected section or its focus ring. */
-.kairos-redesign .settings-nav .settings-nav-item:is(.active, :focus-visible) { border-radius: 14px; }
+.kairos-redesign .settings-nav .settings-nav-item:is(.active, :focus-visible) { border-radius: var(--k-r); }
 /* Board navigation: values belong to phone rows; desktop keeps a flat list. */
 .settings-nav-value { display: none; }
 @media (max-width: 768px) {
   /* Outrank the shared phone reset, which loads after this stylesheet. */
   .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav { background: transparent; padding: 0 20px 40px; }
-  .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-block { padding: 2px 14px; border-radius: 24px; }
+  .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-block { padding: 2px 14px; border-radius: var(--k-r); }
   .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-item { min-height: 56px; padding: 0; gap: 12px; font-size: 15px; }
   .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-item + .settings-nav-item { border-top: 1px solid var(--rd-line); }
-  .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-item:is(.active, :focus-visible) { border-radius: 14px; }
+  .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-item:is(.active, :focus-visible) { border-radius: var(--k-r); }
   .kairos-redesign .settings-mobile-page[data-view='settings'] .settings-nav-item::after { margin-left: 0; }
   .kairos-redesign .settings-mobile-page .settings-nav-label { flex: 1; min-width: 0; text-align: left; }
   .kairos-redesign .settings-mobile-page .settings-nav-value { display: block; flex: none; margin-left: auto; font-size: 12px; color: var(--rd-ink-dim); }

@@ -36,12 +36,14 @@ export function mergeMessages(current, incoming) {
 export const anchorAfterLoad = (before, newHeight) => before.top + newHeight - before.height;
 export function roomSendPayload(payload, threadId) {
   return { text: payload.text, send_id: payload.send_id, thread_id: threadId,
-    mode: payload.mode === 'goal' ? 'goal' : 'text', reply_to_id: payload.reply_to_id || null };
+    mode: payload.mode === 'goal' ? 'goal' : 'text', reply_to_id: payload.reply_to_id || null,
+    ...(payload.attachment_ids?.length ? { attachment_ids: payload.attachment_ids } : {}) };
 }
 // Per-turn chunk revisions are independent of the feed's global cursor. Terminal
 // tombstones prevent a late chunk from resurrecting a completed reply.
+const CHOOSING_SECONDS = 10;   // longer than the server ever takes (DECIDER_BUDGET): a missed end frame clears itself
 export function createRoomModel(roomId, threadId = null) {
-  const state = { room: null, threadId, messages: [], queue: [], goal: null, live: new Map(), ended: new Set(), hasMore: false, deleted: false };
+  const state = { room: null, threadId, messages: [], queue: [], goal: null, live: new Map(), choosing: 0, ended: new Set(), hasMore: false, deleted: false };
   const matches = data => !data.thread_id || data.thread_id === state.threadId;
   function finish(id) { if (id) { state.live.delete(id); state.ended.add(id); } }
   return { state,
@@ -50,6 +52,7 @@ export function createRoomModel(roomId, threadId = null) {
       state.room = room; state.threadId = page.thread_id; state.messages = page.messages || [];
       state.hasMore = !!page.has_more; state.queue = queue?.items || []; state.goal = goal?.goal || null;
       if (!sameThread) { state.live.clear(); state.ended.clear(); }
+      if (!sameThread || Date.now() / 1000 - state.choosing > CHOOSING_SECONDS) state.choosing = 0;
       state.messages.forEach(m => { if (m.turn_id) finish(m.turn_id); });
       // HTTP snapshots do not contain partial reply text. Keep it while that
       // member still works; a terminal snapshot clears a missed end frame.
@@ -83,7 +86,10 @@ export function createRoomModel(roomId, threadId = null) {
       }
       if (frame.type === 'room.queue') { state.queue = d.items || []; return true; }
       if (frame.type === 'room.goal') { state.goal = d.goal; return true; }
+      // Auto asks a model who should answer: when it began, 0 when nobody is being chosen.
+      if (frame.type === 'room.choosing') { state.choosing = d.choosing ? Date.now() / 1000 : 0; return true; }
       if (frame.type === 'room.turn') {
+        state.choosing = 0;
         const member = state.room?.members.find(m => memberId(m) === d.bot_id);
         if (member) { member.working = d.status === 'working'; member.waiting = d.status === 'waiting'; if (d.status !== 'waiting') member.busy_elsewhere = false; }
         if (['ended', 'stopped'].includes(d.status)) finish(d.turn_id);
@@ -96,6 +102,13 @@ export function createRoomModel(roomId, threadId = null) {
         if (!Number.isSafeInteger(d.revision) || d.revision <= (prev.revision || 0)) return false;
         const incomplete = prev.incomplete || d.revision > (prev.revision || 0) + 1;
         state.live.set(d.turn_id, { startedAt: Date.now() / 1000, ...prev, ...d, incomplete, text: incomplete ? '' : (prev.text || '') + (d.chunk || '') }); return true;
+      }
+      if (frame.type === 'room.app') {        // what a member's connected app made: one record, whole on each change
+        if (!d.turn_id || !d.record?.id || state.ended.has(d.turn_id)) return false;
+        const prev = state.live.get(d.turn_id) || { revision: 0, text: '', turn_id: d.turn_id, bot_id: d.bot_id, thread_id: d.thread_id };
+        const rows = [...(prev.appResults || [])], at = rows.findIndex(row => row.id === d.record.id);
+        if (at < 0) rows.push(d.record); else rows[at] = d.record;
+        state.live.set(d.turn_id, { startedAt: Date.now() / 1000, ...prev, app_results_chat: d.chat, appResults: rows }); return true;
       }
       return false;
     },

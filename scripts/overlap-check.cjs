@@ -19,7 +19,7 @@ const OVERLAP = `(() => {
       const [a, ra] = boxes[i], [b, rb] = boxes[j];
       if (a.contains(b) || b.contains(a)) continue;
       const w = Math.min(ra.r, rb.r) - Math.max(ra.l, rb.l), h = Math.min(ra.b, rb.b) - Math.max(ra.t, rb.t);
-      if (w > 3 && h > 3) out.overlaps.push(label(a) + ' x ' + label(b));
+      if (w > 3 && h > 3) out.overlaps.push(label(a) + ' x ' + label(b) + ' at ' + [ra, rb].map(q => [q.l, q.t, q.r, q.b].map(Math.round).join(',')).join(' / '));
     }
     for (const n of root.querySelectorAll('*')) {
       if (!visible(n) || n.closest('.msg, .design-board, .design-viewport, iframe, .chat-code-block pre, .artifact-preview, .overflow-menu, .model-picker-menu, [hidden], .hidden')) continue;

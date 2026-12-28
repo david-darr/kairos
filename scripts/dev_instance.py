@@ -251,7 +251,7 @@ def switch_off(data_dir: Path, vault_copy: str) -> dict:
     report["tasks_disabled"] = disabled
     report["cards_moved_to_backlog"] = held
 
-    changes = {"remote_access_enabled": False,
+    changes = {"remote_access_enabled": False, "phone_push_relay_url": "off",   # a copy never notifies the real phones
                "auto_enabled_builtins": sorted(set(get_setting("auto_enabled_builtins") or []) | set(AUTO_ENABLE))}
     if get_setting("discord_bot_token_encrypted"):
         changes["discord_bot_token_encrypted"] = None
@@ -264,7 +264,12 @@ def switch_off(data_dir: Path, vault_copy: str) -> dict:
     bots = data_dir / "discord_bots.json"
     if bots.exists():
         names = [b.get("name") for b in (read_json(str(bots), {}) or {}).values()]
-        bots.rename(data_dir / "discord_bots.dev-disabled.json")
+        # A copy of a copy already has a set-aside list: keep it and put this one beside it.
+        aside, n = data_dir / "discord_bots.dev-disabled.json", 1
+        while aside.exists():
+            n += 1
+            aside = data_dir / f"discord_bots.dev-disabled-{n}.json"
+        bots.rename(aside)
         report["discord_bots_set_aside"] = names
     else:
         report["discord_bots_set_aside"] = []

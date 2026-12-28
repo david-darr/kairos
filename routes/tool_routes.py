@@ -25,10 +25,12 @@ def _context(request: Request) -> tool_registry.ToolContext:
     grant = tool_access.resolve(request.headers.get("X-JARVIS-Tool-Token", ""))
     if grant is None:
         raise HTTPException(403, "This tool access has expired; it lasts one turn")
+    if isinstance(grant.turn_taint, tool_access.ProxyTaint):
+        grant.turn_taint.look()
     return tool_registry.ToolContext(session_id=grant.session_id, is_admin=grant.is_admin,
                                      turn_taint=grant.turn_taint, agent_id=grant.agent_id, model=grant.model, read_only=grant.read_only,
                                      assignment_run_id=grant.assignment_run_id, source_card_id=grant.source_card_id,
-                                     owner_user=grant.owner_user, task_id=grant.task_id)
+                                     owner_user=grant.owner_user, task_id=grant.task_id, by_hand=grant.by_hand)
 
 
 async def _mcp_tool(name, arguments, request, ctx):
@@ -39,22 +41,23 @@ async def _mcp_tool(name, arguments, request, ctx):
         raise HTTPException(403, "This tool access has expired; it lasts one turn")
     async with grant.mcp_lock:
         if "tools" not in grant.mcp_catalog:
-            catalog, _ = await mcp_bridge.discover(grant.integration_ids)  # unfiltered; see below
+            failed: list[str] = []
+            catalog, _ = await mcp_bridge.discover(grant.integration_ids, failed=failed)  # unfiltered; see below
             if tool_access.resolve(token) is not grant:
                 raise HTTPException(403, "This tool access has expired; it lasts one turn")
-            grant.mcp_catalog["tools"] = catalog
+            grant.mcp_catalog.update(tools=catalog, failed=failed)
         # Filtered on every read, not when the catalog was cached: a revoked grant takes effect at once.
         catalog = bot_grants.filter_mcp_catalog(ctx, grant.mcp_catalog["tools"])
     if name == tool_search.SEARCH:
         result = tool_search.search(catalog, arguments.get("query", ""), arguments.get("limit", 5))
         if result.startswith("["):
-            grant.turn_taint.mark("MCP tool catalog")
-        return result
+            grant.turn_taint.mark(tool_access.CATALOG)
+        return result + tool_search.absent(failed=grant.mcp_catalog.get("failed") or ())
     selected = arguments.get("name", "")
     if name == tool_search.DESCRIBE:
         result = tool_search.describe(catalog, selected)
         if isinstance(selected, str) and selected in catalog:
-            grant.turn_taint.mark("MCP tool catalog")
+            grant.turn_taint.mark(tool_access.CATALOG)
         return result
     if isinstance(selected, str) and (selected == "REA" or selected.startswith("mcp__REA__")):
         return "Not run: REA is not available in Codex chats."
@@ -112,7 +115,7 @@ async def proxy_list(request: Request) -> dict:
     if any(spec["server"] == "REA" for _, spec in table.values()):
         table = {k: v for k, v in table.items() if v[1]["server"] != "REA"}
     if table:
-        grant.turn_taint.mark("MCP tool catalog")
+        grant.turn_taint.mark(tool_access.CATALOG)
     return {"tools": [{"name": proxy, "description": spec["description"][:1000], "schema": spec["schema"]}
                       for proxy, (_, spec) in sorted(table.items())], "expires_in": _expires_in(grant)}
 
@@ -148,8 +151,7 @@ async def proxy_renew(request: Request) -> dict:
     old = tool_access.resolve(request.headers.get("X-JARVIS-Tool-Token", ""))
     if old is None or not old.agent_id:
         raise HTTPException(403, "This tool access has expired; it lasts one turn")
-    token = tool_access.issue_proxy(old.session_id, old.is_admin, old.agent_id, old.model, old.integration_ids,
-                                    PROXY_TOKEN_SECONDS)
+    token = tool_access.renew_proxy(old, PROXY_TOKEN_SECONDS)
     return {"token": token, "expires_in": PROXY_TOKEN_SECONDS}
 
 
@@ -159,7 +161,7 @@ ENDED = ("Not run: this turn ended (or stopped waiting for the result) while the
 
 
 async def _while_turn_waits(work, request: Request, ctx) -> str | tool_registry.ToolResult:
-    """Run one Codex tool call, and close its approval card when nobody is left to hear the answer (2.3.3; found with a real
+    """Run one Codex tool call, and close its approval card when nobody is left to hear the answer (2.3.2, a real
     Codex turn: its model stopped waiting after about ten minutes and ended the turn while the card waited, and a later
     Approve still ran the call). Once the turn's token is revoked or the tool command has gone away, a call still
     waiting on a card in this chat is cancelled: permissions.decide closes the card, and a late answer finds nothing.
@@ -203,6 +205,8 @@ async def call_tool(name: str, request: Request, body: dict = Body(default={})) 
                 suffix = "jpg" if image.startswith(b"\xff\xd8") else "png"
                 path = folder / f"{uuid.uuid4().hex}.{suffix}"
                 path.write_bytes(image)
-                text += f"\nScreenshot saved: {path.resolve()}. Look at it with view_image."
+                text += f"\nScreenshot saved: {path.resolve()}. Look at it with {grant.opens_pictures_with}."
+        elif result.images:   # no folder for this turn's pictures: they do not reach the model
+            text = tool_registry.without_images(result)
         return {"result": text}
     return {"result": result}

@@ -21,7 +21,9 @@ export function mount(host, ctx = {}) {
         select.disabled = true;
         try {
           const saved = await ctx.flushResult?.(); if (saved?.ok === false) throw saved.error;
-          const result = await request(`/api/agents/${encodeURIComponent(ctx.agentId || bot.id)}`, { method: 'PATCH', body: { section: select.value } });
+          const id = ctx.agentId || bot.id, change = { section: select.value };
+          const { withReach } = await import('./botsEditImpact.js');   // on use: it needs the page, and this file loads without one
+          const result = await withReach(id, change, () => request(`/api/agents/${encodeURIComponent(id)}`, { method: 'PATCH', body: change }));
           ctx.adopt?.(result.agent || result); teamChanged(); await ctx.refresh?.(); if (!disposed) refresh();
         } catch (error) { if (!disposed) { errorLine.textContent = teamError(error); select.value = bot.section || ''; select.disabled = false; } }
       });

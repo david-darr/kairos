@@ -57,7 +57,8 @@ class SetupBody(Body):
 
 
 class SendBody(Body):
-    text: str = Field(min_length=1, max_length=100_000)
+    text: str = Field(max_length=100_000)   # may be empty beside files (services/bot_room_turns.submit)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)   # as a bot chat's (bot_room_files)
     send_id: str = Field(min_length=8, max_length=80)
     thread_id: str | None = Field(default=None, max_length=80)
     mode: str = Field(default="text", pattern="^(text|goal)$")
@@ -177,6 +178,28 @@ async def read_room(room_id: str, body: ReadBody, user: str = Depends(require_us
         return rooms.mark_read(user, room_id, body.seq)
 
 
+@router.get("/{room_id}/catch-up")
+async def room_catch_up(room_id: str, since: int | None = None, limit: int = 200,
+                        user: str = Depends(require_user)) -> dict:
+    """What happened since the person last read this room, grouped by thread, with the room's work (2.4.0, read only).
+    404 while the host feature room_catch_up is off."""
+    from services import bot_room_catchup
+    if not bot_room_catchup.enabled():
+        raise HTTPException(404, "This view is not available on this Kairos.")
+    with _guard():
+        return bot_room_catchup.catch_up(user, room_id, since=since, limit=limit)
+
+
+@router.get("/{room_id}/bots/{bot_id}/evidence")
+async def room_bot_evidence(room_id: str, bot_id: str, user: str = Depends(require_user)) -> dict:
+    """One bot's recorded steps for this room's work, never its private context (2.4.0, read only)."""
+    from services import bot_room_catchup
+    if not bot_room_catchup.enabled():
+        raise HTTPException(404, "This view is not available on this Kairos.")
+    with _guard():
+        return bot_room_catchup.bot_evidence(user, room_id, bot_id)
+
+
 # -- messages ------------------------------------------------------------------------
 
 @router.get("/{room_id}/messages")
@@ -189,7 +212,22 @@ async def get_messages(room_id: str, thread_id: str | None = None, limit: int = 
 @router.post("/{room_id}/messages", status_code=202)
 async def send_message(room_id: str, body: SendBody, user: str = Depends(require_user)) -> dict:
     with _guard():
-        return turns.submit(room_id, body.thread_id, body.text, body.send_id, body.mode, user, body.reply_to_id)
+        return turns.submit(room_id, body.thread_id, body.text, body.send_id, body.mode, user, body.reply_to_id, body.attachment_ids)
+
+
+@router.get("/{room_id}/files/{attachment_id}")
+async def room_file(room_id: str, attachment_id: str, user: str = Depends(require_user)):
+    """A file on one of this room's messages (bot_room_files). Pictures, video and audio show in place; anything else downloads."""
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    from core import chat_artifacts
+    from services import bot_room_files
+    with _guard():
+        rooms.get(room_id, user)
+        path, name = bot_room_files.path_of(room_id, attachment_id)
+    mime = chat_artifacts.MEDIA_MIMES.get(Path(name).suffix.lower())
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'"}
+    return FileResponse(path, media_type=mime or "application/octet-stream", headers=headers, **({} if mime else {"filename": name}))
 
 
 @router.post("/{room_id}/widgets/press")

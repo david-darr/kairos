@@ -104,7 +104,12 @@ def connector(item_id: str) -> dict:
 
 def tools(item_id: str) -> dict:
     item = connector(item_id)
-    return {"connector": integrations.get_integration_masked(item_id), "tools": connector_modes.tool_rows(item)}
+    from core import app_spend
+    credits = {"counts_credits": app_spend.counts_credits(item), "marked_credits": bool(item.get("marked_credits")),
+               "seen_to_count": app_spend.seen_to_count(item)} if app_spend.enabled() else {}
+    unsure = app_spend.cannot_tell_now(item)        # sent until a screen says that it has shown it
+    return {"connector": integrations.get_integration_masked(item_id), "tools": connector_modes.tool_rows(item), **credits,
+            **({"notice": app_spend.CANNOT_TELL, "notice_tools": unsure} if unsure else {})}
 
 
 # -- connectors through Claude's own sign-in (claude.ai connectors and Claude Code's servers) -------------------------------

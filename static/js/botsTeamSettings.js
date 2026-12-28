@@ -13,10 +13,34 @@ export function mount(host, ctx = {}) {
   const status = h('p', { role: 'status', 'aria-live': 'polite' }), error = h('p', { class: 'bots-team-error', role: 'alert' }), rows = h('div');
   const show = Button({ label: 'Preview changes', onClick: previewChanges });
   const apply = Button({ label: 'Apply changes', variant: 'primary', disabled: true, onClick: applyChanges });
-  host.append(h('label', { class: 'bots-team-field' }, ['Approval', approval]), h('label', { class: 'bots-team-field' }, ['Model', model]), h('label', { class: 'bots-team-field' }, ['Effort', effort]),
+  // 2.4.0 as drawn (bots_redesign): Model, Effort, Approval "for every bot", then the preview rows, then the buttons.
+  if (document.documentElement?.classList?.contains('bots-v24')) host.append(h('label', { class: 'bots-team-field' }, ['Model for every bot', model]), h('label', { class: 'bots-team-field' }, ['Effort for every bot', effort]),
+    h('label', { class: 'bots-team-field' }, ['Approval for every bot', approval]), rows, h('div', { class: 'bots-team-actions' }, [show, apply]), status, error);
+  else host.append(h('label', { class: 'bots-team-field' }, ['Approval', approval]), h('label', { class: 'bots-team-field' }, ['Model', model]), h('label', { class: 'bots-team-field' }, ['Effort', effort]),
     h('div', { class: 'bots-team-actions' }, [show, apply]), status, error, rows);
   const payload = () => ({ ...(approval.value ? { approval_mode: approval.value } : {}), ...(model.value ? { model: { endpoint_id: model.value, ...(effort.value ? { model_effort: effort.value } : {}) } } : effort.value ? { model: { model_effort: effort.value } } : {}) });
+  // 2.4.0 as drawn: "Preview  N bots", then a line per bot: name, before › after (or what stays), and a status pill.
+  const shown = (key, value) => {
+    if (value === undefined || value === null || value === '') return '';
+    if (key === 'endpoint_id') return [...model.options].find(o => o.value === value)?.textContent || String(value);
+    if (key === 'approval_mode') return [...approval.options].find(o => o.value === value)?.textContent || String(value);
+    return String(value);
+  };
+  const changeOf = row => { const key = ['endpoint_id', 'model_override', 'approval_mode', 'model_effort'].find(k => row.after && k in row.after); return key ? [shown(key, row.before?.[key]), shown(key, row.after[key])] : ['', '']; };
+  function paintDrawn(data) {
+    const list = bulkPreviewRows(data);
+    rows.className = 'bv-ts-preview';
+    rows.replaceChildren(...(list.length ? [h('div', { class: 'bv-ts-head' }, [h('span', { text: 'Preview' }), h('span', { text: `${list.length} bot${list.length === 1 ? '' : 's'}` })])] : []),
+      ...list.map(row => {
+        const [before, after] = changeOf(row);
+        const what = row.status === 'will-change' ? [before ? h('span', { class: 'bv-faint', text: before }) : null, before ? h('span', { class: 'bv-faint', text: '›' }) : null, h('span', { text: after })]
+          : row.status === 'unchanged' ? [h('span', { class: 'bv-faint', text: before || after })] : [h('span', { class: 'bv-faint', text: row.reason || '' })];
+        return h('div', { class: 'bv-ts-row', 'data-status': row.status }, [h('span', { class: 'bv-ts-name', text: row.name || row.bot_id || 'Bot' }), h('span', { class: 'bv-ts-what' }, what),
+          h('span', { class: `bv-ts-pill is-${row.status}`, text: row.status === 'will-change' ? 'Will change' : row.status === 'unchanged' ? 'Unchanged' : 'Skipped' })]);
+      }));
+  }
   function paint(data) {
+    if (document.documentElement?.classList?.contains('bots-v24')) { paintDrawn(data); return; }
     rows.replaceChildren(...bulkPreviewRows(data).map(row => h('div', { class: 'bots-row', 'data-status': row.status }, [h('span', { class: 'bots-row-main' }, [h('strong', { text: row.name || row.bot_id || 'Bot' }), h('span', { text: `${row.status === 'will-change' ? 'Will change' : row.status === 'unchanged' ? 'Unchanged' : 'Skipped'}${row.reason ? `: ${row.reason}` : ''}` })])])));
   }
   const invalidate = () => { preview = null; apply.disabled = true; rows.replaceChildren(); status.textContent = 'Preview these changes before applying.'; };

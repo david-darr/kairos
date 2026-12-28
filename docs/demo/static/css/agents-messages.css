@@ -1,8 +1,8 @@
 /* Original Kairos implementation of David's supplied messenger/call references. */
 .is-messages { grid-template-columns: 296px minmax(0, 1fr); gap: 18px; }
-.is-messages .agents-chat-rail { border-radius: 28px; padding: 10px; gap: 10px; }
+.is-messages .agents-chat-rail { border-radius: var(--k-r); padding: 10px; gap: 10px; }
 .is-messages .agents-rail-group { margin-top: 4px; }
-.is-messages .agents-rail-item { padding: 10px 34px 10px 8px; min-height: 72px; gap: 10px; border-radius: 18px; }
+.is-messages .agents-rail-item { padding: 10px 34px 10px 8px; min-height: 72px; gap: 10px; border-radius: var(--k-r); }
 .is-messages .agents-rail-copy strong { font-size: 14px; }
 .is-messages .agents-rail-copy > span { color: var(--text-dim); font-size: 13px; }
 .agents-rail-row { position: relative; }
@@ -14,16 +14,16 @@
 .call-summary-label { font-size: 11px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; }
 .call-summary-work { margin: 0 0 6px; padding-left: 18px; }
 .call-summary-transcript { max-height: 360px; overflow-y: auto; color: var(--text); overflow-wrap: anywhere; }
-.agents-row-menu { position: absolute; top: 26px; right: 0; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; border-radius: 12px; color: var(--text-dim); font-size: 22px; cursor: pointer; }
+.agents-row-menu { position: absolute; top: 26px; right: 0; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; border-radius: var(--k-r); color: var(--text-dim); font-size: 22px; cursor: pointer; }
 .agents-row-menu:hover, .agents-row-menu:focus-visible { background: var(--ui-wash); color: var(--text); }
 .agents-rail-meta { display: flex; flex-direction: column; align-items: end; gap: 4px; align-self: start; padding-top: 3px; font-size: 10px; color: var(--text-dim); flex: none; }
-.agents-chat-unread { min-width: 18px; height: 18px; padding: 1px 5px; border-radius: 20px; background: var(--accent); color: var(--on-accent, white); text-align: center; font-size: 10px; }
+.agents-chat-unread { min-width: 18px; height: 18px; padding: 1px 5px; border-radius: var(--k-r); background: var(--accent); color: var(--on-accent, white); text-align: center; font-size: 10px; }
 .agents-chat-pin { font-size: 9px; }
 .is-messages .agents-team-avatar { width: 42px; height: 42px; display: flex; align-items: center; flex-wrap: wrap; gap: 0; background: transparent; }
 .agents-team-avatar .agent-avatar + .agent-avatar { margin-left: -12px; margin-top: 10px; }
 .agents-team-avatar .agent-avatar:nth-child(3) { margin-top: -8px; margin-left: 8px; }
 .is-messages .agents-rail-history > summary { cursor: pointer; padding: 14px 8px; font-size: 12px; min-height: 44px; box-sizing: border-box; color: var(--text-dim); }
-.agents-chat-actions { padding: 24px; border: 1px solid var(--ui-line); border-radius: 24px; color: var(--text); background: var(--ui-surface); width: min(340px, calc(100vw - 32px)); box-shadow: var(--ui-shadow); }
+.agents-chat-actions { padding: 24px; border: 1px solid var(--ui-line); border-radius: var(--k-r); color: var(--text); background: var(--ui-surface); width: min(340px, calc(100vw - 32px)); box-shadow: var(--ui-shadow); }
 .agents-chat-actions h2 { font-size: 18px; margin: 0 0 16px; }
 .agents-chat-actions .btn { display: block; width: 100%; min-height: 44px; margin: 8px 0; }
 .agents-chat-actions::backdrop { background: var(--scrim); }
@@ -31,12 +31,12 @@
 .is-messages .agent-conversation-topbar { flex: none; flex-wrap: nowrap; min-height: 48px; }
 .is-messages .agent-topbar-tools { display: flex; align-items: center; gap: 8px; width: 100%; }
 .is-messages .agent-header { order: -1; background: transparent; margin-right: auto; min-width: 0; }
-.is-messages .agent-profile-face { border-radius: 24px; padding: 4px 12px 4px 4px; background: var(--ui-surface); }
+.is-messages .agent-profile-face { border-radius: var(--k-r); padding: 4px 12px 4px 4px; background: var(--ui-surface); }
 .is-messages .agent-profile-face h2 { font-size: 14px; font-weight: 600; }
 .is-messages .agent-header .agent-profile-open { display: none !important; }
 .is-messages .agent-tabs { display: none; }
-.is-messages .agent-more { display: grid; place-items: center; width: 44px; min-height: 44px; border: 0; background: transparent; color: var(--text); border-radius: 16px; cursor: pointer; }
-.is-messages .agent-info-toggle, .is-messages .agent-call-open { min-height: 44px; min-width: 44px; border-radius: 18px; }
+.is-messages .agent-more { display: grid; place-items: center; width: 44px; min-height: 44px; border: 0; background: transparent; color: var(--text); border-radius: var(--k-r); cursor: pointer; }
+.is-messages .agent-info-toggle, .is-messages .agent-call-open { min-height: 44px; min-width: 44px; border-radius: var(--k-r); }
 .is-messages .agent-conversation-layout { display: flex; min-height: 0; overflow: hidden; gap: 16px; }
 .is-messages .agent-chat-host { flex: 1; min-width: 0; }
 .is-messages .agent-live-panels { display: none; }
@@ -50,7 +50,7 @@
 .is-messages .session-chat-messages .msg { padding: 0; background: transparent; border: 0; box-shadow: none; max-width: 84%; display: flex; flex-direction: column; gap: 7px; }
 .is-messages .session-chat-messages .msg.user { align-self: flex-end; margin-left: auto; }
 .is-messages .session-chat-messages .msg.assistant { align-self: flex-start; margin-right: auto; }
-.is-messages .session-chat-messages .msg > .msg-body { padding: 14px 18px; border-radius: 20px; background: var(--ui-surface); color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.is-messages .session-chat-messages .msg > .msg-body { padding: 14px 18px; border-radius: var(--k-r); background: var(--ui-surface); color: var(--text); overflow-wrap: anywhere; min-width: 0; }
 .is-messages .session-chat-messages .msg.user > .msg-body { border-bottom-right-radius: 6px; background: var(--accent-dim); }
 .is-messages .session-chat-messages .msg.assistant > .msg-body { border-bottom-left-radius: 6px; }
 .is-messages .msg-body:empty { display: none; }
@@ -61,7 +61,7 @@
 .is-messages .agent-turn-working { margin: 0; max-width: 100%; }
 .is-messages .agent-composer-orb { display: none; }
 .is-messages .agent-composer-row { padding-top: 8px; }
-.is-messages .side-chat-composer { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px 44px; border-radius: 26px; padding: 12px; gap: 8px; }
+.is-messages .side-chat-composer { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px 44px; border-radius: var(--k-r); padding: 12px; gap: 8px; }
 .is-messages .side-chat-input-top { grid-row: 1; grid-column: 1 / -1; min-width: 0; }
 .is-messages .side-chat-input { min-height: 48px; padding: 8px; font-size: 14px; background: transparent; }
 .is-messages .agent-composer-add { grid-row: 2; grid-column: 1; }
@@ -69,7 +69,7 @@
 .is-messages .side-chat-send { grid-row: 2; grid-column: 4; }
 .is-messages .side-chat-composer .session-chat-tools { grid-row: 2; grid-column: 2; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; padding: 0; margin: 0; }
 .is-messages .session-chat-tools > .meta:empty { display: none; }
-.is-messages .session-chat-tools .btn { border-radius: 12px; font-size: 11px; width: auto; }
+.is-messages .session-chat-tools .btn { border-radius: var(--k-r); font-size: 11px; width: auto; }
 .is-messages .session-chat-models { min-width: 0; flex-wrap: nowrap; gap: 4px; }
 .is-messages .session-chat-models .custom-select { flex: 1 1 0; max-width: 180px; }
 .is-messages .session-chat-models .custom-select-btn { border: 0; background: transparent; box-shadow: none; min-height: 44px; padding-inline: 6px; font-size: 12px; }
@@ -97,7 +97,7 @@
    One centred column on a night ground in every theme (the --call-* tokens, kairos-theme.css): the call kind, the
    mascot in a round avatar, the name, the timer, level bars for whoever is speaking, three round keys. Full screen on
    a phone; the same composition in a dialog on a desktop. Everything else is in the More sheet. */
-.agent-call { position: fixed; inset: 0; width: min(460px,calc(100vw - 32px)); height: min(820px,calc(100dvh - 32px)); max-width: none; max-height: none; margin: auto; padding: 14px 18px 22px; box-sizing: border-box; border: 1px solid var(--call-line); border-radius: 28px; color: var(--call-ink); font: inherit; font-family: var(--k-font-sans);
+.agent-call { position: fixed; inset: 0; width: min(460px,calc(100vw - 32px)); height: min(820px,calc(100dvh - 32px)); max-width: none; max-height: none; margin: auto; padding: 14px 18px 22px; box-sizing: border-box; border: 1px solid var(--call-line); border-radius: var(--k-r); color: var(--call-ink); font: inherit; font-family: var(--k-font-sans);
   background: radial-gradient(110% 55% at 50% 34%, rgba(var(--accent-rgb),.18), transparent 62%), linear-gradient(180deg, var(--call-ground-top), var(--call-ground-bottom)); background-color: var(--call-ground-bottom); box-shadow: var(--ui-shadow); overflow: hidden; }
 .agent-call[open] { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .agent-call [hidden] { display: none !important; }
@@ -157,15 +157,16 @@
 .agent-call-key:focus-visible { outline: none; }
 .agent-call-key:focus-visible .agent-call-key-disc { outline: 2px solid var(--call-ink); outline-offset: 3px; }
 /* More: a sheet between the scene and the keys; the scene gives it room by shrinking the avatar. */
-.agent-call-sheet { flex: 0 1 auto; min-height: 0; max-height: 52%; overflow-y: auto; display: grid; align-content: start; gap: 12px; margin: 0 -6px; padding: 6px 14px 14px; box-sizing: border-box; border: 1px solid var(--call-line); border-radius: 22px; background: var(--call-sheet); color: var(--call-ink); }
+.agent-call-sheet { flex: 0 1 auto; min-height: 0; max-height: 52%; overflow-y: auto; display: grid; align-content: start; gap: 12px; margin: 0 -6px; padding: 6px 14px 14px; box-sizing: border-box; border: 1px solid var(--call-line); border-radius: var(--k-r); background: var(--call-sheet); color: var(--call-ink); }
 .agent-call-sheet-grab { justify-self: center; width: 40px; height: 4px; margin: 4px 0 2px; border-radius: 2px; background: var(--call-line); touch-action: none; }
 .agent-call-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .agent-call .agent-call-action { min-height: 44px; min-width: 44px; padding: 10px 16px; border: 1px solid var(--call-line); border-radius: 999px; background: transparent; color: var(--call-ink); cursor: pointer; font: 500 13px var(--k-font-sans); }
 .agent-call .agent-call-action:hover:not(:disabled) { background: var(--call-line); }
 .agent-call .agent-call-action[aria-pressed=true] { background: var(--call-key); color: var(--call-key-ink); }
 .agent-call .agent-call-hold { touch-action: none; user-select: none; }
-.agent-call-hold-hint, .agent-call-engine, .agent-call-timing, .agent-call-latency, .agent-call-privacy, .agent-call-members, .agent-call-work, .agent-call-summary { margin: 0; font-size: 12px; line-height: 1.5; color: var(--call-ink-dim); overflow-wrap: anywhere; }
-.agent-call-engine:empty, .agent-call-timing:empty, .agent-call-work:empty, .agent-call-summary:empty, .agent-call-members:empty { display: none; }
+.agent-call-hold-hint, .agent-call-model-line, .agent-call-engine, .agent-call-timing, .agent-call-latency, .agent-call-privacy, .agent-call-members, .agent-call-work, .agent-call-summary { margin: 0; font-size: 12px; line-height: 1.5; color: var(--call-ink-dim); overflow-wrap: anywhere; }
+.agent-call-model-line { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-call-model-line:empty, .agent-call-engine:empty, .agent-call-timing:empty, .agent-call-work:empty, .agent-call-summary:empty, .agent-call-members:empty { display: none; }
 .agent-call-timing, .agent-call-latency { font-variant-numeric: tabular-nums; }
 .agent-call-latency[hidden] { display: none; }
 .agent-call-transcript { display: grid; gap: 6px; }
@@ -173,7 +174,7 @@
 .agent-call-heard { max-height: 120px; overflow-y: auto; margin: 0; font-size: 14px; line-height: 1.5; color: var(--call-ink); overflow-wrap: anywhere; }
 .agent-call-heard:empty::before { content: 'Words show here while you talk.'; color: var(--call-ink-dim); }
 .agent-call-output { display: grid; gap: 6px; }
-.agent-call-output select { min-height: 44px; padding: 8px 12px; border: 1px solid var(--call-line); border-radius: 12px; background: var(--call-ground-bottom); color: var(--call-ink); font: inherit; font-size: 13px; }
+.agent-call-output select { min-height: 44px; padding: 8px 12px; border: 1px solid var(--call-line); border-radius: var(--k-r); background: var(--call-ground-bottom); color: var(--call-ink); font: inherit; font-size: 13px; }
 .agent-call-work { max-height: 140px; overflow-y: auto; }
 .agent-call-work > div, .agent-call-summary > div { display: flex; gap: 12px; justify-content: space-between; align-items: center; }
 .agent-call-work .btn, .agent-call-summary .btn { min-height: 44px; flex: none; }
@@ -185,10 +186,10 @@
 .agent-call[data-settings=open] .agent-call-avatar { width: 64px; }
 .agent-call[data-settings=open] :is(.agent-call-meter, .agent-call-clock) { display: none; }
 /* Call settings: the app's own form card inside the sheet. */
-.agent-call-setup { flex: none; display: grid; gap: 12px; width: 100%; padding: 16px; box-sizing: border-box; border: 1px solid var(--ui-line); border-radius: 18px; background: var(--ui-surface); color: var(--text); }
+.agent-call-setup { flex: none; display: grid; gap: 12px; width: 100%; padding: 16px; box-sizing: border-box; border: 1px solid var(--ui-line); border-radius: var(--k-r); background: var(--ui-surface); color: var(--text); }
 .agent-call-setup p { font-size: 13px; margin: 0; line-height: 1.5; }
 .agent-call-setup label { display: grid; gap: 6px; font-size: 12px; color: var(--text-dim); }
-.agent-call-setup select { min-height: 44px; background: var(--ui-wash); color: var(--text); border: 1px solid var(--ui-line); border-radius: 12px; width: 100%; max-width: 100%; padding: 8px 12px; box-sizing: border-box; font: inherit; font-size: 13px; }
+.agent-call-setup select { min-height: 44px; background: var(--ui-wash); color: var(--text); border: 1px solid var(--ui-line); border-radius: var(--k-r); width: 100%; max-width: 100%; padding: 8px 12px; box-sizing: border-box; font: inherit; font-size: 13px; }
 .agent-call-model { display: grid; gap: 8px; }
 .agent-call-setup .btn { min-height: 44px; }
 .agent-call-setup input:not([type=checkbox]) { min-height: 44px; min-width: 0; width: 100%; box-sizing: border-box; padding: 8px 12px; font: inherit; border: 1px solid var(--ui-line); border-radius: var(--ui-control); color: var(--text); background: var(--ui-wash); }

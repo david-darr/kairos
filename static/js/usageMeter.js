@@ -79,7 +79,7 @@ export function sideCalls(usage) {
 
 // The newest compaction, in words: [value, hint]. Compaction never shows in the chat itself, so this row is
 // where a curious person can see that it happened and what it saved.
-const COMPACTED_BY = { auto: 'Automatic', manual: 'By you', cli: 'By Claude Code' };
+const COMPACTED_BY = { auto: 'Automatic', manual: 'By you', cli: 'By Claude Code', queued: 'By you' };
 export function lastCompaction(record) {
   if (!record) return ['none', 'This chat has not been compacted'];
   const who = record.by ? `By ${record.by}` : COMPACTED_BY[record.trigger] || 'Automatic';
@@ -88,6 +88,7 @@ export function lastCompaction(record) {
   const size = before && after ? `, ${before} to ${after} tokens` : before ? `, from ${before} tokens` : '';
   const hint = record.method === 'cli' ? `${record.by || 'Claude Code'} compacted its own context`
     : record.method === 'prune' ? 'Older tool results were shortened for the model, with no model call'
+    : record.method === 'rebuild' ? 'The model started again from the saved chat, with no model call'
     : record.written_ahead ? 'Summarised in the background before it was needed, so no message waited for it'
     : 'Older turns were summarised for the model';
   return [`${who}${size}`, `${hint}. The full conversation stays in the chat.`];

@@ -11,18 +11,21 @@
 //               another arriving: arrow, gold dots, "2 new". The screen-reader name of each, the count said once.
 //   press       with new replies it lands on the start of the first new reply (nothing skipped) and the count clears;
 //               the next press, with none, goes to the bottom and the control leaves.
-//   count       clears on reaching the bottom by scrolling; a reply that finishes at the bottom does not count.
+//   count       clears on reaching the bottom by scrolling; a reply that finishes at the bottom does not count; the
+//               Call ended card never counts, a reply said in a call does.
 //   keys        End on the page jumps and hands focus to the prompt; End in the prompt only moves its caret;
 //               Ctrl+End in the prompt jumps and still moves the caret; Enter on the focused control jumps and
 //               focuses the prompt. The control is the stop right before the prompt bar (Shift+Tab from it), with the
 //               2 px gold ring 2 px out.
 //   motion      rises 6 px and fades in over 160 ms, fades out over 120 ms; smooth when near, straight there when
 //               more than three screens away; reduced motion: no rise, no width easing, still dots, instant scroll.
-//   place       centred on the prompt bar, 12 px above it; the 72 px fade over the bottom of the messages; the + menu
-//               draws over it.
+//   place       centred on the prompt bar, 12 px above it; the same above the call bar in a call; the 72 px fade over
+//               the bottom of the messages; the + menu and the call setup card draw over it.
 //   surfaces    the side chat (its own control above its own prompt bar) and the Studio chat (above its prompt bar).
-//   pictures    Night and Parchment at 1440, 900, 600 and 380 px with "2 new", a reply arriving at 1440, every state
-//               close up. To JUMP_LATEST_SHOTS (default data/ui-review/jump-latest).
+//   dropped     a reply whose packets went missing halfway (the connection dropped): the page reads what it missed
+//               by id (/api/chat/live/items) and shows the whole reply once, in order; stopped meanwhile, it stays stopped.
+//   pictures    Night and Parchment at 1440, 900, 600 and 380 px with "2 new", a reply arriving at 1440, a call at
+//               1440 and 380, every state close up. To JUMP_LATEST_SHOTS (default data/ui-review/jump-latest).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -42,12 +45,22 @@ function backend({ state, liveRuns, liveBroadcast, liveChunk, liveFinish }) {
   api = { liveRuns, liveBroadcast, liveChunk, liveFinish };
   const chats = {
     jl1: () => ({ id: 'jl1', title: 'Orbit launch page', model_endpoint_id: 'm1', created_at: T, updated_at: T + 900, permission_mode: 'base',
-      messages: saved() }),
+      messages: [...saved(), ...(state.jumpLatestCallEnded ? [{ role: 'assistant', content: '**Call summary.** You asked why the product page was slow.', ts: T + 990, call_summary_id: 'jlcall',
+        call_details: { transcript: '', latency: '', work: [], note: '', seconds: 252, lines: [] } }] : [])] }),
     jl2: () => ({ id: 'jl2', title: 'Launch notes', model_endpoint_id: 'm1', created_at: T, updated_at: T + 900, permission_mode: 'base', messages: saved(24) }),
   };
   return {
     serve(url, req, res) {
       if (!state.jumpLatest || req.method !== 'GET') return false;
+      if (url.pathname === '/api/chat/live/items') {   // as services/chat_live.py items() answers, for a reply of one segment
+        const run = liveRuns[url.searchParams.get('session_id')];
+        if (!run?.items || run.turnId !== url.searchParams.get('turn_id')) return false;
+        state.jumpLatestFills = (state.jumpLatestFills || 0) + 1;
+        const { items: _named, toolSteps, toolEvents, ...own } = run;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ turnId: run.turnId, revision: run.revision, segment: 0, run: own,
+          items: toolSteps.map((value, i) => ({ itemId: `${run.turnId}:step:${i}`, kind: 'tool_step', parentId: run.turnId, value })) })); return true;
+      }
       const id = url.pathname.match(/^\/api\/sessions\/(jl[12])$/)?.[1];
       if (!id) return false;
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(chats[id]())); return true;
@@ -63,6 +76,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
   const shot = async name => { await delay(450); fs.writeFileSync(path.join(folder, name + '.png'), (await win.webContents.capturePage()).toPNG()); shots.push(name); };
   const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${q(mode)} }))`); await delay(250); };
   const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
+  const callMod = "import('/static/js/chatCall.js')";
   const B = '#chat-main > .jump-latest', S = '#chat-messages';
   let turn = 0;
   const startTurn = (id, prompt) => {
@@ -119,9 +133,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await delay(80);
   };
   const reduced = on => win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: on ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] });
-  // "The prompt bar" is its top edge as the dock draws it: in 2.3.x the desktop dock keeps an attachment strip and the
-  // "where this chat runs" tab right on top of the prompt bar, and the control sits 12 px above whichever of them shows.
-  const barBox = () => js("(() => { const r = document.querySelector('#chat-main .chat-input-bar').getBoundingClientRect(); const over = [...document.querySelectorAll('#chat-main .chat-composer-dock > :is(.attach-strip, .chat-prompt-context)')].filter(n => !n.hidden && n.offsetHeight > 0); const top = over.length ? over[0].getBoundingClientRect().top : r.top; return { top, cx: r.x + r.width / 2, w: r.width }; })()");
+  const barBox = () => js("(() => { const r = document.querySelector('#chat-main .chat-input-bar').getBoundingClientRect(); return { top: r.top, cx: r.x + r.width / 2, w: r.width }; })()");
 
   try { win.webContents.debugger.attach('1.3'); } catch { /* attached by an earlier check */ }
   demoState.jumpLatest = true;
@@ -138,6 +150,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     // The threshold is today's Chats one, 160 px.
     await js(`(() => { const n = document.querySelector(${q(S)}); n.scrollTop = n.scrollHeight - n.clientHeight - 150; return true; })()`); await delay(250);
     assert.equal((await read()).shown, 'false', '150 px up: still hidden');
+    // The fade does not wait for the arrow: text behind the prompt bar never ends at a hard edge (David, 2026-12-24).
+    for (const [up, fades] of [[0, false], [30, false], [60, true], [110, true], [150, true]]) {
+      await js(`(() => { const n = document.querySelector(${q(S)}); n.scrollTop = n.scrollHeight - n.clientHeight - ${up}; return true; })()`); await delay(400);
+      const soft = await js(`(() => { const n = document.querySelector(${q(S)}), r = n.getBoundingClientRect(), bar = document.querySelector('#chat-main .chat-input-bar').getBoundingClientRect(); return { fades: n.classList.contains('jl-fading'), full: getComputedStyle(n).getPropertyValue('--jl-fade').trim(), gap: Math.round(bar.top - (r.bottom - (parseFloat(n.style.getPropertyValue('--jl-fade-end')) || 0))) }; })()`);
+      assert.deepEqual([soft.fades, soft.full, (await read()).shown], [fades, fades ? '1' : '0', 'false'], `${up} px up: ${JSON.stringify(soft)}`);
+      if (fades) assert.ok(Math.abs(soft.gap) <= 1, `${up} px up: the fade ends at the prompt bar (${soft.gap})`);
+    }
     await js(`(() => { const n = document.querySelector(${q(S)}); n.scrollTop = n.scrollHeight - n.clientHeight - 175; return true; })()`);
     await waitFor(`document.querySelector(${q(B)}).dataset.shown === 'true'`);
     await scrollUp();
@@ -153,12 +172,52 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     assert.equal(await js(`document.querySelector('${B} svg').getBoundingClientRect().width`), 16, 'a 16 px arrow');
     assert.equal(await js("document.querySelectorAll('.chat-jump, .bots-jump, .forge-jump').length"), 0, 'none of the old controls is left');
 
+    // -- opened from Home, or from another chat -------------------------------------------------------------------------------------------
+    // The prompt bar slides down from the middle of Home. Once it rests, the messages fade out at its top edge and not
+    // where it was on the way, and both columns share one centre (the bar is 680 px, the messages 860). A short chat and a
+    // long one, and again after the usage popover opened and closed. Found in F104's pictures, 2026-12-23.
+    const settled = () => js(`(() => { const n = document.querySelector(${q(S)}), r = n.getBoundingClientRect(), bar = document.querySelector('#chat-main .chat-input-bar').getBoundingClientRect(), card = document.querySelector('#chat-main .chat-composer-dock > .bg-tasks'), top = card.hidden ? bar.top : card.getBoundingClientRect().top, m = n.querySelector(':scope > .msg').getBoundingClientRect();
+      return { fading: n.classList.contains('jl-fading'), gap: Math.round(top - (r.bottom - (parseFloat(n.style.getPropertyValue('--jl-fade-end')) || 0))), centres: Math.round(bar.x + bar.width / 2 - m.x - m.width / 2), slides: document.querySelector('.chat-composer-dock').getAnimations().length }; })()`);
+    // The slide is slowed here, so that the fade is always placed on the way and never by luck at its end.
+    await js(`(() => { const animate = Element.prototype.animate; window.__jlAnimate = animate; window.__jlSlid = 0;
+      Element.prototype.animate = function (frames, options) { const dock = this.matches('.chat-composer-dock'); if (dock) window.__jlSlid += 1; return animate.call(this, frames, dock ? { ...options, duration: 1200, easing: 'linear' } : options); }; return true; })()`);
+    for (const [id, from] of [['s1', 'Home'], ['jl1', 'Home'], ['s1', 'another chat'], ['jl1', 'another chat']]) {
+      if (from === 'Home') { await navigate('home'); await waitFor("!!document.querySelector('#chat-main.is-empty')"); }
+      await delay(500);   // else the chat of the turn before is open
+      await js('window.__jlSlid = 0; true');
+      await navigate('chat', { sessionId: id }); await waitFor(`document.querySelector(${q(S)})?.dataset.sessionId === ${q(id)} && document.querySelectorAll('${S} > .msg').length > 1`);
+      await js(`(() => { document.querySelector(${q(S)}).scrollTop = 0; return true; })()`);   // read from its top, while the bar still slides
+      if (from === 'Home') { await waitFor(`document.querySelector(${q(S)}).classList.contains('jl-fading')`); assert.ok(await js("window.__jlSlid > 0 && document.querySelector('.chat-composer-dock').getAnimations().length > 0"), `${id}: the fade was placed on the way`); }
+      await waitFor("!document.querySelector('.chat-composer-dock').getAnimations().length");
+      // And when the bar grows or shrinks: several lines, a chip in it, a card above it (stand-ins of their size, in their own places).
+      const typed = value => js(`(() => { const n = document.querySelector('#chat-input'); n.value = ${q(value)}; n.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      const chip = on => js(on ? "(() => { const c = document.createElement('div'); c.id = 'jl-chip'; c.style.cssText = 'height:44px;width:120px'; document.querySelector('#attach-strip').append(c); return true; })()" : "document.querySelector('#jl-chip').remove(); true");
+      const above = on => js(`(() => { const h = document.querySelector('#chat-main .chat-composer-dock > .bg-tasks'); h.hidden = ${!on}; h.innerHTML = ${on} ? '<div style="height:120px"></div>' : ''; return true; })()`);
+      const steps = { 'five lines': () => typed('one\ntwo\nthree\nfour\nfive'), 'one line again': () => typed(''), 'a chip': () => chip(true), 'the chip gone': () => chip(false), 'a card above': () => above(true), 'the card gone': () => above(false) };
+      for (const step of ['opened', 'after the usage popover', ...Object.keys(steps)]) {
+        if (steps[step]) await steps[step]();
+        else if (step !== 'opened') {
+          await js("document.querySelector('.chat-under .usage-ring').click()"); await waitFor("!document.querySelector('.usage-ring-pop').hidden");
+          await js("document.querySelector('.chat-under .usage-ring').click()"); await waitFor("document.querySelector('.usage-ring-pop').hidden");
+        }
+        await delay(900);
+        const rest = await settled(), where = `${id} from ${from}, ${step}: ${JSON.stringify(rest)}`;
+        assert.equal(rest.slides, 0, where); assert.ok(rest.fading, `${where}: there is more below`);
+        assert.ok(Math.abs(rest.gap) <= 1, `${where}: the chat reaches down to the prompt bar`); assert.ok(Math.abs(rest.centres) <= 1, `${where}: one centre`);
+      }
+    }
+    await js('Element.prototype.animate = window.__jlAnimate; true');
+    await openChat('jl1'); await scrollUp(); at = await read();
+
     // -- place -----------------------------------------------------------------------------------------------------
     let bar = await barBox();
     assert.ok(Math.abs(at.face.bottom - (bar.top - 12)) <= 1, `12 px above the prompt bar: face ${at.face.bottom}, bar ${bar.top}`);
     assert.ok(Math.abs(at.face.cx - bar.cx) <= 1, `centred on the prompt bar (the message column): ${at.face.cx} vs ${bar.cx}`);
     const fade = await js(`(() => { const f = document.querySelector('#chat-main > .jump-latest-fade'), r = f.getBoundingClientRect(); return { h: r.height, bottom: r.bottom, opacity: getComputedStyle(f).opacity, events: getComputedStyle(f).pointerEvents }; })()`);
     assert.equal(fade.h, 72, 'a 72 px fade'); assert.ok(Math.abs(fade.bottom - bar.top) <= 1, 'down to the prompt bar'); assert.equal(fade.opacity, '1'); assert.equal(fade.events, 'none');
+    // The fade is a mask on the messages, never paint, so they fade into the page's own background (David, 2026-12-18).
+    const masked = await js(`(() => { const f = document.querySelector('#chat-main > .jump-latest-fade'), m = document.querySelector('#chat-main .jl-fading'); return { paint: getComputedStyle(f).backgroundImage, masked: !!m && /gradient/.test(getComputedStyle(m).maskImage) }; })()`);
+    assert.equal(masked.paint, 'none', 'the fade paints nothing'); assert.ok(masked.masked, 'the messages carry the fade as a mask');
     assert.equal(await js(`(() => { const b = document.querySelector(${q(B)}); const all = [...document.querySelectorAll('button, textarea, input, [tabindex]')].filter(n => n.tabIndex >= 0 && !n.disabled && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden'); const next = all[all.indexOf(b) + 1]; return !!next && !!next.closest('.chat-composer-dock'); })()`), true, 'the next Tab stop after it is in the prompt bar');
     // Something stacked above the prompt bar (the background-tasks pill, here a stand-in of its size in its own slot):
     // the control rises to 12 px above it and never covers it (the overlap check found the two in one spot, 2026-12-17).
@@ -336,7 +395,39 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await js(`(() => { const b = document.querySelector(${q(B)}); b.querySelector('.jump-latest-count').textContent = ''; b.classList.remove('has-new', 'has-extra'); return true; })()`);
     await toBottom();
 
-    // -- upward menus draw over it ------------------------------------------------------------------------------------
+    // -- a call: above the call bar, the same rules; the Call ended card never counts --------------------------------------
+    demoState.chatCalls = true;
+    await js(`${callMod}.then(m => (m._forgetFeatures(), true))`);
+    await navigate('home'); await openChat('jl1');
+    const SNAP = { active: true, starting: false, state: 'speaking', micMuted: false, voiceMuted: false, hearing: '', working: false, busy: true, callId: 'jlcall', startedAt: 0, error: '', revealed: false };
+    await js(`${callMod}.then(m => { m.mountedChatCall().surface.update(${q(SNAP)}); return true; })`);
+    await waitFor("!document.querySelector('#chat-main .chat-call-bar').hidden");
+    await scrollUp();
+    const callBar = await js("(() => { const r = document.querySelector('#chat-main .chat-call-bar').getBoundingClientRect(); return { top: r.top, cx: r.x + r.width / 2 }; })()");
+    at = await read();
+    assert.ok(Math.abs(at.face.bottom - (callBar.top - 12)) <= 1, `in a call: 12 px above the call bar (${at.face.bottom} vs ${callBar.top})`);
+    assert.ok(Math.abs(at.face.cx - callBar.cx) <= 1, 'in a call: centred on it');
+    await js(`document.dispatchEvent(new CustomEvent('kairos:chat-call-reply', { detail: { sessionId: 'jl1', text: 'Found it. The page waits for every review' } })), true`);
+    await waitFor(`document.querySelector(${q(B)}).dataset.dots === 'streaming'`);
+    await js(`document.dispatchEvent(new CustomEvent('kairos:call-line', { detail: { sessionId: 'jl1', callId: 'jlcall', message: { role: 'assistant', content: 'Found it. The page waits for every review before it shows anything.', ts: ${T + 980}, call_id: 'jlcall', call_line: true } } })), true`);
+    await waitFor(`document.querySelector(${q(B)}).dataset.count === '1'`);
+    assert.equal((await read()).label, 'Jump to latest, 1 new reply', 'a reply said in a call counts, by the same rules');
+    // Keys in a call: Ctrl+End jumps, and focus stays where it was.
+    await js("(() => { document.querySelector('#chat-main .chat-call-line').focus(); return true; })()");
+    await key('End', ['control']);
+    await waitFor(`document.querySelector(${q(B)}).dataset.shown === 'false'`, 4000);
+    assert.equal(await js("document.activeElement === document.querySelector('#chat-main .chat-call-line')"), true, 'in a call focus stays put');
+    // The reader scrolls away right after the press: the press's landing lets go of them.
+    await scrollUp();
+    demoState.jumpLatestCallEnded = true;
+    await js(`document.dispatchEvent(new CustomEvent('kairos:chat-call-summary', { detail: { sessionId: 'jl1', record: { id: 'jlcall' } } })), true`);
+    await waitFor("!!document.querySelector('#chat-messages .chat-call-ended')");
+    await delay(200);
+    assert.equal((await read()).count, '0', 'the Call ended card is not a reply: it never counts');
+    await js(`${callMod}.then(m => { m.mountedChatCall().surface.update({}); return true; })`);
+    demoState.jumpLatestCallEnded = false;
+
+    // -- upward menus and the call setup card draw over it ---------------------------------------------------------------
     // Where they cross the control, what shows there is the menu, not the control. Checked at 380 px, where both do.
     win.setContentSize(380, 780); await delay(500);
     await navigate('home'); await openChat('jl1');
@@ -351,6 +442,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     assert.ok(plus === 'over' || plus === 'apart', `the + menu draws over the control: ${plus}`);
     if (plus === 'over') await shot('menu-over-night-380');
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true"); await delay(200);
+    await js(`${callMod}.then(m => { m.mountedChatCall().surface.update(${q({ ...SNAP, active: false, busy: false, state: 'setup', callId: null, setup: { kind: 'mic-blocked', text: 'Kairos needs your microphone for calls. Allow it, then try again.' } })}); return true; })`);
+    await waitFor("!!document.querySelector('.chat-call-setup') && document.querySelector('.chat-call-setup').getClientRects().length > 0");
+    await delay(300);
+    const setupOver = await over('.chat-call-setup');
+    assert.equal(setupOver, 'over', `the call setup card draws over the control: ${setupOver}`);
+    assert.equal((await read()).shown, 'true', 'the control does not move or hide for it');
+    await shot('setup-over-night-380');
+    await js(`${callMod}.then(m => { m.mountedChatCall().surface.update({}); return true; })`);
+    delete demoState.chatCalls;
+    await js(`${callMod}.then(m => (m._forgetFeatures(), true))`);
 
     // -- pictures: Night and Parchment at 1440, 900, 600 and 380 ---------------------------------------------------------
     for (const [mode, look] of [['night', 'Night'], ['default', 'Parchment']]) {
@@ -374,6 +475,22 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await reply(`${look} 3`, { hold: true });
       await shot(`${look}-stream-1440`);
       api.liveFinish('jl1'); await waitFor(`document.querySelector('#chat-send').dataset.mode !== 'stop'`);
+      demoState.chatCalls = true; await js(`${callMod}.then(m => (m._forgetFeatures(), true))`);
+      for (const [w, h] of [[1440, 900], [380, 780]]) {
+        win.setContentSize(w, h); await delay(500);
+        await js(`${callMod}.then(m => { m.mountedChatCall().surface.update(${q(SNAP)}); return true; })`);
+        await waitFor("!document.querySelector('#chat-main .chat-call-bar').hidden");
+        await js(`document.dispatchEvent(new CustomEvent('kairos:chat-call-reply', { detail: { sessionId: 'jl1', text: 'Done. The page shows up right away now.' } })), true`);
+        await js(`(() => { const n = document.querySelector(${q(S)}); if (n.scrollHeight - n.scrollTop - n.clientHeight < 400) n.scrollTop = n.scrollHeight - n.clientHeight - 700; return true; })()`);
+        await delay(400);
+        const cb = await js("document.querySelector('#chat-main .chat-call-bar').getBoundingClientRect().top");
+        at = await read();
+        assert.ok(Math.abs(at.face.bottom - (cb - 12)) <= 1, `${look} ${w}: in a call, 12 px above the call bar`);
+        await shot(`${look}-call-${w}`);
+        await js(`${callMod}.then(m => { m.mountedChatCall().surface.update({}); return true; })`);
+        await delay(200);
+      }
+      delete demoState.chatCalls; await js(`${callMod}.then(m => (m._forgetFeatures(), true))`);
       // Every state, close up, in this look.
       win.setContentSize(1440, 900); await delay(400);
       await toBottom().catch(() => {}); await scrollUp();
@@ -423,11 +540,48 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       assert.ok(await js(`(() => { const n = document.querySelector(${q(FS)}); return n.scrollHeight - n.scrollTop - n.clientHeight <= 2; })()`), 'Studio chat: End jumps to the latest');
       assert.equal(await js("document.activeElement?.classList.contains('forge-transcript-input')"), true, 'Studio chat: focus goes to its prompt');
     } finally { if (forge) forge.messages = kept; }
+
+    // -- dropped: what a reply said while the connection was down comes back whole, once ----------------------------------
+    await navigate('home'); await openChat('jl1');
+    const last = `[...document.querySelectorAll('${S} .msg.assistant')].at(-1)`;
+    const tell = (type, itemId, more) => { const run = api.liveRuns.jl1; run.revision++;
+      if (more.chunk) run.text += more.chunk; if (type === 'tool_step') run.toolSteps.push(more.value); if (more.changes) Object.assign(run, more.changes);
+      return { type, itemId: `${run.turnId}:${itemId}`, sessionId: 'jl1', turnId: run.turnId, revision: run.revision, ...more }; };
+    const step = (id, phase) => ({ value: { id, name: 'Read', phase, args: { file_path: 'src/reviews.js' }, at: Date.now() / 1000, text_at: 0 } });
+    const times = text => js(`(${last}?.textContent || '').split(${q(text)}).length - 1`);
+    const drop = async label => {
+      const before = await js(`document.querySelectorAll('${S} .msg.assistant').length`);
+      startTurn('jl1', `Question ${label}`); api.liveRuns.jl1.items = true;
+      await waitFor(`document.querySelectorAll('${S} .msg.assistant').length === ${before + 1}`);
+      api.liveBroadcast(tell('chunk', 'text:0', { chunk: `Start ${label}. ` }));
+      await waitFor(`${last}.textContent.includes('Start ${label}.')`);
+      demoState.jumpLatestFills = 0;
+      tell('chunk', 'text:0', { chunk: `Middle ${label}. ` });   // written on the server, never delivered
+    };
+    await drop('D1');
+    tell('tool_step', 'step:0', step('d1', 'started')); tell('tool_step', 'step:1', step('d1', 'finished'));
+    api.liveBroadcast(tell('chunk', 'text:0', { chunk: 'End D1.' }));
+    await waitFor(`${last}.textContent.includes('End D1.')`);
+    assert.equal(demoState.jumpLatestFills, 1, 'what was missed is read once');
+    assert.deepEqual([await times('Start D1.'), await times('Middle D1.'), await times('End D1.')], [1, 1, 1], 'nothing is missing and nothing is there twice');
+    assert.ok(await js(`/Start D1\\.\\s*Middle D1\\.\\s*End D1\\./.test(${last}.textContent)`), 'and it is in order');
+    assert.equal(await js(`import('/static/js/chatStream.js').then(m => m.getInFlight('jl1').toolSteps.length)`), 2, 'the step it missed is there too');
+    await shot('dropped-night');
+    api.liveFinish('jl1');
+    await waitFor(`document.querySelector('#chat-send').dataset.mode !== 'stop'`);
+    assert.equal(await times('Middle D1.'), 1, 'still whole when it is done');
+    await drop('D2');
+    api.liveBroadcast(tell('update', 'turn', { changes: { status: 'stopped', stopping: false, permission: null, error: null } }));   // stopped while the connection was down
+    await waitFor(`document.querySelector('#chat-send').dataset.mode !== 'stop'`);
+    await delay(300);
+    assert.notEqual(await js(`import('/static/js/chatStream.js').then(m => m.getInFlight('jl1')?.status || 'over')`), 'processing', 'a stopped reply is not started again');
+    assert.equal(await times('Middle D2.'), 1, 'and shows what it had written');
     console.log('Jump to latest pictures: ' + folder);
     console.log('  ' + shots.join(', '));
   } finally {
-    delete demoState.jumpLatest;
+    delete demoState.jumpLatest; delete demoState.jumpLatestFills; delete demoState.jumpLatestCallEnded; delete demoState.chatCalls;
     try { await reduced(false); } catch { /* the page may be gone */ }
+    try { await js(`${callMod}.then(m => { m.mountedChatCall()?.surface.update({}); m._forgetFeatures(); return true; })`); } catch { /* the page may be gone */ }
     try { await setTheme(startTheme); } catch { /* the page may be gone */ }
     win.setContentSize(1440, 900);
   }

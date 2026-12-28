@@ -34,12 +34,18 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
     await navigate('agents', { agentId: 'a1' });
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-composer-input')");
     await delay(300);
-    await visibleBelow('.bots-head-back', top + 5, name + ' bot back clears status area');
-    await visibleBelow('.bots-topbar', top + 5, name + ' bot name card clears status area');
+    await visibleBelow('.bv-chat .bv-page-back', top + 5, name + ' bot back clears status area');
+    await visibleBelow('.bv-chat .bv-name', top + 5, name + ' bot name clears status area');
     await visibleBelow('.bots-composer', 0, name + ' bot composer is on screen');
     assert.equal(await js(`document.querySelector('.bots-composer').getBoundingClientRect().bottom <= innerHeight - ${bottom} + 1`), true, name + ' bot composer clears the home indicator inset');
     assert.deepEqual(await overflow(), [], name + ' bot page fits');
     await capture(name + '-bot-safe-area');
+    // Every other Bots page (2.4.0): its Back clears the status area and the side insets.
+    for (const view of ['botsAutomations', 'botsTeamMap', 'botsMake', 'botsArchived', 'botsTemplates', 'botsInbox', 'botsNewRoom', 'botsSettings']) {
+      await navigate(view); await waitFor("!!document.querySelector('#view-content .bv-page-back, #view-content.bv-rest .bv-page-back')"); await delay(300);
+      await forgeControl('.bv-page-back', top + 5, side, name + ' ' + view + ' Back');
+      assert.deepEqual(await overflow(), [], name + ' ' + view + ' fits');
+    }
     await navigate('library', { section: 'documents' });
     await waitFor("!!document.querySelector('.library-document-card')");
     await js("document.querySelector('.library-document-card').click()");

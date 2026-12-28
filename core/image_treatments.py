@@ -90,7 +90,8 @@ def apply(raw: bytes, treatment: str, tokens: dict) -> bytes:
     return _png(image)
 
 
-def pattern(kind, tokens, w=1600, h=1000, seed=0) -> bytes:
+def pattern(kind, tokens, w=1600, h=1000, seed=0, own=False) -> bytes:
+    """`own`: on the background as it was chosen, dark ones too, instead of on the lighter of the two."""
     if kind not in PATTERNS:
         raise ValueError("Choose a pattern: " + ", ".join(PATTERNS) + ".")
     if type(w) is not int or type(h) is not int or min(w, h) < 1 or max(w, h) > 2400:
@@ -99,6 +100,8 @@ def pattern(kind, tokens, w=1600, h=1000, seed=0) -> bytes:
         raise ValueError("Use a whole number for the pattern seed.")
     rng = random.Random(seed)
     colors = palette(tokens)
+    if own:
+        colors["light"] = ImageColor.getrgb(tokens["--ds-bg"])[:3]
     image = Image.new("RGB", (w*2, h*2), colors["light"])
     draw = ImageDraw.Draw(image)
     ink = colors["accent"]

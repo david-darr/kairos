@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 from scripts.tab_test_support import TemporaryDirectory
 
 _DATA = TemporaryDirectory(prefix=".tab-test-crm-", dir=str(Path(__file__).resolve().parent))
@@ -626,6 +627,18 @@ class RouteTests(unittest.TestCase):
         settings.update_settings(enabled_tab_templates=["crm"])
         self.assertTrue(any(t["id"] == "crm" for t in custom_tabs.list_manifests()))
 
+
+    def test_antigravity_is_left_out_where_it_would_keep_a_copy_of_the_mail(self):
+        from core import antigravity_frames
+        endpoints = [{"id": "agy", "name": "Antigravity", "kind": "antigravity_cli", "model": ""}]
+        for alone, status in ((False, 400), (True, 200)):
+            with self.subTest(alone), patch.object(tab_api, "list_models", return_value=endpoints), \
+                 patch.object(antigravity_frames, "keeps_to_itself", return_value=alone):
+                said = self.client.get("/api/tab-crm/connections").json()["models"][0]["left_out"]
+                saved = self.client.put("/api/tab-crm/settings", json={"endpoint_id": "agy"})
+                self.assertEqual((saved.status_code, "keep a copy" in said), (status, not alone))
+                if not alone:
+                    self.assertEqual(saved.json()["detail"], said)
 
     def test_model_choice_is_checked_on_save_and_cleared_when_the_connection_changes(self):
         endpoints = [{"id": "claude", "name": "Claude", "kind": "claude_cli", "model": ""},

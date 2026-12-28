@@ -12,9 +12,13 @@
 // The first half is plain functions with no DOM, so scripts/test_bots_cards.cjs can load this file in Node.
 import { icon } from './botsIcons.js';
 import { loadBotsCss } from './botsUi.js';
+import { wholeStep } from './botsWholeStep.js';
+let money = null;      // permissionPrice.js, read when the first card with a price comes
 
 export const LIMITS = { questions: 6, options: 12, label: 120, description: 400, custom: 2000 };
 export const POLL_MS = 3000;
+
+const PARKED_TEXT = 'The rest of the work goes on without it.';
 
 // -- Rows and titles ----------------------------------------------------------------
 
@@ -43,7 +47,23 @@ export function isWaiting(card) { return card.status === 'pending' || card.statu
 
 // Whether a card keeps its row in the chat. An approval the person allowed leaves it (David, 2026-11-17: the "Allowed once"
 // rows piled up in every bot chat); waiting cards, answered questions and anything that did not go through stay.
-export function shownInChat(card) { return isWaiting(card) || !(card.kind === 'approval' && card.status === 'allowed'); }
+// An approval that did not go through is said once, at the end of the conversation, and leaves when a newer message comes
+// (David, 2026-12-21: "Run a command ... did not run" stayed over the prompt bar for good). newestAt: that message's time in seconds.
+export function shownInChat(card, newestAt = 0) {
+  if (isWaiting(card) || card.kind !== 'approval') return true;
+  return card.status !== 'allowed' && !(card.settled_at && newestAt > card.settled_at);
+}
+
+// The card the prompt bar shows: a request the bot is waiting on comes before a step it set aside and works on without (`parked`).
+export const firstWaiting = pending => pending.find(card => !card.parked) || pending[0];
+
+// The line over the prompt bar that leads back to the card. A set-aside step holds nothing up, so it does not say the bot waits.
+export function waitingWords(cards, name) {
+  const { pending } = splitCards(cards);
+  if (!pending.length) return '';
+  if (pending.some(card => !card.parked)) return `${name} is waiting on your answer`;
+  return pending.length === 1 ? 'One step needs your OK' : `${pending.length} steps need your OK`;
+}
 
 // Oldest first; the pending cards, in the same order.
 export function splitCards(cards) {
@@ -172,7 +192,7 @@ const nextId = prefix => `${prefix}-${++uid}`;
 function statusIcon(card) {
   if (card.status === 'allowed' || card.status === 'answered') return icon('check', { size: 14 });
   if (card.status === 'denied') return icon('x', { size: 14 });
-  if (card.status === 'skipped') return icon('chevron-right', { size: 14 });
+  if (card.status === 'skipped') return icon('minus', { size: 14 });
   return icon('clock', { size: 14 });
 }
 
@@ -199,8 +219,9 @@ export function cardRow(card) {
 
 function detailList(card) {
   const rows = card.details?.lines || [];
-  if (!rows.length) return null;
-  return h('dl', { class: 'bots-card-details' }, rows.flatMap(r => [h('dt', { text: r.label }), h('dd', { text: r.value })]));
+  const list = rows.length ? h('dl', { class: 'bots-card-details' }, rows.flatMap(r => [h('dt', { text: r.label }), h('dd', { text: r.value })])) : null;
+  const all = wholeStep(card.details?.whole);
+  return list && all ? h('div', {}, [list, all]) : list || all;
 }
 
 // -- The mount ---------------------------------------------------------------------------
@@ -230,7 +251,8 @@ export async function mount(host, ctx = {}) {
   function schedule() {
     clearTimeout(view.timer);
     if (view.disposed || !splitCards(view.cards).pending.length || document.hidden) return;
-    view.timer = setTimeout(() => refresh(), POLL_MS);
+    // A set-aside step can wait for days, and its card arrives and settles over the live feed: a slow look is enough.
+    view.timer = setTimeout(() => refresh(), splitCards(view.cards).pending.every(card => card.parked) ? 30000 : POLL_MS);
   }
 
   // A panel's entrance plays once, when its card first appears, never again on a redraw (an option pick, a tab,
@@ -299,23 +321,61 @@ export async function mount(host, ctx = {}) {
       h('button', { type: 'button', class: `bots-btn ${variant}`.trim(), disabled: busy, onclick: onClick, ...extra, text: label })));
   }
 
+  // A connected app that charges: the same card as in a chat, with its price and only Deny and Allow (permissionPrice.js).
+  function paidPanel(card, titleId) {
+    if (!money) {
+      import('./permissionPrice.js').then(m => { money = m; if (!view.disposed) render(); }).catch(() => {});
+      return h('section', { class: 'bots-cards-panel', 'aria-busy': 'true', 'data-card-id': card.id });
+    }
+    const parts = money.priceParts({ ...card.details.paid, description: card.details.summary, choices: [{ id: 'deny', label: 'Deny', behavior: 'deny' }, { id: 'once', behavior: 'allow' }] });
+    const buttons = parts.choices.map(choice => choice.behavior === 'deny'
+      ? [choice.label, '', () => send(card, 'respond', approvalBody(card, 'deny')), { 'data-action': 'deny' }]
+      : [choice.label, 'primary', () => send(card, 'respond', approvalBody(card, 'allow', 'once')), { 'data-action': 'allow-once' }]);
+    if (parts.open) buttons.push([`Open ${parts.name}`, 'primary', () => { money.openMoney(parts.open); send(card, 'respond', approvalBody(card, 'deny')); }, { 'data-action': 'open-app' }]);
+    return h('section', { class: 'bots-cards-panel rd-needs-card approval bv-ok bv-paid', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
+      'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [
+      h('div', { class: 'bv-paid-head' }, [icon('shield', { size: 16 }), h('h3', { class: 'bv-ok-title', id: titleId, text: parts.title }), parts.app]),
+      parts.well.length ? h('div', { class: 'bv-paid-well' }, parts.well) : null, ...parts.notes, parts.line,
+      detailList(card) ? h('details', { class: 'permission-args' }, [h('summary', { text: 'Full request' }), detailList(card)]) : null,
+      card.parked ? h('p', { class: 'bv-ok-what bv-ok-parked', text: PARKED_TEXT }) : null,
+      view.errors[card.id] ? h('p', { class: 'bots-cards-error', role: 'alert', text: view.errors[card.id] }) : null,
+      actions(card, buttons),
+    ]);
+  }
+
   function approvalPanel(card) {
     const titleId = nextId('bots-card-title');
+    if (card.details?.paid?.price) return paidPanel(card, titleId);
     // DOM order stays Deny first (Tab reaches Deny before Allow, and the stacked phone layout is unchanged). On a wide card
     // bots-cards.css shows Deny on the left and the gold Allow once on the right, like the iPhone's Reject | Allow (2026-11-17).
     const buttons = [
       ['Deny', '', () => send(card, 'respond', approvalBody(card, 'deny')), { 'data-action': 'deny' }],
-      ['Allow once', 'primary', () => send(card, 'respond', approvalBody(card, 'allow', 'once')), { 'data-action': 'allow-once' }],
+      // The app says there is less left than this costs: the server takes no yes (core/permissions.py `only_no`).
+      ...(card.only_no ? [] : [['Allow once', 'primary', () => send(card, 'respond', approvalBody(card, 'allow', 'once')), { 'data-action': 'allow-once' }]]),
       ...rememberChoices(card).map(choice => [choice.label, '', () => send(card, 'respond', approvalBody(card, 'allow', choice.remember)),
         { 'data-action': `remember-${choice.remember}` }]),
     ];
+    // 2.4.0 (bots_redesign, Designs/Bots set 2): a tile in the stream: "Needs your OK", what, what it touches, Deny and gold Allow once.
+    if (document.documentElement?.classList?.contains('bots-v24')) {
+      return h('section', { class: 'bots-cards-panel rd-needs-card approval bv-ok', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
+        'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [
+        h('span', { class: 'bv-ok-word', text: card.only_no ? 'Not enough credits' : 'Needs your OK' }),
+        h('h3', { class: 'bv-ok-title', id: titleId, text: card.title }),
+        [card.details?.summary, card.details?.target].some(Boolean) ? h('p', { class: 'bv-ok-what', text: [card.details?.summary, card.details?.target].filter(Boolean).join(' · ') }) : null,
+        detailList(card),
+        card.parked ? h('p', { class: 'bv-ok-what bv-ok-parked', text: PARKED_TEXT }) : null,
+        view.errors[card.id] ? h('p', { class: 'bots-cards-error', role: 'alert', text: view.errors[card.id] }) : null,
+        actions(card, buttons.slice(0, 2)),
+      ]);
+    }
     return h('section', { class: 'bots-cards-panel rd-needs-card approval', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
       'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [
-      h('div', { class: 'bots-caps', text: 'Needs your OK' }),
+      h('div', { class: 'bots-caps', text: card.only_no ? 'Not enough credits' : 'Needs your OK' }),
       h('h3', { class: 'bots-cards-title', id: titleId }, [icon('shield', { size: 16 }), h('span', { text: card.title })]),
       card.details?.summary ? h('p', { class: 'bots-cards-summary', text: card.details.summary }) : null,
       card.details?.target ? h('p', { class: 'bots-cards-target' }, [h('span', { class: 'bots-caps', text: 'Covers ' }), h('code', { text: card.details.target })]) : null,
       detailList(card),
+      card.parked ? h('p', { class: 'bots-cards-hint', text: PARKED_TEXT }) : null,
       view.errors[card.id] ? h('p', { class: 'bots-cards-error', role: 'alert', text: view.errors[card.id] }) : null,
       actions(card, buttons),
     ]);
@@ -411,7 +471,23 @@ export async function mount(host, ctx = {}) {
   }
 
   function panelFor(card) {
-    return card.kind === 'approval' ? approvalPanel(card) : card.kind === 'question' ? questionPanel(card) : typedPanel(card);
+    const panel = card.kind === 'approval' ? approvalPanel(card) : card.kind === 'question' ? questionPanel(card) : typedPanel(card);
+    // A card with a price is drawn whole, gold line and head (paidPanel).
+    return document.documentElement?.classList?.contains('bots-v24') && !card.details?.paid?.price ? goldNotice(card, panel) : panel;
+  }
+
+  // 2.4.0 (bots_redesign): what waits for you in a bot's chat is Kip's gold notice card (kipPage.js renderNotice, David 2026-12-18):
+  // a head with the gold tile, what it is and when, a thin gold line, then the card's own body and buttons.
+  function goldNotice(card, panel) {
+    const label = card.only_no ? 'Not enough credits' : card.kind === 'approval' ? 'Needs your OK' : card.kind === 'question' ? 'A question' : 'Needs you';
+    const at = Number(card.created_at) || 0;
+    const time = at ? new Date(at * (at < 1e12 ? 1000 : 1)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    panel.classList.add('kn-inner');
+    panel.querySelector(':scope > .bv-ok-word')?.remove();
+    return h('article', { class: `kn-card bv-notice kn-${card.kind === 'question' ? 'question' : 'needs'}`, role: 'note', 'aria-label': label, 'data-notice-card': card.id }, [
+      h('div', { class: 'kn-head' }, [h('span', { class: 'kn-tile', 'aria-hidden': 'true' }, [icon(card.kind === 'question' ? 'message-square' : 'shield', { size: 14 })]),
+        h('span', { class: 'kn-kind', text: label }), time ? h('span', { class: 'kn-time', text: time }) : null]),
+      panel]);
   }
 
   function render() {
@@ -423,13 +499,19 @@ export async function mount(host, ctx = {}) {
       tab: active.getAttribute('role') === 'tab', option: active.matches('.bots-cards-option input') ? active.value : null,
       field: typing ? { label: typing.getAttribute('aria-label') || typing.placeholder || '', start: typing.selectionStart, end: typing.selectionEnd } : null } : null;
     const { pending, settled } = splitCards(view.cards);
-    ctx.onPending?.(pending.length > 0);
+    const first = firstWaiting(pending);
+    ctx.onPending?.(pending.length > 0, waitingWords(view.cards, ctx.getAgent?.()?.name || 'It'), pending.length > 0 && pending.every(card => card.parked));
     const nodes = [];
     if (slot === 'composer') {
-      if (pending[0]) nodes.push(panelFor(pending[0]));
+      if (first) nodes.push(panelFor(first));
       if (pending.length > 1) nodes.push(h('p', { class: 'bots-cards-more', text: `${pending.length - 1} more waiting after this one.` }));
     } else {
-      for (const card of [...settled, ...pending].filter(shownInChat)) nodes.push(cardRow(card));
+      for (const card of [...settled, ...pending].filter(one => shownInChat(one, ctx.newestAt?.() || 0))) {
+        const row = cardRow(card);
+        // The one the prompt bar shows as Kip's gold card: its grey line hides while that card shows (bots-v24.css; David 2026-12-18).
+        if (card === first) row.classList.add('is-in-card');
+        nodes.push(row);
+      }
     }
     root.replaceChildren(...nodes);
     markArrivals();
@@ -465,6 +547,7 @@ export async function mount(host, ctx = {}) {
 
   return {
     refresh,
+    redraw: () => { if (!view.disposed) render(); },
     dispose() {
       view.disposed = true;
       clearTimeout(view.timer);

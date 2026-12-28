@@ -30,6 +30,8 @@ module.exports = ({ state }) => {
       if (!state.botsLive || method !== 'POST' || !route.startsWith('/api/bot-lifecycle/packages/')) return undefined;
       const s = lane(); s.log.push({ route, body });
       if (route.endsWith('/inspect')) return s.inspect || { _status: 400, detail: 'This is not a Kairos package' };
+      if (route.endsWith('/export-preview')) return s.exportPreview || undefined;   // what a check says would travel
+      if (route.endsWith('/export')) return s.exportPreview ? { kairos_package: 1 } : undefined;
       if (route.endsWith('/import')) return s.import || { _status: 409, detail: 'Inspect the package again' };
       return undefined;
     },

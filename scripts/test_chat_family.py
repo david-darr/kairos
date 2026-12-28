@@ -21,7 +21,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 fixture_path = Path(__file__).resolve().parents[1] / "data" / f"test-chat-family-{os.getpid()}"
-fixture_path.mkdir(mode=0o777)
+shutil.rmtree(fixture_path, ignore_errors=True)   # of an ended run whose process number came round again
+fixture_path.mkdir(mode=0o777, parents=True)
 os.environ["JARVIS_DATA_DIR"] = str(fixture_path)
 os.environ.pop("AUTH_ENABLED", None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -616,6 +617,23 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
 
     # -- review S2: a brief, a follow-up and a report header are never the person's words --------------------
 
+    async def test_every_chat_below_a_channels_chat_is_marked_as_holding_outside_text(self):
+        """2026-12-23: a channel's own chat has no mark, so at Full the chats it started sent, shared and deleted without asking first."""
+        for key, mark in (("discord:b9", "messages that came through a channel"), ("school:c9", None)):
+            root = self.parent()
+            store.set_channel_session(key, root)
+            child = chat_family.start_child(root, "Look it up")["id"]
+            await self.settled(child, root)
+            below = chat_family.start_child(child, "And the prices")["id"]
+            await self.settled(below, child, root)
+            self.assertEqual([session_manager.get_session(i).get("untrusted_context") for i in (child, below)], [mark] * 2, key)
+            # one that was started before this rule: its own copy, and a chat it starts, still count it
+            store.update_document(child, lambda d: d.pop("untrusted_context", None))
+            self.assertEqual(session_manager.get_session(session_manager.fork_session(child, 0)["id"]).get("untrusted_context"), mark, key)
+            again = chat_family.start_child(child, "Once more")["id"]
+            self.assertEqual(session_manager.get_session(again).get("untrusted_context"), mark, key)
+            await self.settled(again, child, root)
+
     async def test_a_brief_and_a_report_replay_as_attributed_notes_never_as_the_person(self):
         from core.session_manager import sent_text
         parent = self.parent()
@@ -693,11 +711,19 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
             async def events(self, prompt):
                 surface = f"chat:{self.session_id}"
                 ask = asyncio.ensure_future(permissions.decide(surface=surface, tool="run_shell",
-                                                               arguments={"command": "echo hi"}, title="Run it", timeout=0.3))
-                await asyncio.sleep(0.05)
-                pending = [r for r in permissions._pending.values() if r.surface == surface]
-                seen[self.session_id] = (pending[0].background if pending else None,
-                                         bool((chat_live._runs.get(self.session_id) or {}).get("permission")))
+                                                               arguments={"command": "echo hi"}, title="Run it", timeout=20))
+                waiting = lambda: [r for r in permissions._pending.values() if r.surface == surface]  # noqa: E731
+                shown = lambda: bool((chat_live._runs.get(self.session_id) or {}).get("permission"))  # noqa: E731
+                # Wait for the card itself: a fixed 0.05 s was too short on a busy computer. An ask for the Inbox shows
+                # none here, so that one gets a fixed while in which a card would have come.
+                for _ in range(500):
+                    if waiting() and (waiting()[0].background or shown()):
+                        break
+                    await asyncio.sleep(0.01)
+                if waiting() and waiting()[0].background:
+                    await asyncio.sleep(0.2)
+                pending = waiting()
+                seen[self.session_id] = (pending[0].background if pending else None, shown())
                 ask.cancel()   # an Inbox request would wait an hour; the test has what it needs
                 await asyncio.gather(ask, return_exceptions=True)
                 yield runs.text("Done.")

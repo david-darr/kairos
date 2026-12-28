@@ -5,6 +5,7 @@
 // 'microsoft'). Also the Library tab views of a Drive file and of a chat's file.
 //
 // Every control is a Kairos part (libraryControls.js); scripts/library-controls-checks.cjs scans this file.
+import { FRAME_SCROLLBARS } from './frameScrollbars.js';
 import { api, el, toast } from './api.js';
 import { textButton, segmented, disclosure, spinner } from './libraryControls.js';
 import { libraryIcon as icon, libraryIndex } from './libraryFrame.js';
@@ -231,7 +232,7 @@ async function preview(paper, url, name, controller, mimeHint = '') {
       const frame = el('iframe', { sandbox: '', class: 'lib-preview-frame', referrerpolicy: 'no-referrer', 'aria-label': name });
       // The frame takes the app's colour scheme, or Chromium paints it white behind the page's ink in Night.
       const scheme = getComputedStyle(document.documentElement).colorScheme || 'normal';
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="color-scheme" content="${scheme === 'normal' ? 'light' : scheme}"><style>:root{color-scheme:${scheme === 'normal' ? 'light' : scheme}}body{margin:32px 40px;font-family:system-ui;line-height:1.6;color:${ink};background:transparent}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid currentColor;padding:8px;text-align:left}pre{white-space:pre-wrap}</style>${text}`;
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="color-scheme" content="${scheme === 'normal' ? 'light' : scheme}"><style>${FRAME_SCROLLBARS}:root{color-scheme:${scheme === 'normal' ? 'light' : scheme}}body{margin:32px 40px;font-family:system-ui;line-height:1.6;color:${ink};background:transparent}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid currentColor;padding:8px;text-align:left}pre{white-space:pre-wrap}</style>${text}`;
       paper.replaceChildren(frame);
     } else if (mime.startsWith('text/') || mime.includes('json') || TEXT.test(ext)) {
       const text = (await response.text()).slice(0, 200000);

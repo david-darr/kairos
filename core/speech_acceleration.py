@@ -199,6 +199,10 @@ def prepare(model_path):
         raise ValueError(_failed) from error
 
 
+def loaded():
+    return _process is not None
+
+
 def is_ready(model_path):
     """True when a verified server for this model is already running, so a request can go straight to it without
     taking the engine lock (nothing to start, switch or verify)."""

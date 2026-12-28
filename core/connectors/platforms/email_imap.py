@@ -22,6 +22,7 @@ from core.connectors.base import Connector, ConnectorError, Field, Inbound
 from core.mail_utils import message_time
 
 _QUOTE_START = re.compile(r"^(On .+wrote:|-----Original Message-----|From: .+)$", re.MULTILINE)
+SMTP_SECONDS = 30    # for each answer; the one after the whole message gets longer (services/email_service.py hand_over)
 SEP = "\x1f"  # conversation = address, subject and message ID, kept together
 
 
@@ -223,12 +224,16 @@ class Email(Connector):
         message.set_content(text)
         port = int(self.setting("smtp_port", "465") or 465)
         context = ssl.create_default_context()
-        if port == 465:
-            with smtplib.SMTP_SSL(self.setting("smtp_host"), port, context=context) as server:
+        from services.email_service import hand_over
+        host, taken = self.setting("smtp_host"), False
+        try:
+            with (smtplib.SMTP_SSL(host, port, timeout=SMTP_SECONDS, context=context) if port == 465
+                  else smtplib.SMTP(host, port, timeout=SMTP_SECONDS)) as server:
+                if port != 465:
+                    server.starttls(context=context)
                 server.login(self.setting("address"), self.setting("password"))
-                server.send_message(message)
-        else:
-            with smtplib.SMTP(self.setting("smtp_host"), port) as server:
-                server.starttls(context=context)
-                server.login(self.setting("address"), self.setting("password"))
-                server.send_message(message)
+                hand_over(server, lambda: server.send_message(message))
+                taken = True
+        except OSError:     # one that comes at the goodbye changes nothing about a message the server has taken
+            if not taken:
+                raise

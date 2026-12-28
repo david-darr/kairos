@@ -32,6 +32,9 @@
 .studio-view textarea{resize:vertical}
 .studio-error{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere}
 .studio-error:empty{display:none}
+.studio-view .studio-typed[hidden]{display:none}
+.studio-view .studio-typed{max-height:30vh;overflow:auto;flex:none}
+.studio-view .studio-typed code{white-space:pre-wrap;min-width:0}
 .studio-view [aria-invalid=true]{border-color:var(--danger)}
 .studio-check{display:flex;align-items:center;gap:8px;min-height:44px}
 .studio-view fieldset{border:1px solid var(--border);border-radius:var(--radius);margin:12px 0;padding:8px}

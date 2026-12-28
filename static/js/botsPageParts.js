@@ -24,9 +24,12 @@ export function GlassSwitch({ options, value, onChange, label = '', kind = 'radi
     attrs[tabs ? 'aria-selected' : 'aria-checked'] = on ? 'true' : 'false';
     if (option.controls) attrs['aria-controls'] = option.controls;
     if (option.id) attrs.id = option.id;
-    return h('button', attrs, [h('span', { class: 'bots-glass-label', text: option.label }), badge]);
+    // option.icon: the icon stands for the name, which stays as the tooltip and the button's text for screen readers.
+    if (option.icon && !attrs.title) attrs.title = option.label;
+    return h('button', attrs, [option.icon ? h('span', { class: 'bots-glass-icon', 'aria-hidden': 'true' }, [icon(option.icon, { size: 16 })]) : null,
+      h('span', { class: 'bots-glass-label', text: option.label }), badge]);
   });
-  const node = h('div', { class: `rd-segmented bots-glass${gold ? ' is-gold' : ''}${className ? ` ${className}` : ''}`, role: tabs ? 'tablist' : 'radiogroup',
+  const node = h('div', { class: `rd-segmented bots-glass${gold ? ' is-gold' : ''}${options.some(o => o.icon) ? ' is-icons' : ''}${className ? ` ${className}` : ''}`, role: tabs ? 'tablist' : 'radiogroup',
     'aria-label': label || undefined }, [thumb, ...buttons]);
   node.style.setProperty('--rd-segments', String(options.length));
   node.style.setProperty('--rd-selected', String(Math.max(0, pick)));

@@ -84,12 +84,12 @@ export function renderWidget(message, ctx = {}) {
     const footer = [];
     if (doc.cancel) footer.push(Button({ label: doc.cancel.label, onClick: () => press(doc.cancel.ref), disabled: state.busy }));
     if (doc.confirm) footer.push(Button({ label: doc.confirm.label, variant: 'primary', onClick: () => press(doc.confirm.ref), disabled: state.busy }));
-    root.replaceChildren(
+    root.replaceChildren(...[
       ...(head.length ? [h('div', { class: 'bots-w-head' }, head)] : []),
       h('div', { class: 'bots-w-body' }, body),
       doc.status ? h('p', { class: 'bots-w-status', role: 'status', text: doc.status }) : null,
       state.line ? h('p', { class: 'bots-w-line', role: 'alert', text: state.line }) : null,
-      footer.length ? h('div', { class: 'bots-w-actions' }, footer) : null);
+      footer.length ? h('div', { class: 'bots-w-actions' }, footer) : null].filter(Boolean));
   }
 
   function folded() {

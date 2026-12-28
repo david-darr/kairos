@@ -21,7 +21,6 @@ capability - a suggestion from a model is not a grant.
 """
 import asyncio
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -29,7 +28,6 @@ import tempfile
 import httpx
 
 from core import cli_env, ollama_client
-from core.codex_features import disabled_feature_args
 
 MAX_SPECIALISTS = 5
 MAX_OUTPUT_TOKENS = 1200
@@ -159,9 +157,10 @@ async def _ask_claude(endpoint: dict, goal: str) -> str:
     scratch = tempfile.mkdtemp(prefix="jarvis-swarm-architect-")
     # One exchange, no tools at all: this is a question, not an agent. The
     # scratch cwd exists only because the CLI wants somewhere to be.
-    options = ClaudeAgentOptions(cwd=scratch, max_turns=1, setting_sources=[], allowed_tools=[],
+    options = ClaudeAgentOptions(cwd=scratch, max_turns=1, setting_sources=[], tools=[], mcp_servers={}, strict_mcp_config=True, allowed_tools=[],
                                  system_prompt="Answer with JSON only.", model=endpoint.get("model") or None,
-                                 permission_mode="default", env=cli_env.homes(cli_env.account_for_endpoint(endpoint)))
+                                 permission_mode="default", env=cli_env.homes(cli_env.account_for_endpoint(endpoint)),
+                                 verbatim_prompts=True)
     client = ClaudeSDKClient(options=options)
     parts: list[str] = []
     try:
@@ -179,40 +178,14 @@ async def _ask_claude(endpoint: dict, goal: str) -> str:
     return "\n".join(parts)
 
 
-async def _ask_codex(endpoint: dict, goal: str) -> str:
-    """Codex cannot be a Swarm worker - it has no tool surface here - but it
-    can answer a question perfectly well, so it can still draft a team."""
-    binary = shutil.which("codex")
-    if not binary:
-        raise DraftFailed("The Codex CLI is not on PATH.")
-    scratch = tempfile.mkdtemp(prefix="jarvis-swarm-architect-")
-    args = [binary, "exec", *disabled_feature_args(), "--json", "--skip-git-repo-check",
-            "-s", "read-only", "-C", scratch]
-    if endpoint.get("model"):
-        args += ["-m", endpoint["model"]]
-    args.append("-")
-    environment = cli_env.env_for(cli_env.account_for_endpoint(endpoint))
-    environment.pop("JARVIS_TOOL_TOKEN", None)
-    process = await asyncio.create_subprocess_exec(
-        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, env=environment)
+async def _ask_agent(endpoint: dict, goal: str) -> str:
+    """Codex and Antigravity, asked for text with their tools off."""
+    from core import one_answer
     try:
-        stdout, _ = await asyncio.wait_for(process.communicate(_prompt(goal).encode("utf-8")),
-                                           timeout=REQUEST_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        process.kill()
-        raise DraftFailed("Codex did not answer in time.")
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    said = []
-    for line in stdout.decode("utf-8", errors="replace").splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if event.get("type") == "item.completed" and (event.get("item") or {}).get("type") == "agent_message":
-            said.append(event["item"].get("text") or "")
-    return "\n".join(said)
+        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+            return await one_answer.ask(endpoint, _prompt(goal), "team_draft")
+    except TimeoutError:
+        raise DraftFailed("That connection did not answer in time.") from None
 
 
 async def draft(endpoint: dict, goal: str) -> dict:
@@ -223,8 +196,8 @@ async def draft(endpoint: dict, goal: str) -> dict:
     try:
         if kind == "claude_cli":
             raw = await _ask_claude(endpoint, goal)
-        elif kind == "codex_cli":
-            raw = await _ask_codex(endpoint, goal)
+        elif kind in ("codex_cli", "antigravity_cli"):
+            raw = await _ask_agent(endpoint, goal)
         else:
             raw = await _ask_openai(endpoint, goal)
     except DraftFailed:

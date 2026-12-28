@@ -1,4 +1,5 @@
-"""The narration track of a video (Video Styles build spec, unit 1): script lines spoken by Kokoro, locally and free.
+"""The narration track of a video (Video Styles build spec, unit 1): script lines spoken by Kokoro, locally and free
+(or by one of the eight Kairos voices, core/narrator_voices.py, host feature `video_kairos_voices`).
 
 Audio-first timeline. Each beat's `say` is cut into its caption parts (core/video_store.clauses: sentences, a long one
 at its commas), every part is spoken on its own through Kokoro's synthesis API (core/kokoro_voice.synthesize) and
@@ -31,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from core import ffmpeg_tools, video_align, video_mouth, video_store
+from core import engine_idle, ffmpeg_tools, video_align, video_mouth, video_store
 
 RATE = 24000
 OUT_RATE = 48000
@@ -73,7 +74,13 @@ def clip_path(video_id, key) -> Path:
 
 
 def _ready(voice):
-    from core import kokoro_voice
+    from core import kokoro_voice, narrator_voices
+    if narrator_voices.is_kairos(voice):
+        ok, reason = narrator_voices.ready()
+        if not ok:
+            raise NarrationUnavailable(f"narration.voice: the Kairos voice {voice} cannot narrate here: {reason}. "
+                                       "Choose a Kokoro voice such as af_heart, or set the Kairos voices up in Settings > Models and voice > Speech and voice.")
+        return narrator_voices
     ok, reason = kokoro_voice.ready()
     if not ok:
         raise NarrationUnavailable(f"Narration needs the Kokoro voice, which is not ready: {reason}. "
@@ -99,7 +106,7 @@ def speak(say, voice, synthesize=None, speed=1.):
     for n, text in enumerate(pieces):
         audio = np.frombuffer(synthesize(text, voice, **({"speed": speed} if speed != 1 else {})), dtype="<i2")
         if not len(audio):
-            raise NarrationUnavailable(f"Kokoro returned no audio for {text!r}.")
+            raise NarrationUnavailable(f"The voice returned no audio for {text!r}.")
         seconds = len(audio) / RATE
         parts.append([round(at, 3), round(at + seconds, 3), text])
         chunks.append(audio)
@@ -198,6 +205,7 @@ def missing(project) -> list[str]:
 TALKING = ("scene", "stage", "voxel", "story", "world")
 
 
+@engine_idle.hold()
 def prepare(video_id, synthesize=None):
     """Speak and measure every narrated beat that needs it, save the measurements, and return the project.
     Lines already measured in the same voice are reused. A video without narration comes back unchanged."""

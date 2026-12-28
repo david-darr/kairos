@@ -7,7 +7,19 @@
 // area takes 100-200 ms, so it is drawn a few milliseconds a frame, 2026-12-12).
 import { ditherCell, dissolveCells, loadDitherImage } from "./dither.js";
 import { mountBackgroundEffect, backgroundEffectKey, drawSceneDitherSliced } from "./backgroundEffects.js";
-import { getAppearance, halftonePalette, halftoneSource, halftoneFocus, halftoneVersion, halftoneSharedChatPicture } from "./appearance.js";
+import { getAppearance, halftonePalette, halftoneSource, halftoneFocus, halftoneVersion, halftoneSharedChatPicture, halftoneIsCustom } from "./appearance.js";
+import { ROTATE_ID, figureSource, setHomeChoice, homeChoice, homeScenesOn, loadHomeScenes, homeSceneFailed, rotateNow,
+  homeComposerEmpty, subscribeHomeScenes, createRotateTimer, ROTATE_MS } from "./homeScenes.js";
+
+// The built-in Home figure may be one of the Hours paintings (homeScenes.js). Only the chat view's own Home asks
+// (`homeScenes` mount option); Kip, Forge and the appearance preview keep the plain figure. Custom pictures and
+// every other effect keep their own source.
+function sceneSource(name, scenes = false) {
+  if (name !== "figure" || !scenes) return halftoneSource(name);
+  const a = getAppearance();
+  setHomeChoice(a.homeScene);
+  return figureSource({ custom: halftoneIsCustom("figure"), dithered: a.backgroundEffect === "dithered" }).src;
+}
 
 // Each scene's cell size and its built-in anchor - used until a custom
 // picture (appearance.js's halftone slots) brings its own, centred by default.
@@ -24,7 +36,7 @@ function sceneFocus(name) { return halftoneFocus(name) || SCENES[name].defaultFo
 // halftone slot is replaced, reset or re-anchored (appearance.js), so both
 // the canvas cache and the "is this still showing the same picture" check
 // below redraw instead of serving something stale.
-function sourceKey(name) { const focus = sceneFocus(name); return `${halftoneSource(name)} ${halftoneVersion(name)} ${focus.x},${focus.y}`; }
+function sourceKey(name, scenes = false) { const focus = sceneFocus(name); return `${sceneSource(name, scenes)} ${halftoneVersion(name)} ${focus.x},${focus.y}`; }
 
 // 2026-11-29 (David: tab changes feel slow): the first draw of a scene in a new palette (a first visit after a look
 // change) takes 100-200 ms on the main thread. It used to run while the tab was changing, so the click showed
@@ -55,17 +67,24 @@ function fadeIn(canvas) {
 // before the first draw lands in the cache, and each drew it again (three 75-145 ms freezes after a long chat opened,
 // chat-speed-checks). A call while that draw is under way now shares it.
 const drawing = new Map();  // key -> the draw's promise
-function sceneCanvas(name, W, H) {
+function sceneCanvas(name, W, H, scenes = false) {
   const palette = halftonePalette();
-  const key = `${name} ${W}x${H} ${JSON.stringify(palette)} ${sourceKey(name)} ${backgroundEffectKey()}`;
+  const key = `${name} ${W}x${H} ${JSON.stringify(palette)} ${sourceKey(name, scenes)} ${backgroundEffectKey()}`;
   if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return Promise.resolve(hit); }
-  if (!drawing.has(key)) drawing.set(key, drawScene(name, W, H, palette, key).finally(() => drawing.delete(key)));
+  if (!drawing.has(key)) drawing.set(key, drawScene(name, W, H, palette, key, scenes).finally(() => drawing.delete(key)));
   return drawing.get(key);
 }
-async function drawScene(name, W, H, palette, key) {
+async function drawScene(name, W, H, palette, key, scenes = false) {
   const scene = SCENES[name];
   const focus = sceneFocus(name);
-  const img = await loadDitherImage(halftoneSource(name), halftoneVersion(name));
+  const src = sceneSource(name, scenes);
+  let img;
+  try { img = await loadDitherImage(src, halftoneVersion(name)); }
+  catch (error) {
+    // A painting that will not decode: Home falls back to the figure and stays usable (homeScenes.js).
+    if (name === "figure" && scenes && homeSceneFailed(src)) return sceneCanvas(name, W, H, scenes);
+    throw error;
+  }
   if (document.hidden) throw new Error('Backdrop paused');
   const late = await afterTabFade();
   if (document.hidden) throw new Error('Backdrop paused');
@@ -84,7 +103,9 @@ function copy(target, source) {
   target.getContext("2d").drawImage(source, 0, 0);
 }
 
-export function mountChatBackdrop(host) {
+export function mountChatBackdrop(host, { homeScenes = false } = {}) {
+  const scenes = homeScenes;
+  if (scenes) loadHomeScenes();
   const el = document.createElement("div");
   el.className = "chat-backdrop";
   el.setAttribute("aria-hidden", "true");
@@ -107,16 +128,22 @@ export function mountChatBackdrop(host) {
   // Shows `name`; dissolves into it from the current scene when `animate`.
   // Figure and sky holding the same custom picture (appearance.js) skip the
   // dissolve too: there's nothing to reveal, it's the same picture underneath.
-  async function show(name, { animate = false } = {}) {
-    if (disposed || (name === scene && size)) return;
+  let sized = false, unsized = false;
+  async function show(name, { animate = false, force = false } = {}) {
+    if (disposed || (name === scene && size && !force)) return;
     disposeEffect?.(); disposeEffect = null;
     const from = scene;
     scene = name;
     el.dataset.scene = name;
-    el.dataset.halftoneSrc = halftoneSource(name);  // read by scripts/ui-smoke.cjs
-    shownKey = sourceKey(name);
+    el.dataset.halftoneSrc = sceneSource(name, scenes);  // read by scripts/ui-smoke.cjs
+    shownKey = sourceKey(name, scenes);
+    queueMicrotask(() => timer.sync());
     const token = ++run;
     size = '';
+    // In a page a window tab is just bringing in (app.js tabFade): its size is known once the whole page is laid out, and it is
+    // drawn then, still before that frame is painted (the observer below). Asked for now, the page was laid out twice; also when
+    // the picture changes once more before that.
+    if ((!from || unsized) && document.documentElement.classList.contains('wt-fade-wait') && !sized) { unsized = true; markReady(); return; }
     // Hidden (another appearance has its own background): nothing to draw
     // until it shows, when the resize observer below draws it.
     if (!el.clientWidth || document.hidden) { size = ""; markReady(); return; }
@@ -126,13 +153,13 @@ export function mountChatBackdrop(host) {
     under.hidden = over.hidden = !isDither;
     if (!isDither) {
       const focus = sceneFocus(name);
-      disposeEffect = mountBackgroundEffect(el, halftoneSource(name), { focusX: focus.x, focusY: focus.y,
+      disposeEffect = mountBackgroundEffect(el, sceneSource(name, scenes), { focusX: focus.x, focusY: focus.y,
         version: halftoneVersion(name), onReady: markReady });
       size = `${W}x${H}`;
       return;
     }
     let target;
-    try { target = await sceneCanvas(name, W, H); } catch (_) { markReady(); return; }  // the parchment stays
+    try { target = await sceneCanvas(name, W, H, scenes); } catch (_) { markReady(); return; }  // the parchment stays
     if (disposed || token !== run || document.hidden) return;
     size = `${W}x${H}`;
     el.dataset.drawMs = target.dataset.drawMs;  // read by scripts/ui-smoke.cjs
@@ -156,12 +183,14 @@ export function mountChatBackdrop(host) {
   function prepareOther(name, W, H) {
     const other = name === "figure" ? "sky" : "figure";
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 200));
-    idle(() => { if (!document.hidden && el.isConnected && el.clientWidth && !disposed && size === `${W}x${H}`) sceneCanvas(other, W, H).catch(() => {}); });
+    idle(() => { if (!document.hidden && el.isConnected && el.clientWidth && !disposed && size === `${W}x${H}`) sceneCanvas(other, W, H, scenes).catch(() => {}); });
   }
 
   // A new size redraws the scene on show, without a dissolve. Until then the
   // canvas stretches, which is only seen while dragging the window edge.
   const observer = new ResizeObserver(() => {
+    sized = true;
+    if (unsized && scene && !disposed) { unsized = false; const name = scene; scene = null; show(name); return; }
     if (disposeEffect) return; // The engine owns resize and visibility for other effects.
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
@@ -174,10 +203,10 @@ export function mountChatBackdrop(host) {
   // painting's) or picture (a halftone slot replaced, reset or re-anchored),
   // without a dissolve.
   let paletteKey = JSON.stringify([halftonePalette(), backgroundEffectKey()]);
-  let shownKey = scene ? sourceKey(scene) : "";
+  let shownKey = scene ? sourceKey(scene, scenes) : "";
   const onAppearance = () => {
     const nextPalette = JSON.stringify([halftonePalette(), backgroundEffectKey()]);
-    const nextShown = scene ? sourceKey(scene) : "";
+    const nextShown = scene ? sourceKey(scene, scenes) : "";
     if (nextPalette === paletteKey && nextShown === shownKey) return;
     paletteKey = nextPalette; shownKey = nextShown;
     if (scene) { const name = scene; scene = null; size = ""; show(name); }
@@ -188,9 +217,26 @@ export function mountChatBackdrop(host) {
   };
   document.addEventListener('visibilitychange', onVisible);
 
+  // Rotate (homeScenes.js): every five minutes while Home shows, the window is visible and focused, and the prompt
+  // box is empty, the next painting dissolves in. The pick, the feature read and a swap all come through here.
+  const rotating = () => !disposed && scenes && homeScenesOn() && getAppearance().homeScene === ROTATE_ID
+    && !halftoneIsCustom("figure") && getAppearance().backgroundEffect === "dithered"
+    && scene === "figure" && !document.hidden && document.hasFocus() && el.isConnected && !!el.clientWidth;
+  const timer = createRotateTimer({ shouldRun: rotating, composerEmpty: homeComposerEmpty, onSwap: rotateNow, intervalMs: ROTATE_MS });
+  const unsubscribe = scenes ? subscribeHomeScenes((kind) => {
+    if (disposed || scene !== "figure") { timer.sync(); return; }
+    if (kind === "rotate") show("figure", { animate: true, force: true });  // the existing dot dissolve (motion rules apply)
+    else onAppearance();
+    timer.sync();
+  }) : () => {};
+  const syncTimer = () => timer.sync();
+  for (const type of ["focus", "blur"]) window.addEventListener(type, syncTimer);
+  document.addEventListener("visibilitychange", syncTimer);
+  document.addEventListener("kairos:appearance", syncTimer);
+
   return {
     show,
     ready,
-    dispose() { disposed = true; disposeEffect?.(); document.removeEventListener('visibilitychange', onVisible); clearTimeout(resizeTimer); observer.disconnect(); document.removeEventListener("kairos:appearance", onAppearance); el.remove(); },
+    dispose() { disposed = true; timer.stop(); unsubscribe(); for (const type of ["focus", "blur"]) window.removeEventListener(type, syncTimer); document.removeEventListener("visibilitychange", syncTimer); document.removeEventListener("kairos:appearance", syncTimer); disposeEffect?.(); document.removeEventListener('visibilitychange', onVisible); clearTimeout(resizeTimer); observer.disconnect(); document.removeEventListener("kairos:appearance", onAppearance); el.remove(); },
   };
 }

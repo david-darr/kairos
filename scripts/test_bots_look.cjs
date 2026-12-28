@@ -85,7 +85,17 @@ function botsSources() {
       'crown', 'user-plus', 'map', 'network', 'hash', 'hand', 'flag', 'target', 'route', 'shield-alert', 'layout-grid',
       'zoom-in', 'zoom-out', 'maximize', 'move', 'megaphone',
       // Round 2 (2026-11-17): the bot page's Access rows (mail, globe, spend) and the Routines sheet (file-text).
-      'mail', 'globe', 'file-text', 'circle-dollar'];
+      'mail', 'globe', 'file-text', 'circle-dollar',
+      // 2.4.0 Bots pages (Designs/Bots, set 1): the list's Inbox and list button, a story's Reply.
+      'inbox', 'list', 'reply',
+      // 2.4.0 Bots pages, sets 6 and 7: Team map's zoom card and team menu.
+      'minus', 'panel-left', 'chart-column',
+      // 2.4.0 Bots, set 1 against the boards: New team and Team map's fork, Ready-made bots' one sparkle.
+      'git-fork', 'sparkle', 'home',
+      // 2.4.0 Last screens, row 9: the learning card's helper model.
+      'cpu',
+      // 2.4.0 Message bots (F105): its Send.
+      'arrow-up'];
     assert.deepEqual([...ICON_NAMES].sort(), [...new Set(set)].sort());
     for (const name of set) {
       const svg = iconSvg(name);
@@ -171,9 +181,10 @@ function botsSources() {
     for (const selector of css.matchAll(/^(\[data-app-mode[^{]*)\{/gm)) assert.ok(selector[1].includes('data-app-mode="bots"'), selector[1]);
     // Design values (5.1).
     assert.match(css, /--bots-radius-card:\s*var\(--rd-r-card\)/);   // 2026-11-17: the shared 20px card radius
-    assert.match(css, /--bots-radius-bubble:\s*18px/);
-    assert.match(css, /--bots-radius-menu:\s*12px/);
-    assert.match(css, /--bots-radius-pill:\s*999px/);
+    // 2.4.0 visual pass (Codex's Neutral notes): bubbles, menus and controls take the one corner, kairos-theme.css --k-r.
+    assert.match(css, /--bots-radius-bubble:\s*var\(--k-r\)/);
+    assert.match(css, /--bots-radius-menu:\s*var\(--k-r\)/);
+    assert.match(css, /--bots-radius-pill:\s*var\(--k-r\)/);
     // 2026-11-23: Bots has no motion tokens of its own; its transitions and animations read the foundation's --rd-* ones directly
     // (redesign-motion.css): tap and pop snappy, a message bouncy, panel and sheet the sheet spring, exits --rd-dur-fade.
     // 2026-11-23: each role is tied to its spring, and every exit to --rd-dur-fade (the exit timers in botsUi.js, botsAttentionHost.js

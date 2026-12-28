@@ -22,6 +22,7 @@ Then one of two routes:
 Nothing here posts anything. Bots (the Publisher and the Producer) can prepare a post; only the person opens the page
 and presses Post, because bots never work in the person's own tabs (Kairos Browser D1).
 """
+import io
 import os
 import re
 import time
@@ -70,9 +71,32 @@ def _inside(folder, name):
     return path if os.path.dirname(path) == os.path.realpath(folder) and os.path.isfile(path) else None
 
 
+def _shown(folder, name):
+    """The project version a file shows, or None when nothing says so. The number in its name counts the renders of its own
+    format, so only the render record can say it (video_store.rendered_versions). A MOV or WebM is made from the MP4 of its
+    name and never listed itself: it shows what that MP4 shows, while the MP4 is there and is not newer than it."""
+    from core import video_store
+    mp4 = name.rsplit(".", 1)[0] + ".mp4"
+    return video_store.rendered_versions(folder).get(mp4) if name == mp4 or _made_from(folder, mp4, name) else None
+
+
+def _made_from(folder, mp4, export):
+    """An MP4 rendered after its export is another film: its number was free again and was used a second time."""
+    master, made = _inside(folder, mp4), _inside(folder, export)
+    return bool(master and made) and os.stat(made).st_mtime_ns >= os.stat(master).st_mtime_ns
+
+
+def _same_cut(folder, approved, other):
+    """Whether another file shows the cut the person approved."""
+    if approved.rsplit(".", 1)[0] == other.rsplit(".", 1)[0]:
+        return other == approved or _made_from(folder, approved, other)      # the approved MP4's own export: no record needed
+    version = _shown(folder, approved)
+    return version is not None and version == _shown(folder, other)
+
+
 def candidates(render_ref):
-    """The approved render and the editor's exports of the same version (other aspects and file types), each
-    {name, path, aspect, type, version, approved}. The approved one first."""
+    """The approved render, its own exports, and the other formats rendered from the same project version, whatever their
+    number, the newest first: each {name, path, aspect, type, version, approved}. The approved one first."""
     folder, name, studio = _render_folder(render_ref)
     approved = _inside(folder, name)
     if approved is None:
@@ -83,21 +107,73 @@ def candidates(render_ref):
              "version": int(match.group(2)) if match else None, "approved": True}
     out = [first]
     if studio and match:
-        for slug in SLUGS.values():
+        from core import video_store
+        stems = [name[:-len(".mp4")]] + [n[:-len(".mp4")] for n in reversed(list(video_store.rendered_versions(folder)))
+                                         if RENDER_NAME.match(n) and n.endswith(".mp4") and not n.startswith(match.group(1))]
+        for stem in stems:
             for kind in TYPE_ORDER:
-                other = f"{slug}-v{match.group(2)}.{kind}"
+                other = f"{stem}.{kind}"
                 path = other != name and _inside(folder, other)
-                if path:
-                    out.append({"name": other, "path": path, "aspect": ASPECT_OF[slug], "type": kind,
-                                "version": int(match.group(2)), "approved": False})
+                if path and _same_cut(folder, name, other):
+                    slug, number = RENDER_NAME.match(other).group(1, 2)
+                    out.append({"name": other, "path": path, "aspect": ASPECT_OF[slug], "type": kind, "version": int(number),
+                                "approved": False})
     return out, folder
+
+
+def _get_format(folder, approved, aspect):
+    """How the person gets the approved cut in this aspect. Studio renders the video as it is now, so one more render only
+    pairs while the video is still the version that was approved."""
+    from core import video_store
+    match, version = RENDER_NAME.match(approved), _shown(folder, approved)
+    if not match:
+        return f"Render the {aspect} version in Studio, put that file on the post and approve it."
+    try:
+        now = video_store.get(os.path.basename(os.path.dirname(folder)))["version"]
+    except Exception:  # noqa: BLE001 - the video is gone or cannot be read
+        now = None
+    if version is not None and version == now:
+        return f"Render the {aspect} version in Studio, then prepare the post again."
+    return (("" if version is None or now is None else "The video was changed since. ")
+            + f"Render both formats, {ASPECT_OF[match.group(1)]} and {aspect}, from one version in Studio, put the new file on the post and approve it again.")
+
+
+def _apart(folder, approved, other):
+    """Why a file is not taken as the approved cut, or None when it is."""
+    if _same_cut(folder, approved, other):
+        return None
+    if None in (_shown(folder, approved), _shown(folder, other)):
+        return f"Kairos has no record that {other} shows the same cut as {approved}, the file you approved, so it is not posted."
+    return f"{other} shows another cut than {approved}, the file you approved, so it is not posted."
+
+
+def other_cut(post, package):
+    """Why an already prepared post may not go out: the file its package names is not shown to be the approved cut (it was
+    prepared when files were paired by their number). None when it is, or when there is no such file."""
+    name = ((package or {}).get("file") or {}).get("name")
+    try:
+        folder, approved, studio = _render_folder(post["render_ref"])
+    except StudioError:
+        return None
+    match = RENDER_NAME.match(name) if studio and isinstance(name, str) else None
+    if not match or name == approved or _inside(folder, name) is None:
+        return None
+    why = _apart(folder, approved, name)
+    return why and f"{why} {_get_format(folder, approved, ASPECT_OF.get(match.group(1)))}"
+
+
+def refuse_other_cut(post, package, error=None):
+    """Read again at the moment of posting, for every route."""
+    why = other_cut(post, package)
+    if why:
+        raise (error or PrepareError)(why, 409)
 
 
 def delivered(path, error=None):
     """Refuses a file that may not be posted (core/video_delivery.publish_block): delivered with problems, never
     checked, or a workprint. The message names the failed checks."""
     from core import video_delivery
-    blocker = video_delivery.publish_block(path)
+    blocker = video_delivery.publish_block(path, fresh=True)   # posting reads the bytes again
     if blocker:
         raise (error or PrepareError)(blocker, 409)
 
@@ -111,6 +187,9 @@ def render_check(post, package=None):
     except StudioError:
         return None
     name = ((package or {}).get("file") or {}).get("name")
+    apart = other_cut(post, package)
+    if apart:
+        return {"state": "problems", "text": apart, "file": name, "other_cut": True}
     chosen = next((f for f in found if f["name"] == name), found[0])
     blocker = video_delivery.publish_block(chosen["path"])
     state = "ok" if blocker is None else "unchecked" if blocker == video_delivery.UNCHECKED else "problems"
@@ -144,7 +223,8 @@ def check_render(store, post_id):
         files.append({"name": item["name"], "checked": bool(report), "status": report.get("status"), "failures": report.get("failures") or [],
                       "notes": report.get("notes") or [], "blocker": video_delivery.publish_block(item["path"])})
     first = next(f for f in files if f["name"] == found[0]["name"])
-    return {"post_id": post["id"], "files": files, "blocker": first["blocker"], "audio_note": video_delivery.NOT_HEARD}
+    blocker = first["blocker"] or other_cut(post, (store.preparation_for(post_id) or {}).get("package"))
+    return {"post_id": post["id"], "files": files, "blocker": blocker, "audio_note": video_delivery.NOT_HEARD}
 
 
 def probe(path):
@@ -197,27 +277,85 @@ def _cover_dir():
     return os.path.join(accounts.account_dir(), "content_studio", "covers")
 
 
-def make_cover(folder, aspect, post_id):
-    """A JPEG cover from the render's own thumbnail frame (thumb-<aspect>.png), under YouTube's 2 MB, kept in the
-    account's Content Studio folder. None when the render has no thumbnail frame."""
-    source = _inside(folder, f"thumb-{SLUGS.get(aspect, '')}.png") if aspect else None
-    if source is None:
+def _own_thumbnail(folder, name, aspect):
+    """The thumbnail frame a render saved (thumb-<aspect>.png), when it is this very file's. Every final render of a
+    format writes over the last one's, so it is only while this file is the last render of its format in the record, no
+    other file of the format is newer (one still being rendered counts), and the frame is not older than the file."""
+    from core import video_store
+    slug, mp4 = SLUGS.get(aspect), name.rsplit(".", 1)[0] + ".mp4"
+    source, film = _inside(folder, f"thumb-{slug}.png") if slug else None, _inside(folder, mp4)
+    ours = [n for n in video_store.rendered_versions(folder) if n.startswith(f"{slug}-v")]
+    if not source or not film or not ours or ours[-1] != mp4 or (name != mp4 and not _made_from(folder, mp4, name)):
         return None
+    made = os.stat(film).st_mtime_ns
+    others = [n for n in os.listdir(folder) if n.startswith(f"{slug}-v") and n.endswith(".mp4") and n != mp4]
+    newer = any(os.stat(os.path.join(folder, n)).st_mtime_ns > made for n in others)
+    return None if newer or os.stat(source).st_mtime_ns < made else source
+
+
+def _still(folder, name, seconds):
+    """A frame of the file itself, at the moment its render would pick for the thumbnail, or a quarter of the way in when
+    its version is not in the video's history any more. None when no frame can be read."""
+    from core import video_delivery, video_render, video_store
+    times = [seconds / 4 if seconds else 0]
+    version = _shown(folder, name)
+    try:
+        project = version and video_store.revision(os.path.basename(os.path.dirname(folder)), version)
+        if project:
+            fps = video_store.fps(project)
+            times.insert(0, video_render.thumb_frame(project, fps) / fps)
+    except Exception:  # noqa: BLE001 - an old revision this Kairos cannot read: the quarter-way frame
+        pass
+    for at in times:
+        try:
+            return video_delivery.frame_at(os.path.join(folder, name), at)
+        except Exception:  # noqa: BLE001 - no FFmpeg, or no frame at that time
+            continue
+    return None
+
+
+def make_cover(folder, name, aspect, seconds, post_id):
+    """A JPEG cover that shows the file being posted: its render's own thumbnail frame, else a frame of the file itself,
+    under YouTube's 2 MB, kept in the account's Content Studio folder. None when there is neither; a picture made for this
+    post before is then removed, since it may show another cut."""
     os.makedirs(_cover_dir(), exist_ok=True)
     out = os.path.join(_cover_dir(), f"post-{int(post_id)}.jpg")
     try:
         from PIL import Image
-        with Image.open(source) as image:
-            image = image.convert("RGB")
-            if image.width > 1280 or image.height > 1280:
-                image.thumbnail((1280, 1280))
-            for quality in (90, 80, 70, 60):
-                image.save(out, "JPEG", quality=quality, optimize=True)
-                if os.path.getsize(out) <= COVER_MAX_BYTES:
-                    break
+        source = _own_thumbnail(folder, name, aspect)
+        still = None if source else _still(folder, name, seconds)
+        if source or still:
+            with Image.open(source or io.BytesIO(still)) as image:
+                image = image.convert("RGB")
+                if image.width > 1280 or image.height > 1280:
+                    image.thumbnail((1280, 1280))
+                for quality in (90, 80, 70, 60):
+                    image.save(out, "JPEG", quality=quality, optimize=True)
+                    if os.path.getsize(out) <= COVER_MAX_BYTES:
+                        break
+            return out
     except Exception:  # noqa: BLE001 - no Pillow or an unreadable frame: no cover, the checklist says so
-        return None
-    return out
+        pass
+    if os.path.exists(out):
+        os.remove(out)
+    return None
+
+
+def _cover_line(rules, platform, kind, cover):
+    """The checklist's line about the thumbnail or cover: (key, text, whose it is)."""
+    if platform == "youtube" and kind == "video" and cover["file"]:
+        return "thumbnail", f"Thumbnail: {cover['file']}" + (f" ({cover['what']})" if cover["what"] else ""), "kairos"
+    return "cover", (f"{rules['cover']['name']}: {rules['cover']['how']}"
+                     + (f" Kairos made {cover['file']} from the video." if cover["file"] else " The render has no cover frame; pick one on the page.")), "you"
+
+
+def _cover_again(package, chosen, folder, platform, post_id):
+    """The package with its cover made again from the file that goes out: one prepared earlier may hold another cut's."""
+    path = make_cover(folder, chosen["name"], chosen["aspect"], package["file"].get("seconds"), post_id)
+    cover = {**package["cover"], "file": os.path.basename(path) if path else None}
+    key, text, by = _cover_line(platforms.rules(platform), platform, package["kind"], cover)
+    checklist = [{**c, "key": key, "text": text, "by": by} if c["key"] in ("thumbnail", "cover") else c for c in package["checklist"]]
+    return {**package, "cover": cover, "checklist": checklist}, path
 
 
 # -- assembly -----------------------------------------------------------------------------------------------------
@@ -249,8 +387,12 @@ def assemble(store, post_id, scheduled_at=None, probe_fn=None, api_ready=None):
     chosen = choose_file(found, aspect, kind_rules)
     if chosen is None:
         have = sorted({f"{f['aspect'] or 'unknown aspect'} {f['type'].upper()}" for f in found})
+        approved = found[0]["name"]
+        left_out = sorted((n for n in os.listdir(folder) if n.startswith(SLUGS[aspect] + "-v") and n.endswith(".mp4") and RENDER_NAME.match(n)),
+                          key=lambda n: int(RENDER_NAME.match(n).group(2))) if RENDER_NAME.match(approved) else []
+        why = _apart(folder, approved, left_out[-1]) if left_out else None
         problems.append(f"{rules['name']} needs a {aspect} video ({', '.join(t.upper() for t in kind_rules['types'])}); "
-                        f"this version has {', '.join(have)}. Render the {aspect} version in Studio, then prepare again.")
+                        f"this cut has {', '.join(have)}. " + (why + " " if why else "") + _get_format(folder, approved, aspect))
         chosen = found[0]
     delivered(chosen["path"])      # a render delivered with problems, or never checked, is not prepared for posting
     measured = (probe_fn or probe)(chosen["path"]) or {}
@@ -321,14 +463,10 @@ def assemble(store, post_id, scheduled_at=None, probe_fn=None, api_ready=None):
     item("ai_label", f"{label['name']}: on. {label['how']}", "kairos")
 
     # Thumbnail or cover.
-    cover_path = make_cover(folder, chosen["aspect"], post["id"])
+    cover_path = make_cover(folder, chosen["name"], chosen["aspect"], seconds, post["id"])
     cover = {"name": rules["cover"]["name"], "how": rules["cover"]["how"], "file": os.path.basename(cover_path) if cover_path else None,
              "what": post.get("thumbnail") or ""}
-    if platform == "youtube" and kind == "video" and cover_path:
-        item("thumbnail", f"Thumbnail: {cover['file']}" + (f" ({cover['what']})" if cover["what"] else ""), "kairos")
-    else:
-        item("cover", f"{rules['cover']['name']}: {rules['cover']['how']}"
-             + (f" Kairos made {cover['file']} from the video." if cover_path else " The render has no cover frame; pick one on the page."), "you")
+    item(*_cover_line(rules, platform, kind, cover))
 
     # Schedule.
     prep = store.preparation_for(post_id)
@@ -442,6 +580,7 @@ def fill_plan(store, prep_id, now=None):
     prep = store.get_preparation(prep_id)
     post, channel = _gate(store, prep["post_id"])
     package = prep["package"]
+    refuse_other_cut(post, package)
     if package.get("problems"):
         raise PrepareError("This post has a problem to fix before it can go on the page: " + package["problems"][0], 409)
     from . import social_auth
@@ -452,6 +591,7 @@ def fill_plan(store, prep_id, now=None):
     if chosen is None:
         raise PrepareError("The prepared video file is missing now. Prepare the post again.", 409)
     delivered(chosen["path"])
+    package, cover = _cover_again(package, chosen, folder, channel["platform"], post["id"])
     rules = platforms.rules(channel["platform"])
     fields = [{"key": "file", "kind": "file", "path": chosen["path"], "name": chosen["name"]}]
     for key, value in package["text"].items():
@@ -462,10 +602,9 @@ def fill_plan(store, prep_id, now=None):
     if channel["platform"] == "youtube":
         kids = bool(store.audience(post)["made_for_kids"])
         toggles.append({"key": "made_for_kids", "name": rules["made_for_kids_yes" if kids else "made_for_kids"], "value": kids})
-        cover = os.path.join(_cover_dir(), package["cover"]["file"]) if package["cover"].get("file") else None
-        if package["kind"] == "video" and cover and os.path.isfile(cover):
+        if package["kind"] == "video" and cover:
             fields.append({"key": "thumbnail", "kind": "file", "path": cover, "name": os.path.basename(cover)})
-    store.update_preparation(prep_id, opened_at=now, now=now)
+    store.update_preparation(prep_id, package=package, opened_at=now, now=now)
     return {"prep_id": prep["id"], "post_id": post["id"], "platform": channel["platform"], "upload_url": rules["upload_url"],
             "post_button": rules["post_button"], "fields": fields, "toggles": toggles, "title": post["title"]}
 

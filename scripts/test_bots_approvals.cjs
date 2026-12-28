@@ -54,6 +54,9 @@ const view = (over = {}) => ({
 
   assert.match(M.allowanceText({ policy: 'allow', cap: 25, used: 3, remaining: 22 }), /3 of 25.*22 left/);
   assert.match(M.allowanceText({ policy: 'ask', cap: 25 }), /asks before each outside message.*25 a day/);
+  assert.equal(M.fullAllowanceText({ cap: 25, used: 3, counts_at_full: true }), 'At Full it sends on its own. 3 of 25 outside messages used today; after that it asks you.');
+  assert.match(M.fullAllowanceText({ cap: 25, used: 3 }), /does not apply/);
+  assert.equal(M.fullAllowanceText({ cap: 25, used: 3, counts_at_full: true, always_ask: true }), 'It asks you before each outside message, at Full too.');
 
   // Lowering posts straight away with the revision it read, and is never routed through the desktop.
   const calls = [];

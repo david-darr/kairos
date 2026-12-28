@@ -184,6 +184,35 @@ class SetupTests(RealtimeCase):
         with self.assertRaises(ValueError):
             model_endpoints.set_realtime(self.endpoints["xai"], "nope")
 
+    async def test_the_call_names_no_model_until_the_provider_is_ready(self):
+        """AR31: before that, the record's model is the one that writes the summary, not the one that will talk."""
+        app = FastAPI()
+        app.include_router(call_routes.router)
+        app.dependency_overrides[require_user] = lambda: "david"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http:
+            async def seen():
+                return (await http.get(f"/api/agent-calls/{ident}")).json()["runs_on"]
+            body = {"parent_id": self.parent, "agent_id": self.agent["id"], "endpoint_id": "fast", "model": "small"}
+            made = (await http.post("/api/agent-calls", json={**body, "realtime": True})).json()
+            ident = made["id"]
+            self.assertIsNone(made["runs_on"], "the page said it is a realtime call")
+            self.assertIsNone(await seen())
+            _, _, session = await self.session("openai", call=calls.require(ident, "david"))
+            self.assertEqual(await seen(), {"name": session.model, "reason": ""}, "ready: the model that talks")
+            await session.close()
+            self.assertEqual((await http.post("/api/agent-calls", json=body)).json()["runs_on"]["name"], "small", "an ordinary call")
+        # A client that does not say so (a phone line): nothing from the moment it connects, and as before when that fails.
+        during = []
+
+        async def connect(*args, **kwargs):
+            during.append(calls.view(self.call)["runs_on"])
+            raise OSError("no line")
+        self.assertEqual(calls.view(self.call)["runs_on"]["name"], "small")
+        with patch.object(realtime_session, "CONNECT", connect), self.assertRaises(OSError):
+            await realtime_session.RealtimeSession(self.call, self.endpoints["openai"], "", Sink()).start()
+        self.assertEqual(during, [None])
+        self.assertEqual(calls.view(self.call)["runs_on"]["name"], "small")
+
     async def test_a_provider_that_never_answers_fails_cleanly(self):
         mock = await self.provider("openai", auto_ready=False)
         session = realtime_session.RealtimeSession(self.call, self.endpoints["openai"], "", Sink())
@@ -287,6 +316,33 @@ class HandoffTests(RealtimeCase):
                 await mock.push(openai_tool("dup", {"title": "T", "request": "Do it please."}))
             await asyncio.sleep(0.15)
             self.assertEqual(len(self.call["jobs"]), 1)
+
+    async def test_work_on_a_call_the_bot_placed_waits_for_the_persons_words(self):
+        """The provider may send the tool call before the transcript of the request. Only the person's own words make it theirs."""
+        theirs = []
+
+        def delegate(call, title, request, key):
+            theirs.append(calls._theirs(call))
+            return {"task_id": "t", "title": title, "key": key}
+        tool = {"call_id": "r1", "name": "do_work", "args": {"title": "T", "request": "Move the meeting."}}
+        with patch.object(calls, "delegate", delegate), patch.object(realtime_session, "DELEGATION_SETTLE", 0.2):
+            mock, sink, session = await self.session("openai")
+            for opening, words, waits, expected in (("The report is late.", "Move it to Friday.", True, True), ("The report is late.", " ", True, False),
+                                                    ("", "Move it to Friday.", False, True)):
+                with self.subTest(opening=opening, words=words):
+                    self.call.update(opening=opening, messages=[{"role": "assistant", "content": "The report is late."}])
+                    work = asyncio.create_task(session._tool(dict(tool)))
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(len(theirs), 0 if waits else 1)
+                    session._user_text(words)
+                    await work
+                    self.assertEqual(theirs, [expected])
+                    theirs.clear()
+            self.call.update(opening="The report is late.", messages=[{"role": "user", "content": "Move it."}])
+            work = asyncio.create_task(session._tool(dict(tool)))
+            await asyncio.sleep(0.05)
+            self.assertEqual(theirs, [True], "nothing to wait for: they have spoken")
+            await work
 
     async def test_gemini_tool_call_is_answered_in_the_same_turn(self):
         first, second = self.fake_work()

@@ -69,7 +69,7 @@
 .kairos-redesign .email-item .title { font-size: 15px !important; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .kairos-redesign .email-item-from { margin-top: 2px !important; font-size: 13px; color: var(--rd-ink-dim); }
 .kairos-redesign .email-item-reason {
-  display: inline-block; margin-top: 6px !important; padding: 4px 10px; border-radius: 8px; background: var(--rde-tint);
+  display: inline-block; margin-top: 6px !important; padding: 4px 10px; border-radius: var(--k-r); background: var(--rde-tint);
   color: var(--rd-ink) !important; font-size: 13px; line-height: 1.4;
 }
 .kairos-redesign .email-triage-card .meta[style*="--danger"] { color: var(--danger) !important; }
@@ -81,7 +81,7 @@
 .kairos-redesign .email-view.email-view > details.disclosure-panel:not([open]) { align-self: start; }
 .kairos-redesign .email-view.email-view > details.disclosure-panel > summary {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; margin: 0; padding: 0;
-  border: 0; border-radius: 10px; background: transparent; color: var(--rd-ink); font-size: 14px; font-weight: 500; cursor: pointer; list-style: none;
+  border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font-size: 14px; font-weight: 500; cursor: pointer; list-style: none;
 }
 .kairos-redesign .email-view.email-view > details.disclosure-panel > summary:hover { background: transparent; }
 .kairos-redesign .email-view.email-view > details.disclosure-panel > summary::after {

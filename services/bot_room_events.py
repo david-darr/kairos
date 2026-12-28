@@ -1,7 +1,8 @@
 """The rooms live feed (Phase 4, unit U2): frames in memory, replayed on reconnect.
 
 Every change a room screen cares about is a frame: `room`, `room.deleted`,
-`room.message`, `room.chunk`, `room.turn`, `room.queue`, `room.hold`. Each gets
+`room.message`, `room.chunk`, `room.app` (a connected app's result), `room.turn`, `room.queue`, `room.hold`,
+`room.choosing` (a model is asked who should answer). Each gets
 a rising cursor. A reader that reconnects with the last cursor it saw gets
 the frames it missed, in order, as long as they are still held (500 frames or
 8,000,000 characters). A reader whose cursor is older than anything held, or

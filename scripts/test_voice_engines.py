@@ -402,7 +402,7 @@ class EngineChoiceTests(EngineCase):
     async def test_a_stopped_voicebox_falls_back_to_kokoro(self):
         call_voices.set_choice("voicebox", "http://127.0.0.1:9")
         with patch.object(kokoro_voice, "ready", lambda: (True, None)), \
-             patch.object(kokoro_voice, "synthesize", lambda text, voice: b"\x01\x00" * 4800):
+             patch.object(kokoro_voice, "synthesize", lambda text, voice: b"\x01\x10" * 4800):
             items = [i async for i in call_voices.pcm("Hello.", "profile", "prof-1")]
         self.assertEqual(items[0], {"sample_rate": kokoro_voice.SAMPLE_RATE})
 
@@ -411,7 +411,7 @@ class EngineChoiceTests(EngineCase):
         voice_keys.set_key("elevenlabs", EL_KEY)
         call_voices.configure("", "elevenlabs")
         with patch.object(kokoro_voice, "ready", lambda: (True, None)), \
-             patch.object(kokoro_voice, "synthesize", lambda text, voice: b"\x01\x00" * 4800) as _:
+             patch.object(kokoro_voice, "synthesize", lambda text, voice: b"\x01\x10" * 4800) as _:
             items = [i async for i in call_voices.pcm("Hello.", "eleven_flash_v2_5", VOICE)]
         self.assertEqual(items[0], {"sample_rate": kokoro_voice.SAMPLE_RATE})
         self.assertEqual(len(b"".join(i.get("audio", b"") for i in items)), 9600)

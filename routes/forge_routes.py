@@ -326,7 +326,11 @@ def approval_stream(surface, launch):
                 result = await launch(surface)
                 await queue.put({'status': result})
             except (ValueError, OSError, KeyError, HTTPException) as error:
-                await queue.put({'error': str(error.detail) if isinstance(error, HTTPException) else str(error)})
+                packet = {'error': str(error.detail) if isinstance(error, HTTPException) else str(error)}
+                if getattr(error, 'kind', None) and getattr(error, 'recovery', None):
+                    # A launch that failed names how and what to do (host feature workspace_launch_recovery).
+                    packet.update(failure=error.kind, recovery=error.recovery)
+                await queue.put(packet)
         task = asyncio.create_task(run())
         try:
             while True:
@@ -396,7 +400,11 @@ def shutdown_apps():
     try:
         forge_apps.shutdown()
     finally:
-        forge_terminals.shutdown()
+        try:
+            forge_terminals.shutdown()
+        finally:
+            from services.chat_terminals import chat_terminals
+            chat_terminals.shutdown()
     return {'ok': True}
 
 

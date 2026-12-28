@@ -94,7 +94,13 @@ export async function downloadExport(sessionId, format, { fetcher = fetch } = {}
   const kind = format === 'json' ? 'json' : 'markdown';
   const res = await fetcher(`/api/bot-chat/${encodeURIComponent(sessionId)}/export?format=${kind}`);
   if (!res.ok) throw new Error(`The export failed (${res.status})`);
-  const blob = await res.blob();
+  let blob;
+  if (kind === 'json') blob = await res.blob();
+  else {   // the Markdown comes inside a JSON answer: the file is its text
+    const { text } = await res.json();
+    if (typeof text !== 'string') throw new Error('The export came back empty');
+    blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+  }
   const url = URL.createObjectURL(blob);
   const link = h('a', { href: url, download: `conversation.${kind === 'json' ? 'json' : 'md'}` });
   document.body.append(link); link.click(); link.remove();

@@ -62,10 +62,12 @@ def _text(value) -> str:
 
 def _person_label(info: dict, *, enter: bool = False) -> str | None:
     for control in [info, *(info.get("form_submits", []) if enter else [])]:
-        for label in computer._labels(control):
-            if (computer.PERSON_ACTION_WORDS.search(label) or computer.DELETE_WORDS.search(label)
-                    or not computer._reactions_allowed() and computer.REACTION_WORDS.search(label)):
-                return _text(label)
+        label = (computer._says(computer.PERSON_ACTION_WORDS, control) or computer._says(computer.DELETE_WORDS, control)
+                 or computer._maybe(computer.DELETE_WORDS, control)
+                 or not computer._reactions_allowed() and computer._says(computer.REACTION_WORDS, control)
+                 or computer._reordered(control) and (computer._labels(control) or ["the control"])[0])
+        if label:
+            return _text(label)
     return None
 
 

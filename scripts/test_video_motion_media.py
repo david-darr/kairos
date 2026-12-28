@@ -256,6 +256,23 @@ class MediaTests(unittest.TestCase):
                          "decoding the same file gives the same frames")
         self.assertEqual(len(set(hashes)), len(hashes), "every frame of the moving pattern differs")
 
+    def test_a_shot_with_a_video_clip_has_a_part_key(self):
+        """A clip's file is a folder of frames: its shots can be listed, rendered on their own and looked at like any other."""
+        from core import host_features, video_shots, video_shotcache
+        self.assertTrue(host_features.enabled("studio_cache_keys"))
+        made = video_media.add_video(self.p["id"], test_video_file(self.folder, seconds=1, audio=False).read_bytes(), "mp4", "one")
+        clip = {"id": "v1", "kind": "video", "start": 0, "in": 0, "out": .5, "video": made["media"]}
+        saved = video_store.save(self.p["id"], dict(video_store.get(self.p["id"]), tracks=[overlay(clip)]))
+        keys = lambda: video_shotcache.keys(saved, "16:9", "libx264")  # noqa: E731
+        first = keys()
+        self.assertEqual(len(first), len(video_shotcache.spans(saved)))
+        self.assertEqual(video_shots.segments(saved["id"], "16:9"), {}, "the list of shots opens; none is rendered yet")
+        frames = video_store._folder(saved["id"]) / made["media"]
+        os.utime(frames / "000000.jpg", (1, 1))
+        self.assertEqual(keys(), first, "the same frames are the same shot")
+        (frames / "000001.jpg").write_bytes(b"another picture")
+        self.assertNotEqual(keys()[0], first[0], "frames that were swapped change the key")
+
     def test_limits(self):
         with self.assertRaisesRegex(ValueError, "MP4, MOV"):
             video_media.add_video(self.p["id"], b"abc", "avi")

@@ -29,13 +29,13 @@
 .ms365-switch-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid currentColor; }
 .ms365-switch.on { color: var(--text); border-color: var(--accent); background: rgba(var(--accent-rgb), .12); }
 .ms365-switch.on .ms365-switch-dot { background: var(--accent); border-color: var(--accent); }
-.ms365-note { padding: 8px 10px; border-radius: 10px; font-size: .88rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ms365-note { padding: 8px 10px; border-radius: var(--k-r); font-size: .88rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ms365-note.warn { border: 1px solid rgba(var(--warn-rgb), .55); background: rgba(var(--warn-rgb), .1); color: var(--text); }
 .ms365-add { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
 .ms365-picks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .ms365-pick { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; }
 .ms365-add .btn.primary { display: inline-flex; gap: 8px; align-items: center; }
-.ms365-device { display: grid; gap: 6px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 10px; }
+.ms365-device { display: grid; gap: 6px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--k-r); }
 .ms365-device a { overflow-wrap: anywhere; }
 .ms365-code { font-family: var(--font-mono); font-size: 1.4rem; letter-spacing: .12em; }
 .ms365-library-host { margin-top: 12px; }

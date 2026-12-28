@@ -201,6 +201,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
 
   let ftsResults = null, ftsQuery = '';
   function drawSearch(q) {
+    if (!store.graph) return;       // the vault is still loading: load() draws this search when it is there
     const names = store.graph.nodes.filter(node => node.id && `${node.name} ${node.id}`.toLowerCase().includes(q)).slice(0, 30);
     const rows = names.map(node => node.type === 'folder'
       ? el('button', { type: 'button', class: 'library-vault-note vault-folder-hit', onclick: () => revealFolder(node.id) }, [icon('folder', 'library-vault-mark'), el('span', { class: 'vault-row-name', text: node.id })])

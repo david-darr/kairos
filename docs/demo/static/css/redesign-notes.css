@@ -41,7 +41,7 @@
 /* -- The list: one surface, compact single-line rows ---------------------------------- */
 .kairos-redesign #view-content[data-view="notes"] #notes-list { margin-top: 0 !important; }
 .kairos-redesign #view-content[data-view="notes"] #notes-list:has(> .card) {
-  background-color: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: 16px;
+  background-color: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: var(--k-r);
   box-shadow: var(--rd-shadow); overflow: hidden;
 }
 .kairos-redesign #view-content[data-view="notes"] #notes-list > .card {
@@ -68,7 +68,7 @@
 /* A drawn checkbox: 22px box inside a 44px hit area. */
 .kairos-redesign #view-content[data-view="notes"] #notes-list input[type="checkbox"] {
   -webkit-appearance: none; appearance: none; position: relative; flex: none; box-sizing: border-box;
-  width: 32px; height: 32px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: 12px; background: transparent; cursor: pointer;
+  width: 32px; height: 32px; margin: 0 -4px 0 -8px; padding: 0; border: 0; border-radius: var(--k-r); background: transparent; cursor: pointer;
 }
 .kairos-redesign #view-content[data-view="notes"] #notes-list input[type="checkbox"]::before {
   content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; box-sizing: border-box;
@@ -106,13 +106,13 @@
 
 /* -- Empty state ---------------------------------------------------------------- */
 .kairos-redesign #view-content[data-view="notes"] #notes-list > .empty-state {
-  background-color: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: 16px; box-shadow: var(--rd-shadow);
+  background-color: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--k-r); box-shadow: var(--rd-shadow);
 }
 
 /* -- Phones --------------------------------------------------------------------- */
 @media (max-width: 768px) {
   .kairos-redesign #view-content[data-view="notes"] .view-header h2 { font-size: 36px; }
-  .kairos-redesign #view-content[data-view="notes"] .view-constrained > .glass.card { padding: 12px 14px; border-radius: 22px; }
+  .kairos-redesign #view-content[data-view="notes"] .view-constrained > .glass.card { padding: 12px 14px; border-radius: var(--k-r); }
   .kairos-redesign #view-content[data-view="notes"] .form-grid .field:not(.field-grow) { flex: 1 1 100%; }
   .kairos-redesign #view-content[data-view="notes"] .form-grid .field:not(.field-grow) input { flex: 1; min-width: 0; }
   .kairos-redesign #view-content[data-view="notes"] .form-grid .btn { flex: 1 1 100%; }

@@ -16,6 +16,15 @@ class SpendCap(RuntimeError):
         super().__init__(CAP_TEXT)
 
 
+def refusal(bot_id, waits=""):
+    """Why this bot may start nothing now, in the words every waiting thing uses, or None. `waits`: what stays waiting."""
+    try:
+        check(bot_id)
+    except SpendCap as cap:
+        return f"This month's spend cap is reached, so the bot cannot start. {cap.detail} {waits}".strip()
+    return None
+
+
 def budget(now=None):
     now = time.time() if now is None else now
     dt = datetime.fromtimestamp(now, timezone.utc)

@@ -13,6 +13,7 @@ const root = path.resolve(__dirname, '..');
 const tabDir = process.env.SCHOOL_DIR ? path.resolve(process.env.SCHOOL_DIR) : path.join(root, 'tabs', 'school');
 const shotsDir = process.env.SCHOOL_SHOTS ? path.resolve(process.env.SCHOOL_SHOTS) : null;
 const output = shotsDir || path.join(root, 'data', 'ui-review', 'school-' + Date.now());
+require('./run-isolation.cjs').sweepOldRuns(output);
 const fixture = require('../demo/fixtures.js')({ state: { empty: false } }).fixture;
 const errors = [], outside = [], writes = [];
 const now = Date.now() / 1000;
@@ -214,6 +215,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.school-detail-title').textContent"), 'Midterm project proposal');
     assert.equal(await js("document.querySelectorAll('.school-info a').length"), 2, 'both attachments are listed');
     assert.ok(await js("!!document.querySelector('.school-detail-actions a[href=\"https://school.example.com/a4\"]')"), 'Open assignment link');
+    await wait("!!document.querySelector('.school-course-chat .session-chat-models .custom-select')");   // drawn after the chat, once its models are read
     assert.ok(await js("!!document.querySelector('.school-course-chat .session-chat-models .custom-select') && [...document.querySelectorAll('.school-course-chat button')].some(b=>b.textContent==='Open in Chats')"));
     await clickText('.school-detail-actions .btn', 'Mark complete');
     await wait("document.querySelector('.school-detail-actions .btn').textContent==='Reopen'");

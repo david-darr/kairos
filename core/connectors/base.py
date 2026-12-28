@@ -57,10 +57,25 @@ class Inbound:
     sent_at: str | None = None
     source_url: str | None = None
     source_context: str = ""  # Prior source context; does not change chat reply routing
+    # The platform itself says that only the sender and Kairos are in this conversation, the sender cannot be made up, and the
+    # words are the sender's own. Left out wherever one of these is not known (email, texts, IRC, a script, a room).
+    private: bool = False
 
 
 class ConnectorError(Exception):
-    """A failure worth showing the person as the connector's status."""
+    """A failure worth showing the person as the connector's status. `status`: what the platform answered with, when it did."""
+    def __init__(self, *args, status: Optional[int] = None):
+        super().__init__(*args)
+        self.status = status
+
+
+def may_have_arrived(problem: BaseException) -> bool:
+    """Whether a send that failed like this may have reached the person: it went out and no answer came, or a gateway in
+    between gave up on the answer (502, 504). Then it is never sent again by itself, on this way or another. A refusal, and a
+    connection that never came about, are known not to have gone out."""
+    from core.email_send import Unconfirmed
+    return (isinstance(problem, (Unconfirmed, httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError))
+            or getattr(problem, "status", None) in (502, 504))
 
 
 class Connector:
@@ -125,7 +140,7 @@ def require(response: httpx.Response, what: str) -> dict:
     failed. Never includes the request (it may carry a token)."""
     if response.status_code >= 400:
         detail = response.text[:300].strip()
-        raise ConnectorError(f"{what} failed ({response.status_code}){': ' + detail if detail else ''}")
+        raise ConnectorError(f"{what} failed ({response.status_code}){': ' + detail if detail else ''}", status=response.status_code)
     try:
         return response.json() if response.content else {}
     except ValueError:

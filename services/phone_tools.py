@@ -77,8 +77,9 @@ async def tool_message(args, ctx):
 
 async def tool_task_message(args, ctx):
     """task_message_me: a plain scheduled task messages its own owner, through the same Reach me order, limits, quiet
-    hours and STOP as a bot's message_me (2.3.3). The owner and the task come from the run's trusted scope
-    (core/task_scope.py, carried on the tool context), never from arguments; the call goes through the one gate."""
+    hours and STOP as a bot's message_me (2.3.2). The owner and the task come from the run's trusted scope
+    (core/task_scope.py, carried on the tool context), never from arguments; the call goes through the one gate, which lets
+    it through also after the run read outside text, as a bot's message_me: it reaches nobody but the task's own owner."""
     from core import accounts, permissions
     if not ctx.task_id or ctx.agent_id or ctx.session_id:
         return "Not sent: only a scheduled task can use task_message_me."
@@ -98,11 +99,10 @@ async def tool_task_message(args, ctx):
     recorded = {task[k] for k in ("owner_user", "owner", "user_id", "created_by") if isinstance(task.get(k), str)}
     if recorded and owner not in recorded:
         return "Not sent: That scheduled task is not one of yours."
-    tainted = bool(getattr(getattr(ctx, "turn_taint", None), "tainted", False))
     decision = await permissions.decide(
         surface=ctx.permission_surface, tool="task_message_me", arguments=args if isinstance(args, dict) else {},
         title=f"{signed} wants to message you", description=str(text or "")[:1500],
-        is_admin=ctx.is_admin, force_prompt=tainted)
+        is_admin=ctx.is_admin)
     if decision.behavior != "allow":
         return f"Not sent: {decision.reason or 'not approved'}"
     ident = ctx.invocation_id or f"task-{ctx.task_id}-{abs(hash(str(text)))}"

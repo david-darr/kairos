@@ -21,6 +21,10 @@ const PAGES = [
   ['Library narrow Makes', 'library', { section: 'makes' }, null, 1000], ['Library narrow Files', 'library', { section: 'sources' }, null, 1000],
 ];
 
+// Bots home is drawn on a board of its own (Designs/Bots/spec.md, "Bots home: the briefing": "Top: the date, then one headline that counts
+// what is waiting"), whose numbers it has instead: 20 px of room, the date in one 12.5 px line, 2 px, then the headline at 26 px.
+const BOARD = { Bots: { room: 20, date: 12.5, between: 2, size: '26px' } };
+
 module.exports = async ({ js, win, waitFor, delay, base }) => {
   const folder = process.env.PAGE_HEAD_SHOTS || '';
   const measureOnly = !!process.env.PAGE_HEAD_MEASURE;
@@ -73,6 +77,7 @@ module.exports = async ({ js, win, waitFor, delay, base }) => {
     await js(`import('/static/js/app.js').then(m => m.switchTab(${JSON.stringify(tab)}, ${JSON.stringify(options)})).then(() => true)`);
     await settled(); await delay(1200);
     const m = await measure();
+    if (BOARD[name]) m.date = await js("(() => { const d = document.querySelector('#view-content .bb-head .bb-date'), r = d.getBoundingClientRect(); return { top: r.top, height: r.height, size: parseFloat(getComputedStyle(d).fontSize), text: d.textContent.trim() }; })()");
     results[name] = { ...m, only };
     console.log('PAGEHEAD ' + name + ' ' + JSON.stringify(m));
     if (folder) {
@@ -95,8 +100,16 @@ module.exports = async ({ js, win, waitFor, delay, base }) => {
   for (const [name, m] of Object.entries(results)) {
     if (m.only === 'reported') continue;
     assert.ok(m.found, `${name}: its title line is found`);
+    const board = BOARD[name];
+    if (board) {
+      assert.ok(m.date.text && Math.abs(m.date.top - m.top - board.room) <= 1, `${name}: the date starts ${board.room} px below the page's top edge ` + JSON.stringify(m));
+      assert.ok(m.date.size === board.date && m.date.height < 2 * board.date, `${name}: the date is one ${board.date} px line ` + JSON.stringify(m));
+      assert.ok(Math.abs(m.gap - (board.room + m.date.height + board.between)) <= 1, `${name}: the headline is ${board.between} px under the date ` + JSON.stringify(m));
+      assert.equal(m.size, board.size, `${name}: the headline is ${board.size} ` + JSON.stringify(m));
+      continue;
+    }
     assert.ok(Math.abs(m.gap - want.gap) <= 1, `${name}: the title's top is --rd-page-head-top (${want.gap} px) below the page's top edge (${m.gap}) ` + JSON.stringify(m));
     assert.equal(m.size, want.size, `${name}: the title is --rd-page-title-size ` + JSON.stringify(m));
   }
-  console.log(`PASS: page heads: every page's title line starts ${want.gap} px below the page's top edge, every title ${want.size}`);
+  console.log(`PASS: page heads: every page's title line starts ${want.gap} px below the page's top edge, every title ${want.size}; Bots home as on its board`);
 };

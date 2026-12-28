@@ -10,7 +10,12 @@ import { mount as mountTeamSetupCard } from './botsTeamSetupCard.js';
 import { renderFrontDeskCard } from './botsFrontDeskCards.js';
 import { RICH_KINDS, renderRichRow } from './botsRichRows.js';
 import { renderBotCreatedCard } from './botCreatedCard.js';
+import { renderBotChangesCard } from './botChangesCard.js';
+import { renderChatArchiveCard } from './chatArchiveCard.js';
+import { renderConnectorGrantCard } from './connectorGrantCard.js';
+import { renderSettingChangeCard } from './settingChangeCard.js';
 import { renderBotTeamDraftCard } from './botTeamDraftCard.js';
+import { renderNotice, renderWorkLine } from './kipPage.js';
 
 function teamSetup(row, options) {
   const message = row.message, card = message.card || {};
@@ -36,8 +41,18 @@ export function botRowRenderers(options = {}) {
     card: (row, opts) => (row.message.card_type === 'team_setup' ? teamSetup(row, opts) : teamRowRenderers.card(row, opts)),
     // A bot Kip made from this conversation (core/bot_maker_tools.py); the same card classic chat shows.
     bot_created: row => { const node = renderBotCreatedCard(row.message); if (node) node.dataset.messageId = row.message.id; return node; },
+    // Changes to the person's bots proposed in this conversation (manage_bots): Apply and Undo are theirs.
+    bot_changes: row => { const node = renderBotChangesCard(row.message); if (node) node.dataset.messageId = row.message.id; return node; },
+    chat_archive: row => { const node = renderChatArchiveCard(row.message); if (node) node.dataset.messageId = row.message.id; return node; },
+    connector_grant: row => { const node = renderConnectorGrantCard(row.message); if (node) node.dataset.messageId = row.message.id; return node; },
+    setting_change: row => { const node = renderSettingChangeCard(row.message); if (node) node.dataset.messageId = row.message.id; return node; },
     // A bot team Kip drafted in this conversation (core/bot_team_maker.py, 2.3.1); the same card classic chat shows.
     bot_team_draft: row => { const node = renderBotTeamDraftCard(row.message); if (node) node.dataset.messageId = row.message.id; return node; },
-    fd_card: row => renderFrontDeskCard(row.message, { ...options.frontDesk, agentId: options.agentId, sessionId: options.sessionId }),
+    // Kip's page as designed (kip_page): a notice is a gold card and a piece of work is one line (kipPage.js); every other card as before.
+    fd_card: row => {
+      const ctx = { ...options.frontDesk, agentId: options.agentId, sessionId: options.sessionId };
+      if (options.frontDesk?.designed) return renderNotice(row.message, ctx) || renderWorkLine(row.message, ctx) || renderFrontDeskCard(row.message, ctx);
+      return renderFrontDeskCard(row.message, ctx);
+    },
   };
 }

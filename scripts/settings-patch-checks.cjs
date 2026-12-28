@@ -40,24 +40,36 @@ module.exports = async function settingsPatchChecks({ js, win, waitFor, delay, c
   // Design model (inventory #23, Wave 4): "The chat's model" until Strongest is picked; one POST, remembered after a reread; 44 px on a phone.
   const mode = () => js("fetch('/api/settings').then(r => r.json()).then(d => d.design_model || 'chat')");
   const theme = async name => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: '${name}' }))`); await delay(250); };
+  // A phone has Settings as pages (app.js openSettings), never the desktop window this check used to force onto it.
+  const openModels = async phone => {
+    if (!phone) return open('added-models');
+    await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'settings' } }))");
+    await waitFor("document.querySelector('.settings-mobile-page')?.dataset.mobileView === 'list' && !!document.querySelector('.settings-nav-item[data-section=added-models]')", 8000);
+    await js("document.querySelector('.settings-nav-item[data-section=added-models]').click()"); await waitFor("document.querySelector('.settings-mobile-page')?.dataset.mobileView === 'page'", 8000);
+  };
+  const closeModels = async phone => {
+    if (!phone) return close();
+    for (const left of ["document.querySelector('.settings-mobile-page')?.dataset.mobileView === 'list'", "!document.querySelector('.settings-mobile-page')"]) { await js("document.querySelector('.settings-mobile-back').click()"); await waitFor(left, 8000); }
+  };
   for (const [width, height, label] of [[1440, 900, 'desktop'], [390, 844, 'phone']]) {
     for (const [name, look] of [['night', 'night'], ['default', 'light']]) {
       win.setContentSize(width, height); await delay(300); await theme(name);
       await js(`fetch('/api/settings/design-model', { method: 'POST', body: JSON.stringify({ mode: 'chat' }) }).then(() => true)`);
-      await open('added-models'); await waitFor("!!document.querySelector('.design-model-setting')", 8000); await delay(300);
+      await openModels(width === 390); await waitFor("!!document.querySelector('.design-model-setting')", 8000); await delay(300);
       assert.equal(await js("document.querySelector('.design-model-setting .custom-select-label').textContent"), "The chat's model", label + " designs use the chat's model by default");
       assert.match(await js("document.querySelector('.design-model-setting').closest('.design-model-settings')?.textContent || ''"), /Design[\s\S]*Model for designing/, label + ' it sits in a Design group');
       await js("document.querySelector('.design-model-setting .custom-select-btn').scrollIntoView({ block: 'center' })"); await delay(150);
       if (width === 390) assert.deepEqual(await js("[...document.querySelectorAll('.design-model-setting .custom-select-btn')].filter(n => n.getBoundingClientRect().height < 43.5).length"), 0, 'the picker is 44 px on a phone');
+      assert.deepEqual(await js("[...new Set([...document.querySelectorAll('.set-page .custom-select-btn')].filter(n => n.getClientRects().length).map(n => getComputedStyle(n).borderRadius))]"), ['12px'], `${label} ${look}: every picker has the one corner`);
       if (capture) await capture(`settings-design-${label}-${look}`);
       await js("document.querySelector('.design-model-setting .custom-select-btn').click()");
       await js("[...document.querySelectorAll('.custom-select-menu button')].find(b => b.textContent === 'Strongest').click()");
       await waitFor("document.querySelector('.design-model-setting .custom-select-label').textContent === 'Strongest'", 6000);
       await waitFor("fetch('/api/settings').then(r => r.json()).then(d => d.design_model === 'strongest')", 6000);
       assert.equal(await mode(), 'strongest', label + ' the choice is saved');
-      await close(); await delay(250); await open('added-models'); await waitFor("document.querySelector('.design-model-setting .custom-select-label')?.textContent === 'Strongest'", 8000);
+      await closeModels(width === 390); await delay(250); await openModels(width === 390); await waitFor("document.querySelector('.design-model-setting .custom-select-label')?.textContent === 'Strongest'", 8000);
       await js("fetch('/api/settings/design-model', { method: 'POST', body: JSON.stringify({ mode: 'chat' }) }).then(() => true)");
-      await close(); await delay(250);
+      await closeModels(width === 390); await delay(250);
     }
   }
   win.setContentSize(1440, 900); await theme('night');

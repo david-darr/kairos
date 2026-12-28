@@ -59,7 +59,7 @@ async function run(ctx) {
       ok(band.height <= band.safe + 0.5 && band.blur <= 1 && band.strip === 'none', tab + ' frost ends at the bottom of the status bar area, light, with no tinted strip: ' + JSON.stringify(band));
     }
     // The menu button covers nothing in the page header.
-    if (menu) ok(await js("(() => { const a = document.querySelector('.ms-menu-btn').getBoundingClientRect(); return [...document.querySelectorAll('#view-content > header, #view-content .view-header, #view-content .settings-titlebar, #view-content .bots-home')].flatMap(h => [...h.querySelectorAll('h1, h2, h3, button, input')]).filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').every(n => { const r = n.getBoundingClientRect(); return r.right <= a.left || r.left >= a.right || r.bottom <= a.top || r.top >= a.bottom; }); })()"), tab + ' header controls sit clear of the menu button');
+    if (menu) ok(await js("(() => { const a = document.querySelector('.ms-menu-btn').getBoundingClientRect(); return [...document.querySelectorAll('#view-content > header, #view-content .view-header, #view-content .settings-titlebar, #view-content .bots-home, #view-content .bb-head')].flatMap(h => [...h.querySelectorAll('h1, h2, h3, button, input')]).filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').every(n => { const r = n.getBoundingClientRect(); return r.right <= a.left || r.left >= a.right || r.bottom <= a.top || r.top >= a.bottom; }); })()"), tab + ' header controls sit clear of the menu button');
   };
   // Agents became the Bots mode (2026-10-29): its roster is the sidebar's Bots row.
   for (const [tab, current] of [['home', 'home'], ['tool-store', 'more'], ['school', 'more'], ['botsHome', 'bots']]) {
@@ -104,7 +104,7 @@ async function run(ctx) {
         actions: actions.map(n => ({ label: n.getAttribute('aria-label'), w: n.getBoundingClientRect().width, h: n.getBoundingClientRect().height })) };
     })()`);
     ok(geometry.under && Math.abs(geometry.width - geometry.headerWidth) <= 1 && !geometry.fixed, tab + ' search is full-width immediately below title');
-    ok(geometry.height >= 52 && geometry.height <= 56 && geometry.radius >= 26 && geometry.line === '1px' && geometry.icon, tab + ' search matches the board pill');
+    ok(geometry.height >= 52 && geometry.height <= 56 && geometry.radius === 12 && geometry.line === '1px' && geometry.icon, tab + ' search matches the board field (the 12 px corner)');
     ok(geometry.surface === 'rgba(0, 0, 0, 0)' && geometry.inputBorder === '0px' && geometry.font === '15px', tab + ' search has one surface and 15px type');
     ok(geometry.actions.length <= 2 && geometry.actions.some(a => a.label === want.plus && a.w >= 44 && a.h >= 44), tab + ' named action is in the header with a 44px target');
     eq(await small('.ms-page-search input, .view-header .workspace-round'), [], tab + ' search/header targets are 44px');
@@ -219,9 +219,9 @@ async function run(ctx) {
   const calendarActions = await js(`([...document.querySelectorAll('.cal-left > .view-header button')].map(b => {
     const r = b.getBoundingClientRect(), h = b.closest('.view-header').getBoundingClientRect();
     return { label: b.getAttribute('aria-label'), button: r.toJSON(), header: h.toJSON(), radius: getComputedStyle(b).borderRadius,
-      valid: r.width === 46 && r.height === 46 && parseFloat(getComputedStyle(b).borderRadius) >= 23 && r.top >= h.top && r.bottom <= h.bottom };
+      valid: r.width === 46 && r.height === 46 && parseFloat(getComputedStyle(b).borderRadius) === 12 && r.top >= h.top && r.bottom <= h.bottom };
   }))`);
-  ok(calendarActions.every(b => b.valid), 'Calendar header actions are round 46px buttons inside the title row: ' + JSON.stringify(calendarActions));
+  ok(calendarActions.every(b => b.valid), 'Calendar header actions are 46px buttons with the 12 px corner inside the title row: ' + JSON.stringify(calendarActions));
   eq(await js("[...document.querySelectorAll('.cal-range-switch button')].filter(b => b.getClientRects().length).map(b => b.textContent.trim())"), ['Day', 'Week', 'Month'], 'Calendar keeps the mockup range switch beside the period');
   ok(await js("document.querySelector('.cal-month-label').getAttribute('aria-label') === 'Today' && ![...document.querySelectorAll('.cal-nav > button')].some(b => b.textContent === 'Today' || b.textContent === 'Archive')"), 'Today is the period label; legacy action rows are absent');
   ok(await js("[...document.querySelectorAll('.cal-range-switch button')].every(b => b.getBoundingClientRect().height >= 36)"), 'Calendar range pills match the board layout: 36px controls');
@@ -420,9 +420,11 @@ async function run(ctx) {
   const composer = await rect('.bots-composer-input'), apill = await rect('.ms-activity-floating');
   ok(composer && composer.b <= 844 && composer.h >= 20, 'The bot composer is on screen');
   ok(!apill || !hit(apill, composer), 'The activity pill does not cover the bot composer');
-  await js("document.querySelector('.bots-head-convos')?.click()");
-  await delay(400);
-  ok(await js("!!document.querySelector('#bots-convos:not([hidden]) .bots-convo-new')"), 'The conversation list opens with its own New conversation control');
+  // The 2.4.0 page's conversation menu (bots_redesign, on by default since 2026-12-23); the old check found the page's own hidden list.
+  ok(await js("(() => { const n = document.querySelector('.bv-convo'), r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return n.contains(hit); })()"), 'The conversations button can be pressed');
+  await js("document.querySelector('.bv-convo').click()");
+  await waitFor("[...document.querySelectorAll('.bots-menu:not([data-closing]) .bots-menu-row')].some(n => n.getClientRects().length && n.textContent.includes('New chat'))");
+  ok(true, 'The conversation list opens with its own New chat control');
   eq(await docks(), 0, 'No dock over the conversation list');
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
@@ -554,7 +556,7 @@ async function run(ctx) {
 
   ok(ids.length >= 10, 'The list holds every section: ' + ids.length);
   eq(await js("[...document.querySelectorAll('.settings-nav-item')].filter(n => n.getClientRects().length && n.getBoundingClientRect().height < 51.5).length"), 0, 'Rows are at least 52px');
-  eq(await js("[...new Set([...document.querySelectorAll('.settings-nav-block')].map(n => getComputedStyle(n).borderTopLeftRadius))]"), ['24px'], 'Groups match the board with a 24px radius');
+  eq(await js("[...new Set([...document.querySelectorAll('.settings-nav-block')].map(n => getComputedStyle(n).borderTopLeftRadius))]"), ['12px'], 'Groups have the one corner (2.4.0 visual pass, --k-r)');
   eq(await js("document.activeElement?.classList?.contains('settings-nav-item') || false"), false, 'A fresh list does not draw a focus ring on its first row');
   ok(await noSideways(), 'The list does not scroll sideways');
   await shot('settings-list');
@@ -591,12 +593,27 @@ async function run(ctx) {
   eq(await visibleItems(), ['appearance'], 'Back keeps the filtered list');
   await type('.settings-search', '');
   // Every section opens, fits, and backs out, with 44px controls (switches extend theirs).
-  const smallSettings = () => js(`[...document.querySelectorAll('#settings-content button, #settings-content a[href], #settings-content input:not([type=hidden]):not([type=checkbox]):not([type=radio]), #settings-content select, #settings-content textarea, #settings-content summary')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').filter(n => { const r = n.getBoundingClientRect(); if (r.width >= 43.5 && r.height >= 43.5) return false; { const b = getComputedStyle(n, '::before'); if (b.position !== 'absolute' || b.content === 'none') return true; return !(r.height + Math.abs(parseFloat(b.top)) * 2 >= 43.5 && r.width + Math.abs(parseFloat(b.left)) * 2 >= 43.5); } }).map(n => (n.getAttribute('aria-label') || n.textContent || n.className).trim().slice(0, 26) + ' ' + Math.round(n.getBoundingClientRect().width) + 'x' + Math.round(n.getBoundingClientRect().height))`);
+  const smallSettings = (root = '#settings-content') => js(`[...document.querySelectorAll('${root} button, ${root} a[href], ${root} input:not([type=hidden]):not([type=checkbox]):not([type=radio]), ${root} select, ${root} textarea, ${root} summary')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').filter(n => { const r = n.getBoundingClientRect(); if (r.width >= 43.5 && r.height >= 43.5) return false; { const b = getComputedStyle(n, '::before'); if (b.position !== 'absolute' || b.content === 'none') return true; return !(r.height + Math.abs(parseFloat(b.top)) * 2 >= 43.5 && r.width + Math.abs(parseFloat(b.left)) * 2 >= 43.5); } }).map(n => (n.getAttribute('aria-label') || n.textContent || n.className).trim().slice(0, 26) + ' ' + Math.round(n.getBoundingClientRect().width) + 'x' + Math.round(n.getBoundingClientRect().height))`);
   // The Bots pages (bot-*) read /api/bots/*, which the Bots fixture lanes answer only while botsLive is on.
   const botsLiveBefore = ctx.demoState.botsLive;
+  const botsPages = await js("document.documentElement.classList.contains('bots-v24')") ? { bots: 'bots', 'bot-voice': 'voice', 'bot-usage': 'usage', 'bot-housekeeping': 'usage', 'bot-computers': 'computers' } : {};
   for (const id of ids) {
     ctx.demoState.botsLive = (id === 'bots' || id === 'connections' || id.startsWith('bot-')) ? true : botsLiveBefore;  // Connections is one page with the bots' connections since 2026-11-17
     await js(`document.querySelector('.settings-nav-item[data-section="${id}"]').click()`);
+    // The Bots rows open the Bots settings page at their tab (bots_redesign, on by default since 2026-12-23): the same promises there.
+    if (botsPages[id]) {
+      await waitFor(`document.documentElement.dataset.view === 'botsSettings' && document.querySelector('.bv-rest-top [role=tab][aria-selected="true"]')?.dataset.view === '${botsPages[id]}' && !document.querySelector('.settings-mobile-page') && !document.querySelector('.bv-rest-col > .bv-quiet')`);
+      await delay(700);
+      ok(await noSideways() && await js("(() => { const n = document.querySelector('.bv-rest'); return n.scrollWidth <= n.clientWidth + 2; })()"), `Settings ${id} does not overflow sideways`);
+      ok(await js("document.querySelector('.bv-rest-col').textContent.trim().length > 20"), `Settings ${id} renders content`);
+      eq(await smallSettings('#view-content'), [], `Settings ${id} controls are 44px`);
+      await shot(`settings-${id}`);
+      await js("document.querySelector('.bv-rest-top .bv-page-back').click()");
+      await waitFor("document.documentElement.dataset.view === 'notes'"); await delay(500);
+      eq(await js("document.documentElement.dataset.view"), 'notes', `Back from Settings ${id} goes to the page Settings was opened over, and stays there`);
+      await openSettings('notes');
+      continue;
+    }
     await waitFor("document.querySelector('.settings-mobile-page').dataset.mobileView === 'page'");
     await delay(450);
     eq(await js("document.getElementById('settings-content').scrollWidth <= document.getElementById('settings-content').clientWidth + 2 && document.documentElement.scrollWidth <= innerWidth + 1"), true, `Settings ${id} does not overflow sideways`);
@@ -699,7 +716,7 @@ async function run(ctx) {
       ok(Math.abs((r.title.t + r.title.b) / 2 - (r.row.t + r.row.b) / 2) <= 1 && Math.abs(r.title.l - (r.row.l + (r.indent ? 52 : 0))) <= 1 && r.title.r <= r.row.r + 1 && r.align === 'left' && r.italic === 'italic' && /serif/i.test(r.family),
         `${label}: the serif italic title leads the top row on the left (beside the menu button on a top-level page): ${JSON.stringify(r)}`);
       ok(r.buttons.filter(b => !b.back).length <= 2, `${label}: at most two header actions`);
-      for (const b of r.buttons) ok(b.r - b.l >= 44 && b.b - b.t >= 44 && b.radius >= (b.b - b.t) / 2 && b.l >= r.row.l - 1 && b.r <= r.row.r + 1 && b.t >= r.row.t - 1 && b.b <= r.row.b + 1 && (b.back ? Math.abs(b.l - r.row.l) <= 1 : b.l >= r.title.r - 1), `${label}: round header buttons clear the title and stay in the top row: ${JSON.stringify(b)}`);
+      for (const b of r.buttons) ok(b.r - b.l >= 44 && b.b - b.t >= 44 && b.radius === 12 && b.l >= r.row.l - 1 && b.r <= r.row.r + 1 && b.t >= r.row.t - 1 && b.b <= r.row.b + 1 && (b.back ? Math.abs(b.l - r.row.l) <= 1 : b.l >= r.title.r - 1), `${label}: header buttons (the 12 px corner) clear the title and stay in the top row: ${JSON.stringify(b)}`);
     }
     ok(!r.first || r.first.t >= r.row.b - 0.5, `${label}: the first content starts below the top row: ${JSON.stringify(r.first)} row ${JSON.stringify(r.row)}`);
   };

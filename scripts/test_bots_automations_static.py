@@ -40,6 +40,9 @@ ROUTE_PATTERNS = [
     r"^/api/triggers(/\{\})?$",
     r"^/api/agents$",
     r"^/api/agents/\{\}/threads$",
+    r"^/api/front-desk/routine-preview$",  # the editor's "before you save" preview (flag kip_routine_preview)
+    r"^/api/tasks/\{\}/access-check$",  # a paused routine's "Check again" (2.4.0 field reports)
+    r"^/api/tasks/\{\}/allow-key$",  # the OK to run by itself on an API key, on the same card (services/key_consent.py)
 ]
 
 

@@ -19,6 +19,7 @@ if (!process.versions.electron) {
   process.exit(result.status ?? 1);
 }
 const { app, BrowserWindow, session } = require('electron');
+require('./electron-exit.cjs');   // an uncaught error fails the run instead of opening an error box
 const http = require('node:http');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');

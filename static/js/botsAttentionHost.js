@@ -12,6 +12,7 @@
 //
 // Everything comes from /api/bot-attention. The older /api/agents/inbox stays for
 // old callers; /api/notifications is device enrollment and is never used here.
+import { noticeDuringCall } from './callPrivacy.js';
 import { loadBotsCss } from './botsUi.js';
 import { motionMs } from './motionTokens.js';
 
@@ -23,9 +24,9 @@ const hasDom = typeof document !== 'undefined';
 
 export const KIND_LABELS = {
   question: 'Question', approval: 'Approval', review: 'Review', report: 'Report', done: 'Finished',
-  'turn-failed': 'Could not finish', 'routine-failed': 'Routine failed', 'routine-deferred': 'Routine delayed',
+  'model-hold': 'Waiting', 'turn-failed': 'Could not finish', 'routine-failed': 'Routine failed', 'routine-deferred': 'Routine delayed',
   incident: 'Incident', 'sign-in': 'Sign-in needed', 'delegation-settled': 'Handoff settled', mention: 'Mention',
-  spend: 'Spend', brief: 'Brief', 'missed-call': 'Missed call', message: 'Message',
+  spend: 'Spend', skill: 'Skill', brief: 'Brief', 'missed-call': 'Missed call', message: 'Message',
 };
 export const kindLabel = kind => KIND_LABELS[kind] || 'Update';
 
@@ -36,7 +37,7 @@ export const INBOX_SCOPES = [
   { value: 'all', label: 'All' },
   { value: 'done', label: 'Done' },
 ];
-export const KIND_ICONS = { question: 'message-square', approval: 'shield', review: 'eye', report: 'file-text', brief: 'sparkles' };
+export const KIND_ICONS = { question: 'message-square', approval: 'shield', review: 'eye', report: 'file-text', 'model-hold': 'plug', brief: 'sparkles', skill: 'book-open' };
 export const kindIcon = kind => KIND_ICONS[kind] || 'info';
 
 // The feed's filters: which notification kinds each one shows.
@@ -165,7 +166,7 @@ export function buildAnswers(questions = [], values = {}) {
 
 // A row's actions as buttons, in the order they are offered.
 export const ACTION_LABELS = {
-  reply: 'Reply', close: 'Close', approve: 'Approve', allow: 'Allow', deny: 'Deny', respond: 'Answer', skip: 'Skip', open: 'Open in chat',
+  reply: 'Reply', close: 'Close', approve: 'Approve', allow: 'Allow', deny: 'Deny', respond: 'Answer', skip: 'Skip', open: 'Open in chat', dismiss: 'Dismiss', save: 'Save', share: 'Share', undo: 'Undo',
 };
 export const hasAction = (row, action) => Array.isArray(row?.actions) && row.actions.includes(action);
 
@@ -176,6 +177,8 @@ export const SOURCE_LABELS = { 'kairos-runtime': 'Runtime event', 'kairos-run-ti
 export function entryLine(entry = {}) {
   const data = isPlainObject(entry.data) ? entry.data : {};
   const title = text(data.label) || text(data.name) || text(data.type) || text(data.kind) || 'Event';
+  // The model a bot picked for this run: "GPT mini · quick check" (core/runs.py; botsModelChoice.js).
+  if (data.kind === 'model_pick') return { title: `Used ${title}`, detail: text(data.detail), tone: 'ok', source: SOURCE_LABELS[entry.source] || 'Record' };
   const parts = [data.status, data.outcome, data.detail].map(text).filter(Boolean);
   const failed = data.ok === false || /fail|error/i.test(`${data.type || ''} ${data.status || ''} ${data.outcome || ''}`);
   return { title, detail: parts.join(' / '), tone: failed ? 'bad' : 'ok', source: SOURCE_LABELS[entry.source] || 'Record' };
@@ -206,6 +209,12 @@ export function h(tag, attrs = {}, children = []) {
 async function call(path, options = {}) {
   const { api } = await import('./api.js');
   return api(path, { toast: false, ...options });
+}
+// A report's own lines, without their list marks; and the same on one line, each kept apart (the server's snippet runs them together).
+export const reportLines = body => String(body || '').split(/\n+/).map(line => line.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean);
+export function reportOneLine(row, limit = 240) {
+  const line = reportLines(row.body || row.snippet).reduce((out, next) => (out ? `${out}${/[.!?:;,]$/.test(out) ? ' ' : ' · '}${next}` : next), '');
+  return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
 }
 export const post = (path, body) => call(path, { method: 'POST', body: JSON.stringify(body || {}) });
 export const get = path => call(path);
@@ -260,14 +269,15 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
         focusedSessionId: () => (document.hasFocus() ? document.querySelector('[data-bots-session-id]')?.dataset.botsSessionId || null : null),
         show: async note => {
           if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-          // The icon is the bot's own face in its needs-you pose (Kairos Mascot build spec), rasterized once per look.
+          // The icon is the bot's own face in the pose of the notice (Kairos Mascot build spec), rasterized once per look.
           let face = null;
           try {
             const [{ mascotPng }, { avatarSpec }, agents] = await Promise.all([import('./mascot.js'), import('./agentAvatar.js'), get('/api/agents')]);
             const agent = (Array.isArray(agents) ? agents : []).find(a => a.id === note.agentId);
-            face = await mascotPng(avatarSpec(agent || { id: note.agentId }), note.kind === 'needs_you' ? 'needs' : 'success', 64);
+            face = await mascotPng(avatarSpec(agent || { id: note.agentId }), module.noticePose(note.kind), 64);
           } catch { /* A notification without its face is still a notification. */ }
-          const shown = new Notification(note.title, { body: note.body, tag: `kairos-bot-${note.agentId}`, ...(face ? { icon: face } : {}) });
+          const text = await noticeDuringCall(note.title, note.body);   // "Call in progress" while a call is on
+          const shown = new Notification(text.title, { body: text.body, tag: `kairos-bot-${note.agentId}`, ...(face ? { icon: face } : {}) });
           shown.onclick = () => { window.focus?.(); const detail = clickNavigation(note); if (detail) document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail })); else openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
         },
       });
@@ -304,6 +314,12 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
   async function open(name, args = {}) {
     const spec = PANELS[name];
     if (!spec) return false;
+    // 2.4.0 as drawn (bots_redesign): Inbox, Notifications, Activity and Inspector are one page on the desktop, not a drawer.
+    // An item opened to be read (sourceId) still opens in the drawer, where its reading view and answer form are.
+    if (document.documentElement?.classList?.contains('bots-v24') && !args.sourceId && !window.matchMedia?.('(max-width: 768px)').matches) {
+      document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsInbox', attentionPanel: name, attentionArgs: args } }));
+      return true;
+    }
     if (state.name === name && JSON.stringify(state.args) === JSON.stringify(args)) return true;
     if (!state.name) state.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const token = ++state.token;

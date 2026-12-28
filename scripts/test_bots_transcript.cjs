@@ -23,8 +23,22 @@ const load = file => import(pathToFileURL(path.join(__dirname, '..', 'static', '
   assert.match(T.dayLabel(at(2025, 9, 1), NOW), /2025/, 'another year names the year');
   assert.equal(T.dayLabel(NaN, NOW), '');
 
+  // A message's time (clockTime.js keeps one formatter): what toLocaleTimeString writes, also after the time zone changes.
+  const { clockTime } = await load('clockTime.js');
+  const plainTime = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const zone = process.env.TZ;
+  for (const place of ['America/New_York', 'Asia/Kolkata', 'UTC']) {
+    process.env.TZ = place;
+    for (const ts of [0, at(2026, 7, 1, 0, 5), at(2026, 12, 31, 23, 59), NOW + .7, NaN]) assert.equal(clockTime(ts), plainTime(ts), `${place} ${ts}`);
+  }
+  if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+
   // A reply that failed before any text names the bot and the reason, never an empty bubble.
   assert.equal(T.failedReplyText({ failure_kind: 'rate_limited' }, 'Ada'), 'Ada could not answer. The model is busy right now.');
+  assert.equal(T.failedReplyText({ failure_kind: 'rate_limited', failure_limit: { resets_at: null } }, 'Ada'), 'Ada could not answer. Its model reached its usage limit.');
+  assert.match(T.failedReplyText({ failure_kind: 'rate_limited', failure_limit: { resets_at: NOW + 3600 } }, 'Ada'), /^Ada could not answer. Its model reached its usage limit, which resets (at|.+ at) .+\.$/);
+  assert.equal(T.failedReplyText({ failure_kind: 'request_error', failure_text: 'a.json is in use by another program.' }, 'Ada'),
+    'Ada could not answer. a.json is in use by another program.');
   assert.equal(T.failedReplyText({ failure_kind: 'request_error' }, 'Ada'), 'Ada could not answer. The request could not be sent to the model.');
   assert.equal(T.failedReplyText({ failure_kind: 'model_error' }), 'The bot could not answer. The model stopped with an error.');
 
@@ -286,5 +300,18 @@ const load = file => import(pathToFileURL(path.join(__dirname, '..', 'static', '
   assert.deepEqual(kept.ids(), ['att-1', 'att-2'], 'draft attachment IDs come back ready');
   const full = F.createUploader({ upload: async () => ({ id: 'y' }), initialIds: Array.from({ length: 10 }, (_, i) => `i${i}`) });
   assert.equal((await full.add([{ name: 'z', type: 'text/plain', size: 3 }])).length, 1, 'ten is the cap');
+  // Export: the server answers both kinds as JSON (services/bot_chat_service.py export). The Markdown file is its text, never the answer around it.
+  const files = [], clicked = [];
+  global.document = { createElement: () => ({ setAttribute(k, v) { this[k] = v; }, append() {}, remove() {}, click() { clicked.push([this.href, this.download]); } }), body: { append() {} } };
+  URL.createObjectURL = blob => `blob:${files.push(blob)}`; URL.revokeObjectURL = () => {};
+  const conversation = { format: 'json', bot: 'Nora', title: 'Plan', messages: [{ role: 'user', content: 'Hi "you"' }] }, words = '# Plan\n\n**You** 2026-12-23 09:00\n\nHi "you"\n';
+  const fetcher = async url => new Response(JSON.stringify(url.endsWith('format=json') ? conversation : { format: 'markdown', bot: 'Nora', title: 'Plan', text: words }), { headers: { 'Content-Type': 'application/json' } });
+  await S.downloadExport('s1', 'markdown', { fetcher }); await S.downloadExport('s1', 'json', { fetcher });
+  assert.deepEqual(clicked, [['blob:1', 'conversation.md'], ['blob:2', 'conversation.json']]);
+  assert.equal(await files[0].text(), words); assert.deepEqual(JSON.parse(await files[1].text()), conversation);
+  await assert.rejects(S.downloadExport('s1', 'markdown', { fetcher: async () => new Response('{}') }), /export/i, 'an answer without the text saves nothing');
+  assert.equal(clicked.length, 2);
+  delete global.document;
+
   console.log('PASS: bots transcript rows, windowing, follow, folding, announcements, search landing and attachments.');
 })().catch(error => { console.error(error); process.exit(1); });

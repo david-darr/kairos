@@ -182,7 +182,11 @@ Each is the stricter of the choices that were open.
 
 A locked caller gets `429` with `Retry-After` before the password is looked at, so a locked try can never be the
 right guess and adds to neither count. A wrong two-step code counts. A missing one does not: the sign-in page
-sends the password alone first and shows the code field on that answer. A right sign-in clears nothing, so holding
+sends the password alone first and shows the code field on that answer. A wrong recovery code (`recovery_code`, sent in
+place of `totp_code`; host feature `two_step_signin`) counts as a wrong two-step code, here, at `/api/phone/desktop/sign-in`
+and at `/api/auth/reauth` with `purpose: "pairing"`, the confirmation that pairing asks for. It is looked at only after the
+right password, and is spent once. A confirmation made with one opens `/api/phone/pair/start` and nothing else, and the code
+that makes pairs an iPhone only: a Mac claiming it gets `403`. A right sign-in clears nothing, so holding
 one valid account buys no guesses at another. A restart clears the counts.
 
 Not changed here: session cookies are still not marked `Secure`, and the "current password" checks on
@@ -203,9 +207,16 @@ The desktop holds no Apple key and never talks to Apple. A paired phone's regist
 `devices` table and outbox Web Push uses (`core/mobile_activity.py`), so every notification kind, the preferences,
 expiry, coalescing and every check at send time (still paired, the chat is the owner's, the ring is still ringing,
 the permission is still waiting) apply to it unchanged. Only the last hop differs: `services/mobile_notifications.py`
-posts to the Kairos push relay at the address in settings (`phone_push_relay_url`).
+posts to the Kairos push relay (`phone_push.relay_url`).
 
-- **No relay address: nothing is queued for a phone and nothing is sent**, including the "forget this phone" calls.
+- **Which relay.** `phone_push_relay_url` is an admin's own address, `"off"`, or unset. Unset is the relay Kairos runs
+  (`phone_push.DEFAULT_RELAY`) while the host feature `phone_push_default` is on, and no relay while it is off. A saved
+  address that would not pass the check is off, never the default. `GET /api/phone/push/relay` (admins) answers `url`
+  (the admin's own, or `""`), and with the feature on also `mode` (`default`, `own`, `off`) and `default_available`;
+  `PUT` takes `mode` and `url` (without `mode`: an address is `own`, an empty one is `off`). With the feature on, each
+  phone in `GET /api/phone/devices` has `notifications`: `on`, `off`, `not_allowed` (no push token sent yet) or
+  `refused` (the relay did not take its token). `KAIROS_DEFAULT_PUSH_RELAY` replaces the default for one process.
+- **No relay: nothing is queued for a phone and nothing is sent**, including the "forget this phone" calls.
 - **Registration with the relay is lazy.** `push/register` only stores the tokens here. The first time a push is
   due, the desktop calls `POST /v1/installs` and keeps the `install_id` and the `secret`; the secret is encrypted
   with the install key (`core/secret_storage.py`), never logged, never returned by any route. New tokens are sent
@@ -238,7 +249,8 @@ posts to the Kairos push relay at the address in settings (`phone_push_relay_url
 | chat needs a permission (`permission`) | alert `approval` (`approval`) |
 | chat asks a question (`permission`, kind question) | alert `question` (`needs_you`) |
 | chat failed (`failed`) | alert `workFailed` (`needs_you`) |
-| bot needs you (`bot_needs_you`) | alert `question` (`needs_you`) |
+| bot needs you, or needs a sign-in (`bot_needs_you`) | alert `question` (`needs_you`) |
+| a bot's failure with no chat run behind it, or a step nobody could be asked about (`failed`) | alert `workFailed` (`needs_you`), opens the bot, no run to try again |
 | bot results (`bot_results`) | alert `workDone` (`done`) |
 | a bot rings (`bot_call`) | `ring` with `ring_id`, `expires_at`, `who`; once, not the browser's three |
 | a ring ended (`bot_call_end`) | nothing yet (see below); the phone asks `GET /api/rings/{id}` |
@@ -380,6 +392,45 @@ never answers in words. To answer in words:
 
 Tests: `scripts/test_text_controls.py`, `scripts/test_text_controls_phone.py`.
 
+## Phone Chats (2.4.0, 2026-12-19)
+
+The reads and one link the redesigned iPhone Chats screens need (`kairos-ios` branch `claude/ios-chats-build`).
+`routes/phone_chats_routes.py`; tests `scripts/test_phone_chats_routes.py`. Every route is the signed-in account's own
+(owner from the session or the phone's token, never from the request), answers `Cache-Control: no-store`, is
+`REMOTE_ACCOUNT` in `core/route_access.py`, and answers `404` while its host feature (in `server.features`) is off.
+Another account's chat: `404`. Times are Unix seconds.
+
+| Route | Feature | Answer |
+|---|---|---|
+| `GET /api/chat-bot/bots` | `chat_bot` | Admins only (`403` otherwise). A paired device gets `{bots: [{id, name, color, avatar, avatar_image, mascot, mascot_expression}]}`, a picture's fields only where set; the job, model and state are in `GET /api/agents`. Send `Content-Type: application/json`. A device may also read `GET /api/chat-bot/bots/{id}/chats` (the chats the bot answers in) and `GET /api/chat-bot/chats/{id}/access?bot_id=` (what it can reach there), read only, since 2026-12-24; an older desktop answers `403`. Changing a bot's access stays closed to a device. |
+| `POST /api/chat/live` with `replace_from` | `chat_bot` (`replace_from: true` in `GET /api/chat-bot/chats/{id}`) | The number of the chat's newest question: it and its reply are replaced by this turn in one request. `409` when the chat has changed or a reply is running; refused for any reason, the old reply is still there. Once accepted, the question is saved in its place at once, so a Stop or an error before the reply begins leaves the question, as with any message. Not for a bot's own conversation. |
+| `GET /api/sessions/{id}/workspace/summary` | `phone_chats_reads` | `{folder, kind, branch, files_changed, folders}`. `folder` is the display name only (the folder's own name, `Vault`, `Generated files`), never the path; `kind` is `folder`, `vault`, `generated` and so on; `files_changed` counts the files this chat changed in every root; `folders` how many roots. `workspace/roots` (with paths) stays desktop only. |
+| `GET /api/sessions/{id}/workspace/website` | `phone_chats_reads` | Admins only (`403` otherwise, as on the desktop). `{running, ready, desktop, app_name, started_at, exit_code, preview}`. `preview` is the path to open (`/api/sessions/{id}/workspace/website/preview/`) while the site is up, is not a desktop app and `phone_website_preview` is on; `null` otherwise. Never the computer's own address. Start, restart and stop stay desktop only. |
+| `GET /api/sessions/{id}/workspace/website/preview/{path}` | `phone_website_preview` | The site's answer for `/{path}?{query}`, fetched from `127.0.0.1` on the port Kairos started it on. GET only (`405` otherwise); a paired phone's token only (`403` for a browser session); `409` while the site is not up; `413` over 25 MB; `502` when it does not answer. Passes only `content-type`, `content-language`, `last-modified`, `etag` and `location` (a redirect to the site's own address is rewritten into the preview path); never its cookies or CORS headers. Always `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads` (no `allow-same-origin`): the site runs as an opaque origin and never as Kairos. The phone loads it through a custom URL scheme handler that adds its `Authorization` header to every subresource request and maps the scheme's root to the preview path (absolute paths such as `/assets/app.js` then resolve inside the preview). |
+| `POST /api/mcp-connectors/{id}/reconnect` | `phone_connector_reconnect` | `{connector: {id, name, account_label}, signed_in, sign_in_url}` for one of the account's own OAuth connector accounts: the link adding it makes (`_added()` in `routes/connectors_page_routes.py`). `signed_in: true` and no link when its stored sign-in still works. Not OAuth: `400`. Unknown or another account's: `404`. Recorded in the permissions audit trail. Every other write under `/api/mcp-connectors` stays desktop only. |
+| `GET /api/chat/suggestions` | `phone_chats_reads` | `{suggestions: [{kind, text, at, session_id or event_id}]}`, at most three, no model asked: the person's next timed calendar event in the coming day (`kind: calendar`, "Get ready for ..."), then the chats they worked in this week, newest first (`kind: chat`, "Pick up ..."). Untitled chats, Forge chats and empty chats are left out. May be fewer than three. |
+| `GET /api/sessions/{id}/context/compact-estimate` | `phone_chats_reads` | `{available, estimated, percent_now, percent_after, used_tokens, tokens_after, capacity_tokens, can_compact}`; `{available: false}` while the chat has no measured occupancy. An estimate: the measured tokens, less what compacting folds and the summary it replaces (characters over four), plus a summary of a tenth of that (2,000 to 24,000 characters). `can_compact: false` (and `percent_after` = `percent_now`) when there is not enough new conversation to fold. |
+| `GET /api/sessions/{id}/limit` | `phone_chats_reads` | `{limited, endpoint_id, name, resets_at, switch_to: [{endpoint_id, name, kind, model, same_kind, near_limit, shared}]}`. `limited` when the chat's model connection is blocked or its last reply failed on a usage limit. `resets_at`: when the blocked window resets, else the soonest window reset, else `null`. `switch_to`: up to four of the account's other connections that are not blocked, another sign-in of the same kind first, then those not near their limit. Readings are the usage rings' cached ones. Switching is the existing model change. |
+| `GET /api/sessions/{id}/phone/library` | `phone_chat_files` | `{files: [{id, name, origin, url, size, exists, at}], images: [{id, url, at}], drafts: [{id, title, type, updated, url, versions}]}`, each list at most 200. Read only and the chat owner's only (another account's chat: `404`; the same check the workspace reads make). It names things and gives the address of the route that already opens each, and serves nothing itself: a file opens through `url` (`/chat-files/...` or a generated link), an image through `/api/chat/images/{session}/{id}`, a draft (a document or app made in the chat) through `/makes/{id}`, so every open keeps its own authorization. `REMOTE_ACCOUNT`. |
+| `GET /api/home/words` | `phone_chats_reads` | `{headings, placeholders, greetings: [{from_hour, text}]}`. A heading `{greeting}` is replaced by the `text` of the last entry whose `from_hour` is at or before the phone's local hour. The list lives in `core/home_words.py`; the desktop's copy is `static/js/homeWords.js`, and the suite fails when the two differ. |
+
+**Step times** (`step_times`): live `tool_step` packets carry `started_at` (`ended_at: null` on `phase: started`) and
+`started_at` and `ended_at` on `phase: finished`; a saved reply's `work.steps[]` carry `started_at` and `ended_at`
+(`null` for a call that never finished). Off: neither field.
+
+Known gap: the reconnect link's return address is the desktop's own (`http://127.0.0.1:.../api/integrations/oauth/callback`,
+desktop only), the same as when the link is made on the computer. Opened in Safari on the phone, the provider's sign-in
+works but its last step cannot reach the desktop, so the phone should say "Finish on your computer" or open it there.
+Finishing on the phone needs a return address through the paired address, a separate security decision.
+
+**What a connected app returned** (`chat_app_results`, on; an app's own page: `chat_app_pages`, off): a reply carries `app_results`,
+the live feed `app_result` and `app_result_saved`, and `/api/app-results/...` has the rest, for a phone's token as for the
+desktop page. The record, packets, routes and what a page may do: `specs/connector-results.md`. A file opens at
+`/api/chat/artifacts/content` like any chat file. An app's page has not been tried on an iPhone. With `connector_paid_calls` (on) a
+permission request for a paid call also has `app`, `makes`, `price`, `files` and `from_page`, with the choices "once" and "reject" only;
+show the price, or "price unknown" when `price.amount` is null. A phone that does not know these fields shows the card as before: its
+description says the same in words.
+
 ## Where the desktop differs from PHONE-API.md
 
 1. **Desktop-only routes** (decision 11). The contract says a token has "the same rights as that account's browser
@@ -424,6 +475,40 @@ a change to the relay or the phone, not to the desktop, which already builds the
     re-register on each retry. The desktop retries a push at most five times, so this is bounded.
 11. The install id is part of the request address, so it appears in `httpx`'s request log lines. It is an
     identifier, not a secret: requests still need the signature.
+
+## Restart to update from the iPhone (host feature `phone_update_restart`, off; also needs `remote_update`)
+
+A device token is refused by `/api/update/status` and `/api/update/restart`, and it has no browser session for `/api/auth/reauth`
+to tie a proof to. So the iPhone app has its own address, for an admin account's paired iPhone only (not a Mac's or another
+desktop's token). `features.phone_update_restart` in the server's description says whether it is there.
+
+- `GET /api/phone/update` answers `{enabled: true, current, ready, requested, busy, two_step}`. `ready` is the downloaded version
+  or `null`; `requested` a restart already asked for, or `null`; `busy` a list of plain phrases; `two_step` whether to ask for a code.
+- `POST /api/phone/update` takes `{version, password, totp_code?}`: `version` is the `ready` value the person saw, `password` the
+  account's own, `totp_code` when `two_step` is true. It answers `{ok: true, version}`; Kairos then closes, updates and opens again.
+- `403` with a sentence: a wrong password or code (the answer never says which), or not an admin's iPhone. `404`: off. `409` with a
+  sentence: nothing downloaded, the version changed, or work is going on; no try is spent. `422`: the password is missing.
+  `429` with `Retry-After`: too many wrong tries, counted together with the browser's `/api/auth/reauth`.
+
+The password is asked every time and is not kept. The app must not store it, and must send it only in the body.
+
+## The connector card on the iPhone (host feature `connector_grants_on_phone`, on; also needs `connector_grants_from_chat`)
+
+A chat message `{type: "connector_grant", connector_grant: {batch_id, ...}}` is a card that gives tasks or bots connectors.
+`/api/connector-grants` is refused to every device token, so the iPhone app has its own address, for the paired iPhone of the
+account the card belongs to (not a Mac's or another desktop's token, not a browser session).
+`features.connector_grants_on_phone` in the server's description says whether it is there. The app must draw the whole card
+(every row, its level and its notes) before it offers Allow.
+
+- `GET /api/phone/connector-grants/{batch_id}` answers `{id, state, items, answered_on?, undone_on?}`; `state` is `preview`,
+  `applied`, `undone` or `cancelled`; an item is `{kind, name, added, before, level?, notes?, result?}`. `answered_on` and
+  `undone_on` are words that follow the state: "Applied" + "on Ana's phone".
+- `POST .../{batch_id}/apply` is sent twice, as every approval that lasts (see "A standing approval" above): the first answer
+  is `428` with `{detail, code: "confirm_required", confirm}` and nothing is allowed yet; the same call with the body
+  `{"confirm": "<that code>"}` allows it and answers the record. A code is for one card and one phone, works once and lasts 90
+  seconds; a wrong or late one gets `428` with a new code. The app sends the second call only for the person's own press of Allow.
+- `POST .../{batch_id}/cancel` and `/undo` take no body, go through at once and answer the same record.
+- `403`: not a paired iPhone. `404`: off, or not this account's card. `409` with a sentence: answered already; read it again.
 
 ## Not verified
 

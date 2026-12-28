@@ -5,6 +5,7 @@ before commit before the model starts and an after commit even if it fails.
 No Git executable is needed in the packaged app.
 """
 import asyncio
+import collections
 import difflib
 import hashlib
 import hmac
@@ -15,7 +16,6 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import tempfile
 import threading
 import time
 import uuid
@@ -26,6 +26,7 @@ from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 
 from core import git_read
+from core.atomic_io import temp_beside
 from core.constants import BASE_DIR, DATA_DIR
 from core.vault import resolve_vault_dir
 from services import confined_files
@@ -63,7 +64,17 @@ INDEX_MAX_ENTRIES = 1_000_000
 STALL_SECONDS = 120  # a maintenance scan that has not finished one file in this long is abandoned
 EVENT_MAX_BYTES = 256 * 1024 * 1024
 PARTIAL_FIRST = 64  # a cold warmup shares what it has read after this many files, then at double that, and so on
-SCAN_GRACE = 2.0  # at shutdown, how long a scan gets to notice the stop before it is abandoned
+VAULT_WARM_DELAY = 8.0  # after startup: at 1 s it slowed the window opening by 0.2 s (bench_felt_speed --only open, 2026-12-22)
+SCAN_GRACE = 2.0  # at shutdown and at Stop, how long a scan gets to notice before it is left behind
+SAY_AFTER = 3.0  # a turn whose folders take longer than this to read says so in the chat (WAITING)
+READERS = 8  # files read at the same time by all first readings of a folder together (_Readers)
+READERS_BEHIND = 2  # by one that runs in the background
+READ_AHEAD_FROM = 64  # a folder with fewer files is read one file after another
+READ_AHEAD_FILES = 256  # how far the readers go ahead of the scan
+READ_AHEAD_SIZE = 1024 * 1024  # a larger file is left to the scan, one at a time: the wait for it is its size, not its opening
+READER_LOOKS = 0.01  # a reader with nothing to do looks for a name this often; it is ended by `over`, never by this time
+AHEAD_DELAY = 1.0  # a chat opened and left again within this time does not have its folder read ahead
+_FILETIME_EPOCH = 116_444_736_000_000_000  # 1970-01-01 in Windows ticks of 100 ns
 _OID = re.compile(r"[0-9a-f]{40}")
 # name -> (size, mtime_ns, change_ns, usn, (device, inode), blob id)
 _Entries = dict[str, tuple[int, int, int, int, tuple[int, int], str]]
@@ -84,6 +95,7 @@ class _Watch:
     repo: Path
     index: _Index | None
     retry_at: float = 0
+    used: bool = False  # by a turn, or read at the start: only then is it read whole again every ten minutes
     generation: int = 0  # bumped on every publication; the index file holds `saved_generation`
     saved_generation: int = 0
     save_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -92,7 +104,9 @@ class _Watch:
 _watches: dict[Path, _Watch] = {}
 _cache_lock = threading.Lock()
 _source_claim: tuple[Path, threading.Event] | None = None
+_vault_claims: dict[Path, threading.Event] = {}  # vaults being read ahead of the first turn; a turn takes over
 _turn_lock = threading.Lock()
+_reading = threading.BoundedSemaphore(READERS)
 _active_roots: dict[str, list[int]] = {}  # active count and number of turns started on this root
 _active_turns: dict[str, tuple[str, int, bool]] = {}
 # Files whose cached blob id a full re-read proved wrong although every stamp matched: (repo -> name -> epoch).
@@ -102,6 +116,12 @@ _corrections: dict[Path, dict[str, int]] = {}
 _interrupt: ContextVar = ContextVar("checkpoint_interrupt", default=None)
 _heartbeat: ContextVar = ContextVar("checkpoint_heartbeat", default=None)
 _verified_prefixes: ContextVar = ContextVar("checkpoint_verified_prefixes", default=None)
+_given_up: ContextVar = ContextVar("checkpoint_given_up", default=None)  # set (threading.Event) when the turn being started was stopped
+WAITING: ContextVar = ContextVar("checkpoint_waiting", default=None)  # f(source, is it waiting): who is told that a turn waits for its folders
+_reading_ahead: ContextVar = ContextVar("checkpoint_reading_ahead", default=False)
+_ahead: tuple | None = None  # (when asked, account, folder, bot): the one folder to read ahead next
+_ahead_now: tuple | None = None  # ((account, folder, bot), Event): the one being read ahead
+_ahead_read: set[tuple] = set()  # (store, account, folder) read ahead, or by a turn that took over, since the start
 _mac_cache: bytes | None = None
 _mac_failed = False
 _worker_active = False  # while maintain() runs it writes the indexes, so a turn does not
@@ -171,9 +191,13 @@ def _atomic_write(path: Path, data: bytes, *, same_if_present: bool = False, sec
         path = _secure(path.parent, create=True) / path.name
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(data)
-        name = tmp.name
+    handle, name = temp_beside(path, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as tmp:
+            tmp.write(data)
+    except BaseException:
+        _discard(name)
+        raise
     for attempt in range(10):
         try:
             os.replace(name, path)
@@ -394,13 +418,26 @@ def _files(root: Path, opened, policy):
             continue
 
 
+def _object_folders(objects: str) -> set[str]:
+    """The id-prefix folders in an objects folder the caller has just verified (_secure): real folders only, never
+    a link or a junction, from the one listing."""
+    try:
+        with os.scandir(objects) as listing:
+            return {entry.name for entry in listing if entry.is_dir(follow_symlinks=False)
+                    and not getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400}
+    except OSError:
+        return set()
+
+
 def _blob_stored(stored: dict[str, set[str]], objects: str, oid: str) -> bool:
     """Whether the blob file exists, from one directory listing per id prefix per snapshot."""
     names = stored.get(oid[:2])
     if names is None:
+        if "" not in stored:
+            stored[""] = _object_folders(objects)
         try:
-            names = set(os.listdir(_secure(Path(objects) / oid[:2])))
-        except (OSError, ValueError):
+            names = set(os.listdir(os.path.join(objects, oid[:2]))) if oid[:2] in stored[""] else set()
+        except OSError:
             names = set()
         stored[oid[:2]] = names
     return oid[2:] in names
@@ -417,18 +454,26 @@ def _change_ns(stream, info) -> int:
     except (OSError, ValueError):
         return 0
     ticks = int.from_bytes(raw[24:32], "little")
-    return (ticks - 116_444_736_000_000_000) * 100 if ticks > 116_444_736_000_000_000 else 0
+    return (ticks - _FILETIME_EPOCH) * 100 if ticks > _FILETIME_EPOCH else 0
 
 
 def _usn(stream) -> int:
-    """The file's current NTFS USN from the open handle (FSCTL_READ_FILE_USN_DATA), which the change journal
-    assigns and user mode cannot set; 0 where there is none (POSIX, no journal, other file systems)."""
-    global _device_io
+    """See `_handle_usn`; 0 off Windows."""
     if os.name != "nt":
         return 0
     try:
-        import ctypes
         import msvcrt
+        return _handle_usn(msvcrt.get_osfhandle(stream.fileno()))
+    except (OSError, ValueError):
+        return 0
+
+
+def _handle_usn(handle) -> int:
+    """The file's current NTFS USN from the open handle (FSCTL_READ_FILE_USN_DATA), which the change journal
+    assigns and user mode cannot set; 0 where there is none (POSIX, no journal, other file systems)."""
+    global _device_io
+    try:
+        import ctypes
         from ctypes import wintypes
         if _device_io is None:
             function = ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl
@@ -437,7 +482,7 @@ def _usn(stream) -> int:
                                  wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
             _device_io = function
         buffer, returned = ctypes.create_string_buffer(256), wintypes.DWORD()
-        if not _device_io(msvcrt.get_osfhandle(stream.fileno()), 0x900EB, None, 0, buffer, len(buffer),
+        if not _device_io(handle, 0x900EB, None, 0, buffer, len(buffer),
                           ctypes.byref(returned), None):
             return 0
         raw = buffer.raw[:returned.value]
@@ -604,9 +649,15 @@ def _corrected_since(repo: Path, epoch: int) -> set[str]:
 def _snapshot(root: Path, *, identity=None, interrupted=None, rehash=False):
     if interrupted is None:
         with _cache_lock:
-            claim = _source_claim
+            claim, vault = _source_claim, _vault_claims.get(root)
+        if vault is not None:
+            vault.set()
         if claim is not None and root == Path(BASE_DIR).resolve() and claim[0] == store():
             claim[1].set()
+        if (given_up := _given_up.get()) is not None:
+            interrupted = given_up.is_set
+            if interrupted():
+                return None
     elif interrupted():
         return None
     with confined_files.anchor(root) as opened:
@@ -642,6 +693,48 @@ class _Walker:
         self.policy = None
         # (requested name, actual name, handle, path, posix prefix, ExitStack, normalized path, (dev, ino))
         self.chain = []
+        self.device = None  # the root's volume: with no reparse point on the way, every file below is on it
+
+    def unchanged(self, name, cache, before_ns):
+        """(recorded name, cache row) when the file is provably the one the cache holds, else None and the caller
+        opens it in full. Windows only. The same verified directory, the same handle-relative open and the same
+        checks as `file`, and the same stamp (size, both times, USN, volume and file ID, all from this one handle),
+        read in two calls and without the second handle and stream that only reading the bytes needs."""
+        if os.name != "nt" or not cache:
+            return None
+        win = confined_files.win
+        if self.device is None:
+            try:
+                self.device = int.from_bytes(win.info(self.opened.handle, 18, 24)[:8], "little")
+            except OSError:
+                self.device = -1  # no FILE_ID_INFO here: every file is opened in full
+        *dirs, leaf = name.split("/")
+        if self.device < 0 or len(name) > 1024 or leaf.casefold() in SKIP_DIRS:
+            return None
+        confined_files.components(leaf)
+        self._locate(dirs)
+        handle, _, prefix, expected = self._here()
+        child = win.child(handle, leaf, False)
+        try:
+            found = win.stat_info(child)
+            if found is None or found[4] & 0x450:  # a link, a device or a folder
+                return None
+            parent, actual = os.path.split(win.canonical(child))
+            if os.path.normcase(parent) != expected:
+                return None  # the directory moved, or another hard link's name
+            hit = cache.get(prefix + actual)
+            if hit is None:
+                return None
+            file_id, written, changed, size, _ = found
+            written, changed = (written - _FILETIME_EPOCH) * 100, (changed - _FILETIME_EPOCH) * 100
+            if (not file_id or changed <= 0 or max(written, changed) >= before_ns or hit[0] != size or hit[1] != written
+                    or hit[2] != changed or hit[4] != (self.device, file_id) or hit[3] != _handle_usn(child)):
+                return None
+            if actual != leaf:
+                confined_files.components(actual)
+            return prefix + actual, hit
+        finally:
+            win.close(child)
 
     def close(self):
         self._truncate(0)
@@ -752,15 +845,112 @@ class _Walker:
         return child, leaf, True
 
 
+class _Readers:
+    """Reads the files of a first scan a little ahead of it, several at once, and keeps nothing. Windows hands a file over
+    slowly the first time it is read (the virus scanner looks at it: 8 ms for a small one) and at once after that. The scan
+    itself is unchanged: it opens, checks, reads and stores every file on its own, one after another, so what it finds
+    does not depend on this. Each reader has its own _Walker on its own handle to the root, with the same checks. At most
+    READERS files are open here at a time, for all scans together, each no larger than READ_AHEAD_SIZE. A file that has no
+    room left in the folder's MAX_TOTAL is not read here either. Without a thread to spare the scan goes on alone.
+
+    A reader waits for nothing but `over`, which close() sets, and looks for its next name or its turn in between. It must
+    never wait on something several share, with a time limit or without: one that is missed there stays, and holds the folder
+    open, until Kairos closes (queue.SimpleQueue on Python 3.12 did that)."""
+
+    def __init__(self, root, identity, policy, stopped, known, count):
+        self.root, self.identity, self.policy, self.stopped, self.known = root, identity, policy, stopped, known
+        self.names: collections.deque = collections.deque()
+        self.over, self.passed = threading.Event(), 0     # `passed`: how many names the scan has taken
+        self.room = MAX_TOTAL       # what the scan can still keep of this folder; it says so before each file
+        self.threads = [threading.Thread(target=copy_context().run, args=(self._read,), name="checkpoint-reader", daemon=True)
+                        for _ in range(count)]
+
+    def ahead(self, names):
+        """The same names in the same order, each told to the readers before the scan gets to it."""
+        waiting = collections.deque()
+        for place, name in enumerate(names):
+            if place == READ_AHEAD_FROM:
+                self._start()
+            if place < READ_AHEAD_FROM or not self.threads:
+                self.passed += 1
+                yield name
+                continue
+            waiting.append(name)
+            self.names.append((place, name))
+            if self.stopped():
+                break       # the scan looks at the same thing with the next name
+            if len(waiting) >= READ_AHEAD_FILES:
+                self.passed += 1
+                yield waiting.popleft()
+        while waiting:
+            self.passed += 1
+            yield waiting.popleft()
+
+    def _start(self):
+        for place, thread in enumerate(self.threads):
+            try:
+                thread.start()
+            except RuntimeError as exc:     # the system has none left: go on with those that run, or with none
+                logger.warning("only %d checkpoint readers started: %s", place, exc)
+                self.threads = self.threads[:place]
+                return
+
+    def _read(self):
+        try:
+            with confined_files.anchor(self.root) as opened:
+                if opened.identity != self.identity:
+                    return
+                walker = _Walker(opened)
+                walker.policy = self.policy
+                try:
+                    while not self._ended():
+                        try:
+                            place, name = self.names.popleft()
+                        except IndexError:
+                            self.over.wait(READER_LOOKS)
+                            continue
+                        name = name.replace("\\", "/")
+                        if place >= self.passed and self.room > 0 and not self.known(name):
+                            self._one(walker, name)
+                finally:
+                    walker.close()
+        except (OSError, ValueError):
+            pass    # the scan meets the same and says it
+
+    def _one(self, walker, name):
+        while not _reading.acquire(blocking=False):
+            if self._ended():
+                return
+            self.over.wait(READER_LOOKS)
+        try:
+            with walker.file(name) as (_, handle, info):
+                if info.st_size <= min(READ_AHEAD_SIZE, self.room):
+                    handle.read(info.st_size + 1)
+        except (OSError, ValueError):
+            pass
+        finally:
+            _reading.release()
+
+    def _ended(self) -> bool:
+        return self.over.is_set() or self.stopped()
+
+    def close(self):
+        """A reader is between two small files, so this is short; one that hangs in the filesystem is left to itself."""
+        self.over.set()
+        until = time.monotonic() + 1
+        for thread in self.threads:
+            if thread.is_alive():
+                thread.join(max(0.0, until - time.monotonic()))
+
+
 def _snapshot_open(root, opened, interrupted, rehash):
     walker = _Walker(opened)
-    try:
-        return _snapshot_scan(root, opened, interrupted, rehash, walker)
-    finally:
-        walker.close()
+    with ExitStack() as closing:
+        closing.callback(walker.close)
+        return _snapshot_scan(root, opened, interrupted, rehash, walker, closing)
 
 
-def _snapshot_scan(root, opened, interrupted, rehash, walker):
+def _snapshot_scan(root, opened, interrupted, rehash, walker, closing):
     from core import accounts
     account = accounts.effective_account()
     privacy = confined_files.private_guard(account)
@@ -779,6 +969,7 @@ def _snapshot_scan(root, opened, interrupted, rehash, walker):
     watch = _watch(repo, root, opened.identity, account)
     start_ns = time.time_ns()
     with _cache_lock:
+        watch.used = watch.used or not (rehash or _reading_ahead.get())
         previous = watch.index
     full = rehash or previous is None
     cache = {} if full else previous.entries
@@ -807,9 +998,19 @@ def _snapshot_scan(root, opened, interrupted, rehash, walker):
         return None
 
     box = _heartbeat.get()
-    for name in _files(root, opened, policy):
+    names, readers = _files(root, opened, policy), None
+    if share and READERS and not os.fspath(opened.path).startswith("\\\\"):     # a network folder: read once, not twice
+        def known(name):
+            live = watch.index
+            return name in cache or (live is not None and name in live.entries)
+        readers = _Readers(root, opened.identity, policy, stopped, known, READERS if box is None else READERS_BEHIND)
+        names = readers.ahead(names)
+        closing.callback(readers.close)
+    for name in names:
         if box is not None:
             box["beat"] = time.monotonic()
+        if readers is not None:
+            readers.room = MAX_TOTAL - total
         if stopped():
             publish_partial()
             _save_soon(repo, watch)
@@ -819,6 +1020,14 @@ def _snapshot_scan(root, opened, interrupted, rehash, walker):
             next_share *= 2
         path = os.path.join(root_str, name)
         try:
+            known = walker.unchanged(name.replace("\\", "/"), cache, start_ns - RACY_NS)
+            if (known is not None and known[1][0] <= min(MAX_FILE, MAX_TOTAL - total)
+                    and _blob_stored(stored, objects, known[1][5])):
+                posix, hit = known
+                total += hit[0]
+                manifest[posix] = hit[5]
+                fresh[posix] = hit
+                continue
             with walker.file(name.replace("\\", "/")) as (posix, handle, info):
                 size = info.st_size
                 cap = min(MAX_FILE, MAX_TOTAL - total)
@@ -843,7 +1052,7 @@ def _snapshot_scan(root, opened, interrupted, rehash, walker):
                     if source is not None and (shared is None or source.verified_ns < shared.verified_ns):
                         shared = source
                     continue
-                body = handle.read(cap + 1)
+                body = confined_files.read_capped(handle, cap)
                 if len(body) > cap:
                     skipped.append(posix)
                     continue
@@ -1049,6 +1258,104 @@ def warm_source(stop: threading.Event) -> None:
                 _source_claim = None
 
 
+def warm_vaults(stop: threading.Event) -> None:
+    """Read each account's vault once after startup, so the first message does not wait for it: 1,500 notes nothing
+    had read yet took over 20 seconds (2026-12-22). A turn that starts meanwhile takes over and keeps what was read.
+    Nothing is created or chosen here: an account with no vault folder yet is passed over."""
+    from core import accounts
+    from core.vault import chosen_vault_dir
+    for account in accounts.all_accounts():
+        if stop.is_set():
+            return
+        claimed = threading.Event()
+        root = None
+
+        def scan():
+            with accounts.as_account(account):
+                return _snapshot(root, interrupted=lambda: stop.is_set() or claimed.is_set())
+
+        try:
+            with accounts.as_account(account):
+                root = Path(chosen_vault_dir()).resolve()
+            if not root.is_dir():
+                continue
+            with _cache_lock:
+                _vault_claims[root] = claimed
+            _run_scan(scan, stop)
+        except Exception:
+            logger.warning("could not read a vault ahead of its first turn", exc_info=True)
+        finally:
+            with _cache_lock:
+                if root is not None and _vault_claims.get(root) is claimed:
+                    del _vault_claims[root]
+
+
+def read_ahead(workspace: str | None, *, bot: bool = False) -> None:
+    """A chat was opened, or its folder chosen: have that folder read before the first message (host feature
+    `folder_read_ahead`), on the maintenance thread, one at a time; the newest takes the place of the one before it, which
+    keeps what it read, and so does a chat without a folder: what is read for a chat that was left ends. A turn takes over
+    as from warm_vaults. Only notes the wish: safe on the event loop."""
+    global _ahead
+    from core import accounts, host_features
+    if not host_features.enabled("folder_read_ahead") or not accounts.has_machine_access():
+        return
+    wish = accounts.effective_account(), os.path.abspath(workspace) if workspace else "", bool(bot)
+    with _cache_lock:
+        if not workspace and _ahead is None and _ahead_now is None:
+            return      # nothing to end
+        if (store(), *wish[:2]) in _ahead_read or (_ahead_now is not None and _ahead_now[0] == wish):
+            _ahead = None
+            return
+        _ahead = (time.monotonic(), *wish)
+        if _ahead_now is not None:
+            _ahead_now[1].set()
+
+
+def _read_folder_ahead(stop: threading.Event) -> bool:
+    """Read the folder asked for, once its chat has been open for AHEAD_DELAY."""
+    global _ahead, _ahead_now
+    from core import accounts
+    with _cache_lock:
+        if _ahead is None or time.monotonic() - _ahead[0] < AHEAD_DELAY:
+            return False
+        if not _ahead[2]:       # the chat opened last has no folder
+            _ahead = None
+            return False
+        wish, claimed = _ahead[1:], threading.Event()
+        _ahead, _ahead_now = None, (_ahead[1:], claimed)
+    account, folder, bot = wish
+    root = key = None
+    try:
+        with accounts.as_account(account):
+            key = store(), account, folder
+            if folder not in map(str, _roots(folder, bot)):   # as a turn would: a folder the app keeps for itself is none
+                return True
+            with confined_files.anchor(Path(folder)) as opened:
+                confined_files.private_guard(accounts.effective_account())(opened.path)
+                root = opened.path
+        if root == Path(BASE_DIR).resolve():
+            return True     # warm_source has it
+        with _cache_lock:
+            _vault_claims.setdefault(root, claimed)
+
+        def scan():
+            with accounts.as_account(account):
+                _reading_ahead.set(True)     # this worker thread's own context
+                return _snapshot(root, interrupted=lambda: stop.is_set() or claimed.is_set())
+        read = _run_scan(scan, stop)
+        with _cache_lock:
+            if read is not None or (claimed.is_set() and _ahead is None):    # whole, or a turn is reading the rest
+                _ahead_read.add(key)
+    except Exception:
+        logger.warning("could not read a chat's folder ahead of its first message", exc_info=True)
+    finally:
+        with _cache_lock:
+            _ahead_now = None
+            if root is not None and _vault_claims.get(root) is claimed:
+                del _vault_claims[root]
+    return True
+
+
 def _refresh_due(stop: threading.Event) -> bool:
     """Run one overdue verification on the maintenance thread, oldest first."""
     now = time.time_ns()
@@ -1056,7 +1363,7 @@ def _refresh_due(stop: threading.Event) -> bool:
     monotonic = time.monotonic()
     with _cache_lock:
         due = [(repo, watch) for repo, watch in _watches.items()
-               if watch.index is not None and watch.retry_at <= monotonic
+               if watch.index is not None and watch.used and watch.retry_at <= monotonic
                and not cutoff < watch.index.verified_ns <= now]
         if not due:
             return False
@@ -1101,18 +1408,22 @@ def _flush_dirty() -> None:
         _save_index(repo, watch)
 
 
-def maintain(stop: threading.Event, warmup: bool) -> None:
-    """Refresh observed roots and write the indexes, even when chat is idle, until the backend stops."""
+def maintain(stop: threading.Event, warmup: bool, vaults: bool = False) -> None:
+    """Refresh observed roots and write the indexes, even when chat is idle, until the backend stops. `vaults`: first
+    read every account's vault ahead of its first turn (the app; a test asks for it)."""
     global _worker_active
     _mac_key(create=True)  # the one place the key file may be made
     _worker_active = True
     try:
-        if warmup:
+        opened = time.monotonic()
+        if warmup:  # a development copy's own source: at once, or it would land on the first messages
             warm_source(stop)
+        if vaults and not stop.wait(max(0.0, VAULT_WARM_DELAY - (time.monotonic() - opened))):
+            warm_vaults(stop)
         while not stop.is_set():
             try:
                 _flush_dirty()
-                if _refresh_due(stop):
+                if _read_folder_ahead(stop) or _refresh_due(stop):
                     continue
             except Exception:
                 logger.exception("Could not run checkpoint maintenance")
@@ -1179,6 +1490,8 @@ def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None
             event["roots"].append({"path": str(root), "identity": identity,
                                    "before": _commit(repo, tree, event["id"], "before"),
                                    "before_files": manifest, "before_skipped": skipped, "index_epoch": epoch})
+        if (given_up := _given_up.get()) is not None and given_up.is_set():
+            raise _Stopped()    # nothing ran, so there is nothing to undo
         _save(event)
     except BaseException:
         _end_watch(event["id"])
@@ -1233,6 +1546,71 @@ def _finish(event: dict) -> None:
             logger.exception("could not index files from checkpoint %s", event["id"])
 
 
+async def _end(event: dict) -> None:
+    try:
+        finish = asyncio.create_task(asyncio.to_thread(_finish, event))
+        try:
+            await asyncio.shield(finish)
+        except asyncio.CancelledError:
+            await finish
+            raise
+    except Exception:
+        logger.exception("could not finish file checkpoint %s", event["id"])
+
+
+def _tell_waiting(source: str, waiting: bool) -> bool:
+    tell = WAITING.get()
+    if tell is None:
+        return False
+    try:
+        tell(source, waiting)
+    except Exception:
+        logger.exception("could not say that a turn waits for its folder")
+    return True
+
+
+async def _begin(source: str, workspace: str | None, bot: bool) -> dict | None:
+    """The before-image, however long it takes: nothing of the turn runs before it exists. A Stop meanwhile ends the
+    reading (what was read is kept for the next turn); a read that hangs in the filesystem is left behind after SCAN_GRACE
+    and clears up after itself."""
+    given_up, lock = threading.Event(), threading.Lock()
+    ready = left = False
+
+    def run():
+        nonlocal ready
+        event = _start(source, workspace, bot)
+        with lock:
+            ready = True
+            if not left:
+                return event
+        if event is not None:
+            _finish(event)
+        return None
+
+    token = _given_up.set(given_up)
+    try:
+        start = asyncio.create_task(asyncio.to_thread(run))     # takes this context with it
+    finally:
+        _given_up.reset(token)
+    told = False
+    try:
+        if not (await asyncio.wait({start}, timeout=SAY_AFTER))[0]:
+            told = _tell_waiting(source, True)
+        return await asyncio.shield(start)
+    except asyncio.CancelledError:
+        given_up.set()
+        await asyncio.wait({start}, timeout=SCAN_GRACE)
+        with lock:
+            left = not ready
+        if not left and (event := await start) is not None:
+            await _end(event)
+        start.add_done_callback(lambda task: task.cancelled() or task.exception())   # looked at, so not reported as lost
+        raise
+    finally:
+        if told:
+            _tell_waiting(source, False)
+
+
 @asynccontextmanager
 async def around_turn(source: str, workspace: str | None = None, *, bot: bool = False):
     """Snapshot the turn's roots without making a checkpoint failure break a chat. `bot`: a bot's turn (chat,
@@ -1240,26 +1618,13 @@ async def around_turn(source: str, workspace: str | None = None, *, bot: bool = 
     event = None
     try:
         try:
-            start = asyncio.create_task(asyncio.to_thread(_start, source, workspace, bot))
-            try:
-                event = await asyncio.shield(start)
-            except asyncio.CancelledError:
-                event = await start
-                raise
+            event = await _begin(source, workspace, bot)
         except Exception:
             logger.exception("could not start file checkpoint for %s", source)
         yield event
     finally:
         if event is not None:
-            try:
-                finish = asyncio.create_task(asyncio.to_thread(_finish, event))
-                try:
-                    await asyncio.shield(finish)
-                except asyncio.CancelledError:
-                    await finish
-                    raise
-            except Exception:
-                logger.exception("could not finish file checkpoint %s", event["id"])
+            await _end(event)
 
 
 def record_file_write(source: str, root: str, name: str, before: bytes | None, after: bytes, write) -> dict:

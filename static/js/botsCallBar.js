@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { h, Button, loadBotsCss } from './botsUi.js';
 import { createMascot } from './mascot.js';
 import { callIcon } from './callIcons.js';
+import { pillPlace } from './callPillPlace.js';
 
 // The minimized call (call screen redesign, 2026-11-10): a small pill on top of every screen with the bot's animated
 // mascot, its name, the timer, Mute and Hang up. Tapping it returns to the full call. A dot appears when the bot posts
@@ -15,7 +16,19 @@ const BOTTOM_THINGS = '.bots-composer, .chat-input-bar, .side-chat-composer, .fo
 // .modal-backdrop) is outranked by z-index; a modal <dialog> sits in the browser's top layer, so the pill moves inside it
 // while it is open (anything outside a modal dialog cannot be clicked), and back when it closes.
 const MODAL_PANELS = '.modal-backdrop:not(.hidden) > *';
-const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+// A panel that grows or slides into place is kept clear of where it ends as well as where it is now.
+const panelBox = node => {
+  const now = node.getBoundingClientRect();
+  if (!node.getAnimations?.().length) return now;
+  const from = node.offsetParent?.getBoundingClientRect() || { left: 0, top: 0 }, left = from.left + node.offsetLeft, top = from.top + node.offsetTop;
+  return { left: Math.min(now.left, left), top: Math.min(now.top, top), right: Math.max(now.right, left + node.offsetWidth), bottom: Math.max(now.bottom, top + node.offsetHeight) };
+};
+// What can be pressed on a sheet, and its headings (by their words, not the empty rest of their line).
+const CONTROLS = 'button, a[href], input, select, textarea, summary, [role=button], [role=tab], [role=option], [contenteditable=true]';
+const HEADINGS = 'h1, h2, h3, h4, .title';
+const contentBox = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+const controlsOn = (sheets, own) => sheets.flatMap(sheet => [...[...sheet.querySelectorAll(CONTROLS)].map(node => [node, node.getBoundingClientRect()]),
+  ...[...sheet.querySelectorAll(HEADINGS)].map(node => [node, contentBox(node)])]).filter(([node, box]) => box.width && box.height && !own.contains(node)).map(([, box]) => box);
 
 export function mountCallBar({ agent, members = null, snapshot, mute, hangup, restore, openChat }) {
   const styled = loadBotsCss('/static/css/bots-voice.css');
@@ -35,7 +48,8 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
   const end = h('button', { type: 'button', class: 'call-pill-key is-end', 'data-call': 'hangup', 'aria-label': 'Hang up' }, [callIcon('hangup', 20)]);
   end.addEventListener('click', () => hangup());
   const safe = h('span', { class: 'call-pill-safe', 'aria-hidden': 'true' });
-  root.append(back, dot, muteButton, end, safe);
+  const windowButtons = h('span', { class: 'call-pill-window', 'aria-hidden': 'true' });   // as large as the desktop window's own buttons
+  root.append(back, dot, muteButton, end, safe, windowButtons);
   // Unseen until its stylesheet is in, so it never flashes unplaced at the end of the page.
   root.style.visibility = 'hidden';
   document.body.append(root);
@@ -92,22 +106,25 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
     track();
     const host = topDialog() || document.body;
     if (root.parentNode !== host) host.append(root);
-    const panels = [...document.querySelectorAll(MODAL_PANELS)].filter(node => !root.contains(node) && node.getClientRects().length).map(node => node.getBoundingClientRect());
-    if (host !== document.body) panels.push(host.getBoundingClientRect());
-    root.toggleAttribute('data-over-modal', host !== document.body || panels.length > 0);
+    const sheets = [...document.querySelectorAll(MODAL_PANELS)].filter(node => !root.contains(node) && node.getClientRects().length);
+    if (host !== document.body) sheets.push(host);
+    root.toggleAttribute('data-over-modal', sheets.length > 0);
+    root.removeAttribute('data-small');
     if (root.hidden) return;
     const r = root.getBoundingClientRect(), gap = phone() ? 12 : 16, safeBottom = safe.offsetHeight;
     root.dataset.corner = phone() ? 'bottom' : corner;
     let chosen = spot(corner, r, gap, safeBottom);
-    if (panels.length && !phone()) {
-      const clear = at => { const p = spot(at, r, gap, safeBottom), box = { left: p.left, top: p.top, right: p.left + r.width, bottom: p.top + r.height }; return panels.some(panel => overlaps(box, panel)) ? null : p; };
-      const free = [corner, ...CORNERS.filter(at => at !== corner)].map(clear).find(Boolean);
-      if (free) chosen = free;
-      else {
-        // No free corner (a sheet as wide as the window): sit just above the sheet's top edge, else at the very top.
-        const sheetTop = Math.min(...panels.map(panel => panel.top));
-        chosen = { left: chosen.left, top: Math.round(Math.max(8, sheetTop - r.height - 8)) };
-      }
+    if (sheets.length && !phone()) {
+      root.setAttribute('data-small', '');
+      const small = root.getBoundingClientRect(), buttons = windowButtons.getBoundingClientRect();
+      const mac = document.documentElement.matches('.electron-shell.platform-mac');
+      const place = pillPlace({ win: { width: innerWidth, height: innerHeight }, corner, gap, size: r, small, panels: sheets.map(panelBox),
+        spots: one => [corner, ...CORNERS.filter(at => at !== corner)].map(at => spot(at, one, gap, safeBottom)),
+        busy: [buttons.width && buttons.height ? { left: innerWidth - buttons.width, top: 0, right: innerWidth, bottom: buttons.height } : null,
+          mac ? { left: 0, top: 0, right: 78, bottom: 40 } : null].filter(Boolean),
+        controls: () => controlsOn(sheets, root) });
+      root.toggleAttribute('data-small', place.small);
+      chosen = place;
     }
     root.style.left = `${chosen.left}px`; root.style.top = `${chosen.top}px`;
   }

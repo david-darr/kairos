@@ -527,6 +527,9 @@ def _apply_automation(item, record, confirmed, sharer):
     if old is None or old.get("agent_id") or old.get("routine"):
         return fresh["id"]
     # Update: the newer definition goes into the existing task, so its id (and run history) stay.
+    if fresh.get("prompt") != old.get("prompt"):
+        old["authored_by"] = "bot"      # the sharer's words now, not the person's
+        old.pop("bots_text", None)
     for key in ("name", "prompt", "schedule_kind", "run_at", "interval_seconds", "run_time", "time_zone", "weekdays",
                 "builtin_action", "report_when", "next_run_at"):
         if fresh.get(key) is None:
@@ -610,7 +613,7 @@ def _apply_make(item, record, confirmed, sharer):
         mine = None
     try:
         if mine and mine.get("owner") == owner:
-            chat_makes.update(local, mine["session_id"], text=data["content"], by=by)
+            chat_makes.update(local, mine["session_id"], text=data["content"], by=by, by_person=True)
             return local
         # The chat's own name is Kairos's words; the sharer's title is shown only as the make's title.
         session = session_manager.create_session(f"Shared make from {sharer}"[:80], owner_user=owner)

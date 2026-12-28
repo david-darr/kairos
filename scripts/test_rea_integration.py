@@ -16,6 +16,9 @@ from core import integrations, permissions, rea_bridge, rea_integration, session
 from core.middleware import require_admin
 from core.session_manager import session_manager
 from routes import integrations_routes
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 
 class ReaIntegrationTests(unittest.TestCase):

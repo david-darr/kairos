@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { capRow, readBotCap } from './botsChatCap.js';
 import { h, Card, SwitchRow, Button, NavRow, loadBotsCss } from './botsUi.js';
 import { applyBotsPrefs, getPref, setPref, sidebarDensity, setSidebarDensity } from './botsPrefs.js';
 
@@ -51,13 +52,19 @@ export async function mount(host, ctx = {}) {
     try { await api('/api/agents/defaults', { method: 'PUT', signal: abort.signal, toast: false, body: JSON.stringify({ defaults: { ...saved, thread_limit: Number(concurrency.value) } }) }).then(data => { saved = data.defaults || saved; }); if (!dead) status.textContent = 'New bot default saved.'; }
     catch { if (!dead) status.textContent = 'Thread limit could not save. Try again.'; } finally { if (!dead) concurrency.disabled = false; }
   };
+  // Shown only while bots can be managed from chat (the read is 404 otherwise).
+  const capHost = h('div');
+  readBotCap(abort.signal).then(cap => {
+    if (dead || !cap) return;
+    capHost.replaceWith(Card({ label: 'Made from chats', children: [capRow(cap, abort.signal)] }));
+  });
   root.append(h('h2', { text: 'Bots' }), h('p', { text: 'Preferences for this device.' }), Card({ label: 'Interface', children: [
     choose('interface', 'Interface', [['simple', 'Simple'], ['advanced', 'Advanced']]),
     choose('sendKey', 'Send key', [['enter', 'Enter'], ['shift-enter', 'Shift + Enter'], ['mod-enter', 'Ctrl or Cmd + Enter']]),
     choose('width', 'Chat width', [['default', 'Default'], ['wide', 'Wide'], ['full', 'Full']]),
     choose('font', 'Chat font', [['inter', 'Inter'], ['system', 'System'], ['serif', 'Serif']]),
     toggle('bubbles', 'Colour user bubbles'), toggle('threads', 'Show threads'), toggle('pins', 'Pinned circles'), densityRow, toggle('runCard', 'Run card'), toggle('universalPins', 'Universal pins', 'In Advanced, pinned bots from every team stay at the top of the sidebar while the rest scrolls.'), toggle('tools', 'Show tool calls'),
-  ] }), Card({ label: 'New bots', children: [defaults, h('label', { class: 'bots-row' }, [h('span', { text: 'Thread concurrency' }), concurrency])] }),
+  ] }), Card({ label: 'New bots', children: [defaults, h('label', { class: 'bots-row' }, [h('span', { text: 'Thread concurrency' }), concurrency])] }), capHost,
   Card({ label: 'Get started', children: [Button({ label: 'Replay tour', onClick: () => replay(() => import('./botsTour.js'), 'tour') }),
     Button({ label: 'Replay welcome', onClick: () => replay(() => import('./botsWelcome.js'), 'welcome') }),
     Button({ label: 'Check setup', onClick: async () => {

@@ -53,6 +53,106 @@ def follows_bot_model(session: dict, agent: dict) -> bool:
            (effort is None or effort == agent.get("model_effort"))
 
 
+def fill_model(session: Optional[dict]) -> Optional[str]:
+    """A bot's own conversation made before anything was connected (Kip's is made when Kairos first starts) gets the bot's
+    model as soon as it has one. One that got the default (`by_default`) moves when a connection comes that stands before
+    it (core/default_model.py): off a paid key once a sign-in or a local model is there, never onto one. One the person
+    picked a model for keeps it; a bot that picks for each job picks here too. The conversation of a run leaves a key it got by default
+    for the model the person has since picked for the bot. Never under a running answer."""
+    from core import default_model, model_endpoints
+    from core.session_manager import session_manager
+    from services import bot_model_choice, chat_live, chat_service
+    from services.agent_service import agent_service
+    current = (session or {}).get("model_endpoint_id")
+    if not _waits_for_a_model(session):
+        return current
+    agent = agent_service.get(session["agent_id"])
+    if agent is None or bot_model_choice.on(agent):
+        return current
+    by_default = not agent.get("endpoint_id")
+    endpoint_id = agent_service.chat_endpoint(agent)
+    if not endpoint_id or endpoint_id == current:
+        return current
+    if current:
+        kept = model_endpoints.get_endpoint(current)
+        if by_default and default_model.place(model_endpoints.get_endpoint(endpoint_id)) >= default_model.place(kept) or \
+                not by_default and not (_of_a_run(session) and (kept or {}).get("kind") == "api"):
+            return current
+        if chat_service.is_busy(session["id"]) or chat_live.is_processing(session["id"]):
+            _MOVE_LATER.add(session["id"])
+            return current
+    session_manager.set_model_endpoint(session["id"], endpoint_id, by_default=by_default)
+    return endpoint_id
+
+
+def model_for_work(session_id: str, agent: dict) -> None:
+    """The model of a conversation that a run by itself keeps (a routine's, a card's, a teammate's work): the bot's, as for a chat. When
+    such runs go on Claude Code of this computer without a connection (core/default_model.py `for_tasks`), the conversation remembers it:
+    the bot's later turns there are the same work (`goes_on_here`)."""
+    from core import default_model
+    from core.session_manager import session_manager
+    from services.agent_service import agent_service
+    endpoint = agent_service.chat_endpoint(agent)
+    if endpoint:
+        session_manager.set_model_endpoint(session_id, endpoint, by_default=not agent.get("endpoint_id"))
+    if not agent.get("endpoint_id") and (default_model.for_tasks() or {"id": ""})["id"] is None:
+        session_manager.set_thread(session_id, ran_here=True)
+
+
+def _of_a_run(session: dict) -> bool:
+    """A conversation Kairos writes in by itself: a run's, or reports to a chief (services/bot_incidents.py). A room is the person's."""
+    thread = session.get("thread") or {}
+    return bool(session.get("agent_unattended") or thread.get("incident_notice")) and thread.get("opened_by") != "room"
+
+
+def goes_on_here(session: dict, agent: dict, carried_in: bool = False) -> bool:
+    """Whether a turn nobody typed, after work this bot handed on, runs on Claude Code of this computer as its run did, and not on the
+    model kept for the conversation, which can be a key nobody was asked about (AR212). So does a turn nobody typed in a task
+    conversation of Kip's, and a report to a chief. A chat or a room the person reads keeps its own, except for work of another
+    conversation that is carried on there because that one is gone (`carried_in`).
+    ValueError: it ran there, is signed out since, and only such a key is left; or only such a key could read the report or carry on."""
+    from core import default_model, model_endpoints
+    from services import bot_model_choice, key_consent
+    thread = session.get("thread") or {}
+    by_itself = thread.get("incident_notice") or carried_in
+    if (not (_of_a_run(session) or carried_in) or not thread.get("model_by_default")
+            or agent.get("endpoint_id") or bot_model_choice.on(agent)):
+        return False
+    if (default_model.for_tasks() or {"id": ""})["id"] is None:
+        return True
+    kept = model_endpoints.get_endpoint(session.get("model_endpoint_id")) or {}
+    if by_itself and kept.get("kind") == "api" and key_consent.asks({"agent_id": agent["id"]}):
+        raise ValueError(f"Only \"{kept.get('name')}\", an API key, could {'do' if carried_in else 'read'} this, and nobody allowed it for work "
+                         "that runs by itself. Pick a model for this bot.")
+    if thread.get("ran_here") and kept.get("kind") == "api" and key_consent.asks({"agent_id": agent["id"]}):
+        raise ValueError(f"This work ran on Claude Code on this computer, which is signed out. Sign in to Claude again, or "
+                         "pick a model for this bot.")
+    return False
+
+
+_MOVE_LATER: set[str] = set()     # answering when its better connection came
+
+
+def after_turn(session_id: str) -> None:
+    """The answer it waited for is over (services/chat_service.py `release_session`)."""
+    if session_id in _MOVE_LATER:
+        _MOVE_LATER.discard(session_id)
+        from core.session_manager import session_manager
+        fill_model(session_manager.get_session(session_id))
+
+
+def _waits_for_a_model(session: Optional[dict]) -> bool:
+    return bool(session and session.get("agent_id")
+                and (not session.get("model_endpoint_id") or (session.get("thread") or {}).get("model_by_default")))
+
+
+def fill_models() -> int:
+    """Every such conversation of this account: when a connection was made, and when Kairos starts."""
+    from core.session_manager import session_manager
+    return sum(bool(fill_model(header)) for header in session_manager.list_sessions(include_agents=True, archived=None)
+               if _waits_for_a_model(header))
+
+
 def _preview(session: dict) -> str:
     from core.bot_message_tree import ancestry
     for message in reversed(ancestry(session)):
@@ -166,15 +266,16 @@ def create_thread(agent: dict, user: str, title: Optional[str] = None, folder_id
     and the main thread if it has none yet."""
     from core.session_manager import session_manager
     from services.agent_service import agent_service
+    from core import default_model
     endpoint_id = agent_service.chat_endpoint(agent)
     if endpoint_id is None:
-        raise ValueError("add a Claude connection in Settings, or pick this bot's model")
+        raise ValueError(default_model.CONNECT)
     titled = _clean_title(title) if title else None
     folder = _folder(agent, folder_id)
     mode = bot_record.check_approval(approval_mode, "thread approval_mode", THREAD_APPROVAL_MODES) \
         if approval_mode is not None else None
     session = session_manager.create_session(titled or "New Chat", owner_user=user)
-    session_manager.set_model_endpoint(session["id"], endpoint_id)
+    session_manager.set_model_endpoint(session["id"], endpoint_id, by_default=not agent.get("endpoint_id"))
     agent_service.make_agent_chat(session["id"], agent)
     session = session_manager.set_thread(session["id"], folder_id=folder, approval_mode=mode, opened_by="person",
                                          title_source="person" if titled else "machine")
@@ -267,6 +368,8 @@ def update_thread(agent: dict, session_id: str, fields: dict) -> dict:
             raise ValueError(f"{key} cannot be changed")
     if rename is not None:
         session_manager.rename_session(session_id, rename)
+        from services import chat_live
+        chat_live.renamed(session_id)
     if "approval_mode" in changes:
         from core import bot_policy
         bot_policy.change_mode(agent["id"], changes.pop("approval_mode"), scope="thread", thread_id=session_id,
@@ -334,9 +437,10 @@ async def follow_model(agent: dict, previous: Optional[dict] = None) -> dict:
     from core.session_manager import session_manager
     from services import chat_live, chat_service
     from services.agent_service import agent_service
+    from core import default_model
     endpoint_id = agent_service.chat_endpoint(agent)
     if endpoint_id is None:
-        raise ValueError("add a Claude connection in Settings, or pick this bot's model")
+        raise ValueError(default_model.CONNECT)
     updated, busy = [], []
     for header in session_manager.list_sessions(agent_id=agent["id"]):
         session = session_manager.get_session(header["id"])
@@ -354,7 +458,7 @@ async def follow_model(agent: dict, previous: Optional[dict] = None) -> dict:
             continue
         try:
             await chat_service.close_session_brain(header["id"])
-            session_manager.set_model_endpoint(header["id"], endpoint_id, None, None)
+            session_manager.set_model_endpoint(header["id"], endpoint_id, None, None, by_default=not agent.get("endpoint_id"))
             updated.append(header["id"])
         finally:
             chat_service.release_session(header["id"])

@@ -120,6 +120,7 @@ export function createOpenMic({ sessionId, sendMessage, stopTurn, onState, onErr
   let neuralFailed = false;
   // A reply is on its way (sent, not yet finished streaming): a pause in the voice is not the end of the turn.
   let replying = false;
+  let replyStarted = false;   // the reply's first words have arrived (sentences are queued or playing), so there is a voice to cut
   // Did the user start talking over a reply, and had Kairos just asked something? A nod over the voice is not a turn.
   let utterance = { during: false, asked: false };
   // Per-turn latency, kept in memory for this session and logged at debug (see voiceTrace.js).
@@ -259,6 +260,15 @@ export function createOpenMic({ sessionId, sendMessage, stopTurn, onState, onErr
 
   function bargedIn() {
     if (stopped || (state !== 'thinking' && state !== 'speaking')) return;
+    if (state === 'thinking' && !replyStarted) {
+      // Nothing is playing or queued yet, so there is no voice to talk over: a sound now is as often the room, a cough or the
+      // tail of your own sentence as a person taking the floor. Open Mic used to cancel the turn it had just sent
+      // on any of them ("cancels at once"). Keep listening instead; the reply is cancelled only when what was
+      // captured turns out to be words (drain).
+      try { utterance = { during: true, asked: endsInQuestion(speaker?.heard?.()) }; } catch { utterance = { during: true, asked: false }; }
+      capturing = true;
+      return;
+    }
     try { utterance = { during: true, asked: endsInQuestion(speaker?.heard?.()) }; } catch { utterance = { during: true, asked: false }; }
     interrupt();
     // The worklet already holds the start of the interruption and keeps recording it as the next utterance.
@@ -318,18 +328,23 @@ export function createOpenMic({ sessionId, sendMessage, stopTurn, onState, onErr
         if (stopped || mine !== epoch) return;
         // A nod over the reply ("mm-hm", "yeah") is not a turn: nothing is sent and nothing is interrupted by it.
         if (text && item.during && isBackchannel(text, item.asked)) { nods++; continue; }
-        if (text) { held = held ? `${held} ${text}` : text; heldTrace = item.trace; }
+        if (text) {
+          // Words said while the reply was still being written: that reply is now stale.
+          if (replying) interrupt();
+          held = held ? `${held} ${text}` : text; heldTrace = item.trace;
+        }
       }
     } finally {
       if (mine === epoch) transcribing = false;
     }
     if (stopped || mine !== epoch) return;
-    if (capturing || backlog.length) { setState('listening'); return; }   // still talking: this text goes out with the rest
+    const idle = () => setState(replying ? 'thinking' : 'listening');   // a reply still being written keeps its state
+    if (capturing || backlog.length) { idle(); return; }   // still talking: this text goes out with the rest
     if (!held) {
       // Nothing intelligible. Back to listening rather than sending an empty
       // turn or announcing it, which in a continuous loop would fire
       // constantly on ordinary room noise.
-      setState('listening');
+      idle();
       return;
     }
     dispatch();
@@ -344,11 +359,11 @@ export function createOpenMic({ sessionId, sendMessage, stopTurn, onState, onErr
     // Clears the cancel latch from any previous interruption. Without it the
     // speaker stays permanently silenced after the first barge-in.
     speaker?.reset();
-    replying = true;
+    replying = true; replyStarted = false;
     const mine = epoch;
     try {
       await sendMessage(text, {
-        onChunk: (delta) => { voiceTrace.mark(trace, 'first_token'); speaker?.feed(delta); },
+        onChunk: (delta) => { replyStarted = true; voiceTrace.mark(trace, 'first_token'); speaker?.feed(delta); },
         onDone: () => { replying = false; speaker?.finish(); },
       });
     } catch (error) {

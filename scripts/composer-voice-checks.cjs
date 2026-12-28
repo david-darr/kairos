@@ -101,7 +101,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
       assert.ok(v.shown, `${label}: a voice button is on screen`);
       assert.ok(v.label && v.title, `${label}: the voice button has an aria-label and a tooltip (${v.label} / ${v.title})`);
       assert.ok(Math.abs(v.w - v.h) <= 1, `${label}: round (${v.w} x ${v.h})`);
-      assert.ok(parseFloat(v.radius) >= v.h / 2 - 1 || v.radius.includes('%'), `${label}: fully rounded (${v.radius})`);
+      // 2.4.0 prompt bar (Chats, Home and a desktop bot conversation, 2026-12-16): icon buttons take the one 12 px corner; elsewhere they stay fully round.
+      if (/^(main|new) chat,|^Bots \(/.test(label)) assert.equal(v.radius, '12px', `${label}: the 12 px corner (${v.radius})`);
+      else assert.ok(parseFloat(v.radius) >= v.h / 2 - 1 || v.radius.includes('%'), `${label}: fully rounded (${v.radius})`);
       assert.equal(v.bgImage, 'none', `${label}: gold is Send's alone, so no gradient on the voice button`);
       assert.ok(Math.abs(v.cy - m.send.cy) <= 2, `${label}: on Send's row (${v.cy} vs ${m.send.cy})`);
       assert.ok(Math.abs(v.h - m.send.h) <= 1.5 || Math.abs(v.h - 32) <= 1, `${label}: the height of Send (${v.h} vs ${m.send.h})`);
@@ -262,8 +264,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
   const call = (route, method, body) => js(`fetch(${q(route)}, { method: ${q(method)}, headers: { 'Content-Type': 'application/json' },
     body: ${body === undefined ? 'undefined' : q(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
   // A Bots conversation of its own, as bots-chat-checks makes one; `body` runs inside it, then everything is put back.
-  const withBotsChat = async body => {
-    const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, liveHoldIds: undefined, sessionFields: { ...(demoState.sessionFields || {}) } });
+  // On the pages before 2.4.0 on purpose (Simple and Advanced, the threads list, Call beside Send), or with `drawn` on the ones that ship.
+  const withBotsChat = async (body, { drawn = false } = {}) => {
+    const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, liveHoldIds: undefined, sessionFields: { ...(demoState.sessionFields || {}) }, oldPages: !drawn,
+      ...(drawn ? { hostFeatures: { ...(demoState.hostFeatures || {}), bots_redesign: true } } : {}) });
     let botId = '';
     try {
       demoState.botsLive = true;
@@ -275,7 +279,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
       chatBackend.latest.root();
       chatBackend.latest.seed(sid, [{ role: 'user', content: 'Hello there' }, { role: 'assistant', content: 'Hi! Ready when you are.' }]);
       await navigate('botsShell', { agentId: botId, sessionId: sid });
-      await waitFor("document.querySelectorAll('.bots-log .bots-msg').length >= 2 && !!document.querySelector('.bots-composer-mic')");
+      await waitFor("document.querySelectorAll('.bots-log .bots-msg').length >= 2 && !!document.querySelector('.bots-composer #chat-mic')");
       await installStubs(); await delay(200);
       await body({ botId, sid });
     } finally {
@@ -331,6 +335,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     return;
   }
 
+  // Open Mic is what the button is where chats take no calls (host feature chat_calls off): these checks are about it.
+  demoState.chatCalls = false;
+  await js("import('/static/js/chatCall.js').then(m => m._forgetFeatures()), true");
   // ==== 1. The main chat and the new-chat screen =======================================================================
   for (const look of Object.keys(LOOKS)) {
     for (const [widthName, width, height] of WIDTHS) {
@@ -389,7 +396,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
   // land where the caret was, replaced as they firm up; Stop's full pass has the last word. Escape puts the box back.
   // Sending sends the box as it is and writes nothing into it afterwards.
   {
-    // Live words need the warm GPU recognizer (Open Mic's rule): a first round without one shows none.
+    // Live words are behind host feature chat_calls: on for this block, and a first round with it off shows none.
     await setLook('night'); await size(1440, 900); await openChat('s1');
     const live = (extra = '') => js(`(async () => { const g = window.__cv; g.live = true; g.partials.length = 0; g.prepared.length = 0; g.transcribes.length = 0; g.stopped = 0; g.transcribeDelay = 0;
       g.heard = ['Fix the', 'Fix the product page']; ${extra}
@@ -399,16 +406,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     const recording = () => js("document.querySelector('#chat-mic').classList.contains('recording')");
     const idle = "!document.querySelector('#chat-mic').classList.contains('recording') && !document.querySelector('#chat-mic').classList.contains('busy')";
 
-    await live("g.transcript = 'hello world'; g.live = false;");
+    demoState.chatCalls = false;
+    await js("import('/static/js/chatCall.js').then(m => m._forgetFeatures()), true");
+    await live("g.transcript = 'hello world';");
     await typeIn('Draft', 5);
     await js("document.querySelector('#chat-mic').click(), true");
     await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
     await delay(2200);
-    assert.equal(await box(), 'Draft', 'no warm GPU recognizer: no live words while recording');
-    assert.equal(await js('window.__cv.partials.length'), 0, 'no warm GPU recognizer: nothing is sent for live words');
+    assert.equal(await box(), 'Draft', 'chat_calls off: no live words while recording');
+    assert.equal(await js('window.__cv.partials.length'), 0, 'chat_calls off: nothing is sent for live words');
     await js("document.querySelector('#chat-mic').click(), true");
     await waitFor(idle);
-    assert.equal(await box(), 'Draft hello world', 'no warm GPU recognizer: the words land on Stop, as before');
+    assert.equal(await box(), 'Draft hello world', 'chat_calls off: the words land on Stop, as before');
+    demoState.chatCalls = true;
+    await js("import('/static/js/chatCall.js').then(m => m._forgetFeatures()), true");
 
     // The words appear as they are heard, between what was typed before and after the caret, and grow in place.
     await live("g.transcript = 'fix the product page, please';");
@@ -471,6 +482,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     assert.ok(writes.filter(w => /\/api\/(chat|sessions\/s1\/messages)/.test(w.path)).length > sentBefore || await js("[...document.querySelectorAll('#chat-messages .msg.user')].some(n => n.textContent.includes('Fix the'))"),
       'sent while dictating: the words in the box were sent');
     // Leave the stand-ins as the later checks expect them.
+    demoState.chatCalls = false;
+    await js("import('/static/js/chatCall.js').then(m => m._forgetFeatures()), true");
     await js("(async () => { window.__cv.live = false; window.__cv.transcript = 'hello world'; window.__cv.transcribes.length = 0; (await import('/static/js/voiceInput.js')).refreshSpeechStatus(); return true; })()");
     noErrors('live dictation');
     console.log('PASS: Dictate shows the words in the box while you talk; Stop, Escape, typing over and sending behave.');
@@ -521,6 +534,37 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     }
   }
 
+  // -- A bot's Dictate, on either page: transcribing, and Escape.
+  const transcribing = async label => {
+    // While a clip is transcribed the button says so and a press does nothing: no second recording, no second insert.
+    await js("window.__cv.transcribeDelay = 900; window.__cv.transcribes.length = 0; window.__cv.gum.length = 0; (() => { const i = document.querySelector('#chat-input'); i.value = 'Draft'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await js("document.querySelector('#chat-mic').click()");
+    await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
+    await js("document.querySelector('#chat-mic').click()");
+    await waitFor("document.querySelector('#chat-mic').classList.contains('busy')");
+    const busy = await js(`(() => { const n = document.querySelector('#chat-mic'); return { label: n.getAttribute('aria-label'), pressed: n.getAttribute('aria-pressed'), busy: n.getAttribute('aria-busy'), recording: n.classList.contains('recording') }; })()`);
+    assert.equal(busy.label, 'Transcribing', `${label}: while transcribing the button says so (${busy.label})`);
+    assert.equal(busy.busy, 'true', `${label}: and is aria-busy`);
+    assert.equal(busy.pressed, 'false', `${label}: and is no longer pressed`);
+    assert.equal(busy.recording, false, `${label}: and no longer shows recording`);
+    await js("document.querySelector('#chat-mic').click()");
+    await delay(250);
+    assert.equal(await js('window.__cv.gum.length'), 1, `${label}: a press during transcription does not start a second recording`);
+    assert.equal(await js("document.querySelector('#chat-mic').classList.contains('recording')"), false, `${label}: nor show one`);
+    await waitFor("document.querySelector('#chat-input').value.includes('hello world') && !document.querySelector('#chat-mic').classList.contains('busy')");
+    await delay(400);
+    assert.equal(await js("document.querySelector('#chat-input').value"), 'Draft hello world', `${label}: the words are inserted once`);
+    assert.equal(await js('window.__cv.transcribes.length'), 1, `${label}: one clip was transcribed`);
+    assert.equal(await js("document.querySelector('#chat-mic').getAttribute('aria-label')"), 'Dictate a message', `${label}: back to Dictate afterwards`);
+    await js("window.__cv.transcribeDelay = 0; (() => { const i = document.querySelector('#chat-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    // Escape stops a recording and the button stops showing it.
+    await js("document.querySelector('#chat-mic').click()");
+    await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
+    await js("document.querySelector('#chat-input').focus(); document.querySelector('#chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    await waitFor("!document.querySelector('#chat-mic').classList.contains('recording')");
+    assert.equal(await js("document.querySelector('#chat-mic').getAttribute('aria-pressed')"), 'false', `${label}: Escape ends dictation and the button shows it`);
+  };
+
   // ==== 4. A Bots conversation =========================================================================================
   await withBotsChat(async ({ botId, sid }) => {
     for (const look of Object.keys(LOOKS)) {
@@ -530,20 +574,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
           const label = `Bots (${form}), ${look}, ${widthName}`;
           await js(`import('/static/js/botsUi.js').then(m => m.setAdvanced(${form === 'advanced'}))`);
           await waitFor(`document.querySelector('.bots-composer').dataset.form === ${q(form)}`);
-          await js("(() => { const i = document.querySelector('.bots-composer-input'); i.value = 'Typing'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-          const m = await measure(['.bots-composer-mic', '.bots-composer-call .agent-call-open'], '.bots-composer-primary');
+          await js("(() => { const i = document.querySelector('#chat-input'); i.value = 'Typing'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+          const m = await measure(['#chat-mic', '.bots-composer-call .agent-call-open'], '#chat-send');
           try { checkLayout(label, m, 2); } catch (e) {
-            const dump = await js("JSON.stringify([...document.querySelector('.bots-composer-row').children].map(c => { const r = c.getBoundingClientRect(); return [c.className.slice(0, 40), Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), getComputedStyle(c).display]; }).concat([['row', Math.round(document.querySelector('.bots-composer-row').getBoundingClientRect().width)]]).concat([...(function*() { let n = document.querySelector('.bots-composer'); while (n && n !== document.body) { const r = n.getBoundingClientRect(); yield ['anc ' + (n.className || n.tagName).toString().slice(0, 30), Math.round(r.left), Math.round(r.width), innerWidth]; n = n.parentElement; } })()]))");
+            const dump = await js("JSON.stringify([...document.querySelector('.chat-input-bottom').children].map(c => { const r = c.getBoundingClientRect(); return [c.className.slice(0, 40), Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), getComputedStyle(c).display]; }).concat([['row', Math.round(document.querySelector('.chat-input-bottom').getBoundingClientRect().width)]]).concat([...(function*() { let n = document.querySelector('.bots-composer'); while (n && n !== document.body) { const r = n.getBoundingClientRect(); yield ['anc ' + (n.className || n.tagName).toString().slice(0, 30), Math.round(r.left), Math.round(r.width), innerWidth]; n = n.parentElement; } })()]))");
             throw new Error(`${e.message} | row children [class,left,top,w,h,display]: ${dump}`);
           }
-          await checkIdleAlike(label, '.bots-composer-mic', '.bots-composer-call .agent-call-open');
+          await checkIdleAlike(label, '#chat-mic', '.bots-composer-call .agent-call-open');
           assert.match(m.voice[0].label, /Dictate/, `${label}: the first button is Dictate`);
           assert.match(m.voice[1].label, /^Call /, `${label}: the second is the voice conversation (Call)`);
           // The conversation keeps a sensible width: at least 360 px (a composer row needs about 340 px for its input plus Dictate, Call and Send),
           // and the threads list is still one press away: beside the chat on a wide window, over it (as on a phone) on a narrow one.
-          const geo = await js("(() => { const c = document.querySelector('.bots-convo-card').getBoundingClientRect(), r = document.querySelector('.bots-composer-row').getBoundingClientRect(); return { card: Math.round(c.width), row: Math.round(r.width), sheet: document.querySelector('.bots-chatgrid').classList.contains('is-sheet') }; })()");
+          const geo = await js("(() => { const c = document.querySelector('.bots-convo-card').getBoundingClientRect(), r = document.querySelector('.chat-input-bar').getBoundingClientRect(); return { card: Math.round(c.width), row: Math.round(r.width), sheet: document.querySelector('.bots-chatgrid').classList.contains('is-sheet') }; })()");
           assert.ok(geo.card >= 360, `${label}: the conversation card is at least 360 px wide (${geo.card}px)`);
-          assert.ok(geo.row >= 250, `${label}: the composer row is at least 250 px wide (${geo.row}px)`);
+          assert.ok(geo.row >= 250, `${label}: the prompt bar is at least 250 px wide (${geo.row}px)`);
           if (widthName === '1100') assert.equal(geo.sheet, true, `${label}: at 1100 px the threads open over the chat`);
           const listOpen = () => js("(() => { const n = document.querySelector('#bots-convos'); return !!n && !n.hidden && !n.inert && n.getClientRects().length > 0; })()");
           if (await listOpen()) await js("document.querySelector('.bots-head-convos').click()");
@@ -557,48 +601,22 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
             await waitFor("document.querySelector('#bots-convos').hidden || document.querySelector('#bots-convos').inert");
             assert.ok(await js("document.activeElement === document.querySelector('.bots-head-convos')"), `${label}: Escape closes the threads and focus goes back to the Chats button`);
           }  // on a wide window the list is left open, as it started
-          assert.equal(await js("document.querySelector('.bots-composer-primary').dataset.kind"), 'send', `${label}: Send is Send`);
-          await checkTabOrder(label, '.bots-composer', ['.bots-composer-mic', '.bots-composer-call .agent-call-open', '.bots-composer-primary']);
-          await checkReducedMotion(label, ['.bots-composer-mic', '.bots-composer-call .agent-call-open'], null);
-          // A Dictate the host cannot use is hidden (no recording support): it draws nothing and takes no room, and in the Advanced form the
-          // auto margin that pushes the voice buttons and Send right moves on to Call.
-          const hid = await js(`(() => { const mic = document.querySelector('.bots-composer-mic'), call = document.querySelector('.bots-composer-call'); mic.hidden = true;
-            const out = { display: getComputedStyle(mic).display, rects: mic.getClientRects().length, callMargin: getComputedStyle(call).marginLeft }; mic.hidden = false; return out; })()`);
+          assert.equal(await js("document.querySelector('#chat-send').dataset.kind"), 'send', `${label}: Send is Send`);
+          await checkTabOrder(label, '.bots-composer', ['#chat-mic', '.bots-composer-call .agent-call-open', '#chat-send']);
+          await checkReducedMotion(label, ['#chat-mic', '.bots-composer-call .agent-call-open'], null);
+          // A Dictate the host cannot use is hidden (no recording support): it draws nothing and takes no room. 2026-12-16: the bar has no auto
+          // margin to hand on (the old Advanced row did); Call must simply stay beside Send, close to it.
+          const hid = await js(`(() => { const mic = document.querySelector('#chat-mic'), call = document.querySelector('.bots-composer-call .agent-call-open'), send = document.querySelector('#chat-send'); mic.hidden = true;
+            const out = { display: getComputedStyle(mic).display, rects: mic.getClientRects().length, callShown: call.getClientRects().length > 0, gap: send.getBoundingClientRect().left - call.getBoundingClientRect().right }; mic.hidden = false; return out; })()`);
           assert.equal(hid.display, 'none', `${label}: a hidden Dictate is display: none (${hid.display})`);
           assert.equal(hid.rects, 0, `${label}: a hidden Dictate draws nothing`);
-          if (form === 'advanced') assert.notEqual(hid.callMargin, '0px', `${label}: with Dictate hidden, Call takes the auto margin (${hid.callMargin})`);
-          await js("(() => { const i = document.querySelector('.bots-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-          assert.equal(await js("document.querySelector('.bots-composer-primary').dataset.kind"), 'send', `${label}: with nothing typed the round button rests as Send, not a second Call`);
-          assert.equal(await js("document.querySelector('.bots-composer-primary').disabled"), true, `${label}: and is disabled until there is something to send`);
+          assert.ok(hid.callShown && hid.gap >= -0.5 && hid.gap <= 16, `${label}: with Dictate hidden, Call stays beside Send (gap ${hid.gap}px)`);
+          await js("(() => { const i = document.querySelector('#chat-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+          assert.equal(await js("document.querySelector('#chat-send').dataset.kind"), 'send', `${label}: with nothing typed the round button rests as Send, not a second Call`);
+          assert.equal(await js("document.querySelector('#chat-send').disabled"), false, `${label}: and, as in Chats, is a resting Send (the bar only disables it for content that cannot go yet)`);
           if (form === 'simple') {
-            await dictate(label, { button: '.bots-composer-mic', input: '.bots-composer-input' });
-            // While a clip is transcribed the button says so and a press does nothing: no second recording, no second insert.
-            await js("window.__cv.transcribeDelay = 900; window.__cv.transcribes.length = 0; window.__cv.gum.length = 0; (() => { const i = document.querySelector('.bots-composer-input'); i.value = 'Draft'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-            await js("document.querySelector('.bots-composer-mic').click()");
-            await waitFor("document.querySelector('.bots-composer-mic').classList.contains('recording')");
-            await js("document.querySelector('.bots-composer-mic').click()");
-            await waitFor("document.querySelector('.bots-composer-mic').classList.contains('busy')");
-            const busy = await js(`(() => { const n = document.querySelector('.bots-composer-mic'); return { label: n.getAttribute('aria-label'), pressed: n.getAttribute('aria-pressed'), busy: n.getAttribute('aria-busy'), recording: n.classList.contains('recording') }; })()`);
-            assert.equal(busy.label, 'Transcribing', `${label}: while transcribing the button says so (${busy.label})`);
-            assert.equal(busy.busy, 'true', `${label}: and is aria-busy`);
-            assert.equal(busy.pressed, 'false', `${label}: and is no longer pressed`);
-            assert.equal(busy.recording, false, `${label}: and no longer shows recording`);
-            await js("document.querySelector('.bots-composer-mic').click()");
-            await delay(250);
-            assert.equal(await js('window.__cv.gum.length'), 1, `${label}: a press during transcription does not start a second recording`);
-            assert.equal(await js("document.querySelector('.bots-composer-mic').classList.contains('recording')"), false, `${label}: nor show one`);
-            await waitFor("document.querySelector('.bots-composer-input').value.includes('hello world') && !document.querySelector('.bots-composer-mic').classList.contains('busy')");
-            await delay(400);
-            assert.equal(await js("document.querySelector('.bots-composer-input').value"), 'Draft hello world', `${label}: the words are inserted once`);
-            assert.equal(await js('window.__cv.transcribes.length'), 1, `${label}: one clip was transcribed`);
-            assert.equal(await js("document.querySelector('.bots-composer-mic').getAttribute('aria-label')"), 'Dictate a message', `${label}: back to Dictate afterwards`);
-            await js("window.__cv.transcribeDelay = 0; (() => { const i = document.querySelector('.bots-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-            // Escape stops a recording and the button stops showing it.
-            await js("document.querySelector('.bots-composer-mic').click()");
-            await waitFor("document.querySelector('.bots-composer-mic').classList.contains('recording')");
-            await js("document.querySelector('.bots-composer-input').focus(); document.querySelector('.bots-composer-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
-            await waitFor("!document.querySelector('.bots-composer-mic').classList.contains('recording')");
-            assert.equal(await js("document.querySelector('.bots-composer-mic').getAttribute('aria-pressed')"), 'false', `${label}: Escape ends dictation and the button shows it`);
+            await dictate(label, { button: '#chat-mic', input: '#chat-input' });
+            await transcribing(label);
             // Call: opens the call screen; closing it before it starts leaves the composer as it was.
             await js("document.querySelector('.bots-composer-call .agent-call-open').click()");
             await waitFor("document.querySelector('dialog.agent-call')?.open");
@@ -631,6 +649,37 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     assert.ok(flash.every(f => !(f.drawn && f.opacity > 0.01)), `Bots at 1100 px: the threads list is never drawn over the chat while the bot opens (${JSON.stringify(flash.filter(f => f.drawn && f.opacity > 0.01).slice(0, 3))})`);
     assert.equal(await js("document.querySelector('.bots-head-convos').getAttribute('aria-expanded')"), 'false', 'Bots at 1100 px: the Chats button says the list is closed');
   });
+
+  // ==== 4a. The same on the 2.4.0 page, the one that ships ============================================================
+  // Dictate is right before Send as everywhere; Call is in the page's head, not in the prompt bar (David, 2026-12-18; the call itself:
+  // bots-ring24-checks.cjs, and the page's conversations menu, which took the threads list's place: bots-kept24-checks.cjs).
+  await withBotsChat(async () => {
+    assert.ok(await exists('.bv-chat .bots-composer.is-bar'), 'the drawn page is on screen');
+    for (const look of Object.keys(LOOKS)) {
+      for (const [widthName, width, height] of WIDTHS) {
+        await setLook(look); await size(width, height);
+        const label = `Bots (2.4.0), ${look}, ${widthName}`;
+        await js("(() => { const i = document.querySelector('#chat-input'); i.value = 'Typing'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+        const m = await measure(['#chat-mic'], '#chat-send');
+        checkLayout(label, m, 1);
+        assert.match(m.voice[0].label, /Dictate/, `${label}: the button is Dictate`);
+        const calls = await js(`[...document.querySelectorAll('.bv-chat button, .rd-topbar button, #wt-bar button')].filter(n => n.getClientRects().length && /^Call /.test(n.getAttribute('aria-label') || '')).map(n => { const r = n.getBoundingClientRect(); return { inBar: !!n.closest('.bots-composer'), top: Math.round(r.top) }; })`);
+        assert.ok(calls.length === 1 && !calls[0].inBar && calls[0].top < 60, `${label}: one Call, in the page's head (${JSON.stringify(calls)})`);
+        const row = await js("Math.round(document.querySelector('.chat-input-bar').getBoundingClientRect().width)");
+        assert.ok(row >= 250, `${label}: the prompt bar is at least 250 px wide (${row}px)`);
+        await checkTabOrder(label, '.bots-composer', ['#chat-mic', '#chat-send']);
+        await checkReducedMotion(label, ['#chat-mic'], null);
+        const hid = await js("(() => { const mic = document.querySelector('#chat-mic'); mic.hidden = true; const out = [getComputedStyle(mic).display, mic.getClientRects().length]; mic.hidden = false; return out; })()");
+        assert.deepEqual(hid, ['none', 0], `${label}: a hidden Dictate draws nothing and takes no room`);
+        await js("(() => { const i = document.querySelector('#chat-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+        assert.deepEqual(await js("(() => { const n = document.querySelector('#chat-send'); return [n.dataset.kind, n.disabled]; })()"), ['send', false], `${label}: with nothing typed the button rests as Send`);
+        await dictate(label, { button: '#chat-mic', input: '#chat-input' });
+        await transcribing(label);
+        await picture(`bots24-${look}-${widthName}-idle`, '.bots-composer', 40);
+        noErrors(label);
+      }
+    }
+  }, { drawn: true });
 
   // ==== 4b. The voice buttons survive a resize across 768 px, and the terminal chat style ===============================
   // 'Mid-use' means the button is live when the window changes: the same buttons stay (the page does not rebuild them), their state and

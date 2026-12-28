@@ -21,6 +21,12 @@ const check = (name, fn) => Promise.resolve().then(fn).then(() => passed.push(na
     assert.equal(M.approvalOf('ask').label, 'Ask first');
     assert.equal(M.approvalOf('nonsense').value, 'full');
   });
+  await check('the level shown is the one in force: Kip is stored at Edits and works at Full until the person picks', () => {
+    assert.equal(M.levelOf({ approval_mode: 'edits', approval_in_force: 'full' }), 'full');
+    assert.equal(M.levelOf({ approval_mode: 'edits', approval_in_force: 'edits' }), 'edits');
+    assert.equal(M.levelOf({ approval_mode: 'ask' }), 'ask', 'a server that does not say');
+    assert.equal(M.levelOf(null), 'full');
+  });
   await check('call mode: realtime only when a realtime voice is connected; the old "live" reads as realtime', () => {
     assert.deepEqual(M.callModeOf({ call_mode: 'realtime' }, []), { value: 'turns', realtimeAvailable: false });
     assert.deepEqual(M.callModeOf({ call_mode: 'live' }, [{ provider: 'openai_live' }]), { value: 'realtime', realtimeAvailable: true });

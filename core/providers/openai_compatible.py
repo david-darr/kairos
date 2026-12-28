@@ -332,6 +332,44 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=TIMEOUT_SECONDS, verify=_ssl_context)
 
 
+def refuses_tools(response: httpx.Response) -> bool:
+    """Did this server turn the request down because of its tools? 400 and 422 as always; OpenRouter says it with a 404 ("No
+    endpoints found that support tool use"), others with a 501. A 404 about anything else stays an error."""
+    if response.status_code in (400, 422):
+        return True
+    return response.status_code in (404, 501) and _names_tools(response, "support")
+
+
+def _names_tools(response: httpx.Response, also: str = "") -> bool:
+    try:
+        said = response.text.lower()
+    except httpx.ResponseNotRead:
+        return False
+    # A request too long or a tool described wrongly names tools too: that is not a model without them.
+    return also in said and bool(re.search(r"\btools?\b|function.?call", said)) and not re.search(
+        r"context.?(length|window|size)|too (long|large|many)|tools?\[\d|schema", said)
+
+
+class CannotUseTools(RuntimeError):
+    """The model's server refused Kairos's tools, and a plain answer would only pretend that the work was done."""
+
+
+# A refusal of tools in a chat: the reply is words only, and both sides are told (a "Done, I sent it." used to go out).
+NO_TOOLS_LINE = ("_This model's server did not accept Kairos's tools, so this answer is words only: nothing was looked up, "
+                 "changed or sent._\n\n")
+_NO_TOOLS_NOTE = ("[You have no tools in this reply, whatever the instructions above say about them. You cannot look anything up, "
+                  "change or send anything. Never say that you did or will do so; answer from what is in the conversation, and "
+                  "say plainly what you cannot do here.]")
+
+
+def _told_without_tools(messages: list[dict]) -> list[dict]:
+    """The text-only history, with the note in its system text (some servers take only one system message, the first)."""
+    plain = _without_tool_rounds(messages)
+    if plain and plain[0].get("role") == "system" and isinstance(plain[0].get("content"), str):
+        return [{**plain[0], "content": f"{plain[0]['content']}\n\n{_NO_TOOLS_NOTE}"}, *plain[1:]]
+    return [{"role": "system", "content": _NO_TOOLS_NOTE}, *plain]
+
+
 async def _post_chat(client: httpx.AsyncClient, base_url: str, api_key: Optional[str], body: dict) -> dict:
     """The one place num_ctx capping actually gets applied — see module
     docstring. `body` may carry a `num_ctx` key; it's popped here rather
@@ -374,7 +412,7 @@ def _stream_round(client: httpx.AsyncClient, base_url: str, api_key: Optional[st
 async def run_turn(base_url: str, model: str, api_key: Optional[str], messages: list[dict],
                     tools: Optional[list[dict]] = None, tool_executor: Optional[Callable[[str, dict], Awaitable[str]]] = None,
                     on_usage: Optional[Callable[[dict], None]] = None, num_ctx: Optional[int] = None,
-                    rounds: Optional[list[dict]] = None, supports_images: bool = False) -> str:
+                    rounds: Optional[list[dict]] = None, supports_images: bool = False, watched: bool = False) -> str:
     """Non-streaming chat completion, with an optional bounded tool-calling
     loop (David's ask 2026-08-31 — see module docstring): the whole reply of
     turn_events(stream=False). Without `tools`, one plain request.
@@ -389,7 +427,7 @@ async def run_turn(base_url: str, model: str, api_key: Optional[str], messages: 
     rounds: see module docstring."""
     return "".join([chunk async for chunk in runs.text_only(turn_events(
         base_url, model, api_key, messages, tools=tools, tool_executor=tool_executor,
-        on_usage=on_usage, num_ctx=num_ctx, rounds=rounds, stream=False, supports_images=supports_images,
+        on_usage=on_usage, num_ctx=num_ctx, rounds=rounds, stream=False, supports_images=supports_images, watched=watched,
     ))])
 
 
@@ -415,18 +453,11 @@ def _tool_messages(result, supports_images: bool, provider: str | None) -> tuple
     if not isinstance(result, tool_registry.ToolResult):
         return str(result), []
     if not result.images or not supports_images:
-        suffix = ("\nScreenshots unavailable on this connection; use computer read." if result.image_fallback is None
-                  else result.image_fallback) if result.images else ""
-        return result.text + suffix, []
-    images = [("image/jpeg" if image.startswith(b"\xff\xd8") else "image/png", base64.b64encode(image).decode())
-              for image in result.images]
-    if provider == "anthropic":
-        parts = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
-                 for mime, data in images]
-    elif provider == "openai":
-        parts = [{"type": "input_image", "image_url": f"data:{mime};base64,{data}"} for mime, data in images]
-    else:
-        parts = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in images]
+        return tool_registry.without_images(result), []
+    from core.providers import picture_parts
+    parts = [picture_parts.image_part("image/jpeg" if image.startswith(b"\xff\xd8") else "image/png",
+                                      base64.b64encode(image).decode(), provider)
+             for image in result.images]
     return result.text, [{"role": "user", "content": parts}]
 
 
@@ -464,7 +495,7 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                       on_usage: Optional[Callable[[dict], None]] = None, num_ctx: Optional[int] = None,
                       rounds: Optional[list[dict]] = None, stream: bool = True,
                       _tally: Optional[dict] = None, supports_images: bool = False,
-                      tool_stream: Optional[dict] = None) -> AsyncIterator[runs.RunEvent]:
+                      tool_stream: Optional[dict] = None, watched: bool = False) -> AsyncIterator[runs.RunEvent]:
     """One turn as typed events (core/runs.py): text, each tool call started
     and finished, one usage event per provider call that reported usage
     (2026-10-05: a turn used to keep only its last call's, so tool turns
@@ -476,6 +507,8 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
     stream: False for a caller that wants the whole reply (run_turn, a task,
     a channel message): a turn without tools, and the fallback when a server
     rejects them, is then one plain request rather than a token stream.
+    watched: a person reads this reply as it comes. Only then does a server that refuses tools still get a plain request,
+    and both are told; work nobody watches, and a turn in which a tool has run, end with CannotUseTools instead.
     tool_stream: see the module docstring. None (the default): tool rounds
     are plain requests, as they always were.
     num_ctx: see module docstring. The streamed plain branch below is SSE-
@@ -544,6 +577,7 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
         return
 
     working_messages = list(messages)
+    steps = 0       # tools that have run in this turn
     async with _client() as client:
         for round_num in range(MAX_TOOL_ROUNDS):
             _trim_screenshots(working_messages)
@@ -591,14 +625,25 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                 if data is None:
                     data = await _post_chat(client, base_url, api_key, body)
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (400, 422):
+                if refuses_tools(e.response):
+                    if steps or not watched:
+                        if not _names_tools(e.response):
+                            raise       # something else is wrong with the request: its own words
+                        done = f" {steps} step{'s' if steps != 1 else ''} of this work ran before that; the rest did not." if steps else ""
+                        raise CannotUseTools("This model cannot use tools, so it cannot do this work. Pick another model for it."
+                                             + done) from e
                     # This endpoint doesn't understand `tools` at all — retry
                     # once, plain, rather than failing the turn outright.
+                    logger.warning("%s refused Kairos's tools (%s); answering in words only", model, e.response.status_code)
+                    told = False    # said with the answer's first word: a request wrong for another reason fails with its own
                     async with contextlib.aclosing(turn_events(
-                            base_url, model, api_key, _without_tool_rounds(working_messages),
+                            base_url, model, api_key, _told_without_tools(working_messages),
                             tools=None, on_usage=on_usage, num_ctx=num_ctx, stream=stream, _tally=tally,
                             supports_images=supports_images)) as plain:
                         async for item in plain:
+                            if item.kind is runs.EventKind.TEXT and not told:
+                                told = True
+                                yield runs.text(NO_TOOLS_LINE)
                             yield item
                     return
                 raise
@@ -638,6 +683,7 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                     running = True
                     result = await tool_executor(fn["name"], args)
                     running = False
+                    steps += 1
                     answer_text, image_messages = _tool_messages(result, supports_images, native_api.mode(base_url))
                     _record(working_messages, rounds, {
                         "role": "tool",

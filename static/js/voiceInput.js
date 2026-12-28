@@ -181,6 +181,12 @@ export async function transcribePartial(wav, { signal, model, backend } = {}) {
   return res.json();
 }
 
+// A dictation started: with host feature speech_idle_release the server keeps the speech model loaded until its words are
+// asked for. Nothing waits for it.
+function sayRecording() {
+  getSpeechStatus().then(status => status?.idle_release && api('/api/speech/listening', { method: 'POST', toast: false })).catch(() => {});
+}
+
 // One recording session. Kept as an object rather than a start/stop pair of
 // functions so the caller can always reach stop() and release the microphone,
 // including from an error path — a live mic indicator left on after a failure
@@ -208,12 +214,13 @@ export function createRecorder({ onLevel, onPcm, gated = false } = {}) {
   let chunks = [];
   let levelTimer = null;
   let audioContext = null;
-  let pcmContext = null;
+  let pcmContext = null, pcmNode = null;
 
   const release = () => {
     clearInterval(levelTimer);
     levelTimer = null;
     if (audioContext) { audioContext.close().catch(() => {}); audioContext = null; }
+    if (pcmNode) { pcmNode.port.onmessage = null; pcmNode.port.close(); pcmNode.disconnect(); pcmNode = null; }      // listened to, it lives on after its context
     if (pcmContext) { pcmContext.close().catch(() => {}); pcmContext = null; }
     if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }
     recorder = null;
@@ -236,7 +243,7 @@ export function createRecorder({ onLevel, onPcm, gated = false } = {}) {
     pcmContext = context;
     await context.audioWorklet.addModule('/static/js/realtimeCapture.js');
     if (pcmContext !== context || stream !== from) return;
-    const node = new AudioWorkletNode(context, 'kairos-realtime-capture', { channelCount: 1, numberOfInputs: 1, numberOfOutputs: 0 });
+    const node = pcmNode = new AudioWorkletNode(context, 'kairos-realtime-capture', { channelCount: 1, numberOfInputs: 1, numberOfOutputs: 0 });
     node.port.onmessage = ({ data }) => {
       if (pcmContext !== context || data?.type !== 'pcm') return;
       const block = new Int16Array(data.pcm), out = new Float32Array(block.length);
@@ -288,7 +295,7 @@ export function createRecorder({ onLevel, onPcm, gated = false } = {}) {
         setInputDevice('');
         stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
       }
-      if (!gated) beginRecording();
+      if (!gated) { beginRecording(); sayRecording(); }
       if (onPcm) tapPcm(stream).catch(() => {});
 
       if (onLevel) {

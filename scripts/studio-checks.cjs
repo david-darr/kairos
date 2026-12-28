@@ -15,13 +15,33 @@ const { app, BrowserWindow, session } = require('electron');
 const { exitAfterFlush } = require('./electron-exit.cjs');
 const http = require('node:http');
 const assert = require('node:assert/strict');
-const fixture = require('../demo/fixtures.js')({ state: { empty: false } }).fixture;
+const fixtureState = { empty: false };
+let failModels = false;   // the connections cannot be read: that is not 'none connected'
+let noModels = false;    // no model connected: Studio's model button opens the guide
+const { fixture, media } = require('../demo/fixtures.js')({ state: fixtureState });
 const output = path.join(root, 'data/ui-review', 'studio-' + Date.now());
+require('./run-isolation.cjs').sweepOldRuns(output);
 const slots = require('./electron-slots.cjs');
+const checkRingButtons = require('./usage-ring-buttons.cjs');
 let heldSlot = null, slotBase = null, win, server;
 const errors = [], outside = [], writes = [];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const id = 'abcdef123456';
+// Studio 2.4's new parts (tabs/studio/routes.py /features): Compare cuts on; drafts and the Shot plan turned on for their own step.
+const features = { studio_drafts: false, studio_storyboard: false, studio_compare: true, delivery_digest: false };
+// What a new Kairos ships with: every name that route answers, as demo/fixtures.js (core/host_features.py) has it.
+const shipped = Object.fromEntries([...new Set(fs.readFileSync(path.join(root, 'tabs/studio/routes.py'), 'utf8').split('def features(')[1].split('return {')[0].match(/"[a-z0-9_]+"/g))]
+  .map(name => [name.slice(1, -1), fixtureState.hostOn(name.slice(1, -1))]));
+const drafts = {}, plans = {};
+let stylesShown = null;                 // the styles of one step, in place of the two below
+// Finished videos from chats (host feature studio_chat_videos): made-up films, one of them long in name and one from a bot.
+const MARKUP = 'Bakery opening <img src=x onerror="window.__ran=1"><b>now</b>';   // a title comes from an answer: it is words, never markup
+const films = { reads: 0, list: [
+  { id: 'a'.repeat(24), title: 'The harbour at dawn, a slow walk along the whole quay with every boat named', chat: { id: 'chat-harbour', title: 'Harbour', agent_id: null, room_id: null, forge: false }, seconds: 42, at: 60 },
+  { id: 'b'.repeat(24), title: MARKUP, chat: { id: 'chat-bakery', title: 'Bakery', agent_id: 'bot-baker', room_id: null, forge: false }, seconds: 75, at: 120 },
+  { id: 'c'.repeat(24), title: 'An old film', chat: { id: 'chat-old', title: 'Old', agent_id: null, room_id: 'room-old', forge: false }, seconds: null, at: 40000000 }] };
+const filmRow = (f, ready) => ({ id: f.id, title: f.title, filename: 'clip.webm', type: 'video/webm', url: '/generated-files/0123456789ab_clip.webm', bytes: 2621440,
+  created: Date.now() / 1000 - f.at, seconds: ready ? f.seconds : null, picture: ready && f.seconds ? `/api/videos/finished/${f.id}/picture?v=1` : null, chat: f.chat });
 const project = { id, owner: 'local', title: 'Spring season', look: 'sport', bpm: 120, fps: 30, aspects: ['16:9', '9:16', '1:1'],
   beats: [{ id: 'title', kind: 'title', text: 'Spring season is here', bars: 1 }, { id: 'message', kind: 'statement', text: 'Every kid plays', bars: 1 }, { id: 'end', kind: 'end', text: 'Find your team', bars: 1 }],
   music: { mood: 'energetic', volume: .7 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
@@ -68,6 +88,16 @@ const trackProject = { id: trackId, owner: 'local', title: 'Layers', look: 'spor
   beats: [{ id: 'l1', kind: 'title', text: 'Layers on top', bars: 2 }, { id: 'l2', kind: 'statement', text: 'Clips over beats', bars: 2 }, { id: 'l3', kind: 'end', text: 'See you soon', bars: 2 }],
   music: { mood: 'calm', volume: .6 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 const trackSounds = { [soundAsset]: { seconds: 2.5, title: 'Chime', rate: 40, peaks: Buffer.from(Array.from({ length: 100 }, (_, i) => Math.round(90 + 80 * Math.sin(i / 4)))).toString('base64') } };
+// The audit-gap parts (static/js/studioGaps.js): a finished master with its report, set by the editor-v2 section below.
+const gapRenders = [], gapDelivery = { file: '16-9-v1.mp4', kind: 'master', ok: true, status: 'delivered', checks: [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame decodes.' }],
+  passes: ['Every frame decodes.'], failures: [], made_with: { encoder: 'libx264', encoder_label: "this computer's processor (libx264)", renderer: '2d-engine', width: 1920, height: 1080 }, sheets: [], stills: [], not_checked: ['The audio was measured, not listened to.'] };
+let slowAsk = null, cancelGate = null;
+// The server's own words (routes/video_routes.py) and core/video_agent.py's for a proposal that would overwrite a newer edit.
+const savedElsewhere = version => `This video changed since you opened it (it is now version ${version}). Your last change wasn't saved; the latest version is loaded, make the change again.`;
+const overwrites = run => (run.changes || []).filter(c => c.type === 'beat' && run.before && JSON.stringify(run.before.beats.find(b => b.id === c.id)) !== JSON.stringify(trackProject.beats.find(b => b.id === c.id)))
+  .map(c => `Changed beat ${c.id} (title "${trackProject.beats.find(b => b.id === c.id).text}"): text.`);
+// Row 36: the preview-sound reads that asked for only the soloed clips.
+const soloReads = [];
 const review = { comments: [], runs: [], since: { since: null, changes: [] }, connection: 'Test model', dry_run_over: 5 };
 // Step 7: a video file this video holds (its decoded frames stand in as the app icon) with its sound.
 const videoSha = 'f'.repeat(64), trackMedia = { ['media/' + videoSha]: { seconds: 4, frames: 120, width: 192, height: 192, title: 'Waves', bytes: 2400000, audio: soundAsset, cut: false } };
@@ -127,7 +157,7 @@ const worldBeats = s7.world.map(beat => ({ ...beat, bars: 2, seconds: 3.5, world
 const worldProject = { id: worldId, owner: 'local', title: 'How a crossroads became a town', bpm: 120, ...s7.options, look: 'sport', cast: roleIds.map(character => ({ character, version: 1 })),
   beats: worldBeats, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 // A shot's own video and the preview's sound (core/video_shots.py): made by job polls here, a real short tone for the sound.
-const shotJobs = [], shotSegments = {};
+const shotJobs = [], shotSegments = {}, twoJobs = {};
 const toneWav = (() => {
   const rate = 8000, seconds = 90, n = rate * seconds, data = Buffer.alloc(n * 2);
   for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(Math.sin(i / rate * 2 * Math.PI * 220) * 1200), i * 2);
@@ -155,13 +185,22 @@ async function serve(req, res) {
       .replace('<!--KD-PROJECT-->', `<script type="application/json" id="kd-project">${JSON.stringify(project)}</script>`)); return;
   }
   if (/^\/api\/videos\/[^/]+\/renders\/.+\.(mp4|webm|mov|gif)$/.test(p)) {
-    res.setHeader('Content-Type', 'video/mp4'); res.end(fs.readFileSync(path.join(root, 'docs/media/kairos-ad.mp4'))); return;
+    // In parts, as the server sends a file (FileResponse): a player that has read enough lets its connection go. The browser has six for all pages.
+    const film = fs.readFileSync(path.join(root, 'docs/media/kairos-ad.mp4')), range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || ''), head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', ETag: '"kairos-ad"' };
+    if (!range) { res.writeHead(200, { ...head, 'Content-Length': film.length }); res.end(film); return; }
+    const from = Number(range[1]), to = Math.min(range[2] ? Number(range[2]) : film.length - 1, film.length - 1);
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${from}-${to}/${film.length}`, 'Content-Length': to - from + 1 }); res.end(film.subarray(from, to + 1)); return;
+  }
+  if (p === '/generated-files/0123456789ab_clip.webm') {     // the films' one sample clip
+    const clip = media(new URL('/api/chat/artifacts/content?url=' + encodeURIComponent(p), 'http://sample'));
+    res.writeHead(200, { 'Content-Type': clip.type }); return res.end(Buffer.from(clip.base64, 'base64'));
   }
   if (p.startsWith('/api/')) {
     let body = null;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       let raw = ''; for await (const chunk of req) raw += chunk;
-      body = raw ? JSON.parse(raw) : {};
+      // A file upload (the Reference knob) is multipart: kept as a marker, not parsed.
+      body = raw ? (() => { try { return JSON.parse(raw); } catch { return { multipart: true }; } })() : {};
       writes.push({ path: p, method: req.method, body });
     }
     if (p === '/api/system/custom-tabs') return json(res, enabled ? [customTab] : []);
@@ -177,6 +216,8 @@ async function serve(req, res) {
         return json(res, { fps: proj.fps || 30, three_d: three, ffmpeg: true, aspect: a, workprint: { width: w / 2, height: h / 2, ...drawn, supersampled: false, ...x264 },
           master: { width: w, height: h, ...drawn, supersampled: three, ...x264 }, blender: { stage_shots: false, installed: false, version: null, picked: false }, notes: [] });
       }
+      // Row 21: a shot's test frames (drawn without saving) come from the shared fixtures.
+      if (what === 'shots' && rest?.endsWith('/frames') && fixtureState.studioEditor) return json(res, fixture(url));
       if (what === 'shots' && !rest) return json(res, { aspect: url.searchParams.get('aspect'), shots: shotSegments[v] || {} });
       if (what === 'shots' && rest.endsWith('/render')) {
         const beat = decodeURIComponent(rest.split('/')[0]);
@@ -185,6 +226,7 @@ async function serve(req, res) {
       }
       if (what === 'shots') { res.setHeader('Content-Type', 'video/mp4'); res.end(fs.readFileSync(path.join(root, 'docs/media/kairos-ad.mp4'))); return; }
       if (what === 'preview-sound' && !rest) {
+        if (url.searchParams.get('solo') === 'true') soloReads.push(v);
         const key = `${v}-${proj.version}`, missing = proj.beats.filter(b => b.say && !b.spoken).map(b => b.id);
         return json(res, { url: `/api/videos/${v}/preview-sound/sound-${key}.wav`, key, seconds: 90, version: proj.version, missing, format: 'wav' });
       }
@@ -207,8 +249,15 @@ async function serve(req, res) {
     if (p === `/api/videos/${worldId}`) return json(res, req.method === 'PUT' ? Object.assign(worldProject, body, { version: worldProject.version + 1 }) : worldProject);
     if (p === `/api/tab-studio/videos/${reelId}/resources` || p === `/api/tab-studio/videos/${worldId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
     if (p === `/api/tab-studio/videos/${reelId}/waveform` || p === `/api/tab-studio/videos/${worldId}/waveform`) return json(res, { beats: {} });
+    // As the server does (routes/video_routes.py): a save made from an older version is refused. Only in the step with two pages.
+    if (p === `/api/videos/${trackId}` && req.method === 'PUT' && fixtureState.twoPages && body.version !== trackProject.version) return json(res, { detail: savedElsewhere(trackProject.version) }, 409);
+    if (twoJobs[p.split('/')[3]] && p.startsWith('/api/video-jobs/')) return json(res, twoJobs[p.split('/')[3]]);
+    // The step with two pages also presses Render: a job that is over at once, on the file that is there.
+    if (p === `/api/videos/${trackId}/render` && fixtureState.twoPages) return json(res, twoJobs['two' + writes.length] = { id: 'two' + writes.length, video_id: trackId, aspect: body.aspect, mode: body.mode, version: trackProject.version, status: 'ready', file: '16-9-v1.mp4', seconds: 4, notes: [] });
     if (p === `/api/videos/${trackId}`) return json(res, req.method === 'PUT' ? Object.assign(trackProject, body, { version: trackProject.version + 1 }) : trackProject);
-    if (p === `/api/tab-studio/videos/${trackId}/resources`) return json(res, { assets: [imageAsset], renders: [], jobs: [], thumbnail: null });
+    if (p === `/api/tab-studio/videos/${trackId}/resources`) return json(res, { assets: [imageAsset], renders: gapRenders, jobs: fixtureState.goneJob ? [fixtureState.goneJob] : [], thumbnail: null,
+      delivery: gapRenders.length ? { '16-9-v1.mp4': gapDelivery, ...(fixtureState.fileCuts?.checked ? { '9-16-v1.mp4': { ...gapDelivery, file: '9-16-v1.mp4' } } : {}) } : {} });
+    if (p === '/api/video-jobs/gone') return fixtureState.goneJob?.known ? json(res, fixtureState.goneJob) : json(res, { detail: 'Render job not found.' }, 404);      // Kairos was restarted
     if (p === `/api/videos/${trackId}/assets/${imageAsset.slice(7)}`) { res.setHeader('Content-Type', 'image/png'); res.end(fs.readFileSync(path.join(root, 'static/img/app-192.png'))); return; }
     if (p === `/api/videos/${trackId}/audio`) return json(res, { sounds: trackSounds });
     if (p === `/api/videos/${trackId}/media`) return json(res, { media: trackMedia });
@@ -230,12 +279,38 @@ async function serve(req, res) {
       if (req.method === 'DELETE') { review.comments.splice(review.comments.indexOf(c), 1); return json(res, { ok: true }); }
       Object.assign(c, body); return json(res, c);
     }
+    // Row 36: the short-source answer is saved by the server as a new version.
+    if (p === `/api/videos/${trackId}/audio-edit/short`) return json(res, { version: trackProject.version + 1 });
+    // Row 15: a running Ask the person cancels by its own run id; the held answer then says it was cancelled.
+    const runCancel = new RegExp(`^/api/videos/${trackId}/agent/runs/(r[0-9a-f]{10})/cancel$`).exec(p);
+    if (runCancel) {     // the run's own answer first, the cancel's last: each when the check lets it go
+      if (cancelGate) { await cancelGate.run; slowAsk?.(runCancel[1]); await cancelGate.cancel; } else slowAsk?.(runCancel[1]);
+      return json(res, { ok: true, run: runCancel[1] });
+    }
+    // Rows 42: the job drawer's cancel and retry (core/studio_jobs.py).
+    const jobAct = /^\/api\/studio\/jobs\/([^/]+)\/(cancel|retry)$/.exec(p);
+    if (jobAct && fixtureState.studioEditor) {
+      const list = fixtureState.studioEditor.jobs, job = list.find(j => j.id === jobAct[1]);
+      if (jobAct[2] === 'cancel') { job.state = 'cancelled'; return json(res, job); }
+      const again = { ...job, id: job.id + 'b', state: 'queued', error: null, elapsed: 0, eta: null }; list.push(again);
+      if (job.kind === 'create') {                  // a creation is planned again: the answer names its draft and the plan being made
+        plans['retry-1'] = { request_id: 'retry-1', status: 'planning', at: Date.now() / 1000, kept: [], keep_from: null, base_version: project.version, reads: 0 };
+        return json(res, { ...again, costs_provider_call: true, resume_from: 'queued', draft_id: Object.keys(drafts)[0], plan_request_id: 'retry-1' });
+      }
+      return json(res, { ...again, costs_provider_call: job.kind === 'create', resume_from: job.last_verified || 'queued' });
+    }
     if (p === `/api/videos/${trackId}/agent/ask`) {
+      if (/slow/.test(body.request)) {
+        asks.push(body);
+        const id = await new Promise(resolve => { slowAsk = resolve; });
+        return json(res, { id, request: body.request, comments: [], reply: '', status: 'cancelled', changes: [], created: Date.now() / 1000 });
+      }
       asks.push(body);
       const run = { id: 'r' + (review.runs.length + 1), request: body.request, comments: body.comments, reply: '', status: 'applied', created: Date.now() / 1000, before: structuredClone(trackProject) };
       if (/many/.test(body.request)) {
         run.status = 'pending'; run.reply = 'Six short points, one after another.';
         run.changes = Array.from({ length: 6 }, (_, i) => ({ item: `clip:p${i}`, type: 'clip', change: 'added', words: `Added clip p${i} (text "Point ${i + 1}") on Overlay 1 from 0:0${i}.0 to 0:0${i}.5.` }));
+        if (/shorter title/.test(body.request)) run.changes[0] = { item: 'beat:l1', id: 'l1', type: 'beat', change: 'changed', words: 'Changed beat l1 (title "On top"): text.' };
       } else {
         const clip = trackProject.tracks?.flatMap(t => t.clips).find(c => c.kind === 'text');
         if (clip) clip.text = 'Welcome'; else trackProject.beats[1].text = 'Changed by Kairos';
@@ -252,6 +327,8 @@ async function serve(req, res) {
     const runAction = new RegExp(`^/api/videos/${trackId}/agent/runs/(r\\d+)/(apply|discard|undo)$`).exec(p);
     if (runAction) {
       const run = review.runs.find(r => r.id === runAction[1]), action = runAction[2];
+      const lost = action === 'apply' ? overwrites(run) : [];
+      if (lost.length) return json(res, { detail: { message: `The video changed since Kairos proposed this, and the change would overwrite your newer edits: ${lost.join(' ')} Nothing was changed; ask again.`, state: 'stale_revision', action: 'compare' } }, 409);
       if (action === 'undo') { Object.assign(trackProject, structuredClone(run.before), { version: trackProject.version + 1 }); run.status = 'undone'; run.conflicts = []; }
       if (action === 'apply') { trackProject.beats[0].text = 'Six points'; trackProject.version++; run.status = 'applied'; }
       if (action === 'discard') run.status = 'discarded';
@@ -259,7 +336,7 @@ async function serve(req, res) {
       return json(res, action === 'discard' ? out : { run: out, project: trackProject });
     }
     if (p === `/api/videos/${longId}`) return json(res, req.method === 'PUT' ? Object.assign(longProject, body, { version: longProject.version + 1 }) : longProject);
-    if (p === `/api/videos/${longId}/plan`) return json(res, { chaptered: true, status: longPlan, current: 'Chapter 1 at 0:00: Opening\n  00:00.0-00:04.0 b1 statement' });
+    if (p === `/api/videos/${longId}/plan`) return json(res, { chaptered: true, status: longPlan, current: 'Chapter 1 at 0:00: Opening\n  00:00.0-00:04.0 b1 statement', current_hash: 'abc123def4567890abc12345' });
     if (p === `/api/videos/${longId}/plan/approve`) { longPlan = 'approved'; return json(res, { status: 'approved' }); }
     if (p === `/api/tab-studio/videos/${longId}/resources`) return json(res, { assets: [], renders: longRenders, jobs: longJob ? [longJob] : [], thumbnail: null,
       long_renders: longJob ? [] : [{ aspect: '16:9', status: 'interrupted', live: false, chapters: longChapters(['done', 'waiting', 'waiting']), fps: 41.5, frames_total: 720, resumable: true }],
@@ -303,12 +380,66 @@ async function serve(req, res) {
     if (p === '/api/characters/bbbbbbbbbbbb/versions/1') return json(res, { version: 1, status: 'draft', spec: { ...pipSpec, name: 'Bo', family: 'square', accessory: 'antenna',
       palette: { ...pipSpec.palette, body: '#4fb3bf', body_shade: '#3a919c', head: '#a9dde3' } } });
     if (p === '/api/tab-studio/looks') return json(res, { default: 'sport', looks: [{ id: 'sport', name: 'Sport' }] });
+    // Studio 2.4: which new parts this Kairos has on (tabs/studio/routes.py /features). Compare cuts is on here.
+    if (p === '/api/tab-studio/features') return json(res, features);
+    // Drafts and the Shot plan (tabs/studio/drafts.py, core/video_storyboard.py): a draft saved by revision, started into
+    // this project, planned (planning, then proposed on the next read), planned again keeping shots, and used.
+    if (p === '/api/tab-studio/capabilities' && failModels) { res.writeHead(503, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ detail: 'busy' })); }
+    if (p === '/api/tab-studio/capabilities') return json(res, { connections: noModels ? [] : [{ id: 'c1', name: 'Test model', model: 'test-model-1', kind: 'claude_cli',
+      tasks: { plan_and_edit: { supported: true }, frame_review: { supported: false } } }] });
+    const draftRoute = /^\/api\/tab-studio\/drafts\/([A-Za-z0-9_-]+)(?:\/(start|plan)|\/plans\/([A-Za-z0-9_-]+)(\/apply)?)?$/.exec(p);
+    if (draftRoute) {
+      const [, did, action, rid, apply] = draftRoute, draft = drafts[did];
+      if (!action && !rid) {
+        if (req.method !== 'PUT') return draft ? json(res, draft) : json(res, { detail: 'No such draft.' }, 404);
+        if ((draft?.revision || 0) !== body.expected_revision) return json(res, { detail: { message: 'This draft changed in another window.', current: draft } }, 409);
+        const { expected_revision, ...rest } = body;
+        return json(res, drafts[did] = { ...draft, ...rest, id: did, revision: (draft?.revision || 0) + 1 });
+      }
+      if (action === 'start') { draft.video_id = id; return json(res, { video_id: id, session_id: 's1', note: null }); }
+      if (action === 'plan') return json(res, plans[body.request_id] = { request_id: body.request_id, status: 'planning', at: Date.now() / 1000,
+        kept: body.keep || [], keep_from: body.keep_from || null, base_version: project.version, reads: 0 });
+      const record = plans[rid];
+      if (!record) return json(res, { detail: 'No such plan.' }, 404);
+      if (apply) { if (record.base_version !== project.version) return json(res, { detail: { message: 'The project changed.', current_version: project.version } }, 409);
+        Object.assign(record, { status: 'applied', applied_version: ++project.version }); return json(res, record); }
+      if (record.status === 'planning' && ++record.reads >= 1) {
+        const shots = [{ id: 'p1', kind: 'title', text: 'Spring season' }, { id: 'p2', kind: 'statement', text: 'Every Saturday at nine' }, { id: 'p3', kind: 'end', text: 'See you there' }];
+        Object.assign(record, { status: 'proposed', shots: shots.map(x => record.kept.includes(x.id) ? { ...x, locked: true } : x), beats: shots.map(x => ({ ...x, bars: 2 })),
+          warnings: ['The plan runs 12 s of the 28 s target.'], question: null, seconds: 12 });
+      }
+      return json(res, record);
+    }
+    // The Studio home's knobs (2.4.0): one saved style and one built in, a new style made from a brief, the model's effort
+    // levels from its catalog, and a reference file uploaded as a chat attachment.
+    if (p === '/api/style-packs' && req.method === 'POST') return json(res, { id: 'pk9', name: body.name || 'New look', approved_version: null, versions: [{ version: 1, status: 'draft' }] });
+    if (p === '/api/style-packs' && stylesShown) return json(res, stylesShown);
+    if (p === '/api/style-packs') return json(res, { packs: [{ id: 'pk1', name: 'Saturday league', approved_version: 2, versions: [{ version: 2, status: 'approved' }], swatch: ['#ffd9b8', '#fff1df'] }],
+      built_in: [{ id: 'flat-2d', name: 'Flat 2D', swatch: ['#9fd6c6', '#2f6a63'] }] });
+    if (p === '/api/models/c1/catalog') return json(res, [{ id: 'test-model-1', display_name: 'Test Model 1', default_effort: 'medium',
+      supported_efforts: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }] }]);
+    if (p === '/api/chat/attachments') return json(res, { id: 'a1b2c3d4e5f6', filename: 'sample-clip.mp4', size: 18 });
+    // Compare cuts (core/video_compare.py): the saved cut and the proposal, each changed moment drawn in both.
+    const compareRun = new RegExp(`^/api/videos/${trackId}/agent/runs/(r\\d+)/compare$`).exec(p);
+    if (compareRun) {
+      const picture = fs.readFileSync(path.join(root, 'static/img/app-192.png')).toString('base64');
+      const lost = overwrites(review.runs.find(r => r.id === compareRun[1]) || {});
+      return json(res, { run: compareRun[1], version: trackProject.version, aspect: url.searchParams.get('aspect') || '16:9',
+        pairs: [{ id: 'l1', kind: 'shot', before: 1, after: 1, before_frame: picture, after_frame: picture },
+          { id: 'p0', kind: 'clip', before: null, after: .25, before_frame: null, after_frame: picture },
+          { id: 'film', kind: 'film', before: 3, after: 3.5, before_frame: picture, after_frame: picture }],
+        seconds: { before: 6, after: 6.5 }, changes: ['Added clip p0 (text "Point 1") on Overlay 1 from 0:00.0 to 0:00.5.'], notes: lost.length ? [`Apply would refuse this now: ${lost.join(' ')} Ask again.`] : [], would_apply: !lost.length });
+    }
     if (p === '/api/tab-studio/tokens/sport') return json(res, { variables: tokens, font_css: '' });
     if (p === '/api/videos/ffmpeg') return json(res, { found: false, message: 'Video needs FFmpeg. Windows: `winget install --id Gyan.FFmpeg -e`. Kairos never installs it for you.' });
     if (p === '/api/videos') return json(res, req.method === 'POST' ? Object.assign(project, body) : [project]);
+    if (p === '/api/videos/finished' && features.studio_chat_videos) { const ready = films.reads++ > 0; return json(res, { videos: films.list.map(f => filmRow(f, ready)), pending: !ready }); }
+    if (/^\/api\/videos\/finished\/[a-f0-9]{24}\/picture$/.test(p)) { res.setHeader('Content-Type', 'image/webp'); res.end(fs.readFileSync(path.join(root, 'docs/img/hero-figure.webp'))); return; }
     if (p === `/api/tab-studio/videos/${id}/resources`) return json(res, { assets: [], renders, jobs, thumbnail: null });
     if (p === `/api/videos/${id}`) {
       if (req.method === 'PUT') {
+        // As the server does (routes/video_routes.py): a save made from an older version is refused, Undo's included.
+        if (body.version != null && body.version !== project.version) return json(res, { detail: savedElsewhere(project.version) }, 409);
         if (!body.title) return json(res, { detail: [{ loc: ['body', 'title'], msg: 'Title must not be empty.' }] }, 422);
         if (body.beats[0].text === 'invalid fixture') return json(res, { detail: 'beats[0].text: shorten this text.' }, 422);
         Object.assign(project, body, { version: project.version + 1, updated: Date.now() / 1000 });
@@ -317,6 +448,11 @@ async function serve(req, res) {
       return json(res, project);
     }
     if (p === `/api/videos/${id}/history`) return json(res, history);
+    // Which cut a file shows (host feature studio_file_cuts): asked for only by its own step below.
+    if (p === `/api/tab-studio/videos/${trackId}/cuts` && fixtureState.fileCuts) return json(res, fixtureState.fileCuts);
+    if (p === `/api/videos/${trackId}/history`) return json(res, [{ version: trackProject.version, note: 'Saved' }, ...(fixtureState.fileCuts ? [1, 2].map(n => ({ version: trackProject.version - n, updated: Date.now() / 1000 - n * 3600 })) : [])]);
+    // Screen recordings (host feature studio_screen_recordings, on as shipped): nothing recorded, and what the server always offers.
+    if (p === `/api/videos/${trackId}/takes` && req.method === 'GET') return json(res, { takes: [], sources: [{ kind: 'demo', name: 'Kairos' }], plain: [{ do: 'open' }, { do: 'wait', seconds: 2 }, { do: 'scroll', by: 1 }, { do: 'wait', seconds: 1.5 }] });
     if (p.startsWith(`/api/videos/${id}/restore/`)) {
       const prior = history.find(p => p.version === Number(url.pathname.split('/').pop()));
       Object.assign(project, structuredClone(prior), { version: project.version + 1 }); return json(res, project);
@@ -326,7 +462,8 @@ async function serve(req, res) {
       jobs.push(job); return json(res, job);
     }
     // The look-and-fix loop (core/video_lookfix.py): its estimate, a job in the queue, and the run's findings page.
-    if (p === `/api/videos/${id}/lookfix` && req.method !== 'POST') return json(res, { estimate: { text: 'Up to 3 passes and a closing look: at most 4 looks by Claude Code, each with 3 pictures (about 11,000 tokens in). Included in the plan Claude Code is signed in with; no per-token bill.' }, runs: [] });
+    if ((p === `/api/videos/${id}/lookfix` || p === `/api/videos/${trackId}/lookfix`) && req.method !== 'POST') return json(res, { estimate: { text: 'Up to 3 passes and a closing look: at most 4 looks by Claude Code, each with 3 pictures (about 11,000 tokens in). Included in the plan Claude Code is signed in with; no per-token bill.' }, runs: [] });
+    if (p === `/api/videos/${trackId}/evidence`) return json(res, { records: [{ run_id: 'lrun1', aspect: '16:9', current: false, checks: [], findings: [] }] });   // one look, of an older render
     if (p === `/api/videos/${id}/lookfix`) {
       const job = { id: 'look' + (jobs.length + 1), video_id: id, aspect: body.aspect, kind: 'lookfix', mode: 'workprint', status: 'queued', polls: 0 };
       jobs.push(job); return json(res, job);
@@ -472,15 +609,112 @@ app.whenReady().then(async () => {
     const timeX = async t => { const content = await box('.ste-tl-content'), pps = await js("(() => { const c = document.querySelectorAll('.ste-clip')[1]; return parseFloat(c.style.left) / 2; })()"); return content.x + t * pps; };
 
     await win.loadURL(base + '/#/studio');
-    await wait("!!document.querySelector('.studio-grid .studio-project')");
+    // Studio 2.4: Create is the home, the videos are in the Library at their own address.
+    await wait("!!document.querySelector('.stu-home-main .stu-idea')");
+    assert.equal(await js("document.querySelector('.studio-page-host').textContent.includes('What will you make?')"), true, 'Create asks what to make');
+    // The home is the prompt bar and its knobs, like Home (David 2026-12-15): no right panel, Kip and five bots floating above it.
+    assert.equal(await js("!document.querySelector('.studio-page-host .stu-home .stu-side') && !document.querySelector('.studio-page-host .stu-home .stu-crumbs')"), true, 'No right panel on the home');
+    // 2026-12-19: a mascot now draws several svg layers, so count the bots (each with its drawing), not every svg.
+    assert.equal(await js("[...document.querySelectorAll('.stu-orbit .stu-orbit-bot')].filter(b => b.querySelector('svg')).length"), 5, 'Five bots float round Kip');
+    assert.equal(await js("!!document.querySelector('.stu-orbit .stu-orbit-kip svg')"), true, 'Kip sits in the middle');
+    // The orbit (approved 2026-12-15): the five bots circle Kip, behind his disc on the far half of a lap and in front on the
+    // near half; the rings sway only a little (David 2026-12-16); Kip is live and his eyes follow the pointer.
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-orbit-bot')].map(b => b.dataset.bot)"), ['lilac', 'gold', 'sage', 'ghost', 'rose']);
+    const botsBefore = await js("[...document.querySelectorAll('.stu-orbit-bot')].map(b => b.style.left + b.style.top)");
+    await pause(700);
+    const botsAfter = await js("[...document.querySelectorAll('.stu-orbit-bot')].map(b => b.style.left + b.style.top)");
+    assert.ok(botsAfter.every((place, i) => place !== botsBefore[i]), 'Every bot travels its orbit');
+    assert.equal(await js("(() => { const k = +getComputedStyle(document.querySelector('.stu-orbit-kip')).zIndex; return [...document.querySelectorAll('.stu-orbit-bot')].every(b => (+getComputedStyle(b).zIndex < k) === b.classList.contains('stu-orbit-behind')); })()"), true, 'A bot behind Kip is under his disc, one in front over it');
+    assert.equal(await js("[...document.querySelectorAll('.stu-orbit-bot')].every(b => { const s = +b.style.scale; return s >= .77 && s <= 1.11; })"), true, 'Bots shrink behind and grow in front');
+    assert.equal(await js("(() => { const r = getComputedStyle(document.querySelector('.stu-orbit-ring')); return r.animationName + ':' + r.animationDirection; })()"), 'stu-orbit-sway:alternate', 'The rings sway, never turn');
+    assert.equal(await js("document.querySelector('.stu-orbit-kip kairos-mascot').hasAttribute('follow-pointer') && document.querySelector('.stu-orbit-kip kairos-mascot').getAttribute('size')"), '88', 'Kip is 88 px and follows the pointer');
+    // Reduced motion: everything stands still, the bots at their resting places.
+    await devtools();
+    try {
+      await debug.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await pause(200);
+      assert.deepEqual(await js("[...document.querySelectorAll('.stu-orbit-bot')].map(b => b.style.left + ',' + b.style.top)"), ['14%,14%', '86%,22%', '4%,52%', '92%,62%', '22%,86%'], 'Resting places under reduced motion');
+      assert.equal(await js("getComputedStyle(document.querySelector('.stu-orbit-ring')).animationName"), 'none', 'The rings stand still too');
+    } finally {
+      await debug.sendCommand('Emulation.setEmulatedMedia', { features: [] }); await pause(100);   // the next checks see the defaults
+    }
+    assert.equal(await js("(() => { const r = document.querySelector('.stu-orbit-rings svg').getBoundingClientRect(), t = document.querySelector('.stu-eyebrow').getBoundingClientRect(); return r.bottom <= t.top + 1; })()"), true, 'The rings end above the heading');
+    assert.equal(await js("(() => { const o = document.querySelector('.stu-orbit').getBoundingClientRect(), c = document.querySelector('.stu-composer').getBoundingClientRect(); return o.bottom <= c.top && Math.abs((o.left + o.right) / 2 - (c.left + c.right) / 2) < 2; })()"), true, 'The art is centred above the bar');
+    assert.equal(await js("location.pathname"), '/tab/studio', 'Create is the Studio home');
     await js("addEventListener('unhandledrejection', e => console.error('unhandled: ' + (e.reason?.stack || e.reason))); addEventListener('error', e => console.error('error: ' + e.message))");
     await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')");
+    await noOverflow(); await labels(); await capture('desktop-create');
+    // Recent (approved 2026-12-15): the heading with All videos and Content on its line; a card is its picture (length, play
+    // mark) and the title.
+    assert.equal(await js("document.querySelector('.stu-home .stu-section-head h2').textContent"), 'Recent');
+    assert.equal(await js("Math.round(document.querySelector('.stu-home .stu-section-head').getBoundingClientRect().width)"), 680, 'One 680 px column');
+    assert.equal(await js("(() => { const probe = document.createElement('i'); probe.style.color = 'var(--accent)'; document.body.append(probe); const gold = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector('.stu-title em')).color === gold; })()"), true, '"make?" is gold');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-section-links button')].map(b => b.textContent)"), ['All videos', 'Content']);
+    assert.equal(await js("(() => { const h = document.querySelector('.stu-home .stu-section-head h2').getBoundingClientRect(), b = document.querySelector('.stu-open-content').getBoundingClientRect(); return Math.abs((h.top + h.bottom) / 2 - (b.top + b.bottom) / 2) < 6; })()"), true, 'The buttons stay on the heading line');
+    assert.equal(await js("document.querySelectorAll('.stu-recent-card .stu-recent-play').length === document.querySelectorAll('.stu-recent-card').length && document.querySelectorAll('.stu-recent-card').length > 0"), true, 'Each recent film has a play mark');
+    assert.equal(await js("!document.querySelector('.stu-recent-empty')"), true, 'No sentence under Recent');
+    await js("document.querySelector('.stu-open-library').click()");
+    await wait("!!document.querySelector('.studio-grid .studio-project') && !document.querySelector('.stu-library-head').hidden");
+    assert.equal(await js("location.pathname"), '/tab/studio/library', 'The Library has its own address');
+    // All videos (approved 2026-12-15): three quiet tabs replace the crumbs and the Videos / Content switch; Search, an
+    // icon Sort and a gold New on the right; the filters with their counts beside the title; nothing chosen on opening.
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-av-tabs .stu-av-tab')].map(b => b.textContent + ':' + b.getAttribute('aria-selected'))"),
+      ['Create:false', 'All videos:true', 'Content:false'], 'Create, All videos and Content tabs');
+    assert.equal(await js("document.querySelector('.stu-library-head h2').textContent"), 'All videos');
+    assert.equal(await js("!document.querySelector('.stu-crumbs') && !document.querySelector('.stu-new') && document.querySelector('.stu-library-head .stu-meta').hidden"), true, 'No crumbs, new-video cards or count line');
+    await wait("document.querySelector('.stu-av-filter[data-filter=all] .stu-av-count').textContent === String(document.querySelectorAll('.studio-grid .studio-project').length)");
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-av-filter')].map(b => b.firstChild.textContent)"), ['All', 'Ready', 'Rendering', 'Drafts']);
+    assert.equal(await js("document.querySelector('.stu-av-filter[data-filter=all]').getAttribute('aria-pressed')"), 'true');
+    assert.equal(await js("document.querySelector('.stu-side').hidden && !document.querySelector('.studio-project[aria-current=true]')"), true, 'Nothing is chosen when the page opens');
+    assert.equal(await js("(() => { const r = document.querySelector('.stu-av-new'), t = document.querySelector('.stu-av-tabs'); return getComputedStyle(r).backgroundColor !== 'rgba(0, 0, 0, 0)' && Math.abs(r.getBoundingClientRect().top - t.getBoundingClientRect().top) < 8; })()"), true, 'New sits on the tabs row');
+    await js("document.querySelector('.stu-av-new').click()");
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-menu .stu-menu-item')].map(b => b.textContent)"), ['From a brief', 'Blank', 'From a design'], 'New is a menu of the three ways in');
+    assert.equal(await js("(() => { const m = document.querySelector('.stu-menu').getBoundingClientRect(), b = document.querySelector('.stu-av-new').getBoundingClientRect(); return Math.abs(m.right - b.right) < 2 && m.top >= b.bottom && m.right <= innerWidth; })()"), true, 'New opens right aligned under its button');
+    await js("document.querySelector('.stu-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await js("document.querySelector('.stu-av-sort').click()");
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-menu .stu-menu-item')].map(b => b.textContent + ':' + b.getAttribute('aria-checked'))"), ['Newest:true', 'Oldest:false'], 'Sort: Newest and Oldest');
+    await js("document.querySelector('.stu-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    assert.equal(await js("!document.querySelector('.stu-menu')"), true, 'Escape closes the menu');
     assert.ok(await js("document.querySelector('.studio-banner').textContent.includes('Kairos never installs')"));
+    // The notice reads in order: its heading on one line above the sentence (it was squeezed into a column beside it).
+    assert.equal(await js("(() => { const b = document.querySelector('.studio-banner'), h = b.querySelector('strong').getBoundingClientRect(), t = b.querySelector('p').getBoundingClientRect(); return h.height < 30 && h.bottom <= t.top + 1; })()"), true, 'The FFmpeg heading sits above its text');
     await wait("!!document.querySelector('.studio-thumbnail')?.width");
     await capture('desktop-projects'); await noOverflow(); await labels();
     win.setContentSize(390, 1000); await pause(350); await noOverflow(); await labels(); await capture('phone-projects');
     win.setContentSize(1440, 1000); await pause(350);
-    await js("document.querySelector('.studio-project button').click()");
+    // A card selects into the side panel; Open video opens it.
+    await js("document.querySelector('.studio-project .stu-card-hit').click()");
+    assert.equal(await js("document.querySelector('.studio-project').getAttribute('aria-current')"), 'true', 'The card is selected');
+    assert.equal(await js("document.querySelector('.stu-side .stu-side-title').textContent"), await js("document.querySelector('.studio-project .stu-card-title').textContent"), 'The side panel shows the selected video');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-av-fact .stu-av-name')].map(n => n.textContent)"), ['Status', 'Cut', 'Format', 'Style', 'Delivery'], 'Five rows');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-av-foot button')].map(b => b.textContent)"), ['Content', 'Open'], 'Content and a gold Open');
+    assert.equal(await js("Math.round(document.querySelector('.stu-side').getBoundingClientRect().width)"), 296, 'The panel is 296 px');
+    await capture('desktop-all-videos-chosen');
+    const side = await js("(() => { const a = getComputedStyle(document.querySelector('.stu-side')), b = getComputedStyle(document.getElementById('sidebar')); return [a.backgroundColor, b.backgroundColor, a.borderTopLeftRadius]; })()");
+    assert.deepEqual([side[0], side[2]], [side[1], '12px'], 'The video panel is a side card in the sidebar fill (row 56)');
+    // A second click lets go; the panel's close too.
+    await js("document.querySelector('.studio-project .stu-card-hit').click()");
+    assert.equal(await js("document.querySelector('.stu-side').hidden && document.querySelector('.studio-project').getAttribute('aria-current')"), 'false', 'A second click lets go');
+    await js("document.querySelector('.studio-project .stu-card-hit').click()");
+    await js("document.querySelector('.stu-av-close').click()");
+    assert.equal(await js("document.querySelector('.stu-side').hidden"), true, 'Close lets go');
+    // A narrow page area: the panel moves above the grid, nothing overlaps, nothing scrolls sideways.
+    await js("document.querySelector('.studio-project .stu-card-hit').click()");
+    for (const width of [900, 640, 420]) {
+      win.setContentSize(width, 1000); await pause(350); await noOverflow();
+      const order = await js("(() => { const s = document.querySelector('.stu-side').getBoundingClientRect(), g = document.querySelector('.studio-grid').getBoundingClientRect(); return { above: s.bottom <= g.top + 1, beside: s.left >= g.right - 1 }; })()");
+      const pageArea = await js("document.querySelector('.studio-view').getBoundingClientRect().width");
+      assert.ok(pageArea <= 720 ? order.above : order.beside, `At ${width} px (page area ${Math.round(pageArea)}) the panel is ${pageArea <= 720 ? 'above' : 'beside'} the grid`);
+      assert.equal(await js("(() => { const t = document.querySelector('.stu-av-tabs').getBoundingClientRect(), n = document.querySelector('.stu-av-new').getBoundingClientRect(); return n.top >= t.bottom - 1 || n.left >= t.right - 1; })()"), true, `At ${width} px New never overlaps the tabs`);
+      // The chosen video's rows and buttons use the card's whole width, and no button breaks its word.
+      const card = await js("(() => { const s = document.querySelector('.stu-side'), pad = parseFloat(getComputedStyle(s).paddingRight), f = document.querySelector('.stu-av-foot'); return { gap: Math.round(s.getBoundingClientRect().right - pad - f.getBoundingClientRect().right), tall: [...f.querySelectorAll('button')].map(b => { const r = document.createRange(); r.selectNodeContents(b); return Math.round(r.getBoundingClientRect().height); }) }; })()");
+      assert.ok(card.gap <= 2 && card.tall.every(h => h <= 28), `At ${width} px the card is filled and its buttons stay on one line (${JSON.stringify(card)})`);
+      const field = await js("(() => { const s = getComputedStyle(document.querySelector('.stu-av-tools .stu-search input')); return [s.backgroundColor, s.borderTopWidth, s.boxShadow]; })()");
+      assert.deepEqual(field, ['rgba(0, 0, 0, 0)', '0px', 'none'], `At ${width} px Search is one field in one box`);
+      await capture(`all-videos-${width}`);
+    }
+    win.setContentSize(1440, 1000); await pause(350);
+    await js("document.querySelector('.stu-side [data-open-video]').click()");
     await wait("!!document.querySelector('.studio-stage canvas') && document.querySelectorAll('.ste-clip').length===3");
     await devtools();
     assert.equal(await js('location.pathname + location.hash'), '/tab/studio/' + id, 'the open video has its own address');
@@ -518,6 +752,25 @@ app.whenReady().then(async () => {
     await click('Undo');
     await wait("document.querySelector('.studio-beat button').textContent.includes('Valid opening')");
     await saved();
+    // The undo steps outlive a closed editor, but never another device's change: with nothing changed Undo still works on
+    // opening again; after a change made elsewhere it is off, and that change stays.
+    const undoOff = () => js("[...document.querySelectorAll('.studio-view button')].find(b => b.textContent === 'Undo').disabled");
+    const leaveEditor = async () => { await click('Projects'); await wait("!document.querySelector('.studio-stage') && !!document.querySelector('.studio-project .stu-card-hit')"); };
+    const openEditor = async () => {
+      await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");
+      await js("document.querySelector('.studio-project').getAttribute('aria-current') === 'true' || document.querySelector('.studio-project .stu-card-hit').click()");
+      await wait("!!document.querySelector('.stu-side [data-open-video]')");
+      await js("document.querySelector('.stu-side [data-open-video]').click()");
+      await wait("!!document.querySelector('.studio-stage canvas') && document.querySelectorAll('.ste-clip').length===3");
+    };
+    await leaveEditor(); await openEditor();
+    assert.equal(await undoOff(), false, 'Opened again with nothing changed: Undo still works');
+    await leaveEditor();
+    Object.assign(project, { title: 'Changed elsewhere', version: project.version + 1 });
+    await openEditor();
+    assert.equal(await js("document.querySelector('[aria-label=\"Video title\"]').value"), 'Changed elsewhere');
+    assert.equal(await undoOff(), true, 'Undo cannot replace a change made while the editor was closed');
+    await edit('Video title', 'Spring season'); await saved();
 
     // Timeline: clips sized by length, zoom by button and key, fit.
     const sizes = await js("[...document.querySelectorAll('.ste-clip')].map(c => Math.round(c.getBoundingClientRect().width))");
@@ -575,8 +828,13 @@ app.whenReady().then(async () => {
     await press('ArrowRight', 'shift'); assert.equal(await playhead(), +(11 / 30).toFixed(2), 'Shift steps ten frames');
     await press('ArrowLeft'); assert.equal(await playhead(), +(10 / 30).toFixed(2));
     await press('ArrowDown'); assert.equal(await playhead(), 2, 'Next beat edge');
+    // Failed once and never said how: each key's arrival, where it landed and what stood after it are in the message now.
+    await js(`(() => { window.__ioKeys = []; window.__ioHear = e => { const t = e.target, dialog = document.querySelector('.confirm-panel, dialog[open]'); const was = { key: e.key, on: (t.tagName || '') + '.' + (t.className || ''), dialog: dialog?.className || '', editor: document.querySelector('.ste-shell') === window.__ioShell };
+      window.__ioKeys.push(was); setTimeout(() => { was.taken = e.defaultPrevented; was.at = document.querySelector('.ste-playhead')?.getAttribute('aria-valuenow'); was.text = document.querySelector('.ste-work-text')?.textContent; }, 0); };
+      window.__ioShell = document.querySelector('.ste-shell'); addEventListener('keydown', window.__ioHear, true); return true; })()`);
     await press('i'); await press('ArrowDown'); await press('o');
-    assert.ok(await js("!document.querySelector('.ste-workarea').hidden && document.querySelector('.ste-work-text').textContent==='Work area 00:02.00 to 00:05.00'"), 'I and O set the work area');
+    const work = await js(`(() => { removeEventListener('keydown', window.__ioHear, true); return { shown: !document.querySelector('.ste-workarea').hidden, text: document.querySelector('.ste-work-text').textContent, focused: document.hasFocus(), keys: window.__ioKeys }; })()`);
+    assert.ok(work.shown && work.text === 'Work area 00:02.00 to 00:05.00', 'I and O set the work area: ' + JSON.stringify(work));
     await press('ArrowUp'); await press('ArrowUp'); await press(' '); await pause(250); await press(' ');
     assert.ok(await playhead() >= 2, 'Playback starts at the work area');
     await press('x', 'alt'); assert.equal(await js("document.querySelector('.ste-workarea').hidden"), true, 'Alt + X clears it');
@@ -661,6 +919,23 @@ app.whenReady().then(async () => {
     await js("(() => { const s = document.querySelector('.ste-delivery [aria-label=\"File to report on\"]'); s.value = '16-9-v1.mp4'; s.dispatchEvent(new Event('change')); })()"); await pause(150);
     assert.equal(await js("document.querySelector('.ste-delivery .studio-publish').dataset.publish"), 'ok');
     assert.equal(await js("document.querySelectorAll('.ste-delivery [data-check-group=passes] li[data-ok=true]').length"), 2);
+    // Studio 2.4: the Delivery check page, the same report as a full page, opened from the tab.
+    await click('Open the delivery check');
+    await wait("!!document.querySelector('.stu-checks li') && location.pathname === '/tab/studio/delivery-' + " + JSON.stringify(id));
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-checks li')].map(li => [li.dataset.ok, li.querySelector('b').textContent])"), [['true', 'Passed'], ['true', 'Passed']], 'Every check with its word');
+    assert.ok(await js("document.querySelector('.studio-page-host .stu-meta').textContent.startsWith('2 passed · 0 problems')"), 'The page says what passed');
+    assert.equal(await js("document.querySelector('.studio-page-host .stu-side-foot a[download]').getAttribute('href')"), `/api/videos/${id}/renders/16-9-v1.mp4`, 'Save a copy downloads the master');
+    assert.equal(await js("document.querySelectorAll('.stu-stills button').length"), 3, 'Each still opens full size');
+    assert.ok(await js("[...document.querySelectorAll('.stu-before-after img')].map(i => i.src).join() .includes('16-9-w1.mp4/frame')"), 'The workprint beside the master');
+    await wait("[...document.querySelectorAll('.studio-page-host img')].every(i => i.complete && i.naturalWidth > 0)");
+    await capture('desktop-delivery-check'); await noOverflow(); await labels();
+    win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-delivery-check');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-checks li')].map(li => { const [m, n, t, w] = ['.stu-check-mark', 'strong', ':scope > span:not(.stu-check-mark)', 'b'].map(q => li.querySelector(q).getBoundingClientRect()); return [m.right <= n.left && w.left >= n.right - 1, m.top < t.top && w.top < t.top, t.top >= n.bottom - 1]; })"), [[true, true, true], [true, true, true]], 'On a phone a check reads mark, name and word, with what it found under them');
+    win.setContentSize(1440, 1000); await pause(300);
+    await js("[...document.querySelectorAll('.stu-top-actions button')].find(b => b.textContent.trim() === 'Timeline').click()");
+    await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('.ste-clip')");
+    await tab('delivery');
+    await js("(() => { const s = document.querySelector('.ste-delivery [aria-label=\"File to report on\"]'); s.value = '16-9-v1.mp4'; s.dispatchEvent(new Event('change')); })()"); await pause(150);
     // Sheets and stills open full size.
     await js("document.querySelector('.ste-delivery .studio-delivery-picture').click()");
     await wait("!!document.querySelector('dialog.studio-lightbox[open] img')");
@@ -722,8 +997,10 @@ app.whenReady().then(async () => {
     const stored = JSON.parse(await js("localStorage.getItem('kairos:studio-editor:v1:Alex')"));
     assert.equal(stored.left, Math.round(leftBefore + 60)); assert.equal(stored.rightTab, 'project');
     await js(`(async()=>{ const m=await import('/static/js/chatContent.js'); const body=document.createElement('div'); body.id='studio-chat-test'; document.querySelector('.studio-view').prepend(body); m.renderMessageBody(body,'[Video: Spring season](/videos/${id})','s1'); })()`);
-    await wait("document.querySelector('.video-card-link button')?.textContent==='Open in Studio'");
-    await js("document.querySelector('.video-card-link button').click()");
+    // The one card for each thing Kairos makes (chat_deliverable_cards, on) takes the plain card's place once the server has answered.
+    const inStudio = `[...document.querySelectorAll('#studio-chat-test [data-video="${id}"] button')].find(b=>b.textContent==='Studio')`;
+    await wait(`!!${inStudio}`); assert.equal(await js("document.querySelectorAll('#studio-chat-test .video-card-link').length"), 0, 'The plain card is gone');
+    await js(`${inStudio}.click()`);
     await wait("!!document.querySelector('.studio-stage canvas')");
     // Jobs and downloads recover after the view has been torn down and mounted again.
     await wait("!!document.querySelector('.studio-download video')");
@@ -774,6 +1051,17 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.ste-preview-note').textContent"), '', 'No stand-in note: the 3D shots draw in three.js');
     assert.deepEqual(await js('window.__csp || []'), [], 'Nothing refused by the page policy');
     assert.equal(await js("document.querySelectorAll('.ste-bed').length"), 3, 'A music lane under every beat');
+    // A lane's colour is read once per redraw, not once per clip: each read styled the page again (2026-12-22).
+    assert.deepEqual(await js(`(async () => {
+      const { createTimeline } = await import('/static/js/studioTimeline.js'), M = await import('/static/js/studioEditorModel.js');
+      const real = window.getComputedStyle; let reads = 0;
+      const p = { fps: 30, beats: Array.from({ length: 12 }, (_, i) => ({ id: 'b' + i, kind: 'title', text: 'Beat ' + i, bars: 1 })), music: { mood: 'calm', volume: .5 } };
+      const list = p.beats.map((b, i) => ({ index: i, id: b.id, kind: b.kind, label: b.text, start: i * 2, seconds: 2, narrated: false }));
+      const tl = createTimeline({}); const node = tl.node; document.body.append(node);
+      window.getComputedStyle = (n, ...rest) => { if (n === node) reads++; return real(n, ...rest); };
+      try { tl.update({ p, list, spans: [], music: p.music, zoom: 40, total: 24, time: 0, selected: 0, comments: [], marks: [], sounds: [] }); return [node.querySelectorAll('.ste-bed').length, reads]; }
+      finally { window.getComputedStyle = real; node.remove(); }
+    })()`), [12, 1], 'Twelve music clips, one read of their colour');
     assert.equal(await js("document.querySelectorAll('.ste-guide[data-guide=captions]').length"), 1, 'A narrated video shows its caption band');
     assert.ok(await js("document.querySelector('.ste-clip.narrated').getAttribute('aria-label').includes('Length set by its narration') && !document.querySelector('.ste-clip.narrated .ste-trim')"), 'A narrated beat is not trimmed by hand');
     // Step 7: word captions. The style is a project choice; narrating finds the word times, and the preview lights the word.
@@ -1043,6 +1331,10 @@ app.whenReady().then(async () => {
       assert.deepEqual(order().slice(0, 2), [ids[1], ids[0]], 'Later moves the shot one place on');
       assert.equal(await js("document.querySelectorAll('.ste-shot-thumb[data-thumb=ready]').length"), reelProject.beats.length, 'Moved cards keep their thumbnails');
       await js("document.querySelector('.ste-shot[data-index=\"1\"] .ste-shot-pick').focus()");
+      // The cards are drawn again after a save: the focused card keeps the keyboard, so a slow press still moves it.
+      await js("window.__steCard = document.querySelector('.ste-shot[data-index=\"1\"]')");
+      for (let n = 0; n < 20 && await js("window.__steCard.isConnected"); n++) await pause(100);
+      assert.equal(await js("document.activeElement?.matches?.('.ste-shot[data-index=\"1\"] .ste-shot-pick')"), true, 'The moved card keeps the focus when the cards are drawn again');
       await press('ArrowUp', 'alt');
       for (let n = 0; n < 100 && order()?.[0] !== ids[0]; n++) await pause(100);
       assert.deepEqual(order(), ids, 'Alt + Up moves it back');
@@ -1235,6 +1527,12 @@ app.whenReady().then(async () => {
     await js("document.querySelector('.ste-selbox[data-clip-box=k2]').focus()");
     await press('ArrowRight'); await press('ArrowDown', 'shift'); await saved();
     assert.ok(Math.abs(k2At().box.x - (nudged.x + 1 / 1920)) < 2e-4 && Math.abs(k2At().box.y - (nudged.y + 10 / 1080)) < 2e-4, 'Nudged 1 px right and 10 px down: ' + JSON.stringify([nudged, k2At().box]));
+    // The preview mounts again a moment after an edit; the box keeps the keyboard, so a slow second press still nudges.
+    await js("window.__steCanvas = document.querySelector('.ste-frame canvas')");
+    await press('ArrowRight'); await wait("document.querySelector('.ste-frame canvas') !== window.__steCanvas"); await pause(100);
+    assert.equal(await js("!!document.activeElement?.closest?.('.ste-selbox[data-clip-box=k2]')"), true, 'The clip box keeps the focus when the preview mounts again');
+    await press('ArrowLeft'); await saved();
+    assert.ok(Math.abs(k2At().box.x - (nudged.x + 1 / 1920)) < 2e-4, 'Nudged there and back: ' + JSON.stringify(k2At().box));
     assert.ok(Math.abs(await playhead() - 5.5) < .02, 'Arrows on the focused clip box do not move the playhead');
     // Scale from a corner, turn with the knob.
     sel = await box('.ste-selbox[data-clip-box=k2] .ste-handle.corner.se');
@@ -1309,6 +1607,257 @@ app.whenReady().then(async () => {
     assert.equal(await js("[...document.querySelectorAll('.ste-klane, .ste-khead')].every(n => getComputedStyle(n).display === 'none')"), true, 'Keyframe rows stay on desktop too');
     win.setContentSize(1440, 1000); await pause(300);
     assert.deepEqual(await js('window.__csp || []'), [], 'Nothing refused by the page policy');
+    // Studio 2.4 Compare cuts: a change waiting for a yes, beside the saved cut; keeping the old cut discards it.
+    await edit('Describe a change', 'Add many more points');
+    await js("document.querySelector('[title=\"Ask Kairos to change the video\"]').click()");
+    await wait("!!document.querySelector('.ste-pending .ste-run[data-status=pending]')");
+    await js("document.querySelector('.ste-pending [aria-label^=\"Compare cuts\"]').click()");
+    await wait("document.querySelectorAll('.stu-cut').length===2 && !!document.querySelector('.stu-cut img')");
+    assert.ok(await js("/^\\/tab\\/studio\\/compare-[a-f0-9]{12}-r\\d+$/.test(location.pathname)"), 'Compare cuts has its own address');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-cut-head strong')].map(n => n.textContent)"), ['Old cut', 'New cut']);
+    assert.equal(await js("document.querySelectorAll('.stu-strip')[0].querySelectorAll('button').length"), 3, 'Every changed moment in the strip');
+    assert.ok(await js("[...document.querySelectorAll('.stu-table li')].some(li => li.textContent.includes('0.5 s longer'))"), 'The whole film says how its length changes');
+    await js("document.querySelectorAll('.stu-strip')[0].querySelectorAll('button')[1].click()");
+    assert.equal(await js("document.querySelectorAll('.stu-strip')[0].querySelectorAll('button')[1].getAttribute('aria-pressed')"), 'true', 'A moment is chosen');
+    assert.equal(await js("document.querySelector('.stu-cut[aria-label=\"Old cut\"] .stu-media-kind').textContent"), 'Not in the old cut', 'A new clip has nothing in the old cut');
+    assert.equal(await js("[...document.querySelectorAll('.studio-page-host .stu-side-foot button')].find(b => b.textContent.includes('Use the new cut')).disabled"), false);
+    await capture('desktop-compare-cuts'); await noOverflow(); await labels();
+    win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-compare-cuts');
+    win.setContentSize(1440, 1000); await pause(300);
+    await js("[...document.querySelectorAll('.studio-page-host .stu-side-foot button')].find(b => b.textContent.includes('Keep the old cut')).click()");
+    await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('.ste-clip')");
+    assert.equal(review.runs[0].status, 'discarded', 'Keeping the old cut discards the proposal');
+
+    // Studio 2.4 Create with drafts and the Shot plan: the brief autosaves as a draft, sending starts the project and plans
+    // it, a kept shot stays when planning again, and only "Use this plan" changes the project.
+    Object.assign(features, { studio_drafts: true, studio_storyboard: true });
+    // Its connections could not be read: it says so and offers Try again, never the guide.
+    failModels = true;
+    await win.loadURL(base + '/?drafts=0a#/studio');
+    await wait("document.querySelector('.stu-home-main #stu-model-btn .mep-btn-name')?.textContent === 'Models could not be read'");
+    await js("document.querySelector('#stu-model-btn').click()");
+    await wait("document.querySelector('.mep-pop:not([hidden]) .mep-note')?.textContent === 'The models could not be read.'");
+    assert.equal(await js("!!document.querySelector('.model-setup-panel')"), false, 'a failed read does not open the setup guide');
+    for (const [w, h, size] of [[1440, 1000, 'desktop'], [390, 844, 'phone']]) {
+      win.setContentSize(w, h); await pause(400);
+      if (!await js("!!document.querySelector('.mep-pop:not([hidden])')")) { await js("document.querySelector('#stu-model-btn').click()"); await wait("!!document.querySelector('.mep-pop:not([hidden]) .mep-note')"); }
+      await noOverflow();
+      for (const [look, mode] of [['parchment', 'default'], ['night', 'night']]) {
+        await js(`import('/static/js/appearance.js').then(m => { m.updateAppearance({ mode: '${mode}' }); return true; })`); await pause(350); await capture(`${size}-create-models-unread-${look}`);
+      }
+    }
+    win.setContentSize(1440, 1000); await pause(300);
+    failModels = false;
+    if (!await js("!!document.querySelector('.mep-pop:not([hidden])')")) await js("document.querySelector('#stu-model-btn').click()");
+    await wait("[...document.querySelectorAll('.mep-pop:not([hidden]) .mep-action')].some(b => b.textContent === 'Try again')");
+    await js("[...document.querySelectorAll('.mep-pop:not([hidden]) .mep-action')].find(b => b.textContent === 'Try again').click()");
+    await wait("document.querySelector('#stu-model-btn .mep-btn-name')?.textContent !== 'Models could not be read'");
+    noModels = true;
+    await win.loadURL(base + '/?drafts=0#/studio');
+    await wait("!!document.querySelector('.stu-home-main #stu-model-btn')");
+    await js("document.querySelector('#stu-model-btn').click()");
+    await wait("!!document.querySelector('.model-setup-panel [data-model-setup]')");
+    await capture('desktop-create-no-model');
+    noModels = false;
+    await win.loadURL(base + '/?drafts=1#/studio');
+    await wait("!!document.querySelector('.stu-home-main .stu-idea') && document.querySelectorAll('.stu-under-knobs .stu-knob').length >= 3");
+    // 2.4.0 prompt bar (Fable's design): the bar holds the idea, Dictate and Send; under it, Reference, Style and Format on the
+    // left and the model button on the right.
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-under-knobs .stu-chips .stu-knob')].map(b => b.querySelector('.stu-knob-word').textContent)"),
+      ['Reference', 'Style', '16:9 · 28 s'], 'Reference, Style and Format (its value) on the left, under the bar');
+    assert.equal(await js("document.querySelector('.stu-under-knobs .stu-knob:nth-child(3)').title"), '16:9 · 28 s', 'The length is in the format knob\'s tooltip');
+    await checkRingButtons({ js, waitFor: wait, where: 'Studio', ring: '.stu-under-end .usage-ring' });
+    // Format (approved 2026-12-15): three shapes and five lengths in a 248 px popup that stays open while choosing.
+    await js("document.querySelector('.stu-under-knobs .stu-knob:nth-child(3)').click()");
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-format-shape')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed'))"), ['16:9:true', '9:16:false', '1:1:false']);
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-format-length')].map(b => b.textContent)"), ['15 s', '28 s', '45 s', '60 s', '90 s']);
+    assert.equal(await js("Math.round(document.querySelector('.stu-format-pop').getBoundingClientRect().width)"), 248, 'Format is 248 px');
+    assert.equal(await js("(() => { const p = document.querySelector('.stu-format-pop').getBoundingClientRect(), c = document.querySelector('.stu-under-knobs .stu-knob:nth-child(3)').getBoundingClientRect(); return Math.abs(p.left - c.left) < 1 && p.top >= c.bottom; })()"), true, 'Under its chip, left edges aligned');
+    assert.equal(await js("(() => { const o = [...document.querySelectorAll('.stu-format-outline')].map(n => n.getBoundingClientRect()); return o[0].width > o[0].height && o[1].height > o[1].width && Math.abs(o[2].width - o[2].height) < 1; })()"), true, 'Each shape is drawn as its outline');
+    await js("document.querySelectorAll('.stu-format-shape')[1].click()"); await js("document.querySelectorAll('.stu-format-length')[3].click()");
+    assert.equal(await js("!!document.querySelector('.stu-format-pop') && document.querySelectorAll('.stu-format-length')[3].getAttribute('aria-pressed')"), 'true', 'The popup stays open while choosing');
+    assert.equal(await js("document.querySelector('.stu-under-knobs .stu-knob:nth-child(3) .stu-knob-word').textContent"), '9:16 · 60 s', 'The knob shows the choice');
+    await js("document.querySelector('.stu-under-knobs .stu-knob:nth-child(3)').click()");
+    assert.equal(await js("!document.querySelector('.stu-format-pop')"), true, 'A second click on the chip closes it');
+    await js("document.querySelector('.stu-under-knobs .stu-knob:nth-child(3)').click()");
+    await js("document.querySelectorAll('.stu-format-shape')[0].click()"); await js("document.querySelectorAll('.stu-format-length')[1].click()");
+    await js("document.querySelector('.stu-format-pop').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    assert.equal(await js("!document.querySelector('.stu-format-pop') && document.querySelector('.stu-under-knobs .stu-knob:nth-child(3) .stu-knob-word').textContent"), '16:9 · 28 s', 'Esc closes it');
+    // The mockup's bar: + on the left, Dictate and Send on the right, 32 px with the 12 px corner; Send is gold only with an idea.
+    const bar = await js("(() => { const c = document.querySelector('.stu-composer'), p = c.querySelector('.stu-plus'), s = c.querySelector('.stu-send'), r = c.getBoundingClientRect();"
+      + " return { plusFirst: c.querySelector('.stu-composer-row').firstElementChild === p, h: Math.round(r.height), send: [s.getBoundingClientRect().width, getComputedStyle(s).borderTopLeftRadius, s.classList.contains('on')], chips: c.querySelectorAll('.stu-ref-chip').length,"
+      + " parts: [...c.children, ...c.querySelectorAll('.stu-composer-row *')].filter(n => n.getClientRects().length).map(n => n.className + ':' + Math.round(n.getBoundingClientRect().height)) }; })()");
+    assert.ok(bar.plusFirst && bar.h <= 110 && bar.send[0] === 32 && bar.send[1] === '12px' && !bar.send[2] && bar.chips === 0, 'The bar is the mockup\'s size and shape ' + JSON.stringify(bar));
+    assert.equal(await js("document.querySelector('.stu-composer .stu-chips-end').lastElementChild.classList.contains('stu-send')"), true, 'Send ends the bar');
+    assert.equal(await js("!!document.querySelector('.stu-under-end #stu-model-btn')"), true, 'The model button sits on the right under the bar');
+    assert.equal(await js("document.querySelector('#stu-model-btn .mep-btn-eff').hidden"), true, 'No effort before a model is chosen');
+    // Model, then its thinking effort: the levels the model publishes, saved on the draft's binding.
+    await js("document.querySelector('#stu-model-btn').click()");
+    // With no model yet the button opens the model list straight away (David 2026-12-16), not an effort card with no levels.
+    await wait("document.querySelector('.mep-pop:not([hidden])')?.dataset.face === 'models' && document.querySelectorAll('.mep-opt:not(.mep-action)').length === 1 && !!document.querySelector('.mep-more')");
+    assert.equal(await js("document.querySelector('.mep-grp').textContent"), 'Test model', 'The card lists the connections that can plan and edit');
+    await js("document.querySelector('.mep-opt').click()");
+    await wait("!!document.querySelector('.mep-pop:not([hidden]) .mep-slider')");
+    assert.equal(await js("document.querySelector('.mep-slider').getAttribute('aria-valuemax')"), '2', 'The model\'s own levels: Low, Medium, High');
+    assert.equal(await js("document.querySelector('.mep-lvl').textContent"), 'Medium', 'It starts at the model\'s default');
+    assert.equal(await js("document.querySelector('#stu-model-btn .mep-btn-name').textContent"), 'Test Model 1');
+    const studioPop = await js("(() => { const p = document.querySelector('.mep-pop').getBoundingClientRect(), k = document.querySelector('#stu-model-btn').getBoundingClientRect(); return { down: p.top >= k.bottom, right: Math.abs(p.right - k.right) <= 1 }; })()");
+    assert.ok(studioPop.down && studioPop.right, 'On Studio\'s home the popup opens downward from the button ' + JSON.stringify(studioPop));
+    await capture('desktop-create-effort');
+    await js("{ const s = document.querySelector('.mep-slider'); s.focus(); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); }");
+    await wait("document.querySelector('#stu-model-btn .mep-btn-eff').textContent === 'High'");
+    await js("document.querySelector('#stu-model-btn').click()");
+    // References: a pasted link and a file (through +), counted on the knob and listed in its popover; up to three.
+    const refChips = "(() => { document.querySelector('.stu-knob:first-child').click(); const n = document.querySelectorAll('.stu-popover .stu-ref-chip').length; document.querySelector('.stu-popover')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return n; })()";
+    await js("document.querySelector('.stu-knob:first-child').click()");
+    await wait("!!document.querySelector('.stu-popover [aria-label=\"Paste a link\"]')");
+    await js("(() => { const f = document.querySelector('.stu-popover [aria-label=\"Paste a link\"]'); f.value = 'https://example.com/spring-look'; f.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await js("[...document.querySelectorAll('.stu-popover .stu-btn')].find(b => b.textContent === 'Add').click()");
+    await wait("document.querySelector('.stu-knob:first-child .stu-knob-word').textContent === '1 reference' && !document.querySelector('.stu-popover')");
+    assert.equal(await js(refChips), 1, 'The link is listed in the popover');
+    assert.equal(await js("document.querySelectorAll('.stu-composer .stu-ref-chip').length"), 0, 'References never stretch the bar');
+    await js("(async () => { const input = document.querySelector('.stu-composer input[type=file]'); const dt = new DataTransfer(); dt.items.add(new File(['clip'], 'sample-clip.mp4', { type: 'video/mp4' })); input.files = dt.files; input.dispatchEvent(new Event('change')); })()");
+    await wait("document.querySelector('.stu-knob:first-child .stu-knob-word').textContent === '2 references'");
+    assert.equal(await js(refChips), 2, 'The knob counts them and the popover lists them');
+    await js("document.querySelector('.stu-knob:first-child').click()");
+    await js("(() => { const f = document.querySelector('.stu-popover [aria-label=\"Paste a link\"]'); f.value = 'https://example.com/third'; f.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await js("[...document.querySelectorAll('.stu-popover .stu-btn')].find(b => b.textContent === 'Add').click()");
+    await wait("document.querySelector('.stu-knob:first-child .stu-knob-word').textContent === '3 references'");
+    assert.equal(await js("document.querySelector('.stu-plus').disabled"), true, 'Three is the most: + is off');
+    await js("document.querySelector('.stu-knob:first-child').click()");
+    assert.equal(await js("document.querySelector('.stu-popover [aria-label=\"Paste a link\"]').disabled && document.querySelector('.stu-popover .stu-pop-row').disabled"), true, 'Three is the most');
+    await js("document.querySelectorAll('.stu-popover .stu-ref-x')[2].click()");
+    await wait("document.querySelectorAll('.stu-popover .stu-ref-chip').length === 2 && document.querySelector('.stu-knob:first-child .stu-knob-word').textContent === '2 references'");
+    await js("document.querySelector('.stu-popover').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    // Style: saved, built in, and a new style made here, without leaving the page.
+    // Style (approved 2026-12-15): Yours and Built in as tiles (a two-colour swatch, the name under it), then + New style.
+    await js("document.querySelectorAll('.stu-knob')[1].click()");
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-style-pop .stu-pop-label')].map(n => n.textContent)"), ['Yours', 'Built in']);
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-style-tile')].map(b => b.textContent)"), ['Saturday league', 'Flat 2D']);
+    assert.equal(await js("Math.round(document.querySelector('.stu-style-pop').getBoundingClientRect().width)"), 320, 'Style is 320 px');
+    assert.equal(await js("(() => { const s = document.querySelector('.stu-style-swatch').getBoundingClientRect(); return Math.round(s.width) + 'x' + Math.round(s.height); })()"), '44x44', 'A 44 px swatch');
+    assert.equal(await js("(() => { const b = getComputedStyle(document.querySelector('.stu-style-tile[data-style=flat-2d] .stu-style-swatch')).backgroundImage; return b.includes('rgb(159, 214, 198)') && b.includes('rgb(47, 106, 99)'); })()"), true, 'The swatch shows the style\'s two colours');
+    await js("document.querySelector('.stu-style-tile[data-style=flat-2d]').click()");
+    assert.equal(await js("!document.querySelector('.stu-style-pop') && document.querySelectorAll('.stu-knob')[1].textContent"), 'Flat 2D', 'Picking closes the popup and names the style');
+    await js("document.querySelectorAll('.stu-knob')[1].click()");
+    assert.equal(await js("document.querySelector('.stu-style-tile[data-style=flat-2d]').getAttribute('aria-pressed')"), 'true', 'The chosen style is marked');
+    await js("document.querySelector('.stu-style-tile[data-style=flat-2d]').click()");
+    assert.equal(await js("document.querySelectorAll('.stu-knob')[1].textContent"), 'Style', 'Picking it again lets Kairos choose');
+    await js("document.querySelectorAll('.stu-knob')[1].click()");
+    await js("document.querySelector('.stu-style-new').click()");
+    await wait("!!document.querySelector('dialog.stu-sheet[open]')");
+    await capture('desktop-create-new-style');
+    assert.deepEqual(await js("[...document.querySelectorAll('dialog.stu-sheet .stu-pop-label, dialog.stu-sheet .stu-pop-note, dialog.stu-sheet .stu-btn')].map(n => n.textContent)"),
+      ['Name', 'Look', 'Needs approval in Content', 'Cancel', 'Save'], 'The New style sheet as drawn');
+    await edit('Name', 'Warm launch'); await edit('Describe the look', 'Soft daylight, warm grain and slow push-ins');
+    await js("[...document.querySelectorAll('dialog.stu-sheet .stu-btn')].find(b => b.textContent === 'Save').click()");
+    await wait("!document.querySelector('dialog.stu-sheet') && document.querySelectorAll('.stu-knob')[1].textContent.includes('Warm launch')");
+    assert.equal(await js("location.pathname"), '/tab/studio', 'Making a style stays on the home');
+    assert.equal(writes.filter(w => w.path === '/api/style-packs' && w.method === 'POST').at(-1).body.source, 'brief', 'A new style is made from its brief');
+    await edit('Describe the video', 'A spring season trailer for the Saturday league');
+    await wait("document.querySelector('.stu-status')?.textContent.startsWith('Draft saved')");
+    const savedDraft = writes.filter(w => /\/api\/tab-studio\/drafts\/[^/]+$/.test(w.path) && w.method === 'PUT').at(-1);
+    assert.equal(savedDraft.body.idea, 'A spring season trailer for the Saturday league', 'The brief autosaves');
+    const savedId = savedDraft.path.split('/').pop();
+    assert.equal(savedDraft.body.expected_revision, drafts[savedId].revision - 1, 'Each autosave is by revision');
+    assert.deepEqual(savedDraft.body.binding, { endpoint_id: 'c1', model: 'test-model-1', effort: 'high' }, 'The model (within its connection) and its thinking effort are on the draft');
+    assert.deepEqual(savedDraft.body.references, [{ kind: 'link', url: 'https://example.com/spring-look' }, { kind: 'file', id: 'a1b2c3d4e5f6', filename: 'sample-clip.mp4' }], 'The references are on the draft');
+    assert.deepEqual(savedDraft.body.style, { kind: 'saved', pack_id: 'pk9', version: 1 }, 'The new style is used');
+    assert.ok(writes.some(w => w.path === '/api/chat/attachments'), 'The reference file was uploaded');
+    await noOverflow(); await labels(); await capture('desktop-create-draft');
+    win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels();
+    assert.equal(await js("[...document.querySelectorAll('.stu-under-knobs .stu-knob, #stu-model-btn, .stu-send, .stu-plus, .stu-mic')].filter(b => b.getClientRects().length).every(b => b.getBoundingClientRect().height >= 44)"), true, 'Phone knobs are 44 px targets');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-under-knobs .stu-knob-word')].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect().height <= 26)"), [true, true, true], 'A chip keeps its words on one line');
+    // Popups stay inside the page area, also from a chip row that scrolls sideways.
+    await js("document.querySelectorAll('.stu-knob')[1].click()");
+    assert.equal(await js("(() => { const r = document.querySelector('.stu-style-pop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.width > 200 && document.elementFromPoint(r.left + r.width / 2, r.top + 12)?.closest('.stu-style-pop') !== null; })()"), true, 'On a phone the Style popup stays on screen, unclipped');
+    await js("document.querySelector('.stu-style-pop').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    assert.equal(await js("(() => { const t = document.querySelector('textarea.stu-idea'); const c = getComputedStyle(t); return c.borderTopWidth === '0px' && c.resize === 'none'; })()"), true, 'The prompt has no box of its own');
+    assert.ok(await js("(() => { const p = document.querySelector('.stu-plus').getBoundingClientRect(), s = document.querySelector('.stu-send').getBoundingClientRect(); return Math.abs((p.top + p.bottom) / 2 - (s.top + s.bottom) / 2) <= 1; })()"), 'On a phone + and Send share one row');
+    await capture('phone-create'); win.setContentSize(1440, 1000); await pause(300);
+    await js("document.querySelector('.stu-send').click()");
+    await wait("location.pathname.startsWith('/tab/studio/plan-') && document.querySelectorAll('.stu-shot').length===3");
+    assert.ok(writes.some(w => w.path.endsWith('/start') && w.method === 'POST'), 'Sending starts the project');
+    assert.ok(await js("document.querySelector('.studio-page-host .stu-meta').textContent.startsWith('3 shots')"), 'The plan says how many shots');
+    assert.ok(await js("document.querySelector('.stu-callout').textContent.includes('12 s of the 28 s target')"), 'What the plan could not do is shown');
+    assert.equal(await js("[...document.querySelectorAll('.stu-keep')].every(b => b.getBoundingClientRect().height >= 44)"), true, 'Keep is a 44 px target');
+    await js("document.querySelector('.stu-shot[data-shot=p2] .stu-keep').click()");
+    assert.equal(await js("document.querySelector('.stu-shot[data-shot=p2] .stu-keep').getAttribute('aria-pressed')"), 'true', 'Keep holds the shot');
+    await capture('desktop-shot-plan'); await noOverflow(); await labels();
+    win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-shot-plan');
+    win.setContentSize(1440, 1000); await pause(300);
+    await js("[...document.querySelectorAll('.studio-page-host .stu-side-foot button')].find(b => b.textContent.includes('Plan again')).click()");
+    await wait("document.querySelectorAll('.stu-shot').length===3 && document.querySelector('.stu-shot[data-shot=p2]')?.dataset.kept==='true' && document.querySelector('.stu-shot[data-shot=p1]')?.dataset.kept==='false'");
+    const again = writes.filter(w => w.path.endsWith('/plan') && w.method === 'POST');
+    assert.equal(again.length, 2, 'Planned twice');
+    assert.deepEqual([again[1].body.keep, again[1].body.keep_from], [['p2'], again[0].body.request_id], 'Planning again names the kept shot and the plan it came from');
+    const planBase = project.version;
+    await js("[...document.querySelectorAll('.studio-page-host .stu-side-foot button')].find(b => b.textContent.includes('Use this plan')).click()");
+    await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('.ste-clip')");
+    assert.equal(project.version, planBase + 1, 'Only Use this plan changes the project');
+
+    // Free (approved 2026-12-25, host feature studio_free_direction): one tile alone above Yours, the choice for a film with no style.
+    Object.assign(features, { studio_free_direction: true });
+    const pack = (id, name, a, b, more) => ({ id, name, swatch: [a, b], ...more }), mine = { approved_version: 1, versions: [{ version: 1, status: 'approved' }] };
+    stylesShown = { packs: [pack('pk1', 'Harbour calm', '#dfe7ea', '#2d4a5c', mine), pack('pk2', 'Warm launch', '#ffd9b8', '#7f5a7a', mine)],
+      built_in: [pack('crayon-explainers', 'Crayon Explainers', '#efe6d2', '#5a5248'),
+        pack('illustrated-stories', 'Illustrated Stories', '#f2c7a5', '#6a4a6e'),
+        pack('motion-type', 'Motion type', '#f4f1ea', '#1f1d1a'),
+        pack('flat-2d', 'Flat 2D explainer', '#9fd6c6', '#2f6a63'),
+        pack('glossy-3d', 'Glossy 3D mascot', '#b9d2e3', '#3d5a80'),
+        pack('voxel-3d', 'Blocky voxel 3D', '#b5c7a5', '#5b7a3a'),
+        pack('cinematic-film', 'Cinematic film', '#d9b260', '#2a2347'),
+        pack('block-classic', 'Classic block', '#d99a92', '#7d3c35'),
+        pack('world-25d', '2.5D World', '#cdbfd9', '#4b3f6b')] };
+    const styleKnob = "document.querySelectorAll('.stu-under-knobs .stu-knob')[1]", freeTile = "document.querySelector('.stu-style-tile[data-style=free]')";
+    const openStyle = async () => { await js(`${styleKnob}.click()`); await wait("!!document.querySelector('.stu-style-pop')"); };
+    const keptStyle = async kind => { for (let i = 0; i < 60; i++) { if (Object.values(drafts).at(-1)?.style?.kind === kind) return; await pause(100); } assert.fail('the draft does not hold ' + kind); };
+    const crop = async name => {                 // the button and its menu, at the drawing's size (free-tile.png)
+      const b = await js(`(() => { const p = document.querySelector('.stu-style-pop').getBoundingClientRect(), k = ${styleKnob}.getBoundingClientRect(); const y = Math.min(p.top, k.top) - 12, x = Math.min(p.left, k.left) - 12; return { x, y, width: Math.max(p.right, k.right) + 12 - x, height: Math.max(p.bottom, k.bottom) + 12 - y }; })()`);
+      const shot = await debug.sendCommand('Page.captureScreenshot', { format: 'png', clip: { ...b, scale: 1.5 } });
+      fs.writeFileSync(path.join(output, name + '.png'), Buffer.from(shot.data, 'base64'));
+    };
+    const look = async mode => { await js(`import('/static/js/appearance.js').then(m => { m.updateAppearance({ mode: '${mode}' }); return true; })`); await pause(350); };
+    const draftsBefore = { ...drafts }; for (const key of Object.keys(drafts)) delete drafts[key];
+    await js("Object.keys(localStorage).filter(k => /studio.*draft|draft.*studio/i.test(k)).forEach(k => localStorage.removeItem(k))");
+    await win.loadURL(base + '/?drafts=free#/studio');
+    await wait("!!document.querySelector('.stu-home-main .stu-idea') && document.querySelectorAll('.stu-under-knobs .stu-knob').length >= 3");
+    await devtools();
+    for (const [name, mode] of [['parchment', 'default'], ['night', 'night']]) { await look(mode); await openStyle(); await crop('free-tile-offered-' + name); await js(`${styleKnob}.click()`); }
+    await openStyle();
+    assert.deepEqual(await js("[...document.querySelector('.stu-style-pop').children].slice(0, 5).map(n => n.className.split(' ')[0] + ':' + n.children.length)"), ['stu-style-grid:1', 'stu-pop-label:0', 'stu-style-grid:2', 'stu-pop-label:0', 'stu-style-grid:9'], 'Free is a row of its own above Yours and Built in');
+    assert.deepEqual(await js(`(() => { const t = ${freeTile}, s = t.querySelector('.stu-style-swatch').getBoundingClientRect(), other = document.querySelector('.stu-style-tile[data-style=pk1] .stu-style-swatch').getBoundingClientRect(); return [t.textContent, t.tagName, t.getAttribute('aria-pressed'), t.getAttribute('aria-label').startsWith('Free'), s.width, s.height, s.left === other.left, (i => Math.abs(i.left + i.width / 2 - s.left - 22) < .6 && Math.abs(i.top + i.height / 2 - s.top - 22) < .6)(t.querySelector('svg').getBoundingClientRect())]; })()`),
+      ['Free', 'BUTTON', 'false', true, 44, 44, true, true], 'The tile: the swatches\' size and column, the star in its middle, a name for a screen reader');
+    // By keyboard: focus it, Space picks it, the menu closes and the focus is back on the button.
+    await js(`${freeTile}.focus()`); assert.equal(await js(`document.activeElement === ${freeTile}`), true, 'It takes the focus');
+    await press(' ');
+    assert.deepEqual(await js(`[!document.querySelector('.stu-style-pop'), ${styleKnob}.textContent, ${styleKnob}.getAttribute('aria-label'), document.activeElement === ${styleKnob}]`), [true, 'Free', 'Style: Free. Change', true]);
+    await keptStyle('free');
+    // Kept: a new load of the window shows it picked.
+    await win.loadURL(base + '/?drafts=free2#/studio');
+    await wait(`${styleKnob}?.textContent === 'Free'`); await devtools();
+    for (const [name, mode] of [['parchment', 'default'], ['night', 'night']]) {
+      await look(mode); await openStyle(); await crop('free-tile-picked-' + name);
+      assert.deepEqual(await js(`(() => { const t = ${freeTile}, gold = getComputedStyle(${styleKnob}.querySelector('.stu-icon')).color, s = t.querySelector('.stu-style-swatch'); return [t.getAttribute('aria-pressed'), getComputedStyle(s).color === gold, getComputedStyle(s).boxShadow.startsWith(gold)]; })()`), ['true', true, true], 'Picked: the ring and the star are gold, ' + name);
+      await js(`${styleKnob}.click()`);
+    }
+    // Changed for a style, taken back, and picked again: one choice at a time.
+    await openStyle(); await js("document.querySelector('.stu-style-tile[data-style=motion-type]').click()"); await keptStyle('builtin');
+    assert.equal(await js(`${styleKnob}.textContent`), 'Motion type');
+    await openStyle(); assert.equal(await js("document.querySelectorAll('.stu-style-tile[aria-pressed=true]').length"), 1); await js(`${freeTile}.click()`); await keptStyle('free');
+    await openStyle(); await js(`${freeTile}.click()`); await keptStyle('auto');
+    assert.equal(await js(`${styleKnob}.textContent`), 'Style', 'Pressing it again takes it back');
+    win.setContentSize(390, 844); await pause(400); await openStyle();
+    assert.equal(await js(`(() => { const r = document.querySelector('.stu-style-pop').getBoundingClientRect(), t = ${freeTile}.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && t.top >= r.top && t.bottom <= r.bottom && t.height >= 44; })()`), true, 'On a phone\'s width it is whole');
+    await noOverflow(); await labels(); await crop('free-tile-phone'); win.setContentSize(1440, 1000); await pause(300);
+    // Switched off there is no such tile (the server gives a kept "free" back as no choice).
+    Object.assign(features, { studio_free_direction: false });
+    await win.loadURL(base + '/?drafts=free3#/studio'); await wait(`!!${styleKnob}`); await openStyle();
+    assert.equal(await js(`!!${freeTile}`), false);
+    await js(`${styleKnob}.click()`);
+    stylesShown = null; await look('default');
+    for (const key of Object.keys(drafts)) delete drafts[key]; Object.assign(drafts, draftsBefore);
+    Object.assign(features, { studio_drafts: false, studio_storyboard: false });
 
     // A long video: chapter headings and timeline markers, a render stopped by an app restart with Resume, the plan gate, then progress per chapter.
     await win.loadURL(base + '/#/studio/' + longId); await wait("!!document.querySelector('.studio-stage canvas')");
@@ -1325,6 +1874,8 @@ app.whenReady().then(async () => {
     assert.equal(writes.filter(w => w.path === `/api/videos/${longId}/render`).length, 0, 'No long render before the plan is approved');
     await click('Approve plan');
     await wait("document.querySelector('.studio-plan')?.dataset.planStatus==='approved'");
+    assert.deepEqual(writes.filter(w => w.path === `/api/videos/${longId}/plan/approve`).at(-1).body, { expected_hash: 'abc123def4567890abc12345' },
+      'The approval names the plan as just saved (2.4.0, R3)');
     await click('Resume render');
     await wait("document.querySelector('.studio-long-job[data-long-status^=rendering]')?.textContent.includes('1 of 3 chapters done')");
     assert.ok(await js("document.querySelector('.studio-long-job').textContent.includes('41.5 frames a second')"));
@@ -1366,14 +1917,464 @@ app.whenReady().then(async () => {
     assert.equal(gifAsk.format, 'gif', 'The GIF export'); assert.ok(Math.abs(gifAsk.start - 1) < .05 && Math.abs(gifAsk.end - 2.5) < .05, 'of the work area: ' + JSON.stringify(gifAsk));
     await js("document.querySelector('[data-group=exports]').scrollIntoView({ block: 'center' })"); await capture('desktop-exports');
     await tab('beat');
+    // 2.4.0 audit gaps (Studio editor rows 15, 17, 21, 29 to 31, 36, 41 to 43): the video shell with everything a new Kairos has on.
+    // Every part is read-only or goes through the routes mocked above; nothing here asks a model.
+    {
+      const asBefore = { ...Object.fromEntries(Object.keys(shipped).map(name => [name, false])), ...features };
+      Object.assign(features, shipped, { studio_file_cuts: false });   // its own step below turns it on, with an answer for /cuts
+      for (const name of ['studio_editor_v2', 'studio_drafts', 'studio_storyboard', 'studio_jobs', 'studio_model_probes', 'studio_binding', 'studio_evidence']) assert.equal(features[name], true, name + ' ships on');
+      const nowSec = Date.now() / 1000, mk = (id, state, extra = {}) => ({ id, kind: 'render', project_id: trackId, mode: 'master', aspect: '16:9', state, step: state, last_verified: 'queued', error: null, repeats: 0, created_at: nowSec - 40, updated_at: nowSec, elapsed: 33, eta: null, ...extra });
+      fixtureState.studioEditor = { projects: { [trackId]: trackProject }, host: 'Studio PC', hostVersion: undefined, rendering: [{ id: 'job_live' }],
+        jobs: [mk('job_live', 'workprint', { eta: { low: 40, high: 70, from: 5 } }), mk('job_bad', 'failed', { error: { message: 'FFmpeg stopped.' } })],
+        deliveries: { '16-9-v1.mp4': { ...gapDelivery, status_label: 'Master checked', status_reasons: ['Every check passed on the master.'] } },
+        packet: { covered: [{ from: 0, to: 4, sheet: 's1' }], omitted: [{ from: 4, to: 6, why: 'Static hold' }], loops: [], statement: 'Not every frame was inspected.', frames: { inspected_all: false } },
+        cameraFindings: { 0: [{ kind: 'jump', severity: 'noticeable', message: 'The camera jumps at this join.' }] }, words: [0.5],
+        short: { short: true, need: 3, have: 2.5, message: 'This sound is 0.5 s shorter than its clip.', options: [{ choice: 'replace', label: 'Replace', needs: 'a longer file' }, { choice: 'shorten', label: 'Shorten the clip', result: 'The clip ends with the sound.' },
+          { choice: 'silence', label: 'Leave silence', result: 'The rest stays quiet.' }, { choice: 'loop', label: 'Loop the sound', result: 'The sound repeats.' }] } };
+      gapRenders.push('16-9-v1.mp4');
+      await win.webContents.session.clearCache();
+      await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");
+      win.setContentSize(1440, 900);
+      asks.length = 0; writes.length = 0;
+      await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+      const q = selector => js(`!!document.querySelector(${JSON.stringify(selector)})`), text = selector => js(`document.querySelector(${JSON.stringify(selector)})?.textContent || ''`);
+      const press2 = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+      const writeTo = (suffix, method = 'POST') => writes.filter(w => w.method === method && w.path.endsWith(suffix));
+      // The shared clock (row 31): the cursor says its frame and shot, read from the server's own frame ranges.
+      await wait("!!document.querySelector('.stv-cursor-line') && document.querySelector('.stv-cursor-line').textContent.includes('Frame')");
+      assert.match(await text('.stv-cursor-line'), /^Frame \d+, shot 1/, 'The cursor reads the server clock');
+      // The Render tab, drawn as the board has it (rows 41 to 43).
+      await press2('.stv-tab[data-tab=render]'); await wait("!!document.querySelector('.stv-render [data-job=job_live]')");
+      assert.equal(await js("[...document.querySelectorAll('.stv-render-modes button')].map(b => b.textContent).join(',')"), 'Workprint,Master', 'Workprint outlined, Master gold');
+      assert.match(await text('.stv-host-line'), /Rendering on Studio PC/, 'Row 43: where it renders');
+      await wait("[...document.querySelectorAll('[data-delivery-status]')].some(n => n.textContent === 'Master checked')");
+      assert.equal(await q('.stv-render-file [data-status]'), true, 'Row 41: the file says its state');
+      assert.match(await text('.stv-render-drawer, .stv-jobs'), /33 s/, 'Row 42: the job says how long it has run');
+      assert.match(await text('.stv-job[data-job=job_live]'), /On Studio PC/); assert.match(await text('.stv-job[data-job=job_live]'), /40 s to 70 s/, 'Row 42: an ETA range, never one number');
+      await wait("document.querySelector('[data-camera]')?.textContent.includes('1 of 2')"); assert.match(await text('[data-packet]'), /4 s shown to the reviewer, 2 s left out\. Not every frame was inspected\./, 'The reviewer packet says what it left out');
+      await capture('gaps-render-1440');
+      await press2('.stv-job[data-job=job_live] [data-act=cancel-job]');
+      for (let n = 0; n < 100 && !writeTo('/api/studio/jobs/job_live/cancel').length; n++) await pause(50);
+      assert.equal(writeTo('/api/studio/jobs/job_live/cancel').length, 1, 'Row 42: Cancel asks the job route');
+      await wait("document.querySelector('.stv-job[data-job=job_live]')?.dataset.state === 'cancelled'");
+      await press2('.stv-job[data-job=job_bad] [data-act=retry-job]');
+      for (let n = 0; n < 100 && !writeTo('/api/studio/jobs/job_bad/retry').length; n++) await pause(50);
+      assert.equal(writeTo('/api/studio/jobs/job_bad/retry').length, 1, 'Retry asks the job route'); await wait("/No model was asked|used your model/.test(document.querySelector('.stv-job[data-job=job_bad] [role=status]')?.textContent || '')");
+      // Behind (row 43): the host has a newer cut than this copy has seen.
+      fixtureState.studioEditor.hostVersion = trackProject.version + 4;
+      await press2('.stv-tab[data-tab=shot]'); await press2('.stv-tab[data-tab=render]');
+      await wait("!!document.querySelector('[data-act=reload-behind]')"); assert.match(await text('.stv-host-line'), /behind/i, 'A copy that is behind says so');
+      fixtureState.studioEditor.hostVersion = undefined;
+      // The Shot inspector: test frames, drawn without saving (rows 21 and 30).
+      await press2('.stv-tab[data-tab=shot]'); await wait("!!document.querySelector('[data-act=test-frames]')");
+      await press2('[data-act=test-frames]'); await wait("document.querySelectorAll('.stv-testframe').length === 3");
+      assert.match(await text('.stv-testframes'), /Drawn without saving/, 'Test frames are honest that nothing was saved');
+      await capture('gaps-shot-1440');
+      // The Ask: scope and its own run id (rows 29 and 15), Cancel while it runs, then the model note (row 17).
+      await press2('.stv-scope'); await wait("!!document.querySelector('[role=menu] [role=menuitem], [role=menu] button')");
+      const scopeItems = await js("[...document.querySelectorAll('[role=menu] [role=menuitem], [role=menu] button')].map(b => b.textContent.trim()).filter(Boolean).slice(0, 3)");
+      assert.deepEqual([scopeItems[0], scopeItems[1].slice(0, 14), scopeItems[2]], ['This shot', 'Selected range', 'Whole film'], 'The scope menu');
+      assert.match(scopeItems[1], /Set In and Out/, 'A range with no work area says what to do first');
+      await js("[...document.querySelectorAll('[role=menu] [role=menuitem], [role=menu] button')].find(b => b.textContent.trim() === 'This shot').click()");
+      await js("(() => { const b = document.querySelector('.stv-prompt-input'); b.value = 'Make this slow and gentle'; b.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await press2('.stv-send');
+      for (let n = 0; n < 200 && !asks.length; n++) await pause(50);
+      assert.equal(asks.length, 1, 'The Ask reached the server'); assert.equal(asks[0].scope, 'shot', 'The Ask sends its scope');
+      assert.match(asks[0].run_id, /^r[0-9a-f]{10}$/, 'and its own run id');
+      await wait("!!document.querySelector('[data-act=cancel-ask]') && !document.querySelector('[data-act=cancel-ask]').closest('[hidden]')"); await capture('gaps-ask-running-1440');
+      const letGo = {}; cancelGate = { run: new Promise(r => { letGo.run = r; }), cancel: new Promise(r => { letGo.cancel = r; }) };
+      await press2('[data-act=cancel-ask]');
+      for (let n = 0; n < 100 && !writeTo(`/agent/runs/${asks[0].run_id}/cancel`).length; n++) await pause(50);
+      assert.equal(writeTo(`/agent/runs/${asks[0].run_id}/cancel`).length, 1, 'Cancel names the run it started');
+      assert.equal(await js("document.querySelector('.stv-working').textContent.includes('Cancelling...')"), true, 'Cancel says so at once, before its call is answered');
+      letGo.run(); await wait("document.body.textContent.includes('Cancelled. Nothing was changed.')");
+      letGo.cancel(); cancelGate = null; await pause(400);
+      assert.equal(await js("document.body.textContent.includes('Cancelled. Nothing was changed.') && !document.body.textContent.includes('Cancelling...')"), true, "The cancel's answer comes last and the result stays");
+      // A pending change: before and after in the chat (row 30), then Compare cuts in the editor's look (row 47).
+      await js("(() => { const b = document.querySelector('.stv-prompt-input'); b.value = 'Add many points'; b.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await press2('.stv-send');
+      await wait("!!document.querySelector('[data-act=before-after]')");
+      await press2('[data-act=before-after]'); await wait("document.querySelectorAll('.stv-ba-pair').length >= 2");
+      assert.match(await text('.stv-ba'), /Drawn without saving/, 'Before and after says nothing was saved');
+      await capture('gaps-before-after-1440');
+      await press2("[title='Compare cuts']");
+      await wait("!!document.querySelector('.stv-cmp-cuts')");
+      assert.equal(await js("[...document.querySelectorAll('.stv-cmp-cut')].map(n => n.dataset.side).join(',')"), 'before,after', 'Old cut beside New cut');
+      assert.equal(await q('[data-act=use]'), true, 'The foot says Use the new cut'); assert.equal(await text('[data-act=keep]'), 'Keep the old cut');
+      await capture('gaps-compare-1440');
+      // Two pages on the same shot. Kairos proposes something for shot 1; the other page changes that shot and saves first. Apply is
+      // refused here in the server's words, once; the proposal with the request typed for it stays, and nothing is changed.
+      {
+        const REQUEST = 'Add many points and a shorter title', THEIRS = 'Saved on the other page', MINE = 'My own words for this shot';
+        const kept = { title: trackProject.beats[0].text, runs: review.runs.length }, applyIt = `[aria-label="Apply: ${REQUEST}"]`, field = `document.querySelector('.stv-shell [aria-label="Text"]')`;
+        const type = (page, value) => page(`(() => { const n = ${field}; n.focus(); n.value = ${JSON.stringify(value)}; n.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+        const until = async (page, expression) => { for (let n = 0; n < 300; n++) { if (await page(expression)) return; await pause(50); } throw Error('Timed out: ' + expression); };
+        const toasts = () => js("[...document.querySelectorAll('#toast-host .toast')].map(n => { const r = n.getBoundingClientRect(); return { text: n.textContent, whole: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && n.scrollWidth <= n.clientWidth }; })");
+        const quiet = () => js("(document.querySelectorAll('#toast-host .toast').forEach(n => n.remove()), true)");
+        // The proposal is in Chat, the shot's fields are beside the Timeline.
+        const section = key => `(document.querySelector('.stv-section[data-section=${key}]').click(), true)`, shot = "(document.querySelector('.stv-tab[data-tab=shot]').click(), true)";
+        fixtureState.twoPages = true;
+        await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+        await js(`(() => { const b = document.querySelector('.stv-prompt-input'); b.value = ${JSON.stringify(REQUEST)}; b.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await press2('.stv-send'); await wait(`!!document.querySelector('${applyIt}')`);
+        const other = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false } });
+        const there = code => other.webContents.executeJavaScript(code);
+        try {
+          await other.loadURL(base + '/#/studio/' + trackId); await until(there, "!!document.querySelector('.stv-shell .stv-tabs')");
+          await there(section('tl')); await there(shot); await until(there, `!!${field}`);
+          await type(there, THEIRS);
+          for (let n = 0; n < 200 && trackProject.beats[0].text !== THEIRS; n++) await pause(50);
+          assert.equal(trackProject.beats[0].text, THEIRS, 'The other page saved first');
+          const version = trackProject.version, run = review.runs[0];
+          await quiet(); await press2(applyIt); await wait("!!document.querySelector('#toast-host .toast.error')"); await pause(400);
+          const said = await toasts(); await capture('two-pages-refused-1440');
+          console.log('TWO PAGES refused: ' + JSON.stringify(said));
+          assert.equal(said.length, 1, 'Said once'); assert.ok(said[0].whole, 'and whole, on the screen');
+          assert.ok(said[0].text.endsWith(`The video changed since Kairos proposed this, and the change would overwrite your newer edits: Changed beat l1 (title "${THEIRS}"): text. Nothing was changed; ask again.`), said[0].text);
+          assert.deepEqual([trackProject.version, trackProject.beats[0].text, run.status], [version, THEIRS, 'pending'], 'Nothing was changed');
+          assert.equal(await js(`document.querySelector('${applyIt}').disabled`), false, 'The proposal still waits, with its buttons');
+          assert.ok(await js(`[...document.querySelectorAll('.stv-chat .stv-you')].some(n => n.textContent === ${JSON.stringify(REQUEST)})`), 'and the request typed for it is there to read');
+          // An edit of the same shot on this page, made from the older version, is refused too.
+          await quiet(); await js(section('tl')); await js(shot); await wait(`!!${field}`); await type(js, MINE);
+          await wait("[...document.querySelectorAll('.stv-shell .studio-error')].some(n => n.textContent)"); await pause(500);
+          const now = await js(`({ field: ${field}.value, error: [...document.querySelectorAll('.stv-shell .studio-error')].map(n => n.textContent).filter(Boolean), page: document.body.innerText.includes(${JSON.stringify(MINE)}), fields: [...document.querySelectorAll('input,textarea')].filter(n => n.value.includes(${JSON.stringify(MINE)})).length })`);
+          console.log('TWO PAGES second edit: ' + JSON.stringify(now)); await capture('two-pages-second-edit-1440');
+          assert.equal(trackProject.beats[0].text, THEIRS, 'The other page is not overwritten');
+          assert.deepEqual(now.error, [savedElsewhere(version)], 'The person reads what happened');
+          // The newest version stands in the field; what was typed for the refused edit stays beside the message, to copy.
+          const typed = () => js("(n => n && n.getClientRects().length ? [...n.querySelectorAll('code')].map(c => c.textContent) : null)(document.querySelector('.stv-shell .studio-typed'))");
+          assert.equal(now.field, THEIRS, 'The page shows the newest version'); assert.deepEqual(await typed(), [MINE], 'What was typed can still be read');
+          await js("(window.__copied = null, Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copied = t; } } }), true)");
+          await press2('.stv-shell .studio-typed [aria-label="Copy what you typed"]'); await wait('window.__copied !== null');
+          assert.equal(await js('window.__copied'), MINE, 'and copied');
+          // Nothing is unsaved now, so what leaves the page works at the first press: Compare, Delivery, Back. The typed text is still there after each.
+          const editor = "!!document.querySelector('.stv-shell .stv-section') && !document.querySelector(\"[title='Compare cuts']\").disabled";
+          for (const [press, there] of [["[title='Compare cuts']", "!!document.querySelector('.stv-cmp-notes')"], ["[title='Delivery check']", "!!document.querySelector('.stv-head-line')"], ["[title='Back to All videos']", "!document.querySelector('.stv-shell') && !!document.querySelector('.stu-lib')"]]) {
+            await press2(press); await wait(there);
+            await js(`(location.hash = '#/studio/${trackId}', true)`); await wait(editor);
+            assert.deepEqual(await typed(), [MINE], 'Still there after ' + press);
+          }
+          // Render too: the first press on Workprint asks for the newest version, and nothing says a field is wrong.
+          const asked = () => writeTo(`/api/videos/${trackId}/render`), workprint = "[...document.querySelectorAll('.stv-render-modes button')].find(b => b.textContent === 'Workprint')";
+          const before = asked().length;
+          await quiet(); await js("([...document.querySelectorAll('.stv-top button')].find(b => b.textContent.trim() === 'Render').click(), true)"); await wait(`!!${workprint}`);
+          await js(`(${workprint}.click(), true)`); for (let n = 0; n < 100 && asked().length === before; n++) await pause(50);
+          await pause(400); console.log('TWO PAGES render: ' + JSON.stringify([asked().slice(before).map(w => w.body), await toasts(), await js("document.querySelector('.stv-render').innerText.slice(0, 400)")])); await capture('two-pages-render-1440');
+          assert.deepEqual(asked().slice(before).map(w => w.body), [{ aspect: '16:9', mode: 'workprint' }], 'Asked once, for the workprint');
+          assert.equal(await js("document.body.innerText.includes('Fix the highlighted fields')"), false, 'No field is called wrong');
+          assert.equal(trackProject.beats[0].text, THEIRS, 'The render is of the newest version'); assert.deepEqual(await typed(), [MINE], 'and the typed text is still there');
+          assert.equal(await js("document.querySelector('.stv-shell .ste-status').dataset.state"), 'saved');
+          await press2('.stv-shell .studio-typed [aria-label="Close what you typed"]'); assert.equal(await typed(), null, 'Closed by the person');
+          assert.equal(trackProject.beats[0].text, THEIRS, 'and nothing of it was saved');
+          // Compare pressed before the edit was saved: that press is the refused save, so the page stays and says so; the next press goes on.
+          await js(section('tl')); await js(shot); await wait(`!!${field}`); trackProject.version++;
+          await js(`(() => { const n = ${field}; n.focus(); n.value = 'Typed right before'; n.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector("[title='Compare cuts']").click(); return true; })()`);
+          await wait("!!document.querySelector('.stv-shell .studio-typed code')"); await pause(500);
+          assert.deepEqual([await typed(), await js("!!document.querySelector('.stv-cmp-notes')")], [['Typed right before'], false], 'The person sees it before anything goes on');
+          await press2("[title='Compare cuts']"); await wait("!!document.querySelector('.stv-cmp-notes')");
+          // The same with Render: that press is the refused save, so nothing is rendered; the next press renders.
+          await js(`(location.hash = '#/studio/${trackId}', true)`); await wait(editor);
+          await js(section('tl')); await js(shot); await wait(`!!${field}`); trackProject.version++; const rendered = asked().length; await quiet();
+          await js(`(() => { const n = ${field}; n.focus(); n.value = 'Typed before Render'; n.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.stv-tab[data-tab=render]').click(); ${workprint}.click(); return true; })()`);
+          await wait("[...document.querySelectorAll('.stv-shell .studio-typed code')].some(n => n.textContent === 'Typed before Render')"); await pause(500);
+          console.log('TWO PAGES render right before: ' + JSON.stringify([await toasts(), await js("[...document.querySelectorAll('.stv-shell .studio-error')].map(n => n.textContent).filter(Boolean)"), await js("document.querySelector('.stv-render').innerText.slice(0, 400)")]));
+          const red = () => js("[...document.querySelectorAll('.stv-shell .studio-error')].map(n => n.textContent).filter(Boolean)"), whyNow = savedElsewhere(trackProject.version);
+          assert.deepEqual([(await toasts()).map(t => t.text), await red()], [[whyNow], [whyNow]], 'The notice gives the same reason as the red line; no field is called wrong');
+          await capture('two-pages-render-before-1440'); assert.equal(asked().length, rendered, 'Nothing is rendered from a refused edit');
+          await js(`(${workprint}.click(), true)`); for (let n = 0; n < 100 && asked().length === rendered; n++) await pause(50);
+          assert.equal(asked().length, rendered + 1, 'The next press renders');
+          assert.deepEqual([await red(), await js("document.querySelector('.stv-shell .ste-status').dataset.state")], [[], 'saved'], 'Then the red line has gone'); assert.deepEqual(await typed(), ['Typed right before', 'Typed before Render'], 'and the typed words stay, of both refused edits');
+          // Opened again, Compare cuts says the same as Apply before anything is pressed.
+          await win.loadURL('about:blank'); await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-section') && !document.querySelector(\"[title='Compare cuts']\").disabled");
+          await press2("[title='Compare cuts']"); await wait("!!document.querySelector('.stv-cmp-notes')");
+          assert.match(await text('.stv-cmp-notes'), /Apply would refuse this now: Changed beat l1/); assert.equal(await js("document.querySelector('[data-act=use]').disabled"), true, 'The new cut cannot be used');
+          await capture('two-pages-compare-1440');
+        } finally { other.destroy(); }
+        // As it was, for the steps after this one.
+        fixtureState.twoPages = false; trackProject.beats[0].text = kept.title; review.runs.splice(0, review.runs.length - kept.runs);
+      }
+      await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+      await press2("[title='Delivery check']"); await wait("!!document.querySelector('.stv-head-line') && !!document.querySelector('.stv-check')");
+      assert.match(await text('.stv-head-line'), /passed/, 'The delivery check leads with its count');
+      await capture('gaps-delivery-1440');
+      // Which cut a file shows (studio_file_cuts): the Render tab, History and the Delivery check, dark, light and narrow.
+      {
+        const now = trackProject.version, was = now - 1, wide = '16-9-v1.mp4', tall = '9-16-v1.mp4', work = '16-9-w1.mp4', was0 = features.studio_file_cuts;
+        const older = { cut: was, state: 'older', name: `Layers 16x9 cut ${was}.mp4`, changed: { shots: [1], added: [], narration: [], removed: 0, order: false, parts: ['music'] } };
+        features.studio_file_cuts = true; gapRenders.push(tall, work); fixtureState.fileCuts = { now, files: { [wide]: older, [tall]: older, [work]: older } }; trackProject.aspects = ['16:9', '9:16'];
+        const themes = [['light', { mode: 'default' }], ['dark', { mode: 'color', color: '#1f1b18' }]], widths = [[1440, 900], [760, 1500], [390, 844]];
+        for (const [theme, look] of themes) for (const [w, h] of widths) {
+          win.setContentSize(w, h); await win.loadURL('about:blank');
+          await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+          await js(`import('/static/js/appearance.js').then(m => { m.updateAppearance(${JSON.stringify(look)}); return true; })`); await pause(300);
+          await press2('.stv-tab[data-tab=render]'); await wait("!!document.querySelector('.stv-cut-line') && !document.querySelector('.stv-cut-line').hidden");
+          assert.match(await text('.stv-cut-line'), new RegExp(`^These files show cut ${was}Changed since: shot 01, musicRender cut ${now}$`));
+          assert.equal(await js("[...document.querySelectorAll('.stv-render-file .stv-chip')].filter(n => n.textContent === 'Older').length"), 3, 'Every file says Older');
+          await noOverflow(); await js("document.querySelector('.stv-cut-line').scrollIntoView({ block: 'nearest' })"); await capture(`cuts-render-${theme}-${w}`);
+          await press2('.stv-tab[data-tab=history]'); await wait("document.querySelectorAll('.stv-cut-row').length === 3");
+          assert.equal(await js("[...document.querySelectorAll('.stv-cut-row')].map(n => !!n.querySelector('.stv-cut-files')).join()"), 'false,true,false', 'The files stand under the cut they show');
+          await noOverflow(); await capture(`cuts-history-${theme}-${w}`);
+          await press2("[title='Delivery check']"); await wait("!!document.querySelector('.stv-cut-host .stv-cut-line')");
+          assert.match(await text('.stv-cut-host .stv-cut-line'), new RegExp(`^This file shows cut ${was}`)); assert.equal(await text('[data-act=save-copy]'), `Save cut ${was}`);
+          await noOverflow(); await capture(`cuts-delivery-${theme}-${w}`);
+        }
+        await js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mode: 'default' }); return true; })"); await pause(300);
+        // Kairos restarts with the editor open: a render it no longer knows is stopped, and the line with its button comes back.
+        fixtureState.goneJob = { id: 'gone', kind: 'render', aspect: '16:9', mode: 'master', version: now, status: 'rendering 40/100', known: true };
+        fixtureState.fileCuts = { now, checked: true, files: { [wide]: older, [tall]: { ...older, state: 'current', cut: now }, [work]: older } };
+        await win.loadURL('about:blank'); await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+        await press2('.stv-tab[data-tab=render]'); await wait("/40%/.test(document.querySelector('.stv-render-job[data-job=gone]')?.textContent || '')"); await pause(600);
+        assert.equal(await js("document.querySelector('.stv-cut-line').hidden"), true, 'It is being made: no line');
+        fixtureState.goneJob.known = false;
+        await wait("/Stopped$/.test(document.querySelector('.stv-render-job[data-job=gone]')?.textContent || '')");
+        assert.match(await text('.stv-cut-line'), new RegExp(`^16:9 shows cut ${was}.*Render 16:9, cut ${now}$`)); assert.equal(await js("document.querySelector('.stv-cut-line').hidden"), false);
+        await js("document.querySelector('.stv-cut-line').scrollIntoView({ block: 'nearest' })"); await capture('cuts-stopped-390');
+        await press2("[title='Delivery check']"); await wait("!!document.querySelector('.stv-check')"); await capture('cuts-delivery-checked-390');
+        // On a narrow page what a check found stands on a line of its own, never squeezed beside its name.
+        assert.equal(await js("[...document.querySelectorAll('.stv-check')].every(row => row.querySelector('.stv-check-words').getBoundingClientRect().width > row.clientWidth * .8)"), true, 'The words have room');
+        win.setContentSize(1440, 900); await pause(400); await capture('cuts-delivery-checked-1440');
+        fixtureState.goneJob = null;
+        // The words beside Upload a video name the rate and size that are kept (studio_smooth_film).
+        for (const [on, words] of [[true, 'at most 1920 pixels'], [false, 'at most 1280 pixels']]) {
+          features.studio_smooth_film = on; await win.loadURL('about:blank'); await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+          await press2('.stv-tab[data-tab=assets]'); await wait(`document.querySelector('.studio-view').textContent.includes(${JSON.stringify(words)})`);
+        }
+        features.studio_file_cuts = was0; gapRenders.splice(gapRenders.indexOf(tall), 2); fixtureState.fileCuts = null; trackProject.aspects = ['16:9']; win.setContentSize(1440, 900);
+      }
+      await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+      // A sound clip: solo, a linked fade, snap to a word and the short-source prompt (row 36).
+      await press2('.ste-tclip[data-clip-kind=sound]'); await wait("!!document.querySelector('[data-group=sound-edit]')");
+      await wait("document.querySelectorAll('[data-choice]').length === 4");
+      assert.equal(await js("[...document.querySelectorAll('[data-choice]')].some(b => b.getAttribute('aria-pressed') === 'true' || b.classList.contains('stv-gold'))"), false, 'The short-source prompt has no default');
+      await press2('[data-act=snap-word]'); await wait("/Snapped|No word/.test(document.querySelector('[data-group=sound-edit]')?.textContent || '')");
+      await press2('[data-act=link-fade]');
+      for (let n = 0; n < 200 && !lastTracks()?.flatMap(t => t.clips).some(c => c.kind === 'sound' && c.link?.to); n++) await pause(50);
+      assert.ok(lastTracks().flatMap(t => t.clips).some(c => c.kind === 'sound' && c.link?.to), 'A linked fade is saved on the sound clip');
+      await capture('gaps-sound-1440');
+      // Solo: the preview asks for only the soloed sounds and says so (row 36).
+      soloReads.length = 0;
+      await wait("!!document.querySelector('[aria-label=\"Solo this sound\"]')");
+      await press2('[aria-label="Solo this sound"]');
+      for (let n = 0; n < 200 && !soloReads.length; n++) await pause(50);
+      assert.ok(soloReads.includes(trackId), 'The preview asks for the soloed sounds only');
+      assert.ok(lastTracks().flatMap(t => t.clips).some(c => c.kind === 'sound' && c.solo), 'Solo is saved on the clip');
+      await wait("/Solo is on/.test(document.querySelector('.ste-sound-note')?.textContent || '')");
+      // The short-source answer is sent to the server with the clip and the version it was chosen at (row 36).
+      await wait("document.querySelectorAll('[data-choice]').length === 4");
+      await press2('[data-choice=shorten]');
+      for (let n = 0; n < 200 && !writeTo('/audio-edit/short').length; n++) await pause(50);
+      const answer = writeTo('/audio-edit/short')[0]?.body;
+      assert.ok(answer, 'The short-source answer was sent');
+      assert.equal(answer.choice, 'shorten');
+      assert.ok(answer.clip && Number.isInteger(answer.base_version), 'It names the clip and the version: ' + JSON.stringify(answer));
+      // Trim loupe (row 31): while a shot's edge is dragged it says the frame and the change, then goes away.
+      await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+      await js("[...document.querySelectorAll('.stv-sections [role=tab]')].find(b => /Timeline/.test(b.textContent)).click()");
+      await wait("!!document.querySelector('.ste-clip[data-index=\"1\"] [data-trim]')");
+      await pause(400);
+      assert.equal(await js("document.querySelector('.stv-loupe').hidden"), true, 'No loupe until a trim');
+      const edge = await box('.ste-clip[data-index="1"] [data-trim]'), span = (await box('.ste-clip[data-index="1"]')).w;
+      await mouse('mouseMoved', edge.cx, edge.cy); await mouse('mousePressed', edge.cx, edge.cy);
+      for (let i = 1; i <= 6; i++) { await debug.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: edge.cx + span * .3 * i / 6, y: edge.cy, button: 'left', buttons: 1 }); await pause(20); }
+      assert.equal(await js("document.querySelector('.stv-loupe').hidden"), false, 'The loupe shows during the trim');
+      assert.match(await text('.stv-loupe'), /End at frame \d+.*\d+\.\d\d s.*[+-]\d+ frames?/, 'Frame, length and change');
+      await capture('gaps-loupe-1440');
+      const putsAtTrim = writeTo(`/api/videos/${trackId}`, 'PUT').length;
+      await mouse('mouseReleased', edge.cx + span * .3, edge.cy);
+      for (let n = 0; n < 200 && writeTo(`/api/videos/${trackId}`, 'PUT').length === putsAtTrim; n++) await pause(50);
+      await pause(600);
+      assert.equal(await js("document.querySelector('.stv-loupe').hidden"), true, 'and leaves with the drag');
+      // Stable reorder (row 31): the same shot ids in a new order, and the moved shot stays the chosen one.
+      const beforeIds = trackProject.beats.map(b => b.id);
+      const moved = await box('.ste-clip[data-index="0"]'), end = await box('.ste-clip[data-index="2"]');
+      const putsBefore = writeTo(`/api/videos/${trackId}`, 'PUT').length;
+      await drag({ x: moved.cx, y: moved.cy }, { x: end.x + end.w * .8, y: end.cy });
+      for (let n = 0; n < 200 && writeTo(`/api/videos/${trackId}`, 'PUT').length === putsBefore; n++) await pause(50);
+      const afterIds = writeTo(`/api/videos/${trackId}`, 'PUT').at(-1).body.beats.map(b => b.id);
+      assert.deepEqual(afterIds, [beforeIds[1], beforeIds[2], beforeIds[0]], 'The first shot went to the end');
+      await wait("document.querySelector('.ste-clip.selected')?.dataset.index === '2'");
+      // Everything the old tool bar had is reached with the pointer: Ripple, the work area, an empty track, the shortcuts
+      // list and each track's own controls. Each press lands on what is drawn there, so a hidden control fails.
+      {
+        const openTimeline = async () => {
+          await win.loadURL('about:blank'); await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+          await js("[...document.querySelectorAll('.stv-sections [role=tab]')].find(b => /Timeline/.test(b.textContent)).click()");
+          await wait("!!document.querySelector('.stv-tools') && !!document.querySelector('[data-track-head]')"); await devtools(); await pause(400);
+        };
+        const spot = async (find, what) => {
+          const at = await js(`(() => { const n = ${find}; if (!n) return null; n.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = n.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, hit = document.elementFromPoint(x, y); return { x, y, w: r.width, h: r.height, hit: !!hit && n.contains(hit) }; })()`);
+          assert.ok(at, what + ' is on the page'); assert.ok(at.hit && at.w >= 16 && at.h >= 16, what + ' can be pressed: ' + JSON.stringify(at));
+          return at;
+        };
+        const reach = async (find, what) => tap(await spot(find, what));
+        const tool = label => `document.querySelector('.stv-tools [aria-label="${label}"]')`;
+        const item = words => `[...document.querySelectorAll('.stv .stu-menu .stu-menu-item')].find(n => n.firstElementChild.textContent === ${JSON.stringify(words)} && !n.disabled)`;
+        const fromMenu = async (...path) => { await reach(tool('More timeline tools'), 'More timeline tools'); for (const words of path) await reach(item(words), words); };
+        const tracksWhere = async (test, what) => {
+          for (let n = 0; n < 200 && !(lastTracks() && test(lastTracks())); n++) await pause(50);
+          assert.ok(test(lastTracks() || []), what + ': ' + JSON.stringify(lastTracks())); await pause(150);
+        };
+        await openTimeline();
+        // Ripple says whether it is on, stays as it was left, and one left on can be turned off.
+        const ripple = () => js(tool('Ripple delete') + ".getAttribute('aria-pressed')");
+        assert.equal(await ripple(), 'false'); await reach(tool('Ripple delete'), 'Ripple'); assert.equal(await ripple(), 'true', 'Ripple turns on');
+        await openTimeline(); assert.equal(await ripple(), 'true', 'and is still on when the video is opened again');
+        await reach(tool('Ripple delete'), 'Ripple'); assert.equal(await ripple(), 'false', 'and turns off');
+        // The work area: start, end and clear.
+        const work = () => js("(() => { const n = document.querySelector('.ste-workarea'); return n.hidden ? null : [parseFloat(n.style.left), parseFloat(n.style.width)]; })()");
+        const ruler = await box('.ste-lane.ste-ruler'), shotTwo = await box('.ste-clip[data-index="1"]');
+        assert.equal(await work(), null, 'No work area yet');
+        await tap({ x: shotTwo.x + 2, y: ruler.cy }); await fromMenu('Start it at the playhead (I)');
+        await tap({ x: shotTwo.x + shotTwo.w - 4, y: ruler.cy }); await fromMenu('End it at the playhead (O)');
+        const span = await work(); assert.ok(span && Math.abs(span[1] - (shotTwo.w - 6)) < 12, 'The work area is what was marked: ' + JSON.stringify([span, shotTwo]));
+        await reach(tool('More timeline tools'), 'More timeline tools'); await capture('gaps-timeline-tools-1440');
+        assert.match(await text('.stv .stu-menu-heading'), /^Work area \d\d:\d\d\.\d\d to \d\d:\d\d\.\d\d$/, 'The menu says the range');
+        await reach(item('Clear it (Alt + X)'), 'Clear the work area'); assert.equal(await work(), null, 'Cleared');
+        // The shortcuts list.
+        await fromMenu('Keyboard shortcuts (?)'); assert.equal(await js("document.querySelector('.ste-sheet').open"), true, 'The shortcuts list opens');
+        await js("document.querySelector('.ste-sheet').close()");
+        // Every track head: a name that has room to be read, and three buttons that can be pressed and work.
+        const heads = await js("[...document.querySelectorAll('[data-track-head]')].map(n => n.dataset.trackHead)");
+        for (const t of heads) {
+          assert.ok((await spot(`document.querySelector('[data-track-name=${t}]')`, 'The name of ' + t)).w >= 60, 'The name of ' + t + ' has the head\'s width');
+          for (const action of ['hidden', 'locked', 'remove']) await spot(`document.querySelector('[data-track-head=${t}] [data-track-action=${action}]')`, action + ' on ' + t);
+        }
+        const first = heads[0], on = action => tracks => !!tracks.find(t => t.id === first)?.[action];
+        for (const action of ['hidden', 'locked']) {
+          const button = `document.querySelector('[data-track-head=${first}] [data-track-action=${action}]')`;
+          assert.equal(await js(button + ".getAttribute('aria-pressed')"), 'false');
+          await reach(button, action); await tracksWhere(on(action), action + ' is saved');
+          await reach(button, action + ' again'); await tracksWhere(tracks => !on(action)(tracks), action + ' is undone');
+        }
+        // An empty track of each kind; the menu also has each track's own controls, for a page too narrow for the heads.
+        for (const [words, kind] of [['Add an overlay track', 'overlay'], ['Add a sound track', 'audio']]) {
+          await fromMenu(words); await tracksWhere(tracks => tracks.length === heads.length + 1, words);
+          const made = lastTracks().find(t => !heads.includes(t.id)); assert.equal(made.kind, kind); assert.deepEqual(made.clips, [], 'It is empty');
+          await js("document.querySelector('.stv').style.width = '540px'"); await pause(300);
+          assert.ok((await box('.ste-tl-heads')).w < 2, 'The heads are hidden on a narrow page');
+          const its = test => tracks => test(tracks.find(t => t.id === made.id));
+          await fromMenu(made.name, kind === 'audio' ? 'Mute' : 'Hide'); await tracksWhere(its(t => t.hidden), 'Hidden from the menu');
+          await fromMenu(made.name, 'Lock'); await tracksWhere(its(t => t.locked), 'Locked from the menu');
+          await fromMenu(made.name, 'Unlock'); await tracksWhere(its(t => !t.locked), 'Unlocked from the menu');
+          await fromMenu(made.name, 'Rename'); await spot("document.querySelector('.ste-head-rename')", 'The name being changed');
+          await js("document.querySelector('.ste-head-rename').value = 'Spare'"); await debug.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+          await tracksWhere(its(t => t.name === 'Spare'), 'Renamed from the menu');
+          await fromMenu('Spare', 'Remove'); await tracksWhere(tracks => tracks.length === heads.length, 'Removed from the menu');
+          await js("document.querySelector('.stv').style.width = ''"); await pause(300);
+        }
+      }
+      // A model switch (row 17): picking another model in the prompt bar's card says what is sent and what never is.
+      await press2('#stv-model-btn'); await wait("!!document.querySelector('.mep-pop:not([hidden])')");
+      if (await js("document.querySelector('.mep-pop:not([hidden])').dataset.face === 'effort'")) await press2('.mep-pop:not([hidden]) .mep-model');
+      await wait("document.querySelectorAll('.mep-pop:not([hidden]) .mep-opt:not(.mep-action):not(.cur)').length > 0");
+      await js("document.querySelector('.mep-pop:not([hidden]) .mep-opt:not(.mep-action):not(.cur)').click()");
+      await wait("!!document.querySelector('.stv-switch-note:not([hidden])')");
+      const note = await text('.stv-switch-note');
+      assert.match(note, /Switching to/, 'Names the model being switched to');
+      assert.match(note, /Sends.*Your request and the shot you chose/, 'What is sent');
+      assert.match(note, /Never sends.*Your other chats/, 'What is never sent');
+      // The note stands on its own: nothing of the timeline paints through it.
+      assert.equal(await js("(() => { const n = document.querySelector('.stv-switch-note').getBoundingClientRect(); return [.25, .5, .75].every(x => [.2, .5].every(y => { const hit = document.elementFromPoint(n.x + n.width * x, n.y + n.height * y); return !!hit?.closest('.stv-switch-note, .mep-pop'); })); })()"), true, 'Nothing covers the switch note');
+      await js("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))"); await pause(200);
+      await capture('gaps-switch-1440');
+      await press2('.stv-switch-note [aria-label=Dismiss]');
+      assert.equal(await js("document.querySelector('.stv-switch-note').hidden"), true, 'and it can be dismissed');
+      await capture('gaps-final-1440');
+      // Look and fix, with who can look (studioLookFix.js; its own checks: ui-smoke --studio-lookfix-only): the Shot tab's button
+      // opens it, a connection that cannot be sent pictures is not a choice, and Cancel starts nothing.
+      await press2('.stv-tab[data-tab=shot]'); await wait("[...document.querySelectorAll('.stv-shell button')].some(n => n.textContent.trim() === 'Look and fix')");
+      await js("[...document.querySelectorAll('.stv-shell button')].find(n => n.textContent.trim() === 'Look and fix').click()");
+      await wait("document.querySelector('.slf-cost')?.textContent.includes('at most 4 looks')");
+      assert.deepEqual(await js("[...document.querySelectorAll('.slf-row')].map(r => [r.querySelector('.slf-name').textContent, r.querySelector('input').disabled, r.querySelector('.slf-why').textContent])"), [['Test model', true, 'Cannot be sent pictures.']]);
+      assert.ok(await js("[...document.querySelectorAll('.slf-panel button')].some(n => n.textContent === 'Run the checks only')"), 'With nobody to look, it offers the checks');
+      await wait("[...document.querySelectorAll('.slf-panel .slf-hint')].some(n => !n.hidden && n.textContent === 'The video changed since the last look, so that one no longer counts.')");
+      await js("[...document.querySelectorAll('.slf-panel button')].find(n => n.textContent === 'Cancel').click()"); await wait("!document.querySelector('.slf-panel')");
+      assert.equal(writes.filter(w => w.path.endsWith('/lookfix')).length, 0, 'Cancel starts no run');
+      // Back to the legacy editor for the rest of the suite: every part off again, the mocks quiet.
+      // Retry on a creation that failed opens its shot plan, which is being made again; the page starts no second plan.
+      await win.loadURL('about:blank');
+      fixtureState.studioEditor.jobs.push({ ...fixtureState.studioEditor.jobs[1], id: 'job_plan', kind: 'create', state: 'failed', error: { class: 'plan', detail: 'The model did not answer.' } });
+      writes.length = 0;
+      await win.loadURL(base + '/#/studio/' + trackId); await wait("!!document.querySelector('.stv-shell .stv-tabs')");
+      await press2('.stv-tab[data-tab=render]'); await wait("!!document.querySelector('.stv-job[data-job=job_plan] [data-act=retry-job]')");
+      assert.match(await text('.stv-job[data-job=job_plan]'), /The model did not answer\./, 'A failed job says why in words');
+      await press2('.stv-job[data-job=job_plan] [data-act=retry-job]');
+      await wait("location.pathname.startsWith('/tab/studio/plan-') && document.querySelectorAll('.stu-shot').length === 3");
+      assert.equal(writes.filter(w => w.method === 'POST' && w.path.endsWith('/plan')).length, 0, 'Only the retry asks the model');
+      Object.assign(features, asBefore);
+      fixtureState.studioEditor = null; gapRenders.length = 0;
+      await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");
+      win.setContentSize(1440, 1000);
+      assert.deepEqual(errors, [], 'No missing fixtures: ' + errors.join(', '));
+    }
+    // Finished videos from chats stand beside the projects: the same cards, played in the media viewer, never opened as a project.
+    features.studio_chat_videos = true;
+    const oldUpdated = project.updated; project.updated = Date.now() / 1000 - 90;
+    await win.loadURL(base + '/#/studio'); await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')");
+    const recentNow = "[...document.querySelectorAll('.stu-recent-card')].map(c => c.querySelector('strong').textContent.slice(0, 11) + '|' + (c.querySelector('.stu-recent-from')?.textContent || ''))";
+    await wait(`${recentNow}.length === 3`);
+    // The pictures come while the player is open: the card stays, and closing the player gives the keyboard its place back.
+    const keepsPlace = async (card, button) => {
+      assert.equal(films.reads, 1, 'The pictures are still being made');
+      await js(`(() => { window.__card = document.querySelector('${button}'); window.__card.focus(); window.__card.click(); })()`);
+      await wait("!!document.querySelector('.media-viewer')"); await wait(`!!document.querySelector('${card} img[src*="finished"]')`);
+      assert.equal(await js("(() => { document.querySelector('.media-viewer [aria-label=\"Close viewer\"]').click(); return !document.querySelector('.media-viewer') && window.__card.isConnected && document.activeElement === window.__card; })()"), true, 'The keyboard is back on the same card');
+    };
+    await keepsPlace('.stu-recent-card', '.stu-recent-card');
+    assert.deepEqual(await js(recentNow), ['The harbour|From a chat', `${project.title.slice(0, 11)}|`, 'Bakery open|From a chat'], 'Recent: the three newest, films and projects together by date');
+    await wait("document.querySelectorAll('.stu-recent-card img.studio-thumbnail[src*=\"finished\"]').length === 2 && [...document.querySelectorAll('.stu-recent-card img')].every(i => i.complete && i.naturalWidth)");
+    assert.equal(films.reads, 2, 'Read again once, for the pictures, and then no more');
+    assert.equal(await js("document.querySelector('.stu-recent-card .stu-recent-length').textContent"), '0:42');
+    assert.equal(await js("(() => { const m = [...document.querySelectorAll('.stu-recent-card .stu-media')].map(n => n.getBoundingClientRect()); return m.every(r => Math.abs(r.width - m[0].width) < 1 && Math.abs(r.height - m[0].height) < 1 && Math.abs(r.top - m[0].top) < 1); })()"), true, 'The same picture size as a project');
+    assert.equal(await js("[...document.querySelectorAll('.stu-recent-card strong')].at(-1).textContent"), MARKUP);
+    assert.equal(await js("document.querySelectorAll('.stu-recent-card b, .stu-recent-card img[src=\"x\"]').length + (window.__ran || 0)"), 0, 'A title is drawn as plain text');
+    await noOverflow(); await labels(); await capture('chat-videos-home');
+    await js("document.querySelector('.stu-recent-card').click()");
+    await wait("!!document.querySelector('.media-viewer video')");
+    assert.equal(await js("document.querySelector('.media-viewer-name').textContent"), films.list[0].title);
+    assert.deepEqual(await js("(() => { const s = document.querySelector('.media-viewer-save'); return [new URL(s.href).pathname, s.getAttribute('download')]; })()"), ['/generated-files/0123456789ab_clip.webm', 'clip.webm'], 'Save downloads the file');
+    await wait("document.querySelector('.media-viewer video').readyState >= 1"); await capture('chat-videos-player');
+    await js("window.__went = []; document.addEventListener('jarvis:navigate', e => { window.__went.push(e.detail); e.stopImmediatePropagation(); }, true)");
+    await js("document.querySelector('.media-viewer-chat').click()");
+    assert.equal(await js("!document.querySelector('.media-viewer')"), true, 'Open chat closes the player');
+    assert.deepEqual(await js("(({ tab, sessionId }) => [tab, sessionId])(window.__went.at(-1))"), ['chat', 'chat-harbour']);
+    films.reads = 0; await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");     // not the home's answer of a moment ago
+    await js("document.querySelector('.stu-open-library').click()");
+    await wait("document.querySelectorAll('.stu-av-film').length === 3");
+    await keepsPlace('.stu-av-film', '.stu-av-film .stu-card-hit');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-av-grid > article')].map(c => c.querySelector('.stu-card-title').textContent.slice(0, 7))"), ['The har', project.title.slice(0, 7), 'Bakery ', 'An old '], 'All videos, newest first');
+    assert.equal(await js("document.querySelector('.stu-av-film .stu-av-line').textContent.startsWith('From a chat · ')"), true);
+    assert.equal(await js("document.querySelector('.stu-av-filter[data-filter=all] .stu-av-count').textContent"), '4', 'Counted with the projects');
+    await noOverflow(); await labels(); await capture('chat-videos-all');
+    const goTo = async at => { await js(`document.querySelectorAll('.stu-av-film .stu-card-hit')[${at}].click()`); await wait("!!document.querySelector('.media-viewer')");
+      assert.equal(await js("document.querySelector('.stu-side').hidden"), true, 'A film plays; it opens no project panel');
+      await js("document.querySelector('.media-viewer-chat').click()"); return js("window.__went.at(-1)"); };
+    await js("document.querySelectorAll('.stu-av-film .stu-card-hit')[1].click()"); await wait("!!document.querySelector('.media-viewer')");
+    assert.equal(await js("document.querySelector('.media-viewer-name').textContent"), MARKUP);
+    assert.equal(await js("document.querySelectorAll('.stu-av-film b, .stu-av-film img[src=\"x\"], .media-viewer b, .media-viewer img[src=\"x\"]').length + (window.__ran || 0)"), 0, 'A title is drawn as plain text');
+    const bakery = await goTo(1), old = await goTo(2);
+    assert.deepEqual([bakery.tab, bakery.agentId, bakery.sessionId], ['botsShell', 'bot-baker', 'chat-bakery'], "A bot's film opens its conversation");
+    assert.deepEqual([old.tab, old.roomId], ['botsRoom', 'room-old'], "A room's film opens the room");
+    await js("document.querySelector('.stu-av-filter[data-filter=draft]').click()");
+    assert.equal(await js("document.querySelectorAll('.stu-av-film').length"), 0, 'No film is a draft');
+    await js("document.querySelector('.stu-av-filter[data-filter=ready]').click()");
+    assert.equal(await js("document.querySelectorAll('.stu-av-film').length"), 3, 'A finished film is ready');
+    await js("document.querySelector('.stu-av-filter[data-filter=all]').click()"); await edit('Search videos', 'bakery');
+    assert.deepEqual(await js("[...document.querySelectorAll('.stu-av-grid > article .stu-card-title')].map(n => n.textContent)"), [MARKUP], 'Search finds films too');
+    await edit('Search videos', '');
+    win.setContentSize(390, 900); await pause(350); await noOverflow(); await capture('chat-videos-all-phone');
+    await win.loadURL(base + '/#/studio'); await wait("document.querySelectorAll('.stu-recent-from').length === 2"); await noOverflow(); await capture('chat-videos-home-phone');
+    win.setContentSize(1440, 1000); project.updated = oldUpdated; features.studio_chat_videos = false;
     // Deep-link a fresh shell load.
     await win.loadURL(base + '/#/studio/' + id); await wait("!!document.querySelector('.studio-stage canvas')");
     enabled = false;
     // The server's answer changed with no change event: drop the page's one-second share of its start-up read.
     await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");
     await js(`(async()=>{const m=await import('/static/js/chatContent.js');const b=document.createElement('div');document.querySelector('.studio-view').prepend(b);m.renderMessageBody(b,'[Video: Spring season](/videos/${id})','s1')})()`);
-    await wait("document.querySelector('.video-card-link button')?.textContent==='Turn on Studio'");
-    await js("document.querySelector('.video-card-link button').click()");
+    // The video's card is the one card for each thing Kairos makes (chat_deliverable_cards, on; chatDeliverableCard.js videoCard).
+    const turnOn = `[...document.querySelectorAll('.studio-view [data-video="${id}"] button')].find(b=>b.textContent==='Turn on Studio')`;
+    await wait(`!!${turnOn}`); assert.equal(await js("document.querySelectorAll('.video-card-link').length"), 0, 'one card, not the one before beside it');
+    await js(`${turnOn}.click()`);
     await wait("document.querySelector('.tool-store-search')?.value==='Studio'");
     assert.ok(await js("[...document.querySelectorAll('.tool-store-filters button')].some(b=>b.textContent==='Tabs'&&b.getAttribute('aria-pressed')==='true')"));
     assert.deepEqual(errors, []); assert.deepEqual(outside, []);
@@ -1383,6 +2384,8 @@ app.whenReady().then(async () => {
       'look and fix: estimate dialog, cancel, start, job label, summary, run page link', 'history confirmation', 'pane persistence per person', 'both themes', 'phone stacked view', 'scene inspector round trip', 'scene undo and redo', 'stage inspector round trip', 'voxel and story forms: unchanged on open, real input, exact schema, line toggles speaker and hold', 'cast picker', 'waveform and music lanes',
       'chat card', 'recovery', 'long video chapters, markers, plan gate and resume', '3D preview under the real policy',
       'tracks: add, drag, trim both edges, split, lanes, lock, hide, ripple, undo, sound, image', 'Ask Kairos: comment pin, run, undo, dry run',
+      'audit gaps (video shell, every host feature on): cursor frame, Render tab, job cancel and retry, host line and behind, test frames, Ask scope and run id, Cancel, before and after, Compare cuts, Delivery check, sound edit',
+      'every control of the old tool bar reached in the new editor: Ripple, work area, empty tracks, shortcuts, track heads',
       'step 5: track rename in place, canvas move, snap guide, nudges, scale, turn, keyframes (A, drag, row drag, copy, paste, delete, [ ], ease)',
       'step 6: frame rate, WebM and GIF exports', 'S7: shot list cards, thumbnails, open, regenerate, reorder, V, workprint/master switch and route, Delivery tab, sound in sync', 'step 7: video clip with its sound, frame drawn, word caption style and narrate', 'deep link', 'Studio enable handoff', '1440 and 390', 'labels', 'offline'] }));
   } catch (error) {

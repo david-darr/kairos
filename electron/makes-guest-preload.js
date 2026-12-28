@@ -12,6 +12,8 @@
 //  2. In the make's own page only, the host bridge: window.__kairosHost.post(message) hands a bridge message to the pane
 //     (ipcRenderer.sendToHost: the embedding page alone hears it, never the main process), and the pane's replies and
 //     theme arrive as ordinary window messages. static/js/makesBridge.js's shim uses it in place of parent.postMessage.
+//     A window that records the app for a film (electron/screenRecorder.js) has no pane: only there, by the argument that
+//     window is made with, a message goes to that one window's own channel, which answers about storage and nothing else.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const WEBRTC = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate', 'RTCSessionDescription',
@@ -28,8 +30,9 @@ contextBridge.executeInMainWorld({
 });
 
 if (process.isMainFrame) {
+  const post = process.argv.includes('--kairos-recorded') ? 'send' : 'sendToHost';
   contextBridge.exposeInMainWorld('__kairosHost', {
-    post: (message) => { try { ipcRenderer.sendToHost('makes', message); } catch { /* not cloneable: dropped */ } },
+    post: (message) => { try { ipcRenderer[post]('makes', message); } catch { /* not cloneable: dropped */ } },
   });
   ipcRenderer.on('makes', (_event, message) => window.postMessage(message, '*'));
 }

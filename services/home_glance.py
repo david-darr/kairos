@@ -14,6 +14,7 @@ def _local_day(value):
 
 def home_glance(user: str) -> dict:
     from core import email_triage
+    from core.accounts import same_person
     from core.auth import auth_manager
     from services import documents_service
     from services.email_service import email_service
@@ -34,7 +35,7 @@ def home_glance(user: str) -> dict:
     # Mail: the daily triage's flagged messages, for the accounts this person can see. There is no cheap
     # unread count (that needs a network call), so Home says "flagged", not "unread".
     admin = auth_manager.is_admin(user)
-    mine = {a.get("email") for a in email_service.list_accounts() if admin or a.get("owner") == user}
+    mine = {a.get("email") for a in email_service.list_accounts() if admin or same_person(a.get("owner"), user)}
     triage = email_triage.load()
     if mine and triage.get("generated_at"):
         out["mail_flagged"] = sum(1 for i in triage.get("items", []) if i.get("account") in mine)

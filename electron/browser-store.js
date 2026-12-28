@@ -97,6 +97,10 @@ function openStore(file) {
   const like = (text) => `%${String(text).replace(/[\\%_]/g, (c) => "\\" + c)}%`;
   const limit = (n, max) => Math.max(1, Math.min(Number(n) || max, max));
 
+  // A page can finish closing after its profile did (its "destroyed" event comes later): its tab then asks for the site's
+  // icon once more. Nothing to look up by then, and never an error (2026-12-22: it stopped the app with an error box).
+  let closed = false;
+
   return {
     addVisit(url, title, at = Date.now()) {
       const clean = webUrl(url);
@@ -137,7 +141,7 @@ function openStore(file) {
       if (folderId !== null && !q.folderExists.get(folderId)) return false;
       return q.putInFolder.run(folderId, id).changes > 0;
     },
-    favicon(url) { return q.favicon.get(originOf(url))?.icon || null; },
+    favicon(url) { if (closed) return null; return q.favicon.get(originOf(url))?.icon || null; },
     saveFavicon(url, icon) {
       const origin = originOf(webUrl(url));
       if (!origin || typeof icon !== "string" || icon.length > 88 * 1024) return false;
@@ -219,7 +223,7 @@ function openStore(file) {
     getMeta(key) { const row = q.getMeta.get(key); return row ? row.value : null; },
     setMeta(key, value) { q.setMeta.run(key, String(value)); },
 
-    close() { db.close(); },
+    close() { closed = true; db.close(); },
   };
 }
 

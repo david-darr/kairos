@@ -120,9 +120,12 @@ class Base(unittest.TestCase):
         self.renders.mkdir(parents=True, exist_ok=True)
         for name in os.listdir(self.renders):
             os.remove(self.renders / name)
-        for name in ("16-9-v2.mp4", "9-16-v2.mp4", "9-16-v2.mov", "16-9-v1.mp4", "9-16-v1.mp4"):
+        for name in ("16-9-v1.mp4", "9-16-v1.mp4", "16-9-v2.mp4", "9-16-v2.mp4", "9-16-v2.mov"):      # in the order they were rendered
             (self.renders / name).write_bytes(b"stand-in video " + name.encode())
             mark_delivered(self.renders / name)
+        for version in (1, 2):                 # what the renderer records: these files show the same cut
+            for slug in ("16-9", "9-16"):
+                video_store.mark_rendered(VIDEO, version, f"{slug}-v{version}.mp4")
         from PIL import Image
         Image.new("RGB", (1080, 1920), (40, 90, 200)).save(self.renders / "thumb-9-16.png")
         Image.new("RGB", (1920, 1080), (40, 90, 200)).save(self.renders / "thumb-16-9.png")

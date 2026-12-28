@@ -5,7 +5,7 @@ const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, capture }) => {
   const q = JSON.stringify, originalSize = win.getContentSize();
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, botsRooms: {} });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined, botsRooms: {} });
   const call = (path, method = 'GET', body) => js(`fetch(${q(path)}, {method:${q(method)},headers:{'Content-Type':'application/json'},body:${body ? q(JSON.stringify(body)) : 'undefined'}}).then(async r=>({status:r.status,body:await r.json()}))`);
   const unique = Math.random().toString(36).slice(2, 8), botIds = [];
   let roomId = null;

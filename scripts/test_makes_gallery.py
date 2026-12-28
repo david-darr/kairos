@@ -372,10 +372,14 @@ class DeleteForeverTests(Base):
 
     def test_studios_purge_and_characters_and_styles_are_unchanged(self):
         m = self.trashed_make()
+        from core import host_features
         for kind in ("character", "style_pack"):
-            self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": kind, "id": "a" * 12}).status_code, 422)
-            with self.assertRaises(ValueError):
-                content_trash.purge_item(kind, "a" * 12, "alice", "desktop")
+            # Studio's own Delete forever (studio_delete_forever): what is not in the trash is not found; switched off, refused.
+            self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": kind, "id": "a" * 12}).status_code, 404)
+            with patch.object(host_features, "_overrides", return_value={"studio_delete_forever": False}):
+                self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": kind, "id": "a" * 12}).status_code, 422)
+                with self.assertRaises(ValueError):
+                    content_trash.purge_item(kind, "a" * 12, "alice", "desktop")
         self.assertEqual(self.client.post("/api/content-trash/ask", json={"action": "purge", "kind": "make", "id": m["id"]}).status_code, 422,
                          "the old ask still refuses purging a make")
         studio = self.client.post("/api/content-trash/ask", json={"action": "purge"})
@@ -570,6 +574,15 @@ class PictureTests(Base):
         self.as_user("bob")
         self.assertEqual(self.client.get(f"/api/makes/{m['id']}/thumb").status_code, 404)
 
+    def test_a_missing_picture_and_one_that_failed_are_told_apart(self):
+        m = self.make("alice", self.alice_chat)
+        url = f"/api/makes/{m['id']}/thumb"
+        self.assertEqual(self.client.get(url).json()["detail"], "No picture", "no desktop app: the app itself is fine")
+        design_render_bridge._remember_failure(m["id"], "1")
+        self.assertEqual((self.client.get(url).status_code, self.client.get(url).json()["detail"]), (404, "The picture failed"))
+        design_render_bridge._remember_failure(m["id"], "0")
+        self.assertEqual(self.client.get(url).json()["detail"], "No picture", "an older version's failure says nothing of this one")
+
 
 class FixPassTests(Base):
     """The review of 8b1c3c57 (makes-d-review.md): each of these fails on that commit."""
@@ -626,6 +639,31 @@ class FixPassTests(Base):
                 self.assertTrue(jobs.empty())
         asyncio.run(hung())
         design_render_bridge._queue = None
+
+    def test_a_picture_that_only_waited_behind_other_work_is_asked_for_again(self):
+        m = self.make("alice", self.alice_chat)
+
+        async def behind_a_film():
+            design_render_bridge._queue = None
+            jobs = design_render_bridge._q()
+            film = asyncio.get_running_loop().create_future()
+            with patch.object(design_render_bridge, "available", lambda: True), \
+                    patch.object(design_render_bridge, "MAKE_JOB_SECONDS", 0.2), \
+                    patch.dict(design_render_bridge._pending, {"film": film}):
+                with self.assertRaises(design_render_bridge.Unavailable):
+                    await design_render_bridge.make_thumbnail(m["id"])
+                self.assertFalse(design_render_bridge.picture_failed(m["id"]), "nothing is wrong with the app itself")
+            while not jobs.empty():
+                jobs.get_nowait()
+            with patch.object(design_render_bridge, "available", lambda: True):
+                task = asyncio.ensure_future(design_render_bridge.make_thumbnail(m["id"]))
+                job = await asyncio.wait_for(jobs.get(), 5)
+                design_render_bridge.complete(job["id"], PNG)
+                return await task
+        try:
+            self.assertTrue(asyncio.run(behind_a_film()).startswith(b"\x89PNG"))
+        finally:
+            design_render_bridge._queue = None
 
     def test_l4_a_make_trashed_while_its_picture_renders_answers_cleanly(self):
         m = self.make("alice", self.alice_chat)

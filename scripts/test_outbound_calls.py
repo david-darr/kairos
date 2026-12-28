@@ -21,6 +21,7 @@ import numpy as np  # noqa: E402
 from core import accounts, bot_outbound, phone_audio, phone_connection as connection  # noqa: E402
 from services import outbound_calls as oc, phone_calls, phone_tools  # noqa: E402
 
+VOICE_PROBLEM = oc.voice_problem   # the real check; most tests replace it
 RESTAURANT = "+12125550123"
 CLIENT = "+13105550199"
 
@@ -87,7 +88,7 @@ class LineSocket:
 class OutboundCase(base.PhoneTestCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        connection.save({"others_enabled": True, "caller_name": "David Darr"}, account="acct1")
+        connection.save({"others_enabled": True, "caller_name": "Alex Morgan"}, account="acct1")
         for account in ("acct1", "acct2"):
             path = oc._file(account)
             if os.path.exists(path):
@@ -145,6 +146,59 @@ class SetupTests(OutboundCase):
                 await self.place()
         self.assertEqual(self.api.requests, [])
 
+    async def test_a_bot_with_its_own_list_of_models_calls_only_on_one_of_them(self):
+        """AR25: a line model that is not on the bot's list is refused before anything is dialled."""
+        from core import speech
+        from services import bot_model_choice as choice, bot_model_turn as turn, bot_voice
+        connection.save({"conversation_endpoint_id": "line", "conversation_model": "talker"}, account="acct1")
+        bot = {"id": "bot-kip", "name": "Pia"}
+        listed, on = [{"endpoint_id": "line", "model": "other"}], [True]
+        with patch.object(oc, "voice_problem", VOICE_PROBLEM), patch.object(phone_calls, "bot_for", lambda *a: bot), \
+                patch.object(turn, "_bot", lambda _id: bot), patch.object(choice, "on", lambda _bot: on[0]), \
+                patch.object(choice, "allowed", lambda _bot: listed), patch.object(speech, "engine_available", lambda: True), \
+                patch.object(speech, "installed_model", lambda: "small"), patch.object(bot_voice, "selection", self.any_voice):
+            with self.assertRaises(oc.CallRefused) as caught:
+                await self.place()
+            self.assertEqual(str(caught.exception), "The model chosen for phone calls is not on this bot's list. Its owner can add it in Access.")
+            self.assertEqual(self.api.requests, [], "nothing is dialled")
+            self.assertEqual(oc._load("acct1")["calls"], [])
+            listed.append({"endpoint_id": "line", "model": "talker"})
+            await self.place()
+            self.assertEqual(len(self.api.requests), 1, "on the list: it calls")
+            self.end_all()
+            listed.clear(); on[0] = False
+            await self.place()
+            self.assertEqual(len(self.api.requests), 2, "with the choice off: as before")
+
+    @staticmethod
+    async def any_voice(_voice):
+        return {}
+
+    async def test_a_call_says_and_keeps_the_model_it_was_checked_with(self):
+        """AR25 and AR26: the line's model may change while it rings; the call and its summary stay on the checked one."""
+        connection.save({"conversation_endpoint_id": "line", "conversation_model": "talker"}, account="acct1")
+        await self.place()
+        call = oc._load("acct1")["calls"][-1]
+        self.assertEqual(oc.view(call)["runs_on"], {"name": "talker", "reason": ""})
+        from core import settings
+        self.addCleanup(settings.update_settings, host_features={})
+        for on in (False, True):   # the panel shows it only while bots may pick their models
+            settings.update_settings(host_features={"bot_model_choice": on})
+            self.assertEqual(oc.view(call).get("model_line", False), on)
+        connection.save({"conversation_model": "another"}, account="acct1")
+        made = []
+
+        class Talk(ScriptedConversation):
+            def __init__(self, *args):
+                made.append(args)
+        with patch.object(oc, "Conversation", Talk):
+            pipeline = oc.OtherPipeline("acct1", "local", connection.get("acct1"), {"id": "bot-kip"}, call["id"])
+            async for _ in pipeline.converse("Hello?", "r1"):
+                pass
+            await oc.summarize("acct1", call["id"])
+        self.assertEqual(made, [("line", "talker")] * 2)
+        self.assertIn("talker", self.posted[-1][1].splitlines()[0])
+
     async def test_the_tool_is_registered_as_an_outbound_send_with_per_call_review(self):
         from core import bot_policy, permissions, tool_registry
         self.assertIn("dial_someone", tool_registry._REGISTRY)
@@ -167,7 +221,7 @@ class SetupTests(OutboundCase):
 class PlacingTests(OutboundCase):
     async def test_twilio_dials_the_number_and_an_answer_gets_a_one_use_stream(self):
         line = await self.place()
-        self.assertIn("an AI assistant calling on behalf of David Darr", line)
+        self.assertIn("an AI assistant calling on behalf of Alex Morgan", line)
         form = self.api.form()
         self.assertEqual((form["To"], form["From"]), (RESTAURANT, base.NUMBER_1))
         self.assertTrue(form["Url"].startswith(base.BASE + "/api/phone/twilio/voice?other="))
@@ -269,7 +323,7 @@ class PlacingTests(OutboundCase):
         connection.save({"provider": "telnyx", "api_key": "KEYsecret", "public_key": public, "connection_id": "conn-1",
                          "number": "+15550004444", "user_number": base.MOBILE_1, "public_url": base.BASE,
                          "conversation_endpoint_id": "fast", "conversation_model": "small", "require_pin": False,
-                         "others_enabled": True, "caller_name": "David Darr"}, account="acct1")
+                         "others_enabled": True, "caller_name": "Alex Morgan"}, account="acct1")
         await self.place()
         sent = self.api.json()
         self.assertEqual((sent["to"], sent["from"]), (RESTAURANT, "+15550004444"))
@@ -325,7 +379,7 @@ class LiveCallTests(OutboundCase):
         await self.until(lambda: (self.call(call_id) or {}).get("status") == oc.LIVE and self.call(call_id)["transcript"])
         opening = self.call(call_id)["transcript"][0]
         self.assertEqual(opening["who"], "bot")
-        self.assertEqual(opening["text"], "Hi, this is Kip, an AI assistant calling on behalf of David Darr. "
+        self.assertEqual(opening["text"], "Hi, this is Kip, an AI assistant calling on behalf of Alex Morgan. "
                                           "This call is transcribed. I'm calling about a dinner reservation.")
         await socket.say()
         await self.until(lambda: self.call(call_id)["questions"])
@@ -359,7 +413,7 @@ class LiveCallTests(OutboundCase):
             await socket.queue.put(base.twilio_media(frame))
         await asyncio.sleep(0.3)
         self.assertEqual([m for m in socket.sent if m.get("event") == "clear"], [])
-        self.assertEqual(self.call(call_id)["transcript"][0]["text"].split(".")[0], "Hi, this is Kip, an AI assistant calling on behalf of David Darr")
+        self.assertEqual(self.call(call_id)["transcript"][0]["text"].split(".")[0], "Hi, this is Kip, an AI assistant calling on behalf of Alex Morgan")
         await oc.hang_up("acct1", call_id)
         await asyncio.wait_for(task, 5)
 
@@ -454,8 +508,8 @@ class RouteTests(OutboundCase):
     async def test_settings_save_the_calls_to_others_switch_and_name(self):
         with patch.object(accounts, "effective_account", lambda: "acct1"):
             client = self.client()
-            shown = client.put("/api/phone", json={"others_enabled": True, "caller_name": "  David   Darr "}).json()["connection"]
-            self.assertEqual((shown["others_enabled"], shown["caller_name"]), (True, "David Darr"))
+            shown = client.put("/api/phone", json={"others_enabled": True, "caller_name": "  Alex   Morgan "}).json()["connection"]
+            self.assertEqual((shown["others_enabled"], shown["caller_name"]), (True, "Alex Morgan"))
             self.assertEqual(client.put("/api/phone", json={"caller_name": ""}).status_code, 422)
 
 

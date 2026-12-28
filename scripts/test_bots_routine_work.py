@@ -14,12 +14,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bots_routine_test_support as support  # noqa: E402,F401
 from bots_routine_test_support import FakeBrain, RoutineCase  # noqa: E402
 
-from core import bot_routine_runner as runner, events, runs, task_scheduler  # noqa: E402
+from core import bot_routine_runner as runner, events, runs, safety_controls, store_writer, task_scheduler  # noqa: E402
+from core.channels import agent_routing  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from services import bot_incidents, bot_routines, bot_spend, bot_threads  # noqa: E402
-from services.agent_service import agent_service  # noqa: E402
+from services.agent_service import agent_service, code_for  # noqa: E402
 from services.task_service import task_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("routine_access_check")
 
 
 def step(text, status="continue", instruction="Do the next part.", detail="progress"):
@@ -157,6 +161,17 @@ class MultiStep(RoutineCase):
         self.assertEqual(task_service.get_task(task["id"])["routine"]["status"]["retry"]["cause"], "transient",
                          "the routine's own classes decide what happens next")
 
+    async def test_a_failed_step_that_may_have_acted_outside_is_not_tried_again(self):
+        """Neither in place nor by the routine's own later retry: it could post the same thing twice (F176)."""
+        for tool, started in (("Read", 3), ("mcp__linkedin__create_post", 2)):
+            with self.subTest(tool):
+                FakeBrain.reset()
+                FakeBrain.script = [step("One."), (tool, RuntimeError("connection reset by peer")), "Recovered.\n" + step("", "completed")]
+                task = await self.run_once("Stops at " + tool)
+                self.assertEqual(FakeBrain.started, started)
+                self.assertEqual(bot_routines.run_view(self.runs_of(task["id"])[0])["status"], "completed" if started == 3 else "failed")
+                self.assertIsNone(task_service.get_task(task["id"])["routine"]["status"].get("retry"))
+
 
 class Resume(RoutineCase):
     async def ask(self, name="Asker", **extra):
@@ -239,6 +254,46 @@ class Resume(RoutineCase):
         self.assertEqual(FakeBrain.started, 1)
         thread = session_manager.get_session(first["execution_thread_id"])["messages"]
         self.assertTrue(any("Not resumed" in m["content"] and "runs for today" in m["content"] for m in thread))
+
+    def nothing_may_start(self):
+        return ((patch.object(bot_spend, "check", side_effect=bot_spend.SpendCap()), "This month's spend cap is reached, so the bot cannot start."),
+                (patch.object(safety_controls, "halted", lambda *_: "Everything is stopped."), "Everything is stopped."))
+
+    async def test_at_the_cap_or_with_everything_stopped_the_answer_is_not_taken(self):
+        for n, (held, words) in enumerate(self.nothing_may_start()):
+            task, first, item = await self.ask(f"Held {n}")
+            started = FakeBrain.started
+            with held:
+                with self.assertRaises(ValueError) as said:
+                    agent_service.answer_item(item["id"], "reply", "Blue.")
+                await self.settle(task["id"])
+            self.assertIn(words, str(said.exception))
+            self.assertIn("The question keeps waiting.", str(said.exception))
+            self.assertEqual((item["status"], FakeBrain.started), ("open", started))
+            FakeBrain.script = [step("Done with blue.", "completed")]
+            self.assertIn("carrying on", agent_service.answer_item(item["id"], "reply", "Blue."), "the same answer works afterwards")
+            await self.settle(task["id"])
+            self.assertEqual((item["status"], self.runs_of(task["id"])[0]["trigger_type"]), ("answered", "resume"))
+
+    async def test_a_reply_from_a_phone_or_a_channel_says_the_same_and_its_code_still_works(self):
+        for n, (held, words) in enumerate(self.nothing_may_start()):
+            task, first, item = await self.ask(f"Texted {n}")
+            message = f"Which list? {code_for(self.bot, item['id'])}"
+            with held:
+                said = agent_routing.answer_reply(message, "Blue.")
+            self.assertIn("Couldn't do that: " + words, said)
+            self.assertTrue(said.endswith("The question keeps waiting."), said)
+            self.assertEqual(item["status"], "open")
+            FakeBrain.script = [step("Done with blue.", "completed")]
+            self.assertIn("carrying on", agent_routing.answer_reply(message, "Blue."))
+            await self.settle(task["id"])
+
+    async def test_at_the_cap_an_answer_that_starts_nothing_is_still_kept(self):
+        task, first, item = await self.ask("Paused at the cap")
+        bot_routines.patch("local", True, task["id"], {"enabled": False})
+        with self.nothing_may_start()[0][0]:
+            self.assertIn("paused", agent_service.answer_item(item["id"], "reply", "Blue."))
+        self.assertEqual(item["status"], "answered")
 
     async def test_a_single_shot_routine_resumes_after_an_answer_too(self):
         FakeBrain.script = ["Which one?\nNeeds input: red or blue?"]
@@ -431,7 +486,7 @@ class ResumeRaces(RoutineCase):
         task = self.routine(name, {"kind": "interval", "every_minutes": 60})
         self.make_due(task["id"])
         await self.tick(task_id=task["id"])
-        return task, next(i for i in reports(self.bot["id"]) if i.get("resume"))
+        return task, next(i for i in reports(self.bot["id"]) if (i.get("resume") or {}).get("task_id") == task["id"])
 
     async def answer_while_a_scheduled_run_holds_the_lock(self, task, item, script):
         FakeBrain.gate = asyncio.Event()
@@ -489,6 +544,113 @@ class ResumeRaces(RoutineCase):
         status.pop("retry", None)
         self.assertEqual(runner.recover([task_service.get_task(task["id"])]), 1)
         self.assertTrue(status["retry"]["resume"])
+
+    def told(self):
+        said = []
+        emit = patch.object(events, "emit", lambda kind, text, **more: said.append(text) if kind == "routine.failed" else None)
+        emit.start()
+        self.addCleanup(emit.stop)
+        return said
+
+    def reports(self, task):
+        return len([i for i in agent_service.inbox(status=None) if i["title"] == task["name"] and "It had already used: create post." in (i.get("body") or "")])
+
+    async def test_a_resumed_run_that_may_have_acted_is_not_started_again_after_a_crash(self):
+        """It could post, send or hand on the same thing twice (AR508). One that only read goes again with the answer."""
+        for tool, again in (("Read", 1), ("mcp__linkedin__create_post", 0)):
+            with self.subTest(tool):
+                task, item = await self.ask("Crash after " + tool)
+                FakeBrain.script = [(tool, RuntimeError("something odd"))]
+                agent_service.answer_item(item["id"], "reply", "The blue list.")
+                await self.settle(task["id"])
+                status = task_service.get_task(task["id"])["routine"]["status"]
+                status["resume"].pop("failed")   # as if the process died before it could record that
+                status.pop("retry", None)
+                thread = status["resume"]["session_id"]
+                said, stopped = self.told(), {}
+                self.assertEqual(runner.recover([task_service.get_task(task["id"])], stopped), again)
+                runner._requeue_answers()
+                self.assertEqual("retry" in status, bool(again))
+                if not again:
+                    self.assertEqual((len(said), stopped), (1, {task["id"]: ["create post"]}), "once, in the feed")
+                    self.assertIn("Kairos closing stopped it part-way", said[0])
+                    self.assertIn("It had already used: create post.", said[0])
+                    notes = [m["content"] for m in session_manager.get_session(thread)["messages"] if m["content"].startswith("Not resumed:")]
+                    self.assertEqual(len(notes), 1, "and once in the run's conversation")
+                    self.assertEqual(self.reports(task), 1, "and the person in their Inbox")
+
+    async def test_nor_after_the_next_occurrence_took_its_place(self):
+        for tool, again in (("Read", True), ("mcp__linkedin__create_post", False)):
+            with self.subTest(tool):
+                task, item = await self.ask("Replaced after " + tool)
+                began, said = asyncio.Event(), self.told()
+
+                async def works_on(brain, prompt, stream=True):
+                    yield runs.tool_started("1", tool, {})
+                    began.set()
+                    await asyncio.Event().wait()
+                with patch.object(FakeBrain, "events", works_on):
+                    agent_service.answer_item(item["id"], "reply", "The blue list.")
+                    await self.until(began.is_set)
+                    self.assertTrue(runner.cancel(task["id"], None, "superseded"))
+                    await self.settle(task["id"])
+                status = task_service.get_task(task["id"])["routine"]["status"]
+                self.assertEqual(((status.get("retry") or {}).get("resume", False), len(said)), (again, 0 if again else 1))
+                self.assertEqual(self.reports(task), len(said))
+
+
+class OneNotice(RoutineCase):
+    """A routine that failed says so, once: its report and its incident are one failure (AR496)."""
+
+    async def told(self, error, name, *, thread=None, feed=lambda event: True):
+        """Fail a routine with the live subscribers behind it; the bot's feed rows and the device pushes it made."""
+        from core import bot_attention_store as store
+        from services import bot_push
+        collected, pushed = [], []
+        events.subscribe(collected.append)
+        self.addCleanup(lambda: events._subscribers.remove(collected.append))
+        task = self.routine(name, {"kind": "interval", "every_minutes": 60})
+        if thread:
+            task["routine"]["results_thread_id"] = thread
+            task_service._save_tasks()
+        self.make_due(task["id"])
+        FakeBrain.script = [RuntimeError(error)]
+        await self.tick(task_id=task["id"])
+        with patch.object(bot_push.mobile_activity, "enqueue_bot", lambda kind, *a, **k: pushed.append(kind)), \
+                patch.object(bot_incidents.bot_chief, "chief_for", lambda *a, **k: None):
+            for event in filter(feed, collected):
+                bot_push.on_event(event)
+                bot_incidents.ingest_event(event)
+            while bot_incidents._tasks:
+                await asyncio.sleep(0.02)
+        self.assertEqual(len(bot_incidents.listing("local", self.bot["id"])), 1, "the incident itself is always kept")
+        return [r for r in store.notifications("local") if r["agent_id"] == self.bot["id"]], pushed
+
+    async def test_a_routine_that_failed_is_one_problem_not_a_result(self):
+        rows, pushed = await self.told("something odd", "Odd")
+        self.assertEqual([(r["kind"], r["inbox_id"]) for r in rows], [("incident", "item:" + reports(self.bot["id"])[0]["id"])])
+        self.assertEqual(pushed, ["failed"])
+
+    async def test_a_routine_that_could_not_start_is_one_problem_too(self):
+        rows, pushed = await self.told("Please sign in again to continue", "Signed out")
+        self.assertEqual([(r["kind"], bool(r.get("inbox_id"))) for r in rows], [("incident", True)])
+        self.assertEqual(pushed, ["failed"])
+
+    async def test_results_that_go_to_a_conversation_keep_the_incidents_notice(self):
+        thread = bot_threads.create_thread(self.bot, "local", "Results")["id"]
+        rows, _pushed = await self.told("something odd", "Posted", thread=thread)
+        self.assertEqual(reports(self.bot["id"]), [])
+        self.assertEqual([(r["kind"], r.get("inbox_id")) for r in rows], [("incident", None)])
+
+    async def test_a_report_that_reached_nobody_does_not_silence_the_incident(self):
+        rows, _pushed = await self.told("something odd", "Unheard", feed=lambda event: event["type"] != "agent.inbox")
+        self.assertEqual([(r["kind"], r.get("inbox_id")) for r in rows], [("incident", None)])
+
+    async def test_a_result_is_still_a_result(self):
+        task = self.routine("Fine", {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        self.assertNotIn("problem", reports(self.bot["id"])[0])
 
 
 class RepeatedOwnerFailures(RoutineCase):
@@ -856,6 +1018,42 @@ class ResumeEdges(StuckResume):
 
 
 class StaleStop(StuckResume):
+    async def test_a_stop_is_kept_when_the_backend_is_killed(self):
+        """Windows ends the backend at once: the next start has only what was on disk when Stop was pressed. The run the
+        person stopped is not started again, with its answer or without; any other cut-off run is, once."""
+        for name, stop in (("Killed after a stop", lambda task: runner.cancel(task["id"], reason="user")),
+                           ("Killed after a stop on Tasks", lambda task: (runner.note_stop(task["id"], "user"), task_scheduler.stop_run(task["id"]))),
+                           ("Stopped, by nobody", lambda task: task_scheduler.stop_run(task["id"])),
+                           ("Killed", None)):
+            with self.subTest(name), patch.object(store_writer, "COALESCE_SECONDS", 60):
+                FakeBrain.started, FakeBrain.gate = 0, None
+                task, item = await self.ask(name)
+                FakeBrain.gate, FakeBrain.script = asyncio.Event(), ["Working."]
+                agent_service.answer_item(item["id"], "reply", "Blue.")
+                await self.until(lambda: FakeBrain.started == 2)
+                await task_service.landed()
+                read = lambda path: json.loads(Path(path).read_text(encoding="utf-8"))
+                before = read(task_service._file)
+                if stop:
+                    stop(task)
+                    try:
+                        await self.until(lambda: read(task_service._file) != before, 3)
+                    except AssertionError:
+                        pass    # nothing was written: the outcome below says so
+                stored, history = read(task_service._file), read(task_service._runs_file)
+                FakeBrain.gate.set()
+                await self.settle(task["id"])
+                live = task_service.current()
+                live._tasks, live._runs = stored, history       # the next start
+                FakeBrain.gate, FakeBrain.script, FakeBrain.started = None, [step("Used blue.", "completed")], 0
+                runner._started_up.clear()
+                runner.recover(task_service.recover_interrupted_runs())
+                last = self.runs_of(task["id"])[0]["outcome"]
+                await self.tick(task_id=task["id"])
+                user = stop is not None and "nobody" not in name
+                self.assertEqual((last, FakeBrain.started), ("stopped" if stop else "lost", 0 if user else 1))
+                self.assertNotIn("resume", self.state(task))
+
     async def test_a_stop_that_lands_before_the_run_starts_cannot_mark_a_later_run(self):
         task, item = await self.ask("Stale stop")
         thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
@@ -877,6 +1075,43 @@ class StaleStop(StuckResume):
         await self.settle(task["id"])
         self.assertTrue(self.state(task)["resume"]["answer"], "kept: nobody stopped this run")
         self.assertFalse(any("you stopped the run" in n for n in self.notes(thread)))
+
+
+class OlderAccounts(RoutineCase):
+    async def test_a_report_says_which_account_the_run_left_alone(self):
+        """Beside the result, where its person reads it: the result goes to a channel, a conversation and the next run (AR253)."""
+        from core import older_accounts, outbox
+        for name, reply in (("Report", "Two bills are due."), ("Quiet", runner.QUIET_REPLY)):
+            with self.subTest(name):
+                task = self.routine(name, {"kind": "interval", "every_minutes": 60})
+                task_service.get_task(task["id"])["deliver_to_channel"] = "group"
+                finish, sent, posted = runner._finish_ok, [], []
+
+                async def told(row, *args, **kwargs):
+                    older_accounts.keep(row["id"], ["me@example.com was left alone."])
+                    return await finish(row, *args, **kwargs)
+
+                async def result(row, config, run_id, text, *args, **kwargs):
+                    posted.append(text)
+                    return {}
+                FakeBrain.script = [reply, reply]
+                with patch.object(runner, "_finish_ok", told), patch.object(runner, "_deliver_result", result), \
+                        patch.object(outbox, "enqueue", lambda key, channel, text, **_: sent.append(text) or "d1"):
+                    for _ in range(2):
+                        await bot_routines.run_now("local", True, task["id"])
+                        await self.settle(task["id"])
+                self.assertEqual([len(sent), len(posted)], [2, 2] if name == "Report" else [0, 0])
+                self.assertNotIn("example", " ".join(sent + posted + [run["output"] for run in self.runs_of(task["id"])]))
+                read = [run["output"] for run in bot_routines.list_runs("local", True, task["id"], person=True)]
+                self.assertEqual(read, [reply, f"me@example.com was left alone.\n\n{reply}"], "the first run says it, once")
+                self.assertNotIn("example", str(bot_routines.list_runs("local", True, task["id"])), "Kip's watch reads these")
+                from routes import bot_routine_routes as pages
+                day = {"start": time.time(), "end": time.time() + 86400}
+                for page in ({"start": None, "end": None}, day):      # the bot's Routines page and Last runs; the calendar
+                    with patch.object(pages, "_is_admin", return_value=True):
+                        row = next(r for r in (await pages.list_routines(bot_id=None, user="local", **page))["routines"] if r["id"] == task["id"])
+                    self.assertEqual([run["output"] for run in row["recent_runs"]], read)
+                self.assertNotIn("example", str(bot_routines.list_routines("local", True)), "the Content Studio and Kip read this one")
 
 
 class StartupClock(RoutineCase):

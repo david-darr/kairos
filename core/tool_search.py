@@ -46,6 +46,34 @@ def _function(name: str, description: str, properties: dict, required: list[str]
                                                            "required": required}}}
 
 
+def _names(servers) -> str:
+    """Connector names as one line of plain words, whoever named them."""
+    return ", ".join(" ".join(str(name).split())[:60] for name in servers)
+
+
+def absent(waiting=(), failed=()) -> str:
+    """What a search adds when connectors enabled for this chat have no tools in the catalog, so none is missing without a
+    word. "" when all of them answered."""
+    lines = []
+    if waiting:
+        lines.append(f"Still connecting: {_names(waiting)}. Their tools are not listed yet. Search for one by its name, "
+                     "which waits for it, before you say that it is missing or that Kairos cannot do it.")
+    if failed:
+        lines.append(f"These connectors did not answer, so their tools are not listed: {_names(failed)}. "
+                     "The person can check them in Settings > Connectors.")
+    return "\n" + "\n".join(lines) if lines else ""
+
+
+def words(query) -> frozenset:
+    return frozenset(_WORDS.findall(query.lower())) if isinstance(query, str) else frozenset()
+
+
+def named(query, servers) -> list:
+    """Those of these connectors a search asks for by a word of their name."""
+    asked = words(query)
+    return [server for server in servers if asked & set(_WORDS.findall(str(server).lower()))]
+
+
 def search(catalog: dict[str, dict], query: str, limit: int = 5) -> str:
     """Rank only tools this chat actually discovered; never search the global catalog."""
     query = query if isinstance(query, str) else ""

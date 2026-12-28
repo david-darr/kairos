@@ -45,10 +45,11 @@ def _library(since):
 
 def _mail(user):
     from core import email_triage
+    from core.accounts import same_person
     from core.auth import auth_manager
     from services.email_service import email_service
     admin = auth_manager.is_admin(user)
-    mine = {a.get("email") for a in email_service.list_accounts() if admin or a.get("owner") == user}
+    mine = {a.get("email") for a in email_service.list_accounts() if admin or same_person(a.get("owner"), user)}
     triage = email_triage.load()
     if not mine or not triage.get("generated_at"):
         return None
@@ -59,6 +60,7 @@ def _mail(user):
 
 
 def _automations(user):
+    from core.accounts import same_person
     from core.auth import auth_manager
     from services.task_service import task_service
     admin = auth_manager.is_admin(user)

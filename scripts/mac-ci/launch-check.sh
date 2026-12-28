@@ -2,7 +2,8 @@
 # launch-check.sh <Kairos.app> <label>: launch a packaged Kairos for Mac, require it to reach its own backend
 # (/api/health on 8420, which happens only once electron/main.js gets through createWindow), stop it, and prove the
 # launch changed nothing inside the app: no __pycache__, no new, removed or changed file, and (when the app is
-# signed) its signature still verifies. A write into Kairos.app breaks its seal (mac-plan-v2 H1). Used by
+# signed) its signature still verifies. The terminal command `kairos` is started once too, before the app is looked at
+# again. A write into Kairos.app breaks its seal (mac-plan-v2 H1). Used by
 # .github/workflows/build-macos.yml for the built app and for the quarantined copy installed from the DMG.
 set -uo pipefail
 APP=$1
@@ -55,6 +56,25 @@ if [ "$healthy" != 1 ]; then
   failed=1
 fi
 
+# The terminal command, started as a program from a folder with files of the client's and Python's own names. PATH has
+# only the system's folders, so it needs the app's own Python (the system's has none of the client's packages).
+CLI="$APP/Contents/Resources/backend/cli"
+WANTED="kairos $(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$CLI/kairos_cli/__init__.py")"
+PERSON=$(mktemp -d "$RUNNER_TEMP/person-$LABEL-XXXXXX")
+mkdir "$PERSON/kairos_cli"
+for name in kairos_cli/__init__.py kairos_cli/__main__.py kairos_cli/main.py argparse.py start.py; do
+  echo 'print("from the wrong folder")' > "$PERSON/$name"
+done
+SAID=$(cd "$PERSON" && PATH=/usr/bin:/bin "$CLI/kairos" --version 2>&1)
+CLI_EXIT=$?
+if [ "$CLI_EXIT" = 0 ] && [ "$SAID" = "$WANTED" ]; then
+  echo "$LABEL: the terminal command starts ($SAID)"
+else
+  echo "::error::$LABEL: the terminal command does not start (exit $CLI_EXIT, wanted: $WANTED):"
+  echo "$SAID" | head -20
+  failed=1
+fi
+
 listing > "$AFTER"
 NEW_BYTECODE=$(diff "$BEFORE" "$AFTER" | grep -E '^>.*(__pycache__|\.pyc )' || true)
 if [ -n "$NEW_BYTECODE" ]; then
@@ -84,5 +104,5 @@ else
   fi
 fi
 
-[ "$failed" = 0 ] && echo "PASS ($LABEL): launched, reached its backend, left the app unchanged"
+[ "$failed" = 0 ] && echo "PASS ($LABEL): launched, reached its backend, started the terminal command, left the app unchanged"
 exit "$failed"

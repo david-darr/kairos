@@ -267,7 +267,8 @@ async def _draft_bot_team(args, ctx):
         return "Not drafted: this Kairos has several accounts and this chat belongs to none of them. Ask in your own chat."
     draft = await asyncio.to_thread(
         bot_team_drafts.save, owner=owner, session_id=ctx.session_id, package=built["package"], models=built["models"],
-        connections=built["connections"], connections_on=built["connections_on"], summary=built["summary"])
+        connections=built["connections"], connections_on=built["connections_on"], summary=built["summary"],
+        args=args, consent_text=maker.latest_user_text(session))
     summary = built["summary"]
     session_manager.append_message(
         ctx.session_id, "assistant",

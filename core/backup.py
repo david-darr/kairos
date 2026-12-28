@@ -55,11 +55,11 @@ KEY_FILE = ".secret_key"
 AUTH_REGISTRY = "auth.json"
 TUNNEL_IDENTITY = "remote_address.json"
 # ZIP backups are unencrypted. Keep out the account registry (password/PIN hashes, TOTP seeds and recovery
-# addresses), browser sessions (including remembered sign-ins), password resets, paired-device tokens and
-# push keys/subscriptions. CLI homes contain provider sign-ins and configs that can carry credentials.
+# addresses), browser sessions (including remembered sign-ins), password resets, paired-device tokens, the
+# status page's tokens (one revoked since would work again) and push keys/subscriptions. CLI homes contain provider sign-ins and configs that can carry credentials.
 # The encryption keys, saved browser/bot logins and Cloudflare identity belong to this installation only.
-PRIVATE_FILES = {AUTH_REGISTRY, "sessions.json", "password_resets.json", "phone_devices.json", "mobile_activity.db",
-                 TUNNEL_IDENTITY, KEY_FILE, ".credentials.json", "credentials.json", ".netrc", ".npmrc", ".git-credentials"}
+PRIVATE_FILES = {AUTH_REGISTRY, "sessions.json", "password_resets.json", "phone_devices.json", "watchdog_tokens.json",
+                 "mobile_activity.db", TUNNEL_IDENTITY, KEY_FILE, ".credentials.json", "credentials.json", ".netrc", ".npmrc", ".git-credentials"}
 RESTORE_DIR = ".restore"
 PENDING = "pending.zip"
 LAST = "last.json"
@@ -69,7 +69,9 @@ SKIPPED_DIRS = {"logs", "file_checkpoints", RESTORE_DIR, LAYOUT_DIR, "worktrees"
                 "browser-review", "usage-overlay-review", "swarm-codex-review", "__pycache__",
                 # Saved logins and their own key never travel, even when keys are asked for (Phase 2 unit U5);
                 # held MCP results are rebuilt history; lifecycle state is temporary (Phase 6 unit U4).
-                SECRET_FOLDER, "bot-tool-results", "bot-secrets", "bot_lifecycle"}
+                SECRET_FOLDER, "bot-tool-results", "bot-secrets", "bot_lifecycle",
+                # Which chat links which film, and the films' pictures: made again (services/finished_videos.py).
+                "finished_videos"}
 SKIPPED_SUFFIXES = ("-wal", "-shm", ".tmp")
 BROWSE_EXPORT = "browse-export"  # in the zip only: browse-export/<profile>/browser.db
 BROWSE_PENDING = "browse-pending"  # under .restore: exports waiting for Browse to close its file
@@ -78,7 +80,7 @@ BROWSE_FILE = "browser.db"
 _BROWSE_PROFILE = re.compile(r"(default|[a-z0-9]{1,32})")  # the same rule as electron/browser-browse.js PROFILE
 MAX_RESTORE_BYTES = 10 * 1024 ** 3
 MAX_ENTRIES = 100_000
-PENDING_OPTIONS = "pending.json"
+PENDING_OPTIONS = "pending.json"  # written beside the staged zip by an older Kairos; removed with it
 
 
 _SHORT_NAME = re.compile(r"[^.~]{1,6}~[0-9]+(\.[^.]{0,3})?", re.IGNORECASE)  # a Windows 8.3 short name (PROGRA~1)
@@ -404,17 +406,14 @@ def _make_links(archive: zipfile.ZipFile, data_dir: str) -> list[str]:
     return skipped
 
 
-def stage_restore(path: str, *, disable_automations: bool = False) -> dict:
-    """Check a backup and put it in place to be swapped in at the next start."""
+def stage_restore(path: str) -> dict:
+    """Check a backup and put it in place to be swapped in at the next start. What it holds is settled then
+    (`disable_restored_automations`), whichever kind of backup it is."""
     manifest = check_backup(path)
     folder = os.path.join(_data_dir(), RESTORE_DIR)
     os.makedirs(folder, exist_ok=True)
-    from core.atomic_io import write_json_atomic
     staging = os.path.join(folder, PENDING + ".tmp")
     shutil.copyfile(path, staging)
-    # Write the policy before publishing the zip; a crash can only make the
-    # next legacy restore more restrictive, never bypass the encrypted gate.
-    write_json_atomic(os.path.join(folder, PENDING_OPTIONS), {"disable_automations": disable_automations})
     os.replace(staging, os.path.join(folder, PENDING))
     return manifest
 
@@ -479,7 +478,7 @@ def _apply_pending_restore(data_dir: str) -> Optional[dict]:
     """At start, before anything opens the data folder: swap a staged backup
     in. The current data is copied to .restore/before-restore-<time> first;
     if extracting fails, it is put back. Returns what happened, or None."""
-    from core.atomic_io import read_json, write_json_atomic
+    from core.atomic_io import write_json_atomic
 
     folder = os.path.join(data_dir, RESTORE_DIR)
     pending = os.path.join(folder, PENDING)
@@ -487,7 +486,7 @@ def _apply_pending_restore(data_dir: str) -> Optional[dict]:
         return None
     stamp = time.strftime("%Y%m%d-%H%M%S")
     safety = os.path.join(folder, f"before-restore-{stamp}-{uuid.uuid4().hex[:8]}")
-    result = {"at": time.time(), "safety_copy": safety}
+    result = {"at": time.time(), "safety_copy": safety, "earlier": _earlier_restores(folder)}
     try:
         manifest = check_backup(pending)
     except Exception as e:  # a refusal, or a file that can't even be read: never a crash at every start
@@ -542,18 +541,32 @@ def _apply_pending_restore(data_dir: str) -> Optional[dict]:
                 shutil.move(os.path.join(safety, rel), destination)
                 kept_vaults.append(rel)
         settings_path = os.path.join(data_dir, "settings.json")
-        settings = read_json(settings_path, {})
-        if read_json(os.path.join(safety, "settings.json"), {}).get("auth_enabled") is True:
+        settings = _settings_of(settings_path)
+        if _settings_of(os.path.join(safety, "settings.json")).get("auth_enabled") is True:
             settings["auth_enabled"] = True
         if settings or os.path.isfile(settings_path):
             write_json_atomic(settings_path, _blank_secrets(settings))
-        options = read_json(os.path.join(folder, PENDING_OPTIONS), {})
-        if options.get("disable_automations"):
-            result["automations_disabled"] = disable_restored_automations(data_dir)
+        result["automations_disabled"] = disable_restored_automations(data_dir)
+        # What was taken back since the backup is not given again: compared with the data just set aside.
+        from core import restore_access
+        made = manifest.get("created_at") or 0
+        bases, after = _compare_with(folder, safety, made)
+        known = [(_rights_kept(kept), (base, _registry(base)[1] if base else "")) for kept, base in after]
+        whole = [(kept, base) for kept, base in known if kept is not None and base[0]]
+        result["access"] = restore_access.hold(data_dir, [(base, _registry(base)[1] if base else "") for base in bases],
+                                               _account_folders(data_dir), made, whole)
+        older_first = bases[0] not in (None, safety)
+        result["access"].update(older_first=older_first, after_unknown=older_first and len(whole) < len(known))
+        result["note"] = " ".join(filter(None, (restored_words(result["automations_disabled"]), restore_access.words(result["access"]))))
         # Browse's history and bookmarks go in last, once every other step has succeeded (a failed restore
         # leaves them as they were); the rest of the try is only deleting the staged zip.
         with zipfile.ZipFile(pending) as archive:
             result.update(_restore_browse(archive, data_dir, safety + "-browse", _registry(safety)[1], applied_browse))
+        try:        # what a later restore compares with, to know what was taken back after this one
+            write_json_atomic(safety + RIGHTS, restore_access.record(data_dir, _account_folders(data_dir)))
+            _drop_old_rights(folder)
+        except Exception as e:      # then Last restore says that it could not know
+            logger.warning("restore: the rights it left could not be kept (%s)", type(e).__name__)
         os.remove(pending)
         if os.path.exists(os.path.join(folder, PENDING_OPTIONS)):
             os.remove(os.path.join(folder, PENDING_OPTIONS))
@@ -575,28 +588,151 @@ def _apply_pending_restore(data_dir: str) -> Optional[dict]:
     return result
 
 
+def _settings_of(path: str) -> dict:
+    """A settings.json for the swap. A file that stays refused raises, so that the restore ends whole; one that is damaged is
+    no settings, as at every start: often that is why the person restores."""
+    from core.atomic_io import read_text
+    try:
+        value = json.loads(read_text(path)) if os.path.exists(path) else {}
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _earlier_restores(folder: str) -> list:
+    """The restores before this one, newest first, each with its own safety copy; a failed one changed nothing."""
+    try:
+        with open(os.path.join(folder, LAST), encoding="utf-8") as f:
+            last = json.load(f)
+        rows = [*([last] if last.get("ok") else []), *(last.get("earlier") or [])]
+        return [{key: row.get(key) for key in ("at", "backup_created_at", "safety_copy")} for row in rows][:10]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+RIGHTS = "-rights.json"         # beside a restore's safety copy: the rights as that restore left them
+MISTAKE = 86400                 # an older backup that went in longer ago than this was no mistake: it is the person's data now
+
+
+def _compare_with(folder: str, safety: str, created: float) -> tuple[list, list]:
+    """What a restored right is compared with (core/restore_access.py): the data just replaced, unless that came from a backup
+    older than this one, restored within the last day. It never had what was given between the two, so it is the data
+    from before that restore, or None when that copy is gone. The other copies then follow, for what holds from every one.
+    Second: for each such restore, the file with the rights it left and the data it had become, for what was taken back
+    after it."""
+    base, replaced, others, after = safety, safety, [], []
+    for row in _earlier_restores(folder):
+        at, older = row["at"], row["backup_created_at"]
+        if not all(isinstance(value, (int, float)) for value in (at, older)) or not older < created < at:
+            break
+        name = os.path.join(folder, os.path.basename(str(row["safety_copy"] or "").replace("\\", "/")) or "gone")
+        before = name if os.path.isdir(name) else None
+        if base == replaced and time.time() - at <= MISTAKE:
+            after.append((name + RIGHTS, replaced))
+            others += [base] if base else []
+            base = before
+        elif before:
+            others.append(before)
+        replaced = before
+    return [base, *others], after
+
+
+_RIGHTS_FILE = re.compile(r"before-restore-(\d{8}-\d{6})-[0-9a-f]{8}" + re.escape(RIGHTS))      # the names given above, no other
+
+
+def _drop_old_rights(folder: str) -> None:
+    """The files with kept rights that no restore can use any more: older than MISTAKE. One whose safety copy is gone stays till
+    then: it is compared with the data that came after that restore, not with the copy."""
+    for name in os.listdir(folder):
+        made, path = _RIGHTS_FILE.fullmatch(name), os.path.join(folder, name)
+        if not made or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            if time.time() - time.mktime(time.strptime(made[1], "%Y%m%d-%H%M%S")) > MISTAKE:
+                os.remove(path)
+        except (OSError, ValueError, OverflowError) as e:       # the next restore tries again
+            logger.warning("restore: an old file of rights stays for now (%s)", type(e).__name__)
+
+
+def _rights_kept(path: str) -> Optional[dict]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        return kept if isinstance(kept, dict) and all(isinstance(stores, dict) for stores in kept.values()) else None
+    except (OSError, ValueError):
+        return None
+
+
 def _write_last(folder: str, result: dict) -> None:
     with open(os.path.join(folder, LAST), "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
 
 
+def _account_folders(data_dir: str) -> list[str]:
+    """The top of the data folder (not yet moved) and every account's folder (Multi-Account phase 2)."""
+    accounts = os.path.join(data_dir, "accounts")
+    names = sorted(os.listdir(accounts)) if os.path.isdir(accounts) else []
+    return [data_dir, *(os.path.join(accounts, name) for name in names if os.path.isdir(os.path.join(accounts, name)))]
+
+
 def _store_paths(data_dir: str, filenames: tuple) -> list:
-    """Each store file that exists, at the top of the data folder (not yet moved) and in every account
-    folder (Multi-Account phase 2), as (filename, path)."""
-    folders = [data_dir] + [os.path.join(data_dir, "accounts", name)
-                            for name in sorted(os.listdir(os.path.join(data_dir, "accounts")))
-                            if os.path.isdir(os.path.join(data_dir, "accounts", name))]         if os.path.isdir(os.path.join(data_dir, "accounts")) else [data_dir]
+    """Each store file that exists in one of those folders, as (filename, path)."""
+    folders = _account_folders(data_dir)
     return [(filename, os.path.join(folder, filename)) for filename in filenames for folder in folders
             if os.path.exists(os.path.join(folder, filename))]
 
 
+def _settle_restored_task(task: dict) -> None:
+    """A restored task that is now off: nothing that waited when the backup was made starts by itself. A run that was going
+    then is over, and its history says so (`recover_interrupted_runs`)."""
+    from services import task_recovery
+    task_recovery.drop_waiting(task)
+    # Also not turned on again by the access check once its connector is back (services/routine_access.py).
+    for key in ("run_started_at", "run_for", "run_source", "run_id", "active_run_id", "access_paused"):
+        task.pop(key, None)
+    status = (task.get("routine") or {}).get("status")
+    if isinstance(status, dict):
+        for key in ("queued", "retry", "pending", "current_batch"):   # the last two: events that waited for their run
+            status.pop(key, None)
+        if (status.get("resume") or {}).get("answer"):   # an open question stays, and can still be answered
+            status.pop("resume")
+
+
+def _settle_restored_card(card: dict, result: dict) -> None:
+    """A restored card starts nothing by itself: one in Ready goes back to Backlog, and one that was running waits for the
+    person, because its run may have done part of the work since."""
+    if card.get("status") == "ready":
+        card["status"] = "backlog"
+        result["cards"] += 1
+    elif card.get("status") == "running":
+        card["status"] = "blocked"
+        card["blocker"] = {"kind": "restored", "party": "person", "at": time.time(),
+                           "reason": "It was running when the backup was made. Check what it did before you start it again."}
+        for key in ("run_started_at", "run_for", "run_source", "run_id", "active_run_id", "claimed_until"):
+            card.pop(key, None)
+        result["cards_blocked"] += 1
+
+
+def restored_words(turned_off: dict) -> str:
+    """What the restore turned off, in one line for Settings."""
+    from core import restore_settle
+    settled = restore_settle.words(turned_off)
+    ready, running = turned_off.get("cards") or 0, turned_off.get("cards_blocked") or 0
+    return ("Scheduled work is off until you turn it on."
+            + (f" {ready} card{'s' if ready != 1 else ''} in Ready went back to Backlog." if ready else "")
+            + (f" {running} card{'s that were' if running != 1 else ' that was'} running {'are' if running != 1 else 'is'} in Blocked." if running else "")
+            + (f" {settled}" if settled else ""))
+
+
 def disable_restored_automations(data_dir: str) -> dict:
     """Before stores are opened: disable scheduled goals, webhooks and app
-    subscriptions, and settle queued work. Any failure aborts the whole swap.
+    subscriptions, and settle queued work and whatever waited to be sent (core/restore_settle.py). Any failure aborts the whole swap.
     Work from files, never instantiate services holding the previous data.
     """
+    from core import restore_settle
     from core.atomic_io import write_json_atomic
-    result = {"routines": 0, "triggers": 0, "app_triggers": 0, "queued": 0}
+    settled = restore_settle.settle(data_dir, _account_folders(data_dir))
+    result = {**settled, "routines": 0, "triggers": 0, "app_triggers": 0, "queued": 0, "cards": 0, "cards_blocked": 0}
     for filename, path in _store_paths(data_dir, ("tasks.json", "triggers.json", "task_runs.json", "bot_app_triggers.json")):
         with open(path, encoding="utf-8-sig") as file:
             value = json.load(file)
@@ -614,7 +750,11 @@ def disable_restored_automations(data_dir: str) -> dict:
                     node["run_on_startup"] = False
                     if isinstance(node.get("routine"), dict):
                         node["routine"]["run_on_startup"] = False
+                    if scheduled:
+                        _settle_restored_task(node)
                     result["routines" if scheduled else "app_triggers" if filename == "bot_app_triggers.json" else "triggers"] += 1
+                if filename == "tasks.json" and node.get("schedule_kind") == "card":
+                    _settle_restored_card(node, result)
                 for field in ("status", "automation_status", "state"):
                     if node.get(field) in ("queued", "pending", "running", "waiting"):
                         node[field] = "failed"

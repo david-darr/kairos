@@ -34,7 +34,7 @@ export async function mount(root, ctx) {
     const filters = Segmented({ label: 'Event filter', value: view.filter, options: FILTERS, onChange: value => { view.filter = value; draw(); } });
     filters.classList.add('bots-attn-tabs');
     const lines = view.entries.map(entry => ({ entry, line: entryLine(entry) })).filter(({ line }) => view.filter === 'all' || line.tone === 'bad');
-    list.replaceChildren(
+    list.replaceChildren(...[
       h('p', { class: 'bots-attn-note', text: 'What Kairos recorded for this conversation. Secrets are removed. This is not a provider trace.' }),
       view.error ? h('p', { class: 'bots-attn-note error', role: 'alert', text: view.error }) : null,
       view.runs.length ? h('section', { class: 'bots-attn-day' }, [
@@ -53,7 +53,7 @@ export async function mount(root, ctx) {
           h('span', { class: 'bots-attn-source', text: line.source }),
         ])])) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No events recorded.' : 'Loading…' })]),
       view.total > view.entries.length ? h('p', { class: 'bots-attn-note', text: `Showing the newest ${view.entries.length} of ${view.total}.` }) : null,
-    );
+    ].filter(Boolean));
   }
 
   await load();

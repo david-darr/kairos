@@ -142,8 +142,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, call, vis
       await js("document.querySelector('.kc-details').click()");
       await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-account')", 8000);
       // The account row can draw before its button (gate run 2026-12-08): wait for the button itself.
-      await waitFor("[...document.querySelectorAll('#kc-panel .sp-btn')].some(n => n.textContent === 'Add an account')", 8000);
-      await js("[...document.querySelectorAll('#kc-panel .sp-btn')].find(n => n.textContent === 'Add an account').click()");
+      // The panel can be drawn again between a wait and a click, so the click is part of the wait.
+      await waitFor("(() => { const b = [...document.querySelectorAll('#kc-panel .sp-btn')].find(n => n.textContent === 'Add an account'); b?.click(); return !!b; })()", 8000);
       await sheetOpen(); await delay(400);
       if (width === 390) {
         assert.deepEqual(await js("(() => { const r = document.querySelector('.kip-access-dialog').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), r.width >= innerWidth - 1, r.height >= innerHeight - 1]; })()"), [0, 0, true, true], 'the sheet is full screen');

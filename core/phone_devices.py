@@ -84,6 +84,7 @@ CLAIM_PATH = "/api/phone/pair/claim"
 DEVICE_KINDS = ("phone", "mac", "desktop")
 DESKTOP_SIGN_IN_PATH = "/api/phone/desktop/sign-in"
 DEFAULT_NAMES = {"phone": "iPhone", "mac": "Mac", "desktop": "Kairos desktop"}
+PHONE_ONLY_CODE = "This code was made with a recovery code, so it pairs an iPhone only. Make a new one with your authenticator app."
 WRONG_CODE = "That code is not right or has expired."
 TOO_MANY_TRIES = "Too many tries. Make a new code on your desktop."
 
@@ -98,12 +99,14 @@ TOO_MANY_TRIES = "Too many tries. Make a new code on your desktop."
 # because the same address also reads the switch and turns it off, which a phone may do.
 DESKTOP_ONLY = (
     re.compile(r"/api/front-desk/access/(google|microsoft)/start"),
+    re.compile(r"/api/front-desk/(opportunities/[^/]+/details|prepared/[^/]+(/done)?)"),  # what Kip prepared privately, whole
     re.compile(r"/api/phone/pair/start"),
     re.compile(r"/api/phone/desktop/sign-in"),  # a signed-in device never signs in another one (as pairing)
     re.compile(r"/api/phone/push/relay"),
     re.compile(r"/api/auth/(?!status$).*"),
     re.compile(r"/api/remote(/.*)?"),
     re.compile(r"/api/system/backup(/.*)?"),
+    re.compile(r"/api/chat-settings/here/.*"),  # a setting only this computer changes, asked for in a chat
     re.compile(r"/api/bot-lifecycle/backups(/.*)?"),
     re.compile(r"/api/system/wipe(-kinds)?"),
     re.compile(r"/api/browse/passwords(/.*)?"),
@@ -111,7 +114,7 @@ DESKTOP_ONLY = (
     re.compile(r"/api/model-sign-ins/[^/]+/[^/]+/(sign-in|sign-out|remove)"),  # a Claude or ChatGPT login on this computer
     re.compile(r"/api/mcp-connectors/claude/check"),  # starts Claude Code here, which starts its configured servers
     re.compile(r"/api/devices/sources/[^/]+/bots/[^/]+"),  # lets a bot use a Mac source (decision D4): only widened here
-    re.compile(r"/api/makes/[^/]+/(edits|versions/[^/]+/restore)"),  # Library phase 4b: a make's edits are a desktop's
+    re.compile(r"/api/makes/[^/]+/(edits|versions/[^/]+/restore|branches/[^/]+/adopt)"),  # Library phase 4b: a make's edits are a desktop's
 )
 def _table(text: str) -> list:
     """Lines of `METHODS pattern` (comma-separated methods, or ANY) as (methods or None, compiled pattern)."""
@@ -155,6 +158,15 @@ PUT /api/agent-calls/voices
 GET /api/image-provider
 GET /api/settings/agent-tools
 ANY /api/sandbox/changes(/.*)?
+# The bots to pick from for a chat: a device gets names and pictures only (routes/chat_bot_routes.py), less than GET /api/agents.
+GET /api/chat-bot/bots
+# What a bot can reach in a chat and which chats it answers in: read only (David, 2026-12-24). No change to a bot's access from here.
+GET /api/chat-bot/bots/[^/]+/chats
+GET /api/chat-bot/chats/[^/]+/access
+# Restart to update (host feature phone_update_restart). The token opens the question only: the route asks for the
+# account's password every time (routes/remote_update_routes.py). /api/update/restart itself stays closed to a device.
+GET /api/phone/update
+POST /api/phone/update
 """)
 
 
@@ -265,6 +277,7 @@ class _Store:
         self.load()
 
     def load(self) -> None:
+        self.unsaved = False        # a save failed, and none has worked since
         data = read_json(DEVICES_FILE, {})
         rows = data.get("devices") if isinstance(data, dict) else None
         self.devices = {k: v for k, v in (rows or {}).items() if isinstance(v, dict) and v.get("token_hash")}
@@ -283,7 +296,9 @@ class _Store:
                 self.save()
 
     def save(self) -> None:
+        self.unsaved = True
         write_json_atomic(DEVICES_FILE, {"devices": self.devices, "policy_started_at": self.policy_started_at})
+        self.unsaved = False
 
 
 _store = _Store()
@@ -334,8 +349,9 @@ def _expire_codes(now: float) -> None:
         del _codes[username]
 
 
-def start_pairing(username: str, now: Optional[float] = None) -> tuple[str, float]:
-    """A new code for this account, replacing any it had. Answers (code, expires_at as unix seconds)."""
+def start_pairing(username: str, now: Optional[float] = None, phone_only: bool = False) -> tuple[str, float]:
+    """A new code for this account, replacing any it had. Answers (code, expires_at as unix seconds).
+    `phone_only`: it was confirmed with a two-step recovery code, which pairs an iPhone and never a Mac."""
     now = time.time() if now is None else now
     if not auth_enabled() or auth_manager.account_id(username) is None:
         raise PairError(400, "Pairing a phone needs a Kairos login. Set one up in Settings > Connections > Remote access.")
@@ -352,7 +368,7 @@ def start_pairing(username: str, now: Optional[float] = None) -> tuple[str, floa
                 break
         expires_at = now + CODE_TTL_SECONDS
         _codes[username] = {"id": "pr_" + secrets.token_urlsafe(18), "code": code, "expires_at": expires_at,
-                            "wrong": 0, "by_network": {}}
+                            "wrong": 0, "by_network": {}, "phone_only": phone_only}
         return code, expires_at
 
 
@@ -452,6 +468,8 @@ def claim(code: str, address: Optional[str], name="", model="", app_version="", 
             if spent:
                 raise PairError(429, TOO_MANY_TRIES)
             raise PairError(400, WRONG_CODE)
+        if kind != "phone" and _codes[match].get("phone_only"):
+            raise PairError(403, PHONE_ONLY_CODE)     # a right code: kept for the iPhone it was made for
         holders = _source_macs(match) if kind == "mac" else []
         if holders and not replace_source_mac:
             old = _store.devices[holders[0]]
@@ -606,7 +624,15 @@ def route_allowed(path: str) -> bool:
 # -- ending tokens ------------------------------------------------------------------------------------------
 
 def _end(device_ids: list[str]) -> None:
+    """Also with none to end it saves what an earlier try could not: those would be back after a restart."""
     removed, rows = [], []
+    try:
+        _take_out(device_ids, removed, rows)
+    finally:        # they have ended also when that could not be saved
+        _tell_ended(removed, rows)
+
+
+def _take_out(device_ids: list[str], removed: list, rows: list) -> None:
     with _lock:
         for device_id in device_ids:
             row = _store.devices.pop(device_id, None)
@@ -617,8 +643,11 @@ def _end(device_ids: list[str]) -> None:
                 _saved_seen.pop(device_id, None)
                 removed.append(device_id)
                 rows.append((device_id, {k: v for k, v in row.items() if k not in ("token_hash", "prev_hash", "prev_until")}))
-        if removed:
+        if removed or _store.unsaved:
             _store.save()
+
+
+def _tell_ended(removed: list, rows: list) -> None:
     if removed:
         for listener in list(ended_listeners):
             try:
@@ -636,6 +665,7 @@ def revoke(username: str, device_id: str) -> bool:
     """Unpair one of the account's own phones. False when it is not theirs (or not there)."""
     with _lock:
         if device_id not in _owned(username):
+            _end([])
             return False
     _end([device_id])
     return True

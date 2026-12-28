@@ -10,7 +10,10 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   // A live call now survives leaving the bot (its pill, 2026-11-10); a check that wants a fresh call hangs up first.
   const hangUpIfLive = async () => { if (await js("!!document.querySelector('.agent-call[data-live]')")) { await js("document.querySelector('.agent-call[data-live] [data-call=hangup]').click();true"); await waitFor("!document.querySelector('.agent-call[data-live]')"); } };
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined });
+  // This check reads the call through the call screen of the pages before 2.4.0 (bots_redesign, on by default since 2026-12-23), so it
+  // keeps them; the engine below (agentCall.js) is the same on both. The 2.4.0 page's own call, with the call that goes on when the
+  // person leaves the page: bots-ring24-checks.cjs; its stage and captions: bots-chat24-checks.cjs.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined });
   const callApi = (path, method, body) => js(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }).then(r => r.json())`);
   let BOT = '', SID = '';
   const openBot = () => navigate('agents',{agentId:BOT,sessionId:SID});
@@ -23,7 +26,7 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   SID = (await callApi(`/api/agents/${BOT}/threads`, 'POST', { title: 'Main' })).id;
   require('./fixtures/bots-chat-backend.cjs').latest.root();
   await openBot();
-  await waitFor("!!document.querySelector('.agent-call-open') && !!document.querySelector('.bots-composer-input')");
+  await waitFor("!!document.querySelector('.agent-call-open') && !!document.querySelector('#chat-input')");
   await js(`window.__callBot = ${JSON.stringify(BOT)}; window.__callSid = ${JSON.stringify(SID)}; true`);
   await js(String.raw`(async()=>{
     window.__callTest={level:0,opened:0,closed:0,played:0,calls:{},callTurns:[],workUpdates:[],callEnds:[],callStops:[],callStopBodies:[],partialRequests:[],callCounter:0,paused:0,urls:[],transcripts:0,wavBodies:[],fetch:window.fetch,utterance:window.SpeechSynthesisUtterance,synthesis:Object.getOwnPropertyDescriptor(window,'speechSynthesis'),getUserMedia:navigator.mediaDevices.getUserMedia};
@@ -96,7 +99,7 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
       return window.__callTest.fetch.call(window,url,options);
     };
     localStorage.setItem('kairos:call-conversation:'+window.__callBot,JSON.stringify({endpoint:'fast',model:'llama3.2'}));
-    const input=document.querySelector('.bots-composer-input');input.value='My typed draft stays';input.dispatchEvent(new Event('input',{bubbles:true}));
+    const input=document.querySelector('#chat-input');input.value='My typed draft stays';input.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
   // One-tap calls (2026-11-10): one click on Call reaches the live call with the defaults. No form, no Start call.
   await js("(()=>{window.__callStatuses=[];window.__statusWatch?.disconnect();const s=document.querySelector('.agent-call-status');window.__statusWatch=new MutationObserver(()=>window.__callStatuses.push(s.textContent));window.__statusWatch.observe(s,{childList:true,characterData:true,subtree:true});return true})()");
@@ -222,7 +225,7 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   // The flush poll is gone (was 180 ms): the turn goes out as soon as the transcript lands.
   const dispatchGap=await js('window.__callTest.turnAt-window.__callTest.transcriptAt');
   assert.ok(dispatchGap>=0&&dispatchGap<100,`The turn is sent on the transcript event, not a poll (gap ${dispatchGap} ms)`);
-  assert.equal(await js("document.querySelector('.bots-composer-input').value"),'My typed draft stays','Voice leaves typed drafts intact');
+  assert.equal(await js("document.querySelector('#chat-input').value"),'My typed draft stays','Voice leaves typed drafts intact');
   await waitFor('window.__callTest.played>=1');
   assert.equal(await js('window.__callTest.wavHeader'),'RIFF','Native recognition receives WAV rather than browser WebM');
   assert.equal(await js('window.__callTest.wavRate'),16000,'The actual AudioWorklet captures directly at 16 kHz');
@@ -252,24 +255,37 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   assert.equal(await js('window.__callTest.callStops.length'),echoStops,'A backchannel sends no interrupt to the server');
   assert.equal(await js("document.querySelector('.agent-call').dataset.bargeIns||'0'"),'0');
   assert.equal(await js('window.__callTest.transcripts'),echoTranscripts,'and is not transcribed as a turn');
+  // Sustained sound pauses Kairos at once, but the reply is cancelled only when its words are known (bargeConfirm.js).
+  // Noise first: the recognizer makes "you" of it, so Kairos carries on where it paused and nothing reaches the server.
+  await js("window.__callTest.nextText='you';window.__callTest.level=.5");
+  await waitFor("document.querySelector('.agent-call').dataset.bargePending==='true'",3000);
+  assert.equal(await js("document.querySelector('.agent-call').dataset.state"),'speaking','Sound over the voice pauses it and waits for the words');
+  await delay(400); await js('window.__callTest.level=0');
+  await waitFor("document.querySelector('.agent-call').dataset.lastBarge==='noise'",5000);
+  assert.equal(await js("'bargePending' in document.querySelector('.agent-call').dataset"),false,'Noise is not a turn');
+  assert.equal(await js("document.querySelector('.agent-call').dataset.state"),'speaking','and Kairos carries on');
+  assert.equal(await js('window.__callTest.callStops.length'),echoStops,'Noise sends no interrupt to the server');
+  assert.equal(await js("document.querySelector('.agent-call').dataset.bargeIns||'0'"),'0');
+  assert.equal(await js('window.__callTest.callTurns.length'),echoTurns,'and starts no reply');
+  // Then words: they interrupt.
+  await js('delete window.__callTest.nextText;true');
   const bargeAt=await js('performance.now()');
   await js('window.__callTest.level=.5');
-  await waitFor("document.querySelector('.agent-call').dataset.bargeIns==='1'",3000);
+  await waitFor("document.querySelector('.agent-call').dataset.bargePending==='true'",3000);
   const bargeMs=await js(`performance.now()-${bargeAt}`);
-  assert.ok(bargeMs<1200,`Sustained voice interrupts within about a second of starting (${Math.round(bargeMs)} ms including test scheduling; the detector itself needs 320 ms)`);
-  assert.ok(await js('window.__callTest.paused>'+echoPaused),'Barge-in stops the speech');
-  const stopMs=Number(await js("document.querySelector('.agent-call').dataset.bargeStopMs"));
-  console.log("barge stop ms", stopMs, "detect ms", Math.round(bargeMs));
-  assert.ok(stopMs>=0&&stopMs<200,`Stopping playback takes well under 200 ms once the voice is recognised (${stopMs} ms)`);
+  assert.ok(bargeMs<1200,`Sustained voice pauses Kairos within about a second of starting (${Math.round(bargeMs)} ms including test scheduling; the detector itself needs 220 ms)`);
+  assert.equal(await js('window.__callTest.paused'),echoPaused,'Paused, not cancelled, while the words are checked');
+  await delay(500); await js('window.__callTest.level=0');
+  await waitFor("document.querySelector('.agent-call').dataset.bargeIns==='1'",5000);
+  assert.ok(await js('window.__callTest.paused>'+echoPaused),'Words cancel the speech');
+  console.log("barge words ms", Number(await js("document.querySelector('.agent-call').dataset.bargeStopMs")), "detect ms", Math.round(bargeMs));
   await waitFor('window.__callTest.callStops.length>'+echoStops,1500);
   const stopBody=JSON.parse(await js('window.__callTest.callStopBodies.at(-1)'));
   assert.equal(stopBody.spoken,true,'The server is told the reply was cut off by voice');
   assert.ok(Array.isArray(stopBody.heard)&&stopBody.heard[0]==='First useful sentence.','and which sentences had begun to play, so the history keeps only those');
-  assert.ok(await js("['listening','transcribing'].includes(document.querySelector('.agent-call').dataset.state)"),'The call is listening to the interruption, not paused');
-  await delay(500); await js('window.__callTest.level=0');
   await waitFor('window.__callTest.callTurns.length>'+echoTurns,6000);
-  assert.equal(await js('window.__callTest.transcripts'),echoTranscripts+1,'The interrupting sentence is transcribed as a normal turn');
-  assert.ok(await js("window.__callTest.wavBodies.at(-1).length>16000*2*.55"),'and holds the start of what was said, from before the interrupt fired');
+  assert.equal(await js('window.__callTest.transcripts'),echoTranscripts+2,'The noise and the interrupting sentence were both transcribed; only the sentence is a turn');
+  assert.ok(await js("window.__callTest.wavBodies.at(-1).length>16000*2*.55"),'and it holds the start of what was said, from before the voice was paused');
   await waitFor("document.querySelector('.agent-call').dataset.state==='speaking'",8000);
   assert.equal(writes.filter(w=>w.path==='/api/chat/live').length,before,'Call dialogue still never enters the ordinary chat transport');
   await click('.agent-call [data-call=speaker]');

@@ -102,9 +102,9 @@ class PendingBufferTests(Base):
             self.note(sid, NOW + number)
         self.assertEqual(len(capture.pending(self.bid)), capture.MAX_THREADS)
         self.assertNotIn(sids[0], capture.pending(self.bid), "the oldest thread falls out first")
-        busy = self.convo([(f"Another long enough message {i} about plans.", "ok") for i in range(9)], "Busy")
+        busy = self.convo([(f"Another long enough message {i} about plans.", "ok") for i in range(capture.KEPT_TURNS + 3)], "Busy")
         self.note(busy, NOW + 99)
-        self.assertEqual(len(capture.pending(self.bid)[busy]["turns"]), capture.MAX_TURNS)
+        self.assertEqual(len(capture.pending(self.bid)[busy]["turns"]), capture.KEPT_TURNS)
         data = json.loads(Path(capture.state_file()).read_text("utf-8"))
         self.assertIn(busy, data["bots"][self.bid]["threads"], "kept on disk, not only in memory")
 
@@ -122,18 +122,18 @@ class CaptureTests(Base):
         return await capture.run_bot(self.bid, when)
 
     async def test_items_are_filed_with_stable_grammar_topics_and_profile_facts(self):
-        sid = self.convo([("I prefer short answers and I use a standing desk at work. My name is David Darr.", "Understood.")])
+        sid = self.convo([("I prefer short answers and I use a standing desk at work. My name is Alex Morgan.", "Understood.")])
         self.note(sid)
         report = await self.run_capture(items(
             item("Prefers short answers", "I prefer short answers", "preference"),
             item("Uses a standing desk", "I use a standing desk at work", topic="workspace", aliases=["desk"]),
-            item("Name is David Darr", "My name is David Darr", about_user=True)))
+            item("Name is Alex Morgan", "My name is Alex Morgan", about_user=True)))
         self.assertEqual((report["saved"], report["profile"], report["deferred"]), (2, 1, 0))
         self.assertIn(f"- {TODAY.isoformat()} · from chat · Prefers short answers", self.index())
         topic = self.nb.text(self.bid, "memory/workspace.md")
         self.assertTrue(topic.startswith("---\ntitle: workspace"))
         self.assertIn("Uses a standing desk", topic)
-        self.assertEqual([r["text"] for r in bot_profile.learned(OWNER)], ["Name is David Darr"])
+        self.assertEqual([r["text"] for r in bot_profile.learned(OWNER)], ["Name is Alex Morgan"])
         self.assertEqual({t["actor"] for t in self.nb.transactions}, {"capture"})
         self.assertEqual(capture.pending(self.bid), {}, "the pending reference is cleared")
         self.assertEqual(self.model.requests[0][0], "claude_cli")

@@ -147,10 +147,29 @@ function cleanAccount(row) {
     tokenAt: Number(row.tokenAt) || Number(row.addedAt) || 0 };
 }
 
-// The saved accounts, checked row by row: a damaged row is dropped, never half used; a damaged file reads as empty.
+// A file's bytes, or null when there is none. One that is refused (Windows, while something else has it open) is tried again
+// for up to half a second, then the refusal is thrown: it is never the same as "not there". One that stayed refused is
+// tried only once at a time for ten seconds, since a page's every request may ask.
+const READ_AGAIN_MS = 500;
+const stayedRefused = new Map();        // file -> when
+function readKept(fs, file) {
+  const wait = Date.now() - (stayedRefused.get(file) || 0) < 10000 ? 0 : READ_AGAIN_MS;
+  for (const end = Date.now() + wait; ;) {
+    try { const bytes = fs.readFileSync(file); stayedRefused.delete(file); return bytes; } catch (error) {
+      if (error.code === "ENOENT") return null;
+      if (Date.now() >= end) { if (wait) stayedRefused.set(file, Date.now()); throw error; }
+    }
+    for (const next = Date.now() + 10; Date.now() < next;) { /* the reads are synchronous, so the wait is too */ }
+  }
+}
+
+// The saved accounts, checked row by row: a damaged row is dropped, never half used; a damaged file reads as empty. A file
+// that stays refused gives `unread`: remote-windows.js then never saves over it.
 function readStore(fs, userData) {
-  let saved;
-  try { saved = JSON.parse(fs.readFileSync(path.join(userData, STORE_FILE), "utf8")); } catch { saved = null; }
+  let saved = null;
+  let text;
+  try { text = readKept(fs, path.join(userData, STORE_FILE)); } catch { return { accounts: [], active: "local", localOff: false, unread: true }; }
+  try { saved = JSON.parse(String(text)); } catch { /* damaged */ }
   const accounts = [];
   for (const row of (saved && Array.isArray(saved.accounts) ? saved.accounts : [])) {
     const clean = cleanAccount(row);
@@ -196,12 +215,13 @@ function saveToken({ fs, safeStorage, userData }, id, token) {
   fs.renameSync(`${file}.tmp`, file);
 }
 
-// The token, or why there is none: { token } | { missing: true } (never saved, or forgotten) | { locked: true } (the
-// keychain would not open it: a locked keychain, a refused prompt, another user's file). A locked keychain is not a
+// The token, or why there is none: { token } | { missing: true } (never saved, or forgotten) | { locked: true } (it could
+// not be read, or the keychain would not open it: a locked keychain, a refused prompt, another user's file). A locked keychain is not a
 // signed-out account, and is never treated as one.
 function loadToken({ fs, safeStorage, userData }, id) {
   let sealed;
-  try { sealed = fs.readFileSync(tokenFile(userData, id)); } catch { return { missing: true }; }
+  try { sealed = readKept(fs, tokenFile(userData, id)); } catch { return { locked: true }; }
+  if (!sealed) return { missing: true };
   try {
     if (!safeStorage.isEncryptionAvailable()) return { locked: true };
     const token = safeStorage.decryptString(sealed);
@@ -362,6 +382,12 @@ async function rotateToken(fetchImpl, origin, token, deviceId) {
 
 const needsRotation = (row, now) => !!row && now - (Number(row.tokenAt) || Number(row.addedAt) || 0) >= ROTATE_AFTER_MS;
 
+// What was typed for the second step: the app's 6 digits, or one of the account's recovery codes (XXXX-XXXX, any case).
+function secondStep(typed) {
+  const plain = String(typed || "").replace(/\s+/g, "");
+  return plain.replace(/[^A-Za-z0-9]/g, "").length === 8 ? { totp_code: null, recovery_code: plain } : { totp_code: plain || null };
+}
+
 // Sign in to the host as another Kairos desktop. Tries each candidate origin until one answers at all. Answers one of:
 //   { ok: true, origin, token, deviceId, identity, account: { username, color }, server }  (identity: only when `identify` is given)
 //   { ok: false, code, reason }   code: "totp_required" | "totp_wrong" | "wrong" | "not_allowed" | "locked" | ... | "unreachable"
@@ -387,10 +413,11 @@ async function signIn(fetchImpl, candidates, { username, password, totpCode, dev
       }
     }
     let response;
+    const second = secondStep(totpCode);
     try {
       response = await fetchImpl(`${origin}${SIGN_IN_PATH}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
-        body: JSON.stringify({ username: username.trim(), password, totp_code: totpCode ? String(totpCode).replace(/\s+/g, "") : null,
+        body: JSON.stringify({ username: username.trim(), password, ...second,
           device_name: String(deviceName || "Kairos desktop").slice(0, 60), device_model: "Kairos desktop",
           app_version: String(appVersion || "").slice(0, 20) }),
       });
@@ -403,6 +430,10 @@ async function signIn(fetchImpl, candidates, { username, password, totpCode, dev
     if (response.status === 404) continue;   // answered, but not a Kairos with remote accounts there
     if (!response.ok) {
       const code = typeof body.code === "string" ? body.code : `http_${response.status}`;
+      // An older Kairos there does not know recovery codes: it answers as if no code had come.
+      if (second.recovery_code && code === "totp_required") {
+        return { ok: false, code: "totp_wrong", reason: `${hostName(origin)} takes only the code from your authenticator app.`, origin };
+      }
       const reason = typeof body.detail === "string" ? body.detail : `${hostName(origin)} refused the sign-in (${response.status}).`;
       return { ok: false, code, reason, origin };
     }

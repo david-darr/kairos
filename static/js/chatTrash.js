@@ -95,9 +95,9 @@ function row(item, { botName, onRestore, onForever }) {
  * The Recently deleted view of one chat list. `host` shows the list while it is open; `covers` (a list, or a function that returns it) are the list's own parts, hidden
  * meanwhile. Returns { button, sync, close, isOpen }: the button belongs in the list's footer. It is hidden until something is
  * in Recently deleted, reads "Back to chats" while the list is open, and `sync()` re-reads whether there is anything.
- * `onChanged()` runs after a restore or a Delete forever so the chat list refreshes; `onToggle(open)` after it swaps.
+ * `short()`: true says "Deleted 2" on the button, for a foot it shares. `onChanged()` runs after a restore or a Delete forever so the chat list refreshes; `onToggle(open)` after it swaps.
  */
-export function chatTrashToggle({ host, covers = [], onChanged = () => {}, onToggle = () => {}, className = '', only = null } = {}) {
+export function chatTrashToggle({ host, covers = [], onChanged = () => {}, onToggle = () => {}, className = '', only = null, short = () => false } = {}) {
   let open = false, disposed = false, count = 0, bots = null, own = false, covered = [];
   const button = el('button', { type: 'button', class: `btn quiet chat-trash-toggle ${className}`.trim(), 'aria-pressed': 'false', text: 'Recently deleted', hidden: true });
   host.classList.add('chat-trash');
@@ -105,7 +105,8 @@ export function chatTrashToggle({ host, covers = [], onChanged = () => {}, onTog
   const paintButton = () => {
     button.hidden = !open && !count;
     button.setAttribute('aria-pressed', String(open));
-    button.textContent = open ? 'Back to chats' : 'Recently deleted';
+    if (!open && short()) button.replaceChildren('Deleted', el('small', { text: String(count) }));   // beside Archived (chatArchive.js)
+    else button.textContent = open ? 'Back to chats' : 'Recently deleted';
   };
   const botName = async id => {
     if (!id) return '';

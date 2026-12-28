@@ -1,3 +1,4 @@
+import { holdPage, mayGo } from '../pageLeave.js';
 import { mountMobileForgeSession } from '../mobileForgeSession.js';
 import { mobileOn } from '../mobileShared.js';
 import { api, el, modelMark, confirmDialog, toast } from '../api.js';
@@ -14,8 +15,10 @@ import { mountForgeTerminal } from '../forgeTerminal.js';
 
 // Project layouts survive Home and Chats navigation, without retaining DOM or subscriptions.
 const layouts = new Map();
+const unsavedFiles = () => [...layouts.values()].some(layout => layout.tabs.some(tab => tab.dirty));
+holdPage('unsaved', unsavedFiles);
 window.addEventListener('beforeunload', event => {
-  if ([...layouts.values()].some(layout => layout.tabs.some(tab => tab.dirty))) { event.preventDefault(); event.returnValue = ''; }
+  if (!mayGo() && unsavedFiles()) { event.preventDefault(); event.returnValue = ''; }
 });
 let controller = null;
 export async function open(options = {}) { return controller?.open(options); }

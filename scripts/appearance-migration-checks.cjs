@@ -20,6 +20,6 @@ module.exports = async function checkAppearanceMigration({ js, win, waitFor, bas
   } finally {
     await js(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(original)})`);
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('#nav .nav-item[data-tab]')");
+    await waitFor("!!document.querySelector('.nc-cards')");   // Home itself, not the sidebar alone: the next check starts from a started app
   }
 };

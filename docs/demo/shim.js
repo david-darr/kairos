@@ -19,6 +19,27 @@
   // revisioned feed in memory so navigation and Stop work in the static demo.
   const liveRuns = {}, liveClients = new Set();
   let nextTurn = 1;
+  // Kip and the bots (bots.js): their own sample backends answer first; anything they do not know falls to fixtures.js.
+  const botLive = {
+    start(id, turnId, prompt, name, reply, done) {
+      const run = liveRuns[id] = { turnId, sessionTitle: name, prompt, text: '', startedAt: Date.now() / 1000, status: 'processing', stopping: false, permission: null,
+        toolEvents: [], toolSteps: [], handoffs: null, runId: null, error: null, revision: 1 };
+      broadcast({ type: 'started', sessionId: id, run: structuredClone(run) });
+      const words = reply.split(/(?<= )/);
+      const step = () => {
+        if (liveRuns[id] !== run || run.status !== 'processing') return;
+        if (!words.length) { done(run.text); return; }
+        const chunk = words.shift();
+        run.text += chunk; run.revision++;
+        broadcast({ type: 'chunk', sessionId: id, turnId, revision: run.revision, chunk });
+        setTimeout(step, 28);
+      };
+      setTimeout(step, 400);
+    },
+    finish(id, status) { if (liveRuns[id]?.status === 'processing') liveChange(id, { status }); },
+    text: id => liveRuns[id]?.text || '',
+  };
+  const bots = window.kairosDemoBots?.({ state, data, live: botLive });
   const snapshot = () => ({ type: 'snapshot', runs: structuredClone(liveRuns) });
   function broadcast(packet) {
     for (const client of liveClients) client.send(packet);
@@ -84,6 +105,19 @@
         this.readyState = 1;
         liveClients.add(this);
         setTimeout(() => this.send(snapshot()), 0);
+      } else if (bots && frames?.pathname === '/api/bot-rooms/events') {
+        // A room's feed: its sample backend keeps the frames, this hands on the new ones.
+        this.readyState = 1;
+        const feed = after => bots.read('/api/bot-rooms/_frames', { after });
+        let cursor = Number(frames.searchParams.get('last_event_id')) || 0;
+        setTimeout(() => this.dispatchEvent(new MessageEvent('hello', { data: JSON.stringify({ cursor }) })), 0);
+        this.timer = setInterval(() => {
+          const found = feed(cursor);
+          if (!found || found._status) return;
+          cursor = found.cursor;
+          if (found.reset) { this.dispatchEvent(new MessageEvent('hello', { data: JSON.stringify({ cursor, reset: true }) })); return; }
+          for (const frame of found.frames) this.dispatchEvent(new MessageEvent(frame.type, { lastEventId: String(frame.id), data: relative(JSON.stringify({ ...frame.data, room_id: frame.room_id })) }));
+        }, 400);
       } else if (frames && /^\/api\/computer\/[^/]+\/frames$/.test(frames.pathname)) {
         this.readyState = 1;
         const send = () => {
@@ -115,7 +149,7 @@
       if (sessionMatch && state.handoffSessions?.[sessionMatch[1]]) return json(fixture(url));
       if (sessionMatch && store.sessions[sessionMatch[1]]) return json(store.sessions[sessionMatch[1]]);
       if (path.match(/^\/api\/sessions\/([^/]+)\/context$/) && store.sessions[path.split("/")[3]]) return json({ available: false });
-      try { const answer = fixture(url); return answer?._status ? json(answer, answer._status) : json(answer); } catch (_) { return json({ detail: "Not available in the demo" }, 404); }
+      try { const answer = bots?.read(path, Object.fromEntries(url.searchParams)) ?? fixture(url); return answer?._status ? json(answer, answer._status) : json(answer); } catch (_) { return json({ detail: "Not available in the demo" }, 404); }
     }
     let body = {};
     try { if (typeof rawBody === "string") body = JSON.parse(rawBody); } catch (_) { /* not JSON */ }
@@ -146,6 +180,12 @@
       state.handoffSessions[body.session_id] ||= store.sessions[body.session_id];
     }
     // Community installs and refresh use the same fixtures as desktop/phone smoke.
+    const botAnswer = bots?.mutate(path, method, body, Object.fromEntries(url.searchParams));
+    if (botAnswer !== undefined) {
+      if (Array.isArray(botAnswer)) return json(botAnswer);
+      const { _status = 200, ...payload } = botAnswer || {};
+      return json(payload, _status);
+    }
     const updated = mutate(path === '/api/chat/live' ? '/api/chat/stream' : path, method, body, Object.fromEntries(url.searchParams));
     if (path === '/api/chat/live') {
       if (updated?._status) return json(updated, updated._status);
@@ -311,10 +351,25 @@
     return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
   }
 
+  // Calls, dictation and pictures of the screen need the app itself: one plain sentence instead of a setup form that leads nowhere.
+  const APP_ONLY = /^(Call|Call \S+|Dictate a message|Start an Open Mic conversation|Start a voice chat|Screenshot.*)$/;
+  let noteTimer = 0;
+  window.addEventListener("click", (event) => {
+    const button = event.target.closest?.("button, [role=menuitem], [role=option]");
+    if (!button || !APP_ONLY.test((button.getAttribute("aria-label") || button.textContent).trim())) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    document.querySelector(".demo-note")?.remove();
+    const note = document.createElement("div");
+    note.className = "demo-note"; note.setAttribute("role", "status");
+    note.textContent = "Calls, dictation and screenshots work in the Kairos app. This page only shows sample work.";
+    document.body.append(note);
+    clearTimeout(noteTimer); noteTimer = setTimeout(() => note.remove(), 6000);
+  }, true);
+
   document.addEventListener("DOMContentLoaded", () => {
     const badge = document.createElement("div");
     badge.className = "demo-badge";
-    badge.textContent = "Demo · sample data · nothing leaves your browser";
+    badge.textContent = "Demo · sample data";
     document.body.append(badge);
     // A way back to the website (the demo sits at /demo/, the site's root is one level up).
     const back = document.createElement("a");

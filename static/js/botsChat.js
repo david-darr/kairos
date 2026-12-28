@@ -17,11 +17,12 @@ import { botKip } from './botsKip.js';
 import * as chatStream from './chatStream.js';
 import { renderMessageBody, copyText } from './chatContent.js';
 import { showPermissionPrompt, dismissPermissionPrompt } from './permissionPrompt.js';
+import { mountAppResults } from './chatAppResult.js';
 import { createBotDraft } from './botsDrafts.js';
 import { mountBotsComposer, createSendController, sendKey, redactForSupport } from './botsComposer.js';
 import { mountTranscript, announcementFor } from './botsTranscript.js';
 import { botRowRenderers } from './botsRowKinds.js';
-import { createUploader, shouldChipPaste } from './botsChatAttachments.js';
+import { MAX_STAGED, createUploader, shouldChipPaste, stageWith } from './botsChatAttachments.js';
 import { mountFindBar, landOnHit, searchUrl, downloadExport } from './botsChatSearch.js';
 import { agentCall } from './agentCall.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from './voiceInput.js';
@@ -30,6 +31,9 @@ import { loadSkillCommands } from './botsSkillCommands.js';
 import { currentDataContext } from './botsDataModel.js';
 import { list as pointedList, clearPointed, mountPointChips } from './botsPoint.js';
 import { routeTyped } from './callTyped.js';
+import { mountBotsModelRow } from './botsChatModel.js';
+import { mountHold, modelLineButton } from './botsModelChoice.js';
+import { compactWaits } from './usageRebuild.js';
 
 const CSS = ['/static/css/bots-chat.css', '/static/css/bots-composer.css'];
 const PAGE = 200, FIRST_PAGE = 50, PRESENCE_MS = 60000, QUEUE_POLL_MS = 5000, SEND_KEY = 'kairos:bots-send-key';
@@ -58,15 +62,23 @@ const runningTurnId = turn => turn && (turn.status ?? 'processing') === 'process
 function readState(raw = {}) {
   const caps = raw.capabilities || {};
   return { leaf: raw.active_leaf_id ?? null, revision: raw.branch_revision ?? raw.revision ?? 0, readId: raw.last_read_message_id ?? null, pinnedId: raw.pinned_message_id ?? null,
-    queue: asQueue(raw.queue), goal: raw.goal || null, model: raw.model?.label || raw.effective_model?.label || '', turnId: runningTurnId(raw.turn) || raw.running_turn_id || null,
+    queue: asQueue(raw.queue), goal: raw.goal || null, model: raw.model?.label || raw.effective_model?.label || '', modelInfo: raw.model || null, turnId: runningTurnId(raw.turn) || raw.running_turn_id || null,
     caps: { steer: !!caps.steer, queueing: caps.queueing !== false, images: caps.images !== false, speech: caps.speech !== false }, contextPercent: raw.context?.percent ?? null,
-    contextAuto: !!raw.context?.auto };
+    contextAuto: !!raw.context?.auto,
+    // A bot that picks its model for each job (botsModelChoice.js): how many it may use, and a job here that waits for one.
+    modelChoice: raw.model_choice || null, modelHold: raw.model_hold || null };
 }
 
 // options: agent, sessionId, initialMessage (a message ID to land on), onThreadChanged(sessionId, why), person, flushSettings(), mentions()
 export async function mountBotsChat(host, options) {
   let agent = options.agent;
   const sid = options.sessionId;
+  // Asked for at once, while the page is built, and in the order they are used: the state, then the messages (a turn that
+  // ends in between is then in the messages). The first load below takes these answers.
+  const firstState = call(`/api/bot-chat/${enc(sid)}/state`);
+  const firstPage = firstState.catch(() => {}).then(() => call(`/api/bot-chat/${enc(sid)}/messages?limit=${FIRST_PAGE}`));
+  firstState.catch(() => {}); firstPage.catch(() => {});
+  const who = options.person ? null : api('/api/auth/status').catch(() => null);
   await Promise.all(CSS.map(href => loadBotsCss(href)));
   let disposed = false, state = readState(), settled = null, shownPermission = null, placeholderTurn = null, hasBefore = false, hasAfter = false;
   const timers = new Set(), offs = [];
@@ -88,14 +100,16 @@ export async function mountBotsChat(host, options) {
   const cardTranscript = h('div', { class: 'bots-card-transcript' });
   const cardComposer = h('div', { class: 'bots-card-composer' });
   const limitHost = h('div', { class: 'bots-limit-host' });
-  root.insertBefore(cardTranscript, goalHost);
   root.insertBefore(cardComposer, composerHost);
   // Point mode's chips (Phase 6) sit just above the composer and leave with the next message.
   const pointHost = h('div', { class: 'bots-point-host' });
   root.insertBefore(pointHost, composerHost);
   const pointChips = mountPointChips(pointHost);
   offs.push(() => pointChips.destroy());
-  toolbar.prepend(limitHost);
+  // The 2.4.0 page has no tool row (its bar holds Find, Compact and Export): what a limit stopped, and on a phone the context line,
+  // stand in the conversation after its last message, never over the prompt bar.
+  const drawn = document.documentElement.classList.contains('bots-v24') && !options.companion;
+  if (!drawn) toolbar.prepend(limitHost);
   // Kip's companion page (options.companion, 2026-12-04): no tool row over the conversation. The limit notice and the context pill are
   // one quiet line just above the prompt bar; Find, Compact and Export are in the page's More menu (the handle below).
   const notices = h('div', { class: 'bots-chat-notices' });
@@ -110,18 +124,47 @@ export async function mountBotsChat(host, options) {
     const piece = await module.mount(host, { agentId: agent.id, threadId: sid, signal: control.signal, ...extra });
     const end = () => (piece?.dispose || piece?.destroy)?.call(piece);  // pieces return {dispose} or {destroy}
     if (disposed) end(); else offs.push(end);
+    return piece;
   };
-  mountPiece(() => import('./botsApprovalCards.js'), cardTranscript, { slot: 'transcript' }).catch(error => console.warn('Bots cards could not load', error));
+  // The newest message's time: a request that did not go through leaves the conversation once something newer is said.
+  let newestAt = 0, cardRows = null;
+  const noteNewest = message => { const at = Number(message?.ts) || 0; if (at <= newestAt) return; newestAt = at; cardRows?.redraw(); };
+  mountPiece(() => import('./botsApprovalCards.js'), cardTranscript, { slot: 'transcript', newestAt: () => newestAt }).then(piece => { cardRows = piece; }).catch(error => console.warn('Bots cards could not load', error));
   // A question or approval sits in the conversation, under the message that asked (2026-11-02); the composer stays,
   // with one line that leads back to it.
+  const waitingText = h('span', { text: `${agent.name} is waiting on your answer` });
   const waitingLine = h('button', { type: 'button', class: 'bots-waiting-line', hidden: true,
-    onclick: () => cardComposer.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [icon('hand', { size: 15 }), h('span', { text: `${agent.name} is waiting on your answer` })]);
+    onclick: () => cardComposer.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [icon('hand', { size: 15 }), waitingText]);
   root.insertBefore(waitingLine, composerHost);
-  mountPiece(() => import('./botsApprovalCards.js'), cardComposer, { slot: 'composer', onPending: waiting => {
-    const was = !waitingLine.hidden; waitingLine.hidden = !waiting;
+  // The card can grow, and this line takes room, after the conversation went to the card: someone still at the end keeps
+  // the whole card in sight, its last buttons and its lower edge with it.
+  let keepCardWhole = false, cardSize = null;
+  if (typeof ResizeObserver === 'function') {
+    cardSize = new ResizeObserver(changes => {
+      if (aside && changes.every(change => change.target === waitingLine)) return;   // that line comes because the person scrolled away
+      let following = false; try { following = transcript.isFollowing(); } catch { /* not mounted yet */ }
+      if (keepCardWhole && following && !disposed) cardComposer.scrollIntoView({ block: 'nearest' });
+    });
+    cardSize.observe(cardComposer); cardSize.observe(waitingLine); offs.push(() => cardSize.disconnect());
+  }
+  // A step set aside (`aside`) holds nothing up: its line shows only while its card is scrolled out of view.
+  let waitingOn = false, aside = false, cardSeen = false;
+  const paintWaiting = () => {
+    const hide = !waitingOn || (aside && cardSeen), held = document.activeElement === waitingLine;
+    waitingLine.hidden = hide;
+    if (hide && held && waitingOn) cardComposer.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
+  };
+  if (typeof IntersectionObserver === 'function') {
+    const watcher = new IntersectionObserver(entries => { cardSeen = entries.at(-1).isIntersecting; paintWaiting(); });
+    watcher.observe(cardComposer); offs.push(() => watcher.disconnect());
+  }
+  mountPiece(() => import('./botsApprovalCards.js'), cardComposer, { slot: 'composer', getAgent: () => agent, onPending: (waiting, words, setAside) => {
+    if (words && waitingText.textContent !== words) waitingText.textContent = words;
+    const was = waitingOn; waitingOn = waiting; aside = !!setAside; paintWaiting();
     // The card can report before the transcript below is made; then it is the first thing on screen anyway.
     let following = true; try { following = transcript.isFollowing(); } catch { /* not mounted yet */ }
     if (waiting && !was && following) requestAnimationFrame(() => cardComposer.scrollIntoView({ block: 'nearest' }));
+    keepCardWhole = waiting && following;
   } }).catch(error => console.warn('Bots cards could not load', error));
   // First-run setup card for a new blank bot (Phase 4). The server sends the chosen "/setup <job>" itself, so a
   // pick only reloads the conversation; "Something else" puts "/setup " in the composer to finish by hand.
@@ -131,17 +174,22 @@ export async function mountBotsChat(host, options) {
     if (info.other) { composer?.insert('/setup '); composer?.focus(); return; }
     await Promise.all([refreshLatest({ keepPosition: false }), refreshState()]).catch(() => {});
   } }).catch(error => console.warn('Bots setup card could not load', error));
-  mountPiece(() => import('./botsLimitReset.js'), limitHost, { stoppedByLimit: () => /limit|quota|usage/i.test(chatStream.getInFlight(sid)?.error || '') }).catch(error => console.warn('Bots limits could not load', error));
+  // Whether a limit stopped the newest reply: the live turn's own words while the feed still has them (a few seconds), then the
+  // saved reply's failure kind, so the way on is still there after leaving the chat and coming back.
+  let lastFailure = '';
+  const stoppedByLimit = () => /limit|quota|usage/i.test(chatStream.getInFlight(sid)?.error || '') || lastFailure === 'rate_limited';
+  let limits = null;
+  mountPiece(() => import('./botsLimitReset.js'), limitHost, { onlyStopped: drawn && !phone.matches, stoppedByLimit }).then(piece => { limits = piece; }).catch(error => console.warn('Bots limits could not load', error));
   let skillCommands = [];
   loadSkillCommands(agent.id, path => api(path, { toast: false })).then(commands => { skillCommands = commands; }).catch(error => console.warn('Bots skill commands could not load', error));
 
   // -- Person, draft, uploads ---------------------------------------------------------
   let person = options.person || '';
-  if (!person) { try { person = (await api('/api/auth/status')).username || ''; } catch { /* Signed-out local use */ } }
+  if (!person) { person = (await who)?.username || ''; /* none: signed-out local use */ }
   const draft = createBotDraft({ person: person || 'local', bot: agent.id, thread: sid });
   const uploader = createUploader({
     initialIds: draft.read().attachment_ids,
-    upload: async file => { const form = new FormData(); form.append('file', file); try { return await api('/api/chat/attachments', { method: 'POST', headers: {}, body: form, toast: false }); } catch (e) { const f = /^(\d{3}): ([\s\S]*)$/.exec(e?.message || ''); if (f) { e.status = +f[1]; e.message = f[2]; } throw e; } },
+    upload: stageWith(api),
     onChange: () => composer?.paint(),
   });
 
@@ -151,14 +199,16 @@ export async function mountBotsChat(host, options) {
   const isBusy = () => chatStream.getInFlight(sid)?.status === 'processing' || !!placeholderTurn;
   const transcript = mountTranscript(transcriptHost, {
     rowRenderers: botRowRenderers({ agentId: agent.id, sessionId: sid, botName: agent.name, refresh: () => refreshLatest({ keepPosition: true }),
-      frontDesk: options.companion ? { companion: true, agent, openActivity: options.onOpenActivity } : undefined }), openTarget: target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target })),
-    agent, sessionId: sid, replyStyle, simple: () => !isAdvanced(), topBlur: options.topBlur,
+      frontDesk: options.companion ? { companion: true, agent, openActivity: options.onOpenActivity, ...(options.designed || {}) } : undefined }), openTarget: target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target })),
+    agent, sessionId: sid, replyStyle, simple: () => !isAdvanced(), topBlur: options.topBlur, designed: options.designed || null,
     renderBody: (node, text, live) => renderMessageBody(node, text, sid, true, { live }),
-    kip: (bot, size, st) => botKip(bot, { size, state: st }),
+    appResults: live => mountAppResults({ sessionId: sid, live, surface: options.readOnly ? { say: false, stop: false } : {} }),
+    kip: (bot, size, st, later = false) => botKip(bot, { size, state: st, later }),
     getContext: () => ({ busy: isBusy(), lastAssistantId: lastAssistantId(), pinnedId: state.pinnedId, canSpeak: state.caps.speech && isSpeechOutputSupported() }),
     isSendKey: event => sendKey(event, { phone: phone.matches, preference: sendKeyPreference() }),
     jump: id => jumpToMessage(id), goToSource: id => jumpToMessage(id), selectVersion: id => selectBranch(id),
     react: (m, emoji, on) => react(m, emoji, on),
+    modelLine: message => modelLineButton(message, { agentId: agent.id, runAgain: options.readOnly ? null : key => regenerate(key), latest: m => m.id === transcript.latestReplyId() && !isBusy() }),
     onNeedOlder: () => loadOlder(), onNeedNewer: () => loadNewer(), onUnpin: () => pin(null),
     onEdit: (id, text) => editMessage(id, text),
     handlers: {
@@ -173,8 +223,22 @@ export async function mountBotsChat(host, options) {
       react: (m, emoji, on) => react(m, emoji, on),
     },
   });
-  // The setup card and the pending question or approval follow the last message, in the same column, and scroll with it.
-  transcript.scroller.append(h('div', { class: 'bots-inline-cards' }, [setupHost, cardComposer]));
+  // Requests that were settled, the setup card and the pending question or approval follow the last message, in the same column, and scroll with it.
+  const holdHost = h('div', { class: 'bmc-hold-slot' });
+  const holdCard = mountHold(holdHost, { onChanged: () => later(refreshState, 100) });
+  offs.push(() => holdCard.dispose());
+  transcript.scroller.append(h('div', { class: 'bots-inline-cards' }, [cardTranscript, setupHost, holdHost, cardComposer, ...(drawn ? [limitHost, contextPill] : [])]));
+  for (const above of [cardTranscript, setupHost, holdHost]) cardSize?.observe(above);   // what comes late over the card pushes it down as much
+  // The limit's notice comes from a read of its own, after the conversation went to its end: a person still at the end
+  // stays there, or the way on would stand under the prompt bar, out of sight.
+  if (drawn && typeof ResizeObserver === 'function') {
+    let tall = 0;
+    const grown = new ResizeObserver(() => {
+      const now = limitHost.offsetHeight, more = now > tall; tall = now;
+      if (more && !disposed && transcript.isFollowing()) transcript.scroller.scrollTop = transcript.scroller.scrollHeight;
+    });
+    grown.observe(limitHost); offs.push(() => grown.disconnect());
+  }
   const sendController = createSendController({
     draft, getLeaf: () => state.leaf,
     flushSettings: options.flushSettings || (async () => { const mod = await import('./botsPatchQueue.js'); return mod.flushBotEdits ? mod.flushBotEdits(agent.id) : { ok: true }; }),
@@ -183,7 +247,7 @@ export async function mountBotsChat(host, options) {
       if (!payload.attachment_ids?.length && (!payload.mode || payload.mode === 'chat') && await routeTyped(sid, payload.text)) return { in_call: true };
       if (payload.attachment_ids?.length) await call('/api/chat/validate-attachments', { method: 'POST', body: { session_id: sid, attachment_ids: payload.attachment_ids } });
       // The draft calls an ordinary message 'chat'; the server's modes are none, 'goal' and 'spoken' (bot_chat_service.MODES).
-      return call(`/api/bot-chat/${enc(sid)}/send`, { method: 'POST', body: { ...payload, mode: payload.mode === 'chat' ? null : payload.mode } });
+      return call(`/api/bot-chat/${enc(sid)}/send`, { method: 'POST', body: { ...payload, pressed: false, mode: payload.mode === 'chat' ? null : payload.mode } });
     },
     // The data result the person has open and the parts of an app they pointed at (Phase 6) go with the message.
     extras: () => ({ data_context: currentDataContext(agent.id), pointed: pointedList().map(({ tag, label }) => ({ tag, label })) }),
@@ -191,16 +255,19 @@ export async function mountBotsChat(host, options) {
       if (ticket.payload.pointed?.length) clearPointed();  // the chips went with this message
       if (result?.in_call) { transcript.announce('Read into your call. It is in the call transcript saved here afterwards.'); return; }
       if (result?.queued || result?.queue_id) { await refreshState(); transcript.announce('Queued. It sends when the reply finishes.'); return; }
-      if (result?.message) { transcript.append(result.message); state.leaf = result.message.id; }
+      if (result?.message) { transcript.append(result.message); noteNewest(result.message); lastFailure = ''; limits?.refresh(); state.leaf = result.message.id; }
       if (result?.turn_id) beginLive(result.turn_id, ticket.payload.text);
       options.onThreadChanged?.(sid, 'sent');
       await refreshState();
     },
   });
   const dictation = { recorder: null, working: false };
+  // A bot's conversation on the desktop takes the Chats prompt bar (Bots spec, 2.4.0 step A): + | text | Dictate, Voice chat, Send,
+  // with this conversation's usage ring and model button under it. A phone keeps its own composer.
+  const asBar = !options.companion && !options.readOnly && !phone.matches;
   const call_ = { adapter: null };
   const composer = mountBotsComposer(composerHost, {
-    draft, name: () => options.displayName?.() || agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(), bar: !!options.companion,
+    draft, name: () => options.displayName?.() || agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(), bar: !!options.companion || asBar,
     form: () => (phone.matches ? 'phone' : isAdvanced() ? 'advanced' : 'simple'),
     submit: async () => {
       try { return await sendController.send(); }
@@ -212,35 +279,60 @@ export async function mountBotsChat(host, options) {
     onNotice: text => composer.notice(text), pasteAsFile: shouldChipPaste, replyLabel: id => (transcript.get(id)?.role === 'user' ? 'you' : (options.displayName?.() || agent.name)),
     onEditLast: () => { const last = transcript.lastUserMessage(); if (last && !isBusy()) { transcript.scrollToMessage(last.id, { flash: false }); transcript.startEdit(last.id); } },
     onEscape: () => { if (dictation.recorder) { dictation.recorder.cancel(); dictation.recorder = null; return true; } return false; },
-    onDictate: toggleDictation,
+    onDictate: toggleDictation, onConnectors: options.onConnectors,
   });
-  const find = mountFindBar(root, {
+  // Kip's designed page finds as Chats does (David, 2026-12-18): Chats' own bar (chatFind.js), at the top right, over what is shown.
+  // A bot's chat on the 2.4.0 pages finds the same way (David, 2026-12-18: reuse what Kip has).
+  const find = options.designed || document.documentElement.classList.contains('bots-v24') ? chatStyleFind() : mountFindBar(root, {
     search: q => call(searchUrl({ query: q, sessionId: sid })),
     land: hit => land(hit), onClose: () => composer.focus(),
   });
+  function chatStyleFind() {
+    const holder = h('div', { class: 'kp-find-host' });
+    let bar = null, gone = false;
+    const ready = import('./chatFind.js').then(({ mountChatFind }) => { if (!gone) bar = mountChatFind(holder, transcriptHost); });
+    const open = () => ready.then(() => bar?.open());
+    const shown = () => !!holder.querySelector('.chat-find:not([hidden])');
+    return { root: holder, show: open, toggle: () => (shown() ? holder.querySelector('.chat-find button[aria-label="Close find"]')?.click() : open()),
+      hide: () => { if (shown()) holder.querySelector('.chat-find button[aria-label="Close find"]')?.click(); gone = true; bar?.dispose(); } };
+  }
   root.insertBefore(find.root, transcriptHost);
   if (!options.readOnly) {
-    call_.adapter = agentCall(agent, {
-      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid, openIcon: () => icon('audio-lines', { size: 18 }),
+    // Kip's designed page keeps one call for the window, drawn by its own call screen (kipCall.js kipCallEngine).
+    call_.adapter = (options.callEngine || agentCall)(agent, {
+      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid, picksModel: () => agent.model_choice === 'on', openIcon: () => icon('audio-lines', { size: 18 }),
       summarySaved: async () => { await refreshLatest({ keepPosition: true }); options.onThreadChanged?.(sid, 'call'); },
     });
     // Kip's page (companion) calls from its header: the adapter stays (the header Call clicks its button), the prompt bar does not carry it.
     if (!options.companion) composer.callSlot(call_.adapter.button);
   }
+  const modelRow = asBar ? mountBotsModelRow({ sessionId: () => sid, busy: () => isBusy(), clear: () => composerHost.querySelector('.chat-input-bar'),
+    onChanged: () => refreshState(), onSetup: () => import('./modelSetup.js').then(m => m.openModelSetup({ onConnected: async result => {
+      await call(`/api/sessions/${enc(sid)}/model`, { method: 'POST', body: { model_endpoint_id: result.connection.id } }).catch(() => {}); await refreshState(); } })),
+    onContext: chip => openMenu(chip, [{ heading: `Context ${Math.round(state.contextPercent)}% full` },
+      { label: 'Compact now', iconName: 'archive', disabled: isBusy(), onSelect: () => compact() }], { align: 'end', className: 'bl-menu bv-menu' }) }) : null;
+  if (modelRow) composer.under(modelRow.root);
   offs.push(onBotsInterface(() => { composer.paint(); transcript.redraw(); }));
-  phone.addEventListener?.('change', () => composer.paint());
+  // Removed on dispose (2026-12-18): a media query outlives the page, and this listener kept every bot chat ever opened in memory.
+  const repaintComposer = () => composer.paint();
+  phone.addEventListener?.('change', repaintComposer);
+  offs.push(() => phone.removeEventListener?.('change', repaintComposer));
 
   // -- Loading -----------------------------------------------------------------------------
   const normalizePage = page => ({ messages: Array.isArray(page?.messages) ? page.messages : [], before: !!(page?.has_before ?? page?.hasBefore), after: !!(page?.has_after ?? page?.hasAfter), leaf: page?.active_leaf_id, revision: page?.branch_revision });
-  async function refreshState() {
-    try { const next = readState(await call(`/api/bot-chat/${enc(sid)}/state`)); if (disposed) return state; state = { ...next, leaf: state.leaf && next.leaf === null ? state.leaf : next.leaf }; paintState(); } catch { /* The next refresh tries again. */ }
+  async function refreshState(ready = null) {
+    try { const next = readState(await (ready || call(`/api/bot-chat/${enc(sid)}/state`))); if (disposed) return state; state = { ...next, leaf: state.leaf && next.leaf === null ? state.leaf : next.leaf }; paintState(); } catch { /* The next refresh tries again. */ }
     return state;
   }
-  async function refreshLatest({ keepPosition = false } = {}) {
-    const page = normalizePage(await call(`/api/bot-chat/${enc(sid)}/messages?limit=${FIRST_PAGE}`));
+  async function refreshLatest({ keepPosition = false, ready = null } = {}) {
+    const page = normalizePage(await (ready || call(`/api/bot-chat/${enc(sid)}/messages?limit=${FIRST_PAGE}`)));
     if (disposed) return;
     hasBefore = page.before; hasAfter = page.after;
     transcript.setMessages(page.messages, { read: state.readId, keepPosition });
+    noteNewest(page.messages.at(-1));
+    const last = page.messages.at(-1);
+    lastFailure = last?.status === 'failed' ? last.failure_kind || '' : '';
+    limits?.refresh();
     if (page.leaf !== undefined) state.leaf = page.leaf ?? page.messages.at(-1)?.id ?? null; else state.leaf = page.messages.at(-1)?.id ?? null;
     if (page.revision !== undefined) state.revision = page.revision;
     paintPinned(); scheduleRead();
@@ -276,7 +368,7 @@ export async function mountBotsChat(host, options) {
     const pinned = state.pinnedId ? transcript.get(state.pinnedId) : null;
     transcript.renderPinned(pinned || (state.pinnedId ? { id: state.pinnedId, snippet: 'Pinned message' } : null));
   }
-  let busyKey = '';
+  let busyKey = '', wasBusy = false, modelShown = '';
   // Busy and locked change rarely; a chunk of text never rebuilds the composer.
   function syncBusy(force = false) {
     const live = chatStream.getInFlight(sid);
@@ -285,14 +377,25 @@ export async function mountBotsChat(host, options) {
     if (key === busyKey && !force) return;
     busyKey = key;
     composer.setState({ busy, locked, lockedReason: 'Answer the question above to continue' });
+    modelRow?.setBusy(busy);
+    if (wasBusy && !busy) modelRow?.replied();  // a reply ended: the plan's usage moved
+    wasBusy = busy;
   }
   function paintState() {
     composer.setQueue(state.queue);
+    // The model row reads its lists again only when this conversation's model changed.
+    const modelKey = JSON.stringify([state.modelInfo, state.modelChoice]);
+    if (modelRow && modelKey !== modelShown) { modelShown = modelKey; modelRow.update(state.modelInfo, state.modelChoice); }
+    const waited = holdCard.showing();
+    holdCard.update(state.modelHold);
+    if (!waited && holdCard.showing() && transcript.isFollowing()) requestAnimationFrame(() => holdHost.scrollIntoView({ block: 'nearest' }));
     syncBusy(true);
     const percent = state.contextPercent;
     // A conversation that compacts itself (in the background, or a CLI's own) asks nothing of the person;
     // Compact now stays in the menu.
-    contextPill.hidden = state.contextAuto || !(Number.isFinite(percent) && percent >= 80);
+    // Beside the usage ring it is the chip an ordinary chat has; without that row it is a line of its own.
+    modelRow?.setContext(state.contextAuto ? null : percent);
+    contextPill.hidden = (drawn && !!modelRow) || state.contextAuto || !(Number.isFinite(percent) && percent >= 80);
     contextPill.textContent = contextPill.hidden ? '' : `Context ${Math.round(percent)}% full. Compact now`;
     contextPill.disabled = isBusy();
     paintGoal(); paintPinned(); ensurePoll();
@@ -374,16 +477,42 @@ export async function mountBotsChat(host, options) {
     const current = chatStream.getInFlight(sid);
     if (current?.status === 'processing') paint(current); else transcript.clearLive();
     paintState();
+    if (stoppedByLimit()) limits?.recheck();   // the notice comes with the turn's end, not with the next minute's poll
     options.onThreadChanged?.(sid, 'turn-ended');
   }
   offs.push(chatStream.subscribe(sid, paint));
   const onRuntime = event => { if (event.detail?.sessionId === sid || event.detail?.session_id === sid) {
     // A front-desk card was added or changed (Phase 5): reload the messages, keeping the reader's place.
     if (event.detail.type === 'bot.fd_card') { refreshLatest({ keepPosition: true }).catch(() => {}); return; }
+    if (event.detail.type === 'bot_model_hold' && event.detail.hold) { state.modelHold = event.detail.hold; paintState(); }
     if (event.detail.queue) { state.queue = asQueue(event.detail.queue); paintState(); } else later(refreshState, 100); } };
+  // A button under what a connected app made (chatAppResult.js): the person's own message, or their words back in the box.
+  const onResultAct = event => {
+    const { sessionId, act, text = '', references = [], record } = event.detail || {};
+    if (sessionId !== sid || options.readOnly) return;
+    if (act === 'stop') stopTurn().catch(() => {});
+    else if (act === 'say') sayFor(text, references).catch(error => transcript.announce(error.message));
+    else if (act === 'draft') {
+      const rows = transcript.loadedIds().map(id => transcript.get(id)), at = rows.findIndex(row => row?.app_results?.some(one => one.id === record?.id));
+      const from = at < 0 ? transcript.lastUserMessage() : rows.slice(0, at).reverse().find(row => row.role === 'user' && !row.kind);
+      // Only their own words come back: what a routine, another bot or a button said would read as theirs once sent from the box.
+      const asked = from?.typed_by_person === true ? from.content || '' : '';
+      if (asked && !draft.read().text?.trim()) composer.restore(asked);
+      composer.focus();
+    }
+  };
+  document.addEventListener('kairos:app-result-act', onResultAct); offs.push(() => document.removeEventListener('kairos:app-result-act', onResultAct));
   document.addEventListener('kairos:bot-runtime', onRuntime); offs.push(() => document.removeEventListener('kairos:bot-runtime', onRuntime));
 
   // -- Actions -----------------------------------------------------------------------------------
+  async function sayFor(text, references) {
+    const result = await call(`/api/bot-chat/${enc(sid)}/send`, { method: 'POST', body: { send_id: crypto.randomUUID(), text, references, expected_leaf_id: state.leaf } });
+    if (result?.queued || result?.queue_id) { await refreshState(); transcript.announce('Queued. It sends when the reply finishes.'); return; }
+    if (result?.message) { transcript.append(result.message); noteNewest(result.message); state.leaf = result.message.id; }
+    if (result?.turn_id) beginLive(result.turn_id, text);
+    options.onThreadChanged?.(sid, 'sent');
+    await refreshState();
+  }
   async function stopTurn() {
     const entry = chatStream.getInFlight(sid);
     if (entry?.status === 'processing') { chatStream.stopTurn(sid, { bot: true }); return; }
@@ -391,10 +520,11 @@ export async function mountBotsChat(host, options) {
     if (turnId) { await call(`/api/bot-chat/${enc(sid)}/interrupt`, { method: 'POST', body: { turn_id: turnId } }); await refreshState(); }
   }
   async function editQueued(item) {
+    // It leaves the queue when it is taken back, so its files must have room in the box first.
+    if (item.attachment_ids?.length && uploader.items().length + item.attachment_ids.length > MAX_STAGED) { composer.notice(`A message can carry ${MAX_STAGED} files. Remove some from the box first, then edit this one.`); return; }
     const result = await call(`/api/bot-chat/${enc(sid)}/queue/${enc(item.id)}/edit`, { method: 'POST', body: {} });
-    const payload = result?.payload || result || {};
-    composer.restore(String(payload.text ?? item.text));
-    if (payload.reply_to_id || payload.citations?.length || payload.mode === 'goal') draft.update({ reply_to_id: payload.reply_to_id || null, citations: payload.citations || [], mode: payload.mode === 'goal' ? 'goal' : 'chat' });
+    const taken = result?.draft || item;
+    composer.restore(String(taken.text ?? item.text), { ...taken, attachments: taken.attachments || (taken.attachment_ids || []).map(id => ({ id })) });
     await refreshState(); composer.paint();
   }
   async function deleteQueued(item) { await call(`/api/bot-chat/${enc(sid)}/queue/${enc(item.id)}`, { method: 'DELETE' }); await refreshState(); }
@@ -426,9 +556,10 @@ export async function mountBotsChat(host, options) {
     if (result?.turn_id) beginLive(result.turn_id, text);
     await refreshState(); options.onThreadChanged?.(sid, 'edited');
   }
-  async function regenerate() {
+  // modelKey: "Run again with…", one of the models on this bot's list.
+  async function regenerate(modelKey = null) {
     try {
-      const result = await call(`/api/bot-chat/${enc(sid)}/regenerate`, { method: 'POST', body: { send_id: uuid(), expected_leaf_id: state.leaf, expected_revision: state.revision } });
+      const result = await call(`/api/bot-chat/${enc(sid)}/regenerate`, { method: 'POST', body: { send_id: uuid(), expected_leaf_id: state.leaf, expected_revision: state.revision, ...(modelKey ? { model_key: modelKey } : {}) } });
       await refreshLatest(); if (result?.turn_id) beginLive(result.turn_id, '');
       await refreshState();
     } catch (error) { toast(error.status === 409 ? 'Wait for the reply to finish, then try again.' : error.message, 'error'); }
@@ -441,7 +572,7 @@ export async function mountBotsChat(host, options) {
   async function compact() {
     if (isBusy()) return;
     contextPill.disabled = true;
-    try { await call(`/api/bot-chat/${enc(sid)}/compact`, { method: 'POST', body: {} }); await refreshLatest({ keepPosition: true }); await refreshState(); toast('Earlier messages summarised', 'success'); }
+    try { const done = await call(`/api/bot-chat/${enc(sid)}/compact`, { method: 'POST', body: {} }); await refreshLatest({ keepPosition: true }); await refreshState(); toast(compactWaits(done) ? `Earlier messages summarised.${compactWaits(done)}` : 'Earlier messages summarised', 'success'); }
     catch (error) { toast(error.message, 'error'); }
     finally { paintState(); }
   }
@@ -493,7 +624,7 @@ export async function mountBotsChat(host, options) {
     { label: 'Export as Markdown', iconName: 'download', onSelect: () => downloadExport(sid, 'markdown').catch(e => toast(e.message, 'error')) },
     { label: 'Export as JSON', iconName: 'download', onSelect: () => downloadExport(sid, 'json').catch(e => toast(e.message, 'error')) },
   ], { align: 'end' }));
-  const onKeydown = event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && root.isConnected) { event.preventDefault(); find.show(); } };
+  const onKeydown = event => { if (!options.designed && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && root.isConnected) { event.preventDefault(); find.show(); } };
   document.addEventListener('keydown', onKeydown); offs.push(() => document.removeEventListener('keydown', onKeydown));
 
   // -- Reading and presence ----------------------------------------------------------------------------
@@ -522,8 +653,8 @@ export async function mountBotsChat(host, options) {
 
   // -- First load ----------------------------------------------------------------------------------------
   try {
-    await refreshState();
-    await refreshLatest();
+    await refreshState(firstState);
+    await refreshLatest({ ready: firstPage });
   } catch (problem) {
     transcriptHost.replaceChildren(h('div', { class: 'bots-chat-error', role: 'alert' }, [h('p', { text: `This conversation could not load. ${problem.message || ''}`.trim() }),
       h('button', { type: 'button', class: 'bots-btn primary', text: 'Try again', onclick: () => options.onRetry?.() })]));
@@ -542,6 +673,7 @@ export async function mountBotsChat(host, options) {
     openCall: () => { const slot = call_.adapter?.button; (slot?.querySelector?.('button') || slot)?.click(); },
     // Whether the hero's Call can do something: a read-only chat has no call; a live call is joined (Return to call); otherwise the call button must be enabled.
     // True while the call slot holds "Return to call" (a call is live): the hero's Call then returns to it.
+    callControls: () => call_.adapter?.controls || null,
     returningToCall: () => !!call_.adapter?.button?.classList?.contains('agent-call-slot'),
     canCall: () => { const slot = call_.adapter?.button; const target = slot?.querySelector?.('button') || slot; return !!call_.adapter && !!target && !target.disabled; },
     find: () => find.show(), compact, exportConversation: format => downloadExport(sid, format),
@@ -553,7 +685,7 @@ export async function mountBotsChat(host, options) {
       for (const timer of timers) clearTimeout(timer);
       clearTimeout(readTimer); clearTimeout(queueTimer);
       if (shownPermission) dismissPermissionPrompt(shownPermission);
-      dictation.recorder?.cancel(); call_.adapter?.dispose(); speaker.value?.reset?.();
+      dictation.recorder?.cancel(); call_.adapter?.dispose(); modelRow?.dispose(); speaker.value?.reset?.();
       uploader.dispose(); composer.dispose(); transcript.dispose(); find.hide?.(); root.remove();
     },
   };

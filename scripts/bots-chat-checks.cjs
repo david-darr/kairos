@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 const { underWindowButtons } = require('./window-controls-support.cjs');
+const checkRingButtons = require('./usage-ring-buttons.cjs');
 const chatBackend = require('./fixtures/bots-chat-backend.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, writes, liveChunk, liveChange, liveRuns, liveBroadcast, liveFinish }) => {
@@ -22,7 +23,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
   const clickText = (selector, label) => js(`(() => { const n = [...document.querySelectorAll(${q(selector)})].find(x => x.textContent.trim() === ${q(label)}); if (!n) throw new Error('missing ' + ${q(label)}); n.click(); return true; })()`);
   const fill = (selector, value) => js(`(() => { const n = document.querySelector(${q(selector)}); if (!n) throw new Error('missing ' + ${q(selector)}); n.value = ${q(value)}; n.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
   const key = (selector, name, extra = {}) => js(`(() => { const n = document.querySelector(${q(selector)}); n.dispatchEvent(new KeyboardEvent('keydown', { key: ${q(name)}, bubbles: true, cancelable: true, ...${q(extra)} })); return true; })()`);
-  const INPUT = '.bots-composer-input', PRIMARY = '.bots-composer-primary';
+  // 2026-12-16: a desktop bot conversation uses the Chats prompt bar (#chat-input, #chat-send), not the old bot composer.
+  const INPUT = '#chat-input', PRIMARY = '#chat-send';
   const sendsTo = (sid, from = 0) => writes.slice(from).filter(w => w.path === `/api/bot-chat/${sid}/send` && w.method === 'POST');
   const mark = () => writes.length;
   const live = chatBackend.hooks;
@@ -40,7 +42,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
   const turnIdOf = sid => store().session(sid).turn?.id;
   const messageTexts = () => js("[...document.querySelectorAll('.bots-log .bots-msg:not(.bots-live) .bots-msg-bubble')].map(n => n.textContent.trim())");
 
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, liveHoldIds: undefined, sessionFields: { ...(demoState.sessionFields || {}) } });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined, liveHoldIds: undefined, sessionFields: { ...(demoState.sessionFields || {}) } });
   const originalSize = win.getContentSize();
   let botId = '', sid = '', sid2 = '';
   try {
@@ -74,20 +76,62 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok((await text('.bots-citation')).includes('Ready when'), 'citations show as badges');
     assert.equal(await count('.bots-log pre'), 1, 'the fenced block stays one piece');
     assert.equal(await js(`document.querySelector('.bots-composer').dataset.form`), 'simple', 'Simple is the default form');
-    // 2026-11-30: the desktop Call has its own button beside Dictate, so the empty idle round button rests as a disabled Send.
+    // 2026-12-16: the bar's round button rests as a Send that does nothing when empty (it is disabled only for content that cannot go yet).
     assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'the round button rests as Send when empty and idle');
-    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).disabled`), true, 'and is disabled until there is something to send');
-    assert.ok(await js("document.querySelector('.bots-composer-call .agent-call-open')?.getClientRects().length > 0"), 'the Call button sits beside Dictate on a desktop');
+    let rest = mark();
+    await click(PRIMARY); await delay(150);
+    assert.equal(sendsTo(sid, rest).length, 0, 'and pressing it with nothing typed sends nothing');
+    assert.ok(await js("(() => { const call = document.querySelector('.chat-input-right .bots-composer-call .agent-call-open'); return !!call && call.getClientRects().length > 0 && !!(call.closest('.bots-composer-call').compareDocumentPosition(document.querySelector('#chat-send')) & Node.DOCUMENT_POSITION_FOLLOWING); })()"), 'the Call button sits in the bar, before Send');
+    assert.equal(await js("document.querySelectorAll('.bots-composer-row, .bots-composer-tools, .bots-composer-clip').length"), 0, 'a desktop bot chat draws the prompt bar, not the old composer row');
+    assert.equal(await js("document.querySelector('.bots-composer').classList.contains('is-bar') && !!document.querySelector('.bots-composer .chat-input-bar #overflow-plus-btn') && !!document.querySelector('.bots-composer .chat-input-bar #chat-mic')"), true, 'the bar has + and Dictate');
     await fill(INPUT, 'typing');
     assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'and sends with content');
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).disabled`), false, 'and is enabled with content');
     await fill(INPUT, '');
-    await js("import('/static/js/botsUi.js').then(m => m.setAdvanced(true))");
-    await waitFor("document.querySelector('.bots-composer').dataset.form === 'advanced'");
-    assert.ok(await js("document.querySelector('.bots-composer-clip').offsetParent !== null"), 'Advanced shows the paperclip');
-    assert.ok(await js("document.querySelector('.bots-goal-chip').offsetParent !== null"), 'and the goal toggle');
-    assert.equal(await text('.bots-composer-access'), 'Full access');
+    // 2026-12-16: Simple and Advanced no longer show different tools: no Full access pill, no model label, no visible goal chip in either.
+    // Attach files and Work until done are offered from the + menu; the goal toggle still sets the draft's mode.
+    // 2026-12-18 (Bots 1:1, approved): on the desktop the + opens the drawn + card, whose rows are a name and a few faint
+    // words ("Files and folders", "Work until done" / "Stop working until done" when a goal is set); the plain menu stays on
+    // a phone. A row's labels are its name and its words, read apart.
+    const ROW_LABELS = "n => [...n.children].filter(c => c.tagName === 'SPAN').map(c => c.textContent.trim()).filter(Boolean)";
+    const plusMenu = async () => { await click('#overflow-plus-btn'); await waitFor("!!document.querySelector('[role=menu] [role=menuitem]')"); return js(`[...document.querySelectorAll('[role=menu] [role=menuitem]')].flatMap(${ROW_LABELS})`); };
+    const plusPick = label => js(`[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(n => (${ROW_LABELS})(n).includes(${q(label)})).click()`);
+    for (const advanced of [false, true]) {
+      await js(`import('/static/js/botsUi.js').then(m => m.setAdvanced(${advanced}))`);
+      await waitFor(`document.querySelector('.bots-composer').dataset.form === ${q(advanced ? 'advanced' : 'simple')}`);
+      assert.equal(await js("document.querySelectorAll('.bots-composer-access, .bots-composer-model').length"), 0, `${advanced ? 'Advanced' : 'Simple'}: no Full access pill and no model label in the composer`);
+      assert.equal(await js("[...document.querySelectorAll('.bots-goal-chip')].filter(n => n.offsetParent !== null).length"), 0, `${advanced ? 'Advanced' : 'Simple'}: no visible goal chip`);
+      const items = await plusMenu();
+      assert.ok(items.includes('Files and folders'), `${advanced ? 'Advanced' : 'Simple'}: the + card offers Files and folders (${items.join(' | ')})`);
+      assert.ok(items.includes('Work until done'), `${advanced ? 'Advanced' : 'Simple'}: the + menu offers Work until done`);
+      // Escape goes where a key press goes: the focused row (the + card puts focus on its first row).
+      await js("(document.activeElement || document).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+      await waitFor("!document.querySelector('[role=menu]')");
+    }
+    await plusMenu(); await plusPick('Work until done');
+    await waitFor("document.querySelector('#chat-input').placeholder.startsWith('Tell ') && document.querySelector('#chat-input').placeholder.endsWith(' the goal')");
+    assert.ok((await plusMenu()).includes('Stop working until done'), 'a goal in the draft turns the menu row into Stop working until done');
+    await plusPick('Stop working until done');
+    await waitFor("document.querySelector('#chat-input').placeholder.startsWith('Message ')");
     await js("import('/static/js/botsUi.js').then(m => m.setAdvanced(false))");
     await waitFor("document.querySelector('.bots-composer').dataset.form === 'simple'");
+    // 2026-12-16: the row under the bar (usage ring and the conversation's model button), as in Chats.
+    assert.ok(await js("(() => { const bar = document.querySelector('.chat-input-bar'), under = document.querySelector('.bots-composer .chat-under.bots-chat-under'); return !!under && under.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom - 1; })()"), 'the usage and model row sits under the prompt bar');
+    assert.ok(await js("(() => { const b = document.querySelector('.bots-chat-under #bots-model-btn'); return !!b && b.getClientRects().length > 0; })()"), 'the model button is under the bar');
+    assert.equal(await js("document.querySelectorAll('#bots-model-btn').length"), 1, 'and there is only one');
+    await checkRingButtons({ js, waitFor, where: "a bot's chat", ring: '.bots-chat-under .usage-ring' });
+    // A pick changes this conversation's model through the route Chats uses (the fixture serves /api/models/choices and its catalogs).
+    const pickFrom = mark();
+    // No model chosen for this conversation yet: the button opens the model list straight away (David 2026-12-16).
+    await click('#bots-model-btn');
+    await waitFor("!!document.querySelector('.mep-pop .mep-opt:not(.mep-action)')");
+    const picked = await js("(() => { const row = [...document.querySelectorAll('.mep-pop .mep-opt:not(.mep-action):not(.cur)')][0]; const name = row.textContent.trim(); row.click(); return name; })()");
+    for (let i = 0; i < 40 && !writes.slice(pickFrom).some(w => w.path === `/api/sessions/${sid}/model` && w.method === 'POST'); i += 1) await delay(100);
+    const modelPosts = writes.slice(pickFrom).filter(w => w.path === `/api/sessions/${sid}/model` && w.method === 'POST');
+    assert.equal(modelPosts.length, 1, `picking "${picked}" posts this conversation's model once`);
+    assert.ok(JSON.parse(modelPosts[0].body).model_endpoint_id, 'and names the connection');
+    await click('#bots-model-btn');
+    await waitFor("!document.querySelector('.mep-pop:not([hidden])')");
     win.setContentSize(390, 800); await delay(500);
     await waitFor("document.querySelector('.bots-composer').dataset.form === 'phone'");
     assert.ok(await js(`document.querySelector(${q(PRIMARY)}).getBoundingClientRect().width >= 44`), 'phone targets are 44 px');
@@ -100,11 +144,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
       window.__scratchChat = await m.mountBotsChat(host, { agent, sessionId: ${q(sid)}, person: 'barrier', flushSettings: async () => ({ ok: false, error: 'Settings did not save' }) }); return true; })()`;
     await js(scratch);
     let start = mark();
-    await fill('#chat-scratch .bots-composer-input', 'blocked message');
-    await key('#chat-scratch .bots-composer-input', 'Enter');
+    await fill('#chat-scratch #chat-input', 'blocked message');
+    await key('#chat-scratch #chat-input', 'Enter');
     await waitFor("document.querySelector('#chat-scratch .bots-send-error')?.textContent.includes('Settings did not save')");
     assert.equal(sendsTo(sid, start).length, 0, 'no turn starts on unsaved settings');
-    assert.equal(await js("document.querySelector('#chat-scratch .bots-composer-input').value"), 'blocked message', 'the draft is untouched');
+    assert.equal(await js("document.querySelector('#chat-scratch #chat-input').value"), 'blocked message', 'the draft is untouched');
     await js("window.__scratchChat.dispose(); document.getElementById('chat-scratch').remove(); true");
 
     // -- Send, stream, finish ------------------------------------------------------------------------
@@ -221,8 +265,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     await js("document.dispatchEvent(new CustomEvent('kairos:bot-card')); true");
     await waitFor("document.querySelector('.bots-waiting-line').hidden === true");
     await waitFor(`document.querySelector(${q(INPUT)}).disabled === false`);
+    // 2026-12-21: a request that did not run is a line in the conversation, never a strip over the prompt bar, and it leaves with the next message.
+    const lapsedRow = `.bots-card-row[data-card-id=${q(asked.id)}]`;
+    await waitFor(`!!document.querySelector('.bots-transcript ' + ${q(lapsedRow)})`);
+    assert.equal(await js("document.querySelector('.bots-card-transcript').closest('.bots-transcript') !== null"), true, 'no strip outside the conversation');
     reply(sid, 'Next turn answer.');
+    store().session(sid).messages.at(-1).ts += 1;   // the checks' clock stands still; a real reply is later than the request
     await waitFor("!document.querySelector('.bots-live')");
+    await waitFor(`!document.querySelector(${q(lapsedRow)})`);
 
     // -- Edit makes a version; regenerate makes another answer --------------------------------------------------
     await js(`document.querySelector(${q(INPUT)}).focus()`);
@@ -321,13 +371,13 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     await waitFor("!document.querySelector('.bots-live')");
     // A picture the server cannot serve is a file chip, never a broken picture: one that is not recorded for the chat yet (its
     // message still queued, or its turn never ran) and a ".png" whose bytes are not an image. A real one stays a picture, loaded from the same route.
-    const pictures = [['harbor.png', '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa'], ['queued.png', '/chat-files/ffffffffffffffffffffffff'], ['fake.png', '/chat-files/eeeeeeeeeeeeeeeeeeeeeeee']];
+    const pictures = [['harbor.png', '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa'], ['queued.png', '/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb'], ['fake.png', '/chat-files/eeeeeeeeeeeeeeeeeeeeeeee']];
     for (const [i, [name, url]] of pictures.entries()) {
       store().root().nextUpload = { name, mime: 'image/png', url };
       await attach(name, 'png-bytes');
       await waitFor(`document.querySelectorAll('.bots-staged.ready').length === ${i + 1}`);
     }
-    demoState.staleArtifacts = ['/chat-files/ffffffffffffffffffffffff'];  // not recorded for the chat yet: the server answers 404
+    demoState.staleArtifacts = ['/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb'];  // not recorded for the chat yet: the server answers 404
     await key(INPUT, 'Enter');
     await waitFor("document.querySelectorAll('.bots-gallery-image img').length >= 1");
     const lastGallery = "[...document.querySelectorAll('.bots-gallery')].pop()";  // the message just sent; earlier ones keep their own chips
@@ -338,8 +388,22 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.equal(tiles.pictures.length, 1, 'only the real picture stays a picture tile');
     assert.ok(tiles.pictures[0].src.startsWith(`/api/chat/artifacts/content?session_id=${encodeURIComponent(sid)}&url=%2Fchat-files%2F`) && tiles.pictures[0].ok, 'it loads through the chat artifact route');
     assert.deepEqual(tiles.chips, ['fake.png', 'queued.png'], 'an unserved picture and a not-a-picture file are chips');
+    // The end of a turn draws the message again: neither file may flash up as a picture tile meanwhile.
+    await js(`(() => { const old = ${lastGallery}, log = old.closest('.bots-log'); window.__tiles = { old, flashed: [] };
+      window.__tiles.watch = new MutationObserver(() => { for (const alt of ['queued.png', 'fake.png']) if (log.querySelector('.bots-gallery-image img[alt="' + alt + '"]')) window.__tiles.flashed.push(alt); });
+      window.__tiles.watch.observe(log, { childList: true, subtree: true }); return true; })()`);
     reply(sid, 'Pictures received.');
     await waitFor("!document.querySelector('.bots-live')");
+    await waitFor(`!window.__tiles.old.isConnected && ${lastGallery}.querySelectorAll('.bots-file-name').length === 2`); await delay(300);
+    assert.deepEqual(await js('(window.__tiles.watch.disconnect(), window.__tiles.flashed)'), [], 'a file that is no picture stays a chip while its message is drawn again');
+    // Once the server has the queued one, the next time the message is drawn it is a picture.
+    demoState.staleArtifacts = undefined;
+    await js(`(${lastGallery}.dataset.before = '1', true)`);
+    await fill(INPUT, 'Try them again.'); await key(INPUT, 'Enter');
+    await waitFor("!!document.querySelector('.bots-live')"); reply(sid, 'Here they are.');
+    await waitFor("!document.querySelector('.bots-live')");
+    await waitFor(`!${lastGallery}.dataset.before && [...${lastGallery}.querySelectorAll('.bots-gallery-image img')].map(n => n.alt).join() === 'harbor.png,queued.png'`);
+    assert.deepEqual(await js(`[...${lastGallery}.querySelectorAll('.bots-file-name')].map(n => n.textContent)`), ['fake.png'], 'the file that never was a picture is still a chip');
     store().root().uploads = false;
 
     // -- Find reaches another version and lands on it --------------------------------------------------------------
@@ -379,6 +443,26 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     reply(sid, ' Finished.');
     await waitFor("!document.querySelector('.bots-live')");
 
+    // -- Opening a conversation of long replies (2026-12-22): the rows above the screen are finished after it shows --------
+    const sidLong = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Long replies' })).body.id;
+    store().seed(sidLong, Array.from({ length: 60 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: i % 2 ? `Reply ${i}. **Bold** words.\n\n- one\n- two\n\n\`\`\`js\nconst n = ${i};\n\`\`\`\n\n${'More made-up words here. '.repeat(40)}` : `Question ${i}`, ts: Date.now() / 1000 - (60 - i) * 400 })));
+    // Counted as the rows arrive, before any later frame can finish them.
+    await js(`(window.__late = null, window.__lateWatch = new MutationObserver(() => { const rows = document.querySelectorAll('.bots-log .bots-msg'); if (rows.length < 40 || window.__late) return;
+      window.__late = { waiting: document.querySelectorAll('.bots-log [data-deferred]').length, last: [...rows].slice(-10).some(r => r.querySelector('[data-deferred]')) }; }), window.__lateWatch.observe(document.body, { childList: true, subtree: true }), true)`);
+    await open(sidLong);
+    await waitFor("window.__late && document.querySelector('.bots-log').textContent.includes('Question 58')");
+    const late = await js("(window.__lateWatch.disconnect(), window.__late)");
+    assert.ok(late.waiting >= 20, `most long replies and faces above the screen wait: ${late.waiting}`);
+    assert.equal(late.last, false, 'the rows on screen are drawn whole at once');
+    await waitFor("!document.querySelector('.bots-log [data-deferred]')");
+    const settled = await js(`(() => { const s = document.querySelector('.bots-transcript'), clean = n => n.innerHTML.replace(/ajc-[\\w-]+/g, 'clip');
+      return { off: s.scrollHeight - s.scrollTop - s.clientHeight, raw: [...document.querySelectorAll('.bots-log .bots-msg-body')].filter(n => n.textContent.includes('**')).length,
+        faces: [...document.querySelectorAll('.bots-log .bots-msg-face kairos-mascot')].map(n => !!n.querySelector('svg')), shapes: new Set([...document.querySelectorAll('.bots-log .bots-msg-face kairos-mascot')].map(clean)).size }; })()`);
+    assert.ok(settled.off < 4, `it stays at the newest message while older rows are finished: ${settled.off}px away`);
+    assert.equal(settled.raw, 0, 'every reply ends as Markdown');
+    assert.ok(settled.faces.length && settled.faces.every(Boolean), 'every face ends drawn');
+    assert.equal(settled.shapes, 1, 'a face drawn later is the face drawn at once');
+
     // -- A long transcript: a window, older pages, an anchored view, a stream that does not pull you down ----------------
     sid2 = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Long' })).body.id;
     store().seed(sid2, Array.from({ length: 400 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Long message ${i}`, ts: Date.now() / 1000 - (400 - i) * 5 })));
@@ -390,7 +474,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     await waitFor("document.querySelector('.bots-log').textContent.includes('Long message 349')", 8000); // the older page loaded and its newest rows came into view
     // The one Jump to latest control (jumpLatest.js, 2026-12-17) sits beside the transcript it serves.
     await js(`(window.__botsJump = () => [...document.querySelectorAll('.jump-latest')].find(n => n.parentElement?.querySelector(':scope > .bots-transcript')), true)`);
-    await waitFor("window.__botsJump()?.dataset.shown === 'true'");
+    // It timed out here once (2026-12-22) and never again: say where the reader stood if it does.
+    await waitFor("window.__botsJump()?.dataset.shown === 'true'").catch(async error => { throw new Error(error.message + ' ' + await js(`(() => { const s = document.querySelector('.bots-transcript');
+      return JSON.stringify({ top: s.scrollTop, height: s.scrollHeight, client: s.clientHeight, page: document.visibilityState, controls: document.querySelectorAll('.jump-latest').length }); })()`)); });
     assert.equal(await js("window.__botsJump().getAttribute('aria-label')"), 'Jump to latest', 'a jump-to-latest control shows when you are away from the end');
     assert.equal(await count('.bots-jump'), 0, 'the old bots control is gone');
     // Streaming must not move a reader who scrolled up.

@@ -50,7 +50,8 @@ def _video(args, ctx):
     if args.get("video_id"):
         return video_tools._video({"video_id": args["video_id"]}, ctx)
     key = design_tools._key(ctx)
-    if not key or design_store.designs_for_chat(key) or not video_store.videos_for_chat(key):
+    from services import bot_run_made
+    if not key or design_store.designs_for_chat(key) or not (video_store.videos_for_chat(key) or bot_run_made.films(ctx)):
         return None
     return video_tools._video({}, ctx)
 
@@ -62,6 +63,12 @@ def _save_video(raw, ext, project):
     asset = video_store.add_asset(project["id"], raw, ext)
     return asset, (f"{asset} ({w}x{h}) is in video {project['id']}: set an image or split beat's image to this path "
                    "with video_edit.")
+
+
+def _own(video) -> bool:
+    """A film with its own direction (core/video_direction.py): nothing of Kairos's look goes into what is made for it."""
+    from core import video_direction
+    return bool(video) and video.get("look") == video_direction.LOOK
 
 
 def _look(data):
@@ -112,11 +119,17 @@ async def _generate(args, ctx):
     prompt = args.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Describe the picture you want.")
-    look = _look(data if data else ({"design_system": video["look"]} if video else None))
-    prompt += ". Style: " + str(look.get("imagery") or "natural photography") + ". No text, letters, logos or watermarks."
+    own = _own(video)
+    if own:
+        prompt = prompt.rstrip(" .")
+    else:
+        look = _look(data if data else ({"design_system": video["look"]} if video else None))
+        prompt += ". Style: " + str(look.get("imagery") or "natural photography")
+    prompt += ". No text, letters, logos or watermarks."
     images = await image_providers.generate(prompt, args.get("size", "square"), args.get("count", 1))
     lines = [(_save_video(raw, "png", video) if video else _save(raw, "png", data))[1] for raw in images]
-    return "\n".join(lines) + "\nWrite real alt text describing what each picture shows."
+    return "\n".join(lines) + "\nWrite real alt text describing what each picture shows." + (
+        " This film has its own direction, so no style was added: say in the prompt how a picture should look." if own else "")
 
 
 @register("image_search", ("Find openly licensed photos (Openverse, free, no key) for a design or a video. First call with query to list "
@@ -179,6 +192,10 @@ async def _pattern(args, ctx):
     if args.get("size", "landscape") not in sizes:
         raise ValueError("Choose square, landscape, portrait or wide.")
     w, h = sizes[args.get("size", "landscape")]
+    if _own(video):
+        from core import design_systems, video_direction
+        tokens = design_systems.variables(video_direction.system(video)["tokens"])
+        return _save_video(image_treatments.pattern(args.get("kind"), tokens, w, h, args.get("seed", 0), own=True), "png", video)[1]
     source = data if data else {"design_system": video["look"]}
     raw = image_treatments.pattern(args.get("kind") or _look(source).get("pattern") or "dots",
                                    design_tools._tokens(source), w, h, args.get("seed", 0))

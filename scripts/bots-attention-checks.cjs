@@ -34,7 +34,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   const original = win.getContentSize();
   const resize = size => { win.setContentSize(size[0], size[1]); return delay(450); };
 
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   let botId = '';
   const extraBots = [];
   try {
@@ -187,7 +187,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     // Several bots and kinds: the main bot, two more, and Kip (the front desk). Each row must name and draw its own sender.
     const savedLook = await js("import('/static/js/appearance.js').then(m => { const a = m.getAppearance(); return { mode: a.mode, color: a.color }; })");
     const night = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))");
-    const parchment = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
+    const parchment = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))");
     try {
       const made2 = await call('/api/agents', 'POST', { name: `Ledger ${Date.now() % 100000}` });
       const made3 = await call('/api/agents', 'POST', { name: `Scribe ${Date.now() % 100000}` });
@@ -273,6 +273,20 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
         assert.equal(await js('document.activeElement?.dataset?.id'), 'permission:look-k', 'Back returns focus to the row that was open');
       }
       await night();
+
+      // The question before shots are filmed by AI, when nobody has its chat open (core/video_filmed.py `question`): what it costs stands first, the shots' words behind Show all.
+      const filmRow = { id: 'permission:look-f', kind: 'approval', bot: kipId, subject: 'Film 2 shots with your Higgsfield account (24 credits)', at: now, status: 'open', actions: ['allow', 'deny'], background: true,
+        body: 'Higgsfield says these 2 shots cost 24 credits together.\nShot 02: 5 seconds, 16:9, filmed by Long Two: 12 credits.\nShot 03: 5 seconds, 16:9, filmed by Long Two: 12 credits.\nYour yes is for these 2 shots only, each sent once. The words of each shot go to Higgsfield.\n\nFrom the video The harbour. It is paused until you answer, for up to 1 hour; unanswered, the step does not run.',
+        whole: [{ label: 'Shot 02', value: 'A grey sea at dawn, slow push in' }, { label: 'Shot 03', value: 'Gulls over a harbour wall, handheld' }] };
+      state().items = [filmRow, ...seedItems()]; await closePanel(); await openPanel('inbox');
+      await waitFor("!!document.querySelector('.bots-attn [data-id=\"permission:look-f\"]')");
+      await capture?.('desktop-bots-inbox-film-list');
+      await click('.bots-attn [data-id="permission:look-f"]'); await waitFor("!!document.querySelector('.bots-attn .bots-attn-read')"); await delay(350);
+      const filmText = await text('.bots-attn .bots-attn-read');
+      for (const said of ['24 credits together', 'Shot 02: 5 seconds', 'only, each sent once']) assert.ok(filmText.includes(said), said);
+      await capture?.('desktop-bots-inbox-film-night'); await parchment(); await delay(400); await capture?.('desktop-bots-inbox-film-parchment'); await night();
+      await click('.bots-attn [data-action="back"]'); state().items = seedItems(); await closePanel(); await openPanel('inbox');
+      await waitRows('.bots-attn', ['item:look-q', 'permission:look-a', 'review:look-r', 'permission:look-k'], 'Needs you, without it');
 
       // Every action still works from the new detail view.
       const act = async (id, label, action, fillSelector, fillValue) => {

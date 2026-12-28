@@ -8,6 +8,7 @@ const Module = require('node:module');
 const root = path.resolve(__dirname, '..');
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const output = path.join(root, 'data', 'ui-review', 'phone-headers-' + Date.now());
+require('./run-isolation.cjs').sweepOldRuns(output);
 fs.mkdirSync(output, { recursive: true });
 
 async function main() {
@@ -15,7 +16,8 @@ async function main() {
   source = source.slice(0, source.indexOf('app.commandLine.appendSwitch'))
     // Whatever ui-smoke takes from electron (it gained nativeTheme, 9bb5d5c6): this runs under plain Node, so drop the line.
     .replace(/^const \{[^}]*\} = require\(["']electron["']\);.*$/m, '')
-    .replace("const { exitAfterFlush } = require('./electron-exit.cjs');", '');
+    // electron-exit.cjs needs electron too, whatever ui-smoke names it (2026-12-16: it became exitAfterFlush: exitNow).
+    .replace(/^const \{[^}]*\} = require\(["']\.\/electron-exit\.cjs["']\);.*$/m, '');
   const harness = new Module(path.join(__dirname, 'phone-header-fixtures.cjs'), module);
   harness.filename = path.join(__dirname, 'phone-header-fixtures.cjs');
   harness.paths = Module._nodeModulePaths(__dirname);

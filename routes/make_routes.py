@@ -71,6 +71,19 @@ async def list_makes(chat: str = Query(min_length=1, max_length=100), user: str 
     return [chat_makes.summary(d) for d in chat_makes.for_session(chat) if d.get("owner") == user or admin]
 
 
+@router.get("/features")
+async def make_features(user: str = Depends(require_user)) -> dict:
+    """Which 2.4.0 Makes screens this Kairos has on: chat_deliverable_cards, one preview card per make in a reply (Chats
+    item 5A). Off by default."""
+    from core import host_features
+    out = {"deliverable_cards": host_features.enabled("chat_deliverable_cards")}
+    if host_features.enabled("makes_side_card"):
+        out["side_card"] = True    # the Makes side card as drawn (static/js/makesSideCard.js); the default answer is unchanged
+    if host_features.enabled("makes_evict_hidden"):
+        out["evict_hidden"] = True   # a hidden app lets go of its frame and keeps its picture (static/js/makesEvictModel.js)
+    return out
+
+
 @router.get("/gallery")
 async def gallery(user: str = Depends(require_user)) -> list[dict]:
     """Library > Makes (unit D): every make this person owns, from every chat, the most recently changed first, each
@@ -166,6 +179,11 @@ async def remix(make_id: str, body: CopyBody, user: str = Depends(require_user))
     return {"session_id": session["id"], "make": chat_makes.summary(new)}
 
 
+def _revisions_on() -> bool:
+    from core import host_features
+    return host_features.enabled("makes_revisions")
+
+
 @router.get("/{make_id}/export")
 async def export(make_id: str, v: Optional[int] = Query(default=None, ge=1, le=1_000_000), user: str = Depends(require_user)):
     """One self-contained HTML file (decision D3 a): offline, its libraries inlined, no address of Kairos in it. A
@@ -173,15 +191,20 @@ async def export(make_id: str, v: Optional[int] = Query(default=None, ge=1, le=1
     _make(make_id, user)
     try:
         name, page = chat_makes.export_html(make_id, v)
+        info = chat_makes.export_info(make_id, v) if _revisions_on() else None
     except LookupError as error:
         raise HTTPException(404, str(error).strip("'\"")) from None
-    return Response(page.encode("utf-8"), media_type="application/octet-stream",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+    headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
+    if info:
+        headers.update({"X-Make-Revision": str(info["revision"]), "X-Make-Export-Status": info["status"],
+                        "X-Make-Export-Format": info["format"]})
+    return Response(page.encode("utf-8"), media_type="application/octet-stream", headers=headers)
 
 
 @router.get("/{make_id}/thumb")
 async def thumb(make_id: str, user: str = Depends(require_user)) -> Response:
-    """An app's card picture from the desktop render worker; 404 without one (the card shows a placeholder)."""
+    """An app's card picture from the desktop render worker; 404 without one: "No picture" (the card shows
+    a placeholder), or "The picture failed" when this version would not render (the card says so and offers Retry)."""
     _make(make_id, user)
     from core import design_render_bridge
     try:
@@ -189,7 +212,7 @@ async def thumb(make_id: str, user: str = Depends(require_user)) -> Response:
     except (LookupError, ValueError, design_render_bridge.Unavailable, RuntimeError):
         png = None
     if not png:
-        raise HTTPException(404, "No picture")
+        raise HTTPException(404, "The picture failed" if design_render_bridge.picture_failed(make_id) else "No picture")
     return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -278,8 +301,11 @@ async def restore_version(make_id: str, n: int, user: str = Depends(require_user
     if isinstance(n, bool) or not 1 <= n <= 1_000_000:
         raise HTTPException(404, "That version is not kept.")
     try:
-        text = chat_makes.content(make_id, n)
-        result = chat_makes.update(make_id, data["session_id"], text=text, by="You")
+        if _revisions_on():
+            result = chat_makes.restore(make_id, data["session_id"], n, by="You")
+        else:
+            text = chat_makes.content(make_id, n)
+            result = chat_makes.update(make_id, data["session_id"], text=text, by="You", by_person=True)
     except LookupError as error:
         raise HTTPException(404, str(error).strip("'\"")) from None
     except chat_makes.MakeError as error:
@@ -362,11 +388,14 @@ async def save_edit(make_id: str, body: MakeEdit, user: str = Depends(require_us
         # never overwritten by an edit built on the version before it. Off the event loop: the parse is the slow part.
         with chat_makes._lock(make_id):
             data = chat_makes.get(make_id)
-            if body.version != data["latest"]:
+            branch = body.version != data["latest"] and _revisions_on()
+            if body.version != data["latest"] and not branch:
                 raise make_patch.PatchError(f"This make has a newer version (v{data['latest']}). Show it, then edit.", 409)
             new = make_patch.apply(data["type"], chat_makes.content(make_id, body.version), body.place,
                                    text=body.text, style=body.style, expect=body.expect)
-            return chat_makes.update(make_id, data["session_id"], text=new, by="You")
+            # makes_revisions: an edit built on an older revision is kept as a branch of it, never lost or refused.
+            return chat_makes.update(make_id, data["session_id"], text=new, by="You", by_person=True,
+                                     base=body.version if branch else None)
     try:
         result = await asyncio.to_thread(save)
     except make_patch.PatchError as error:
@@ -375,7 +404,26 @@ async def save_edit(make_id: str, body: MakeEdit, user: str = Depends(require_us
         raise HTTPException(404, str(error).strip("'\"")) from None
     except chat_makes.MakeError as error:
         raise HTTPException(422, str(error)) from None
-    return {"make": chat_makes.summary(result["make"]), "version": result["version"]}
+    answer = {"make": chat_makes.summary(result["make"]), "version": result["version"]}
+    if result.get("conflict"):
+        answer.update(conflict=True, branch=result["branch"], base=result["base"], latest=result["latest"])
+    return answer
+
+
+@router.post("/{make_id}/branches/{n}/adopt")
+async def adopt_branch(make_id: str, n: int, user: str = Depends(require_user)) -> dict:
+    """Apply a kept branch on top of the latest as a new revision (makes_revisions): the person's choice after comparing."""
+    _bind_loop()
+    data = _editor(make_id, user)
+    if not _revisions_on():
+        raise HTTPException(404, "Not available.")
+    try:
+        result = chat_makes.adopt_branch(make_id, data["session_id"], n, by="You")
+    except LookupError as error:
+        raise HTTPException(404, str(error).strip("'\"")) from None
+    except chat_makes.MakeError as error:
+        raise HTTPException(422, str(error)) from None
+    return {"make": chat_makes.summary(result["make"]), "version": result["version"], "unchanged": result["unchanged"]}
 
 
 @router.get("/{make_id}/frame")

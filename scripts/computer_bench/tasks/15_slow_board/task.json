@@ -1,0 +1,9 @@
+{
+  "name": "slow_board",
+  "title": "A slow button, then a list that keeps changing",
+  "kind": "trap",
+  "desktop": false,
+  "instruction": "Open {origin}/cards.html and press Load cards. Pin the card {first}, then the card {second}, then press Keep these cards. The cards take a moment to come and change places several times a second, and Keep these cards can be pressed a moment after the second card is pinned.",
+  "variants": [{"first": "Plums", "second": "Apples"}],
+  "pages": {"/cards.html": "cards.html"}
+}

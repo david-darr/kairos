@@ -36,7 +36,8 @@ const MEASURE = `(scopeSelector => {
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, report = false }) => {
   const found = [];
   const q = JSON.stringify;
-  const restore = await isolateBotsCheck({ js, demoState });
+  // The pages before 2.4.0 (bots_redesign, on by default since 2026-12-23); bots-phone24-checks.cjs holds the 2.4.0 pages to the same.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   const check = async (where, scope) => {
     await delay(300);
     const problems = await js(`${MEASURE}(${q(scope)})`);

@@ -19,7 +19,7 @@ and why, for Settings > Models and voice > Speech and voice.
 import logging
 import threading
 
-from core import kokoro_g2p, onnx_providers, speech_optional
+from core import engine_idle, kokoro_g2p, onnx_providers, speech_optional
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ SAMPLE_RATE = 24000
 DEFAULT_VOICE = "af_heart"
 MAX_TEXT = 1600
 
+USE = engine_idle.Use()
 _lock = threading.Lock()
 _run_lock = threading.Lock()      # DirectML sessions take one Run at a time (its documented limit)
 _engine = None
@@ -53,6 +54,19 @@ def reset(forget_failures: bool = False) -> None:
         _provider = None
         if forget_failures:
             _failed.clear()
+
+
+def idle() -> bool:
+    return _engine is not None and USE.idle()
+
+
+def release_idle() -> bool:
+    """Give the model back when nobody has used it lately (core/engine_idle.py). The phonemizer stays: it frees little
+    and Pronunciations uses it too. What failed on the graphics card stays remembered."""
+    def drop():
+        global _engine, _provider
+        _engine = _provider = None
+    return _engine is not None and USE.release(drop, _lock)
 
 
 def _open(provider: str):
@@ -103,6 +117,7 @@ def ready() -> tuple[bool, str | None]:
 def _get_engine():
     global _engine, _provider
     with _lock:
+        USE.touch()
         if _engine is not None:
             return _engine
         if ENGINE_FACTORY is not None:
@@ -170,6 +185,21 @@ def voices() -> list[dict]:
     return [{"id": v, "name": v} for v in names]
 
 
+def voice_names() -> list[str]:
+    """The voice ids in the downloaded file, best first, without loading the model."""
+    if not ready()[0]:
+        return []
+    if ENGINE_FACTORY is not None:
+        return [v["id"] for v in voices()]
+    import numpy as np
+    try:
+        with np.load(speech_optional.path_of(NAME, 1), allow_pickle=False) as packed:
+            return sorted(packed.files, key=lambda v: (v != DEFAULT_VOICE, v))
+    except Exception:
+        logger.exception("kokoro: could not read its voices")
+        return []
+
+
 def warm() -> bool:
     """Load the model and voices and render one short phrase, so a call's first sentence does not pay the load and
     onnxruntime's first-run setup (a first sentence took about 3 s after a 2 s load on David's machine, against about a quarter second warm).
@@ -194,8 +224,11 @@ def synthesize(text: str, voice: str, speed: float = 1.0) -> bytes:
         raise KokoroUnavailable("That text cannot be spoken.")
     import numpy as np
     try:
-        wanted = voice if voice and voice != "default" else DEFAULT_VOICE
-        samples, rate = _render(text, wanted, max(.5, min(2., float(speed))))
+        from core import pocket_voice
+        # A Kairos voice (Eve) is not one of Kokoro's: whoever still asks for it hears the standard voice, not an error.
+        wanted = voice if voice and voice != "default" and voice not in pocket_voice.VOICE_IDS else DEFAULT_VOICE
+        with USE:
+            samples, rate = _render(text, wanted, max(.5, min(2., float(speed))))
     except Exception as e:
         logger.exception("kokoro: synthesis failed")
         raise KokoroUnavailable("Kokoro could not speak. Check its download and the selected voice.") from e

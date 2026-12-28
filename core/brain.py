@@ -14,6 +14,7 @@ vault notes by default. No separate memory-store API needed for the core
 mechanism, same as how the real JARVIS (voice-line/brain.py) works today.
 """
 import asyncio
+import functools
 import hashlib
 import json
 import logging
@@ -39,8 +40,8 @@ from core import accounts, chat_tasks, claude_cli, cli_env, custom_tabs, hive_mi
 from core.constants import DATA_DIR, REPO_CODE_DIRS, repo_code_grants
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
-from core.turn_taint import TurnTaint
-from core import bot_tool_catalog, connector_accounts, connector_modes, make_drafts, tool_access
+from core.turn_taint import OWN_WORDS_TOOLS, TurnTaint
+from core import app_spend, app_views, bot_tool_catalog, claude_app_results, connector_accounts, connector_modes, make_drafts, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -75,6 +76,18 @@ def _declared_tool_seconds(name, tool_input):
     return value / 1000
 
 
+_AT_LIMIT = re.compile(r"\byou[\u2019']ve (?:hit|reached) your\b[^\n]*?\blimit\b|usage limit reached|\bout of (?:extra )?usage\b", re.I)
+
+
+def _limit_words(why: str, status, rejected: bool) -> str:
+    """Our own words for a turn Claude Code ended at a limit, "" for any other end (AR66). They are what a retry after the reset
+    goes by (services/task_recovery.py, core/bot_routine_runner.py, services/agent_handoff.py); the provider's text stays out.
+    A 429 alone may be over in a minute, so it is the account's limit only when Claude Code also said the account was refused."""
+    if _AT_LIMIT.search(why) or (status == 429 and rejected):
+        return "usage limit reached"
+    return "too many requests" if status == 429 or runs.error_class(why) == "rate_limit" else ""
+
+
 def _tool_window(declared):
     """How long an open shell call may keep the turn quiet: its declared limit plus the margin, capped."""
     return min(declared + TOOL_WAIT_MARGIN_SECONDS, TOOL_WAIT_CEILING_SECONDS)
@@ -97,6 +110,9 @@ def _restart_tool_clocks(tool_limits, now):
 
 
 FOLLOWUP_GRACE_SECONDS = 15
+# Claude Code's own timers live in its process and end with it: the tool that sets one, and how long one can last
+# (a repeating job ends by itself after a week, a wake-up comes within the hour).
+OWN_TIMERS = {"CronCreate": 8 * 86400, "ScheduleWakeup": 2 * 3600}
 # A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
 # 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
 # verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
@@ -117,6 +133,12 @@ def connector_named(server: str, allowed) -> bool:
     return bool(server) and connector_key(server) in {connector_key(a) for a in (allowed or []) if connector_key(a)}
 
 
+async def _as_written(text: str):
+    """A turn that holds other people's words or this chat's earlier messages, for Claude Code to read as they are: it opens
+    no file named in them and runs no command. What the person types alone keeps both."""
+    yield {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "client_composed": True}
+
+
 def mcp_server(tool_name: str, known=()) -> str:
     """The server part of an MCP tool name ("mcp__<server>__<tool>"). A server's own name may hold "__" (a connector
     called "Some  Connector" becomes "Some__Connector"), so splitting at the first "__" cut it wrongly. A server Kairos
@@ -126,8 +148,15 @@ def mcp_server(tool_name: str, known=()) -> str:
     name = str(tool_name or "")
     if not name.startswith("mcp__"):
         return ""
+    # A connector added in Kairos keeps its own name ("My Server") as its server key, while Claude Code names its tools
+    # with anything outside letters, digits, _ and - made "_" (integrations.claude_tool_name): "mcp__My_Server__x".
+    # With connector_space_names on, a known server matches on that spelling too (2.4.0, a user's field report).
+    from core import host_features
+    spaced = host_features.enabled("connector_space_names")
     for server in sorted((k for k in known if k), key=len, reverse=True):
         if name.startswith(f"mcp__{server}__"):
+            return server
+        if spaced and name.startswith(f"mcp__{re.sub(r'[^a-zA-Z0-9_-]', '_', server)}__"):
             return server
     rest = name[len("mcp__"):]
     cut = rest.rfind("__")
@@ -203,6 +232,31 @@ def _untrusted_claude_read_path(path: str, cwd: str) -> bool:
 def _agent_addendum(agent_prompt: str) -> str:
     """A chat with one of the person's agents (services/agent_service.py)."""
     return f"\n\n{agent_prompt}" if agent_prompt else ""
+
+
+
+def _standing_rules(session_id) -> str:
+    """The chat owner's standing rules and corrections (services/standing_rules.py, host feature standing_rules)."""
+    from services import standing_rules
+    return standing_rules.for_session(session_id) if session_id else ""
+
+def _keeps_refusals(check):
+    """A call Kairos refuses never ran. Its id is kept: the refusal comes back in the stream as an error, as a server's
+    own words do, and only those mark the turn. The text cannot tell them apart, since a server can write anything."""
+    @functools.wraps(check)
+    async def checked(self, what, given, context):      # (name, arguments, context) or, for the hook, (input, call id, context)
+        if not isinstance(given, str) and getattr(self, "_app_results", None) is not None:
+            self._app_results.asking(getattr(context, "tool_use_id", None))
+        answer = await check(self, what, given, context)
+        behavior = (answer.get("hookSpecificOutput") or {}).get("permissionDecision") if isinstance(answer, dict) else answer.behavior
+        call = given if isinstance(given, str) else getattr(context, "tool_use_id", None)
+        if behavior == "deny" and call:
+            self._refused_calls.add(call)
+        apps = getattr(self, "_app_results", None)
+        if apps is not None and call and (behavior == "deny" or not isinstance(given, str)):
+            apps.answered(call, behavior != "deny")
+        return answer
+    return checked
 
 
 class Brain:
@@ -325,15 +379,31 @@ class Brain:
         self._allowances: dict = {}
         # tool_use_ids of connector calls the owner allowed from the Inbox in the tool hook (one card per call).
         self._connector_approved: set = set()
+        self._refused_calls: set = set()   # _keeps_refusals
+        self._app_results = claude_app_results.Watcher(self)   # what Claude Code's own connector calls returned
         self._client: ClaudeSDKClient | None = None
-        self.turn_taint = TurnTaint()
+        self.turn_taint = TurnTaint(session_id=session_id)
         self.pending_reference_taint = False
+        self.replays_history = False   # the next turn carries earlier messages of the chat (chat_service._prime_with_history)
         self._background = set()
         self._known_background = set()
         self._pending_followups = {}
         self._pending_notifications = set()
+        # What came from outside, over all of the connection's messages (_outside_reads): a background helper reads between
+        # turns and across them, and its report is read later than what it read.
+        self._outside_calls: dict[str, str] = {}      # open call of an outside reader -> what it reads
+        self._kairos_calls: set[str] = set()          # which of them are Kairos's own tools
+        self._settings_reads: set[str] = set()        # which of those are the two settings tools (core/turn_taint.py OwnText)
+        self._helper_parents: dict[str, str] = {}     # a helper's own helper -> the helper that started it
+        self._helper_reads: dict[str, str] = {}       # helper (its Agent call) -> what it read from outside
+        self._helper_tasks: dict[str, str] = {}       # background task -> its Agent call
+        self._outside_reports: list[str] = []         # reports waiting to be read whose helper read outside content
+        self._reports_in_turn: list[str] = []         # the same, come in during a turn: read there, or in a turn of its own
+        self._turn_over = 0.0                         # monotonic; when the last turn ended
         self._idle = None
         self._self_turn = False
+        self.last_used: float | None = None     # monotonic; services/chat_idle_close.py
+        self.timer_until = 0.0      # until when a timer Claude Code set for itself (OWN_TIMERS) may still go off
         self._self_turn_done = asyncio.Event()
         self._self_turn_done.set()
         self._followup_changed = asyncio.Event()
@@ -444,11 +514,74 @@ class Brain:
             # shell: Kairos's own tools (account-scoped) stay, Claude's built-in ones go.
             disabled = [*disabled, *MACHINE_TOOLS]
             allowed_tools = [t for t in allowed_tools if t not in MACHINE_TOOLS]
+        if app_spend.enabled():     # what may be paid for is asked each time: a pre-approved tool never reaches _permission
+            records = integrations._load()      # once for all of them: this runs before every message
+            allowed_tools = [t for t in allowed_tools if not self._app_spends(t, records)]
         if self.read_only:
             disabled = [*disabled, 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell']
             allowed_tools = [t for t in allowed_tools if tool_registry.read_tool(t)]
             mcp_servers = {}  # Unknown third-party tools have no proven read effect.
         return disabled, allowed_tools, mcp_servers
+
+    def _app_of(self, tool_name: str, records: Optional[dict] = None) -> tuple:
+        """(the connector behind a Claude tool name or None, its server's name, the tool's own name); no server for a tool of
+        Kairos's own or a bot's proxy, which core/mcp_bridge.py judges."""
+        if not tool_name.startswith("mcp__") or tool_name.startswith((bot_tool_catalog.HIVE_PREFIX, bot_tool_catalog.PROXY_PREFIX)):
+            return None, "", ""
+        item, tool = claude_app_results.registered(tool_name, self.integration_ids, records)
+        return item, item["name"] if item else tool_name[5:].partition("__")[0], tool
+
+    def _app_spends(self, tool_name: str, records: Optional[dict] = None) -> bool:
+        """What Kairos's own record says; of a claude.ai connector it has none, so that may always be paid for. A tool that carries out
+        what its call names is not approved beforehand either: each call is looked at."""
+        item, server, tool = self._app_of(tool_name, records)
+        return bool(server) and (app_spend.spends(item, tool) or app_spend.names_another(item, tool))
+
+    TURNED_OFF = "Not run: that operation is turned off in Settings > Connectors."
+
+    def _named_mode(self, tool_name: str, args) -> Optional[str]:
+        """Ask or Off of the tool that this call names in its arguments (core/connector_modes.py `named_mode`)."""
+        if "execute" not in tool_name:      # this runs before every tool: nothing is read for the others
+            return None
+        item, _, tool = self._app_of(tool_name)
+        return connector_modes.named_mode(item, tool, args) if item and (item.get("enabled", True) or self._handed(tool_name)) else None
+
+    async def _app_may_spend(self, tool_name: str, args: Optional[dict] = None) -> bool:
+        """The same with what Claude Code lists of a claude.ai connector now. What cannot be told is asked about."""
+        try:
+            item, server, tool = self._app_of(tool_name)
+            if not server or item:
+                return bool(server) and app_spend.spends(item, tool, arguments=args or {})
+            return app_spend.spends(app_spend.far_app(server, await self._far_tools(tool_name)), tool, arguments=args or {})
+        except Exception:
+            logger.exception("could not tell whether an app's tool is paid for")
+            return tool_name.startswith("mcp__")
+
+    async def _costs_now(self, asked: Optional[dict], tool_name: str, args: dict) -> bool:
+        """After a yes: the call may cost by what is known now, and the card did not say so. That yes does not cover it."""
+        return app_spend.enabled() and not (asked and asked["paid"]) and await self._app_may_spend(tool_name, args)
+
+    async def _far_tools(self, tool_name: str) -> Optional[list]:
+        return await self._app_results.tools_beside(tool_name) if getattr(self, "_app_results", None) is not None else None
+
+    async def _app_question(self, tool_name: str, args: dict) -> Optional[dict]:
+        """What the person must be asked before this connector call of Claude Code's (core/app_spend.py), or None. A claude.ai
+        connector's sign-in is Claude Code's alone, so its price cannot be read: the question says it is unknown."""
+        if not app_spend.enabled():
+            return None
+        item, server, tool = self._app_of(tool_name)
+        if not server:
+            return None
+        config = far = None
+        if item:
+            await mcp_oauth.refresh_due([item["id"]])
+            config = integrations.list_mcp_servers_runtime([item["id"]]).get(item["name"])
+        else:
+            far = app_spend.far_app(server, await self._far_tools(tool_name))
+        hidden = integrations.hidden_tools().get(server, set()) if item else set()
+        asked = await app_spend.question(item=item or far, server=server, tool=tool, tool_name=tool_name, arguments=args,
+                                         session_id=self.session_id, config=config, allowed=lambda name: name not in hidden)
+        return {**asked, "item": item, "server": server, "tool": tool, "config": config} if asked else None
 
     def _bot_scope(self):
         from services import bot_grants
@@ -496,11 +629,14 @@ class Brain:
         """What Kairos appends to Claude Code's own system prompt (also measured for the context readout)."""
         return (system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id))
                 + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)
-                + connector_accounts.prompt_note(self.integration_ids) + system_prompt.reply_guidance(self.reply_style))
+                + connector_accounts.prompt_note(self.integration_ids) + system_prompt.reply_guidance(self.reply_style)
+                + _standing_rules(self.session_id))
 
     def _options(self) -> ClaudeAgentOptions:
         disabled, allowed_tools, mcp_servers = self._tool_config()
         self.tool_fingerprint = self._fingerprint(disabled, allowed_tools, mcp_servers)
+        # Whose sign-ins this connection carries: Claude Code keeps them until the chat connects again.
+        self._signed_in_as = {ident: app_spend.account_of(item) for ident, item in integrations._load().items()}
         # Shared memory + cross-session awareness (David's ask 2026-08-31):
         # Claude already has native file-tool access to the vault (its own
         # cwd below) — the only real gap is cross-session search, added
@@ -508,7 +644,7 @@ class Brain:
         if self.agent_id and bot_tool_catalog.PROXY_SERVER in mcp_servers:
             self._revoke_proxy()
             self._proxy_token = tool_access.issue_proxy(self.session_id, self.is_admin, self.agent_id, self.model,
-                                                        self.integration_ids)
+                                                        self.integration_ids, turn=self.turn_taint)
             mcp_servers = {**mcp_servers, bot_tool_catalog.PROXY_SERVER: {
                 **mcp_servers[bot_tool_catalog.PROXY_SERVER],
                 "env": {"JARVIS_TOOL_TOKEN": self._proxy_token, "JARVIS_API_BASE": local_api_base()}}}
@@ -533,6 +669,8 @@ class Brain:
         env = cli_env.homes(self.cli_account)
         if self.auto_compact_window:
             env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(self.auto_compact_window)
+        if app_views.enabled():   # Claude Code tells servers that an app's page can be shown, and keeps page-only tools from the model
+            env["CLAUDE_CODE_MCP_APPS_HOST"] = "1"
 
         return ClaudeAgentOptions(
             cli_path=claude_cli.preferred_cli_path(),
@@ -605,27 +743,38 @@ class Brain:
         source = "agent" if self.agent_id else "chat" if self.session_id else "task"
         return {"source": source, "session_id": self.session_id, "agent_id": self.agent_id, "model": self.model or "claude"}
 
+    @_keeps_refusals
     async def _hook_before_tool(self, input_data, tool_use_id, context):
         if self.read_only and not self._plan_tool(input_data.get('tool_name', '')):
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': 'Forge Plan mode is read-only.'}}
+        named = self._named_mode(input_data.get('tool_name', ''), input_data.get('tool_input'))
+        if named == connector_modes.OFF:
+            return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                    'permissionDecisionReason': self.TURNED_OFF}}
         refusal = (self._unattended_refusal(input_data.get('tool_name', ''))
                    or self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
                    or self._recipient_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {}))
+        if not refusal:
+            refusal = await self._send_rules_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
         if not refusal and self._connector_needs_ok(input_data.get('tool_name', '')):
             refusal = await self._connector_ok(input_data.get('tool_name', ''), input_data.get('tool_input') or {},
                                                tool_use_id)
         if refusal:
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': refusal}}
+        self._own_tool_ran(input_data.get('tool_name', ''))     # now too: one that fails reaches no after-tool hook
         from services.hook_service import hook_service
         try:
             reason = await hook_service.before_tool(input_data.get("tool_name", ""), input_data.get("tool_input") or {},
                                                     **self._hook_context())
         except Exception:
             logger.exception("hooks: before-tool check failed; the tool goes ahead")
-            return {}
+            reason = None       # what may be paid for is still asked about
         if not reason:
+            if tool_use_id not in self._connector_approved and (named or app_spend.enabled() and await self._app_may_spend(input_data.get("tool_name", ""), input_data.get("tool_input"))):
+                # A rule in Claude Code's own settings must not stand in for this question: it goes to _permission.
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}
             return {}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": f"Blocked by a hook: {reason}"}}
@@ -641,6 +790,11 @@ class Brain:
             return float(bot_policy.UNATTENDED_WAIT_SECONDS + 120)
         return None
 
+    def _handed(self, tool_name: str) -> bool:
+        """Whether this tool is of a server Kairos gave this connection, not of one in Claude Code's own settings."""
+        from core import integrations
+        return any(tool_name.startswith(integrations.claude_tool_name(name, "")) for name in self._explicit_servers)
+
     def _connector_needs_ok(self, tool_name: str) -> bool:
         """A named connector's call in a plain task that is not plainly a read: it waits for the owner (review M2)."""
         if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__") or tool_name.count("__") < 2:
@@ -653,13 +807,33 @@ class Brain:
     async def _connector_ok(self, tool_name: str, args: dict, tool_use_id) -> Optional[str]:
         """Ask the owner in the Inbox (task surface, always asked: no saved rule stands in). None when allowed."""
         server = mcp_server(tool_name, self._explicit_servers)
+        args, turn = args if isinstance(args, dict) else {}, runs.of_session(self.session_id)
+        ours = self._handed(tool_name) and connector_modes.claude_mode(tool_name, self.integration_ids) is not None
+        asked = await self._app_question(tool_name, args)
+        if self._out_already(asked, args) or self._not_ours_now(asked):
+            return self._not_ours_now(asked) or app_spend.RUNNING
         decision = await permissions.decide(
-            surface=self.surface, tool=tool_name, arguments=args if isinstance(args, dict) else {},
+            surface=self.surface, tool=tool_name, arguments=args,
             title=f"Let this scheduled task use {server}: {mcp_tool(tool_name, server)}",
-            description="A connector step that may send, share, post or change something outside Kairos.",
-            is_admin=self.is_admin, force_prompt=True)
+            description="\n".join(filter(None, ((asked or {}).get("hold"), "A connector step that may send, share, post or change something outside Kairos."))),
+            is_admin=self.is_admin, force_prompt=True, **({"shown": asked["shown"], "bot_context": {"hold": asked["hold"], "about": asked["account"]}} if asked else {}))
         if decision.behavior != "allow":
             return decision.reason or f"{tool_name} was not approved."
+        if asked and not await app_spend.still_true(asked, config=asked["config"], tool=asked["tool"], arguments=args, item=asked["item"]):
+            permissions.hand_back(decision)
+            return f"{tool_name} did not run: the price changed while the question waited. Ask again."
+        if await self._costs_now(asked, tool_name, args):
+            permissions.hand_back(decision)
+            return app_spend.COSTS_NOW
+        mode = connector_modes.claude_mode(tool_name, self.integration_ids, arguments=args, handed=self._explicit_servers)
+        if mode == connector_modes.OFF or ours and mode is None:
+            return self.TURNED_OFF      # or its app removed, while the question waited in the Inbox
+        if asked and not app_spend.still_wanted(self.session_id, turn):
+            return app_spend.STOPPED
+        if self._out_already(asked, args) or self._not_ours_now(asked):
+            permissions.hand_back(decision)
+            return self._not_ours_now(asked) or app_spend.RUNNING
+        self._paid_call_leaves(asked, args, tool_use_id)
         if tool_use_id:
             self._connector_approved.add(tool_use_id)
         return None
@@ -678,6 +852,18 @@ class Brain:
         except safety_controls.Blocked as problem:
             return str(problem)
         return None
+
+    async def _send_rules_refusal(self, tool_name: str, args: dict) -> Optional[str]:
+        """The hard send rules (core/send_rules.py) for a connector call that the SDK may run without asking: refused
+        here, and counted once it passes (the same send judged again at the gate counts once)."""
+        if not tool_name.startswith("mcp__") or tool_name.startswith("mcp__hive_mind__") or not isinstance(args, dict):
+            return None
+        from core import send_rules
+        if not send_rules.any_on():
+            return None
+        surface = self.surface
+        held = await send_rules.refusal(surface, tool_name, args, agent_id=self.agent_id)
+        return held or send_rules.after_allow(surface, tool_name, args, agent_id=self.agent_id)
 
     def _owner_user(self) -> Optional[str]:
         from core import task_scope
@@ -717,9 +903,18 @@ class Brain:
             return None
         from services import bot_grants
         result = bot_grants.verdict(self._bot_scope(), tool_name, args)
-        return None if result.allowed else result.reason
+        if not result.allowed:
+            return result.reason
+        from core import chat_bot   # answering in an ordinary chat, it keeps to that chat's project; reads count
+        return chat_bot.scope_denial(self.agent_id, self.session_id, tool_name.removeprefix(bot_tool_catalog.HIVE_PREFIX), args)
+
+    def _own_tool_ran(self, name: str) -> None:
+        from core import repeat_reads
+        repeat_reads.own_tool_ran(self.turn_taint, name)
+        tool_access.own_tool_ran(getattr(self, "_proxy_token", None), name)
 
     async def _hook_after_tool(self, input_data, tool_use_id, context):
+        self._own_tool_ran(input_data.get("tool_name", ""))
         held = self._allowances.pop(tool_use_id, None) if self.agent_id and tool_use_id else None
         if self.agent_id:
             from core import bot_policy
@@ -734,6 +929,7 @@ class Brain:
             logger.exception("hooks: after-tool notice failed")
         return {}
 
+    @_keeps_refusals
     async def _permission(self, tool_name: str, arguments: dict, context):
         """Ask the person, using the SDK's own idea of what a grant covers.
 
@@ -792,29 +988,92 @@ class Brain:
         use_id = getattr(context, "tool_use_id", None)
         # A connector tool's mode from the Connectors page (core/connector_modes.py): Off refuses, Ask always asks, Allowed
         # runs without asking in a chat the person is in. A bot's tools come through its proxy, judged by its grants.
-        connector_mode = None if self.agent_id else connector_modes.claude_mode(
-            tool_name, self.integration_ids, self.turn_taint.tainted)
-        decision = await permissions.decide(
-            surface=self.surface,
-            tool=tool_name,
-            arguments=args,
-            is_admin=self.is_admin,
-            target=rule_content or permissions.derive_target(tool_name, arguments),
-            agent_id=self.agent_id,
-            title=getattr(context, "title", None) or getattr(context, "display_name", None) or tool_name,
-            description=getattr(context, "description", None) or getattr(context, "decision_reason", None) or "",
-            force_prompt=force_prompt, connector_mode=connector_mode,
-            bot_context=({"provider": "claude", "invocation_id": use_id, "cwd": self.cwd_override or self.vault_dir,
-                          "outer": tool_name.startswith(bot_tool_catalog.HIVE_PREFIX)} if self.agent_id else None),
-        )
+        mode_now = lambda: None if self.agent_id else connector_modes.claude_mode(  # noqa: E731
+            tool_name, self.integration_ids, self.turn_taint.tainted, args, self._explicit_servers)
+        connector_mode, ours = None, self._handed(tool_name) and mode_now() is not None
+        described = getattr(context, "description", None) or getattr(context, "decision_reason", None) or ""
+        asked, turn = None, runs.of_session(self.session_id)
+        for turn_round in range(app_spend.ROUNDS + 1):
+            if turn_round and ours and mode_now() is None:
+                return PermissionResultDeny(message=self.TURNED_OFF, interrupt=False)      # its app was removed while an earlier question waited
+            connector_mode = connector_modes.stricter(connector_mode, mode_now())       # what was set while an earlier question waited counts too
+            asked = await self._app_question(tool_name, args) if connector_mode != connector_modes.OFF else None
+            if self._out_already(asked, args) or self._not_ours_now(asked):
+                return PermissionResultDeny(message=self._not_ours_now(asked) or app_spend.RUNNING, interrupt=False)
+            if asked and turn_round == app_spend.ROUNDS:
+                return PermissionResultDeny(message=f"Not run: {asked['server']} keeps naming another price than the one that was shown.", interrupt=False)
+            decision = await permissions.decide(
+                surface=self.surface,
+                tool=tool_name,
+                arguments=args,
+                is_admin=self.is_admin,
+                target=rule_content or permissions.derive_target(tool_name, arguments),
+                agent_id=self.agent_id,
+                title=getattr(context, "title", None) or getattr(context, "display_name", None) or tool_name,
+                description="\n".join(filter(None, ((asked or {}).get("hold"), described))),
+                force_prompt=force_prompt or bool(asked), connector_mode="ask" if asked and not self.agent_id else connector_mode,
+                bot_context=({"provider": "claude", "invocation_id": use_id, "cwd": self.cwd_override or self.vault_dir,
+                              "outer": tool_name.startswith(bot_tool_catalog.HIVE_PREFIX),
+                              "tainted": bool(self.turn_taint.tainted), **({"hold": asked["hold"], "about": asked["account"]} if asked else {})} if self.agent_id
+                             else {"hold": asked["hold"], "about": asked["account"]} if asked else None),
+                **({"shown": asked["shown"], "choices": app_spend.CHOICES} if asked else {}),
+            )
+            if decision.behavior == "allow" and await self._costs_now(asked, tool_name, args):
+                permissions.finish_bot_call(decision, self.agent_id, app_spend.COSTS_NOW)
+                permissions.hand_back(decision)
+                continue
+            if decision.behavior != "allow" or asked is None or await app_spend.still_true(
+                    asked, config=asked["config"], tool=asked["tool"], arguments=args, item=asked["item"]):
+                break
+            permissions.finish_bot_call(decision, self.agent_id, "Not run: the price changed while the question waited.")
+            permissions.hand_back(decision)
+        else:
+            return PermissionResultDeny(message=app_spend.COSTS_NOW, interrupt=False)
+        if decision.behavior == "allow" and asked and not app_spend.still_wanted(self.session_id, turn):
+            permissions.finish_bot_call(decision, self.agent_id, app_spend.STOPPED)
+            return PermissionResultDeny(message=app_spend.STOPPED, interrupt=False)
+        if decision.behavior == "allow" and (mode_now() == connector_modes.OFF or ours and mode_now() is None):      # or its app was removed
+            permissions.finish_bot_call(decision, self.agent_id, self.TURNED_OFF)
+            return PermissionResultDeny(message=self.TURNED_OFF, interrupt=False)
+        if decision.behavior == "allow" and self._not_ours_now(asked):
+            permissions.finish_bot_call(decision, self.agent_id, self._not_ours_now(asked))
+            permissions.hand_back(decision)
+            return PermissionResultDeny(message=self._not_ours_now(asked), interrupt=False)
+        if decision.behavior == "allow" and self._out_already(asked, args):
+            permissions.finish_bot_call(decision, self.agent_id, app_spend.RUNNING)
+            permissions.hand_back(decision)
+            return PermissionResultDeny(message=app_spend.RUNNING, interrupt=False)
         if decision.behavior == "allow":
             if decision.invocation_id and use_id:
                 # This call took a unit of the daily send allowance; the after-tool hook settles it.
                 self._allowances[use_id] = (decision.owner, decision.invocation_id)
+            self._paid_call_leaves(asked, args, use_id)
             return PermissionResultAllow()
         # The reason goes into the transcript, so the model is told it was
         # refused and why rather than silently failing or trying again.
         return PermissionResultDeny(message=decision.reason, interrupt=False)
+
+    def _not_ours_now(self, asked: Optional[dict]) -> str:
+        """Why a paid call may not go out over this connection: it carries another sign-in than the app has now, so another
+        account would pay than the one the person was asked about. "" when it may. The next message connects the chat again."""
+        ident = ((asked or {}).get("item") or {}).get("id")
+        if not ident:
+            return ""
+        now, carried = integrations.get_integration(ident), getattr(self, "_signed_in_as", None)
+        if app_spend.same_account(asked, now) and (carried is None or carried.get(ident) == app_spend.account_of(now)):
+            return ""
+        return (f"Not run: the sign-in to {asked['server']} changed while this chat was working, so another account might have paid. "
+                "Nothing was sent. The chat uses the new sign-in from the person's next message on: say so, and ask for it again then.")
+
+    @staticmethod
+    def _out_already(asked: Optional[dict], args: dict) -> bool:
+        """The very same paid request is out: asked before the person, and again after their yes (two windows, two yeses)."""
+        return bool(asked and asked["paid"] and app_spend.running(asked["server"], asked["tool"], args, (asked["item"] or {}).get("id")))
+
+    def _paid_call_leaves(self, asked: Optional[dict], args: dict, call_id) -> None:
+        """A paid call of Claude Code's goes out now: written down until its answer passes by (core/claude_app_results.py)."""
+        if asked and asked["paid"] and call_id and getattr(self, "_app_results", None) is not None:
+            self._app_results.paid(call_id, asked["server"], asked["tool"], args, (asked["item"] or {}).get("id"), app_spend.told(asked))
 
     async def _ask_person(self, arguments):
         arguments = arguments if isinstance(arguments, dict) else {}
@@ -903,23 +1162,106 @@ class Brain:
             raise RuntimeError("Brain.connect() must be called before run_turn_stream().")
 
         self.turn_taint.reset()
-        if self.pending_reference_taint:
+        if getattr(self, "_proxy_token", None):
+            tool_access.new_turn(self._proxy_token)
+        outside = bool(self.pending_reference_taint)
+        if outside:
             self.turn_taint.mark(self.pending_reference_taint if isinstance(self.pending_reference_taint, str)
                                  else "selected reference")
             self.pending_reference_taint = False
+        # A report nobody has answered yet can only reach the model with this message. One that came in during a turn was
+        # read there once Claude Code had the time to start a turn of its own for it and did not.
+        self._read_reports(time.monotonic() - self._turn_over < FOLLOWUP_GRACE_SECONDS)
+        if not (self._background or self._pending_notifications or self._pending_followups):
+            self._forget_helpers()
         self.context_report = None
-        await self._client.query(user_text)
+        replay, self.replays_history = getattr(self, "replays_history", False), False
+        await self._client.query(_as_written(user_text) if outside or replay else user_text)
 
-        async for item in self._message_events(self._client.receive_response().__aiter__()):
-            yield item
+        try:
+            async for item in self._message_events(self._client.receive_response().__aiter__()):
+                yield item
+        finally:
+            self._turn_over = time.monotonic()
         listen_for_compaction = self.compact_handler and hasattr(self._client, "receive_messages")
         if listen_for_compaction or self._background or self._pending_followups or self._pending_notifications:
             self._idle = asyncio.create_task(self._between_turns())
 
-    def _observe(self, message):
+    def _outside_reads(self, message) -> list[str]:
+        """What this message brings in from outside. Claude's native WebFetch and WebSearch, file reads and connected MCP
+        servers do not all pass through Kairos's own tool registry, so tool requests are paired with their results and only
+        returned content counts. A helper's is kept under the helper as well, for the turn that reads its report."""
+        content, found = getattr(message, "content", None), []
+        parent = getattr(message, "parent_tool_use_id", None)
+        for block in content if isinstance(content, list) else ():
+            kind = type(block).__name__
+            if kind in ("ToolUseBlock", "ServerToolUseBlock"):
+                call, name = getattr(block, "id", None), getattr(block, "name", "") or ""
+                if not call:
+                    continue
+                if parent:
+                    self._helper_parents[call] = parent
+                if name.startswith("mcp__"):
+                    self._outside_calls[call] = "MCP output"
+                    if name.startswith("mcp__hive_mind__"):
+                        self._kairos_calls.add(call)
+                        if name.removeprefix("mcp__hive_mind__") in OWN_WORDS_TOOLS:
+                            self._settings_reads.add(call)
+                elif name in ("WebFetch", "WebSearch"):
+                    self._outside_calls[call] = "web content"
+                elif name == "Read":
+                    given = getattr(block, "input", {}) or {}
+                    path = given.get("file_path") or given.get("path")
+                    if isinstance(path, str) and _untrusted_claude_read_path(path, self.cwd_override or self.vault_dir):
+                        self._outside_calls[call] = "file content"
+            elif kind in ("ToolResultBlock", "ServerToolResultBlock"):
+                call = getattr(block, "tool_use_id", None)
+                source = self._outside_calls.pop(call, None)
+                # The settings tools alone, and only an answer they vouched for (core/turn_taint.py OwnText).
+                own = call in self._settings_reads and self.turn_taint.take_own_answer()
+                self._settings_reads.discard(call)
+                refused = call in self._refused_calls
+                self._refused_calls.discard(call)
+                # An outside reader's error can carry the other side's words too. A file that could not be read is told in
+                # Claude Code's own, and so is a call one of Kairos's own tools could not take (one that ran marks the turn
+                # itself, core/hive_mind_server.py).
+                nothing_read = getattr(block, "is_error", False) and (refused or source == "file content" or call in self._kairos_calls)
+                self._kairos_calls.discard(call)
+                if not source or own or nothing_read:
+                    continue
+                found.append(source)
+                helper, seen = parent, set()
+                while helper and helper not in seen:
+                    seen.add(helper)
+                    self._helper_reads[helper] = source
+                    helper = self._helper_parents.get(helper)
+        return found
+
+    def _read_reports(self, also_in_turn: bool = True) -> None:
+        """The turn that starts now reads the helpers' waiting reports."""
+        for source in [*self._outside_reports, *(self._reports_in_turn if also_in_turn else ())]:
+            self.turn_taint.mark(source)
+        self._outside_reports.clear()
+        self._reports_in_turn.clear()
+
+    def _forget_helpers(self) -> None:
+        for kept in (self._outside_calls, self._kairos_calls, self._settings_reads, self._refused_calls, self._helper_parents,
+                     self._helper_reads, self._helper_tasks):
+            kept.clear()
+
+    def _observe(self, message) -> list[str]:
+        """Keep up with one message, in a turn or between turns. Returns what it brings in from outside."""
+        found = self._outside_reads(message)
+        content = getattr(message, "content", None)
+        for block in content if isinstance(content, list) else ():
+            if getattr(block, "name", None) in OWN_TIMERS:
+                self.timer_until = max(self.timer_until, time.time() + OWN_TIMERS[block.name])
         data = getattr(message, 'data', {}) or {}
         ident = getattr(message, 'task_id', data.get('task_id'))
         ident = 'claude:' + str(ident) if self.session_id and ident else ident
+        call = getattr(message, 'tool_use_id', None) or data.get('tool_use_id')
+        if type(message).__name__ == 'TaskStartedMessage' and ident and call:
+            self._helper_tasks[ident] = call
         if type(message).__name__ == 'TaskUpdatedMessage' and ident in self._known_background:
             if (getattr(message, 'patch', data.get('patch', {})) or {}).get('status') in ('completed', 'failed', 'stopped', 'killed'):
                 self._pending_notifications.add(ident)
@@ -931,6 +1273,11 @@ class Brain:
             # Completion queues a CLI-owned turn even when its init has not
             # reached the transport yet. Drain its Result before a new query.
             self._pending_followups[ident] = time.monotonic()
+            call = self._helper_tasks.pop(ident, None) or call
+            # A report that names no helper counts as any helper's that read outside content.
+            read = self._helper_reads.get(call) if call else next(iter(self._helper_reads.values()), None)
+            if read:
+                self._outside_reports.append(read)
             self._followup_changed.set()
             self._self_turn_done.clear()
         if self.session_id:
@@ -946,6 +1293,7 @@ class Brain:
         self._known_background.update(self._background)
         if not (self._self_turn or self._pending_notifications or self._pending_followups):
             self._self_turn_done.set()
+        return found
 
     async def _between_turns(self):
         iterator = self._client.receive_messages().__aiter__()
@@ -959,6 +1307,7 @@ class Brain:
                         type(message).__name__ in ('AssistantMessage', 'UserMessage', 'StreamEvent')):
                     self._self_turn = True
                     self._self_turn_done.clear()
+                    self._read_reports()
                     if self.session_id:
                         permissions.begin_background(self.surface)
                     # One CLI turn can answer several completed tasks. New
@@ -985,6 +1334,7 @@ class Brain:
                         if self.session_id:
                             permissions.end_background(self.surface)
                         self._self_turn = False
+                        self._turn_over = time.monotonic()
                         self._self_turn_done.set()
                         self._followup_changed.set()
                 else:
@@ -1057,8 +1407,8 @@ class Brain:
         drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
         tool_round = False
         used_tools = False
+        rejected = False     # whether Claude Code said the account is at its limit
         answered_by = None   # the model the CLI says answered (AssistantMessage.model), for pricing
-        untrusted_tool_ids: dict[str, str] = {}
         open_tools: set[str] = set()
         tool_limits: dict[str, list] = {}   # open shell calls -> [window, deadline], see _silence_left
         pending_next = None
@@ -1087,7 +1437,11 @@ class Brain:
                 except asyncio.TimeoutError:
                     raise RuntimeError("Claude Code timed out waiting for a response")
 
-                self._observe(message)
+                # The rest of this turn asks first. A helper's report may come in now or start a turn of its own: both count.
+                for source in [*self._observe(message), *self._outside_reports]:
+                    self.turn_taint.mark(source)
+                self._reports_in_turn += self._outside_reports
+                self._outside_reports.clear()
                 if (tool_round and type(message).__name__ == "TaskStartedMessage"
                         and (getattr(message, "data", None) or {}).get("is_backgrounded")):
                     # A background launch can hand back control before a tool-result
@@ -1163,11 +1517,8 @@ class Brain:
                             streamed_blocks[index] = streamed_blocks.get(index, "") + chunk
                             has_text = True
                             yield runs.text(chunk)
-                # Claude's native WebFetch/WebSearch, file reads, and connected
-                # MCP servers do not all pass through JARVIS's own tool registry.
-                # Pair tool requests with their results so only returned content
-                # taints the rest of this turn.
                 main_message = not getattr(message, "parent_tool_use_id", None)
+                self._app_results.saw(message)
                 for block in getattr(message, "content", ()) or ():
                     block_type = type(block).__name__
                     if isinstance(block, TextBlock) and isinstance(message, AssistantMessage) and main_message:
@@ -1190,16 +1541,8 @@ class Brain:
                             if declared:
                                 window = _tool_window(declared)
                                 tool_limits[block_id] = [window, time.monotonic() + window]
+                            self._app_results.started(block_id, name, tool_input)
                             yield runs.tool_started(block_id, name, tool_input)
-                        if block_id and name.startswith("mcp__"):
-                            untrusted_tool_ids[block_id] = "MCP output"
-                        elif block_id and name in ("WebFetch", "WebSearch"):
-                            untrusted_tool_ids[block_id] = "web content"
-                        elif block_id and name == "Read":
-                            path = tool_input.get("file_path") or tool_input.get("path")
-                            if isinstance(path, str) and _untrusted_claude_read_path(
-                                    path, self.cwd_override or self.vault_dir):
-                                untrusted_tool_ids[block_id] = "file content"
                     elif block_type in ("ToolResultBlock", "ServerToolResultBlock"):
                         tool_use_id = getattr(block, "tool_use_id", None)
                         if main_message and tool_round and ("finish", tool_use_id) not in streamed_tool_edges:
@@ -1209,12 +1552,10 @@ class Brain:
                             if isinstance(message, UserMessage):
                                 streamed_blocks.clear()
                                 streamed_tool_edges.clear()
-                        source = untrusted_tool_ids.pop(tool_use_id, None)
-                        if source and not getattr(block, "is_error", False):
-                            self.turn_taint.mark(source)
                         tool_limits.pop(tool_use_id, None)
                         if tool_use_id in open_tools:
                             open_tools.discard(tool_use_id)
+                            self._app_results.finished(tool_use_id, block, message)
                             yield runs.tool_finished(tool_use_id, not getattr(block, "is_error", False),
                                                      getattr(block, "content", ""))
                 if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
@@ -1238,6 +1579,7 @@ class Brain:
                 if type(message).__name__ == "RateLimitEvent":
                     quota = runs.claude_quota(message)
                     if quota:
+                        rejected = quota["status"] == "rejected"
                         yield runs.event(runs.EventKind.QUOTA, **quota)
                 if isinstance(message, ResultMessage):
                     self.last_usage = requests.get(last_main_request)
@@ -1263,10 +1605,12 @@ class Brain:
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
                         # The result text says why. It is kept in the error only for a prompt that
-                        # did not fit, so the chat can tell the person to compact (chat_service.user_error_message).
+                        # did not fit, so the chat can tell the person to compact (chat_service.user_error_message);
+                        # a limit is named in words of our own.
                         why = message.result if isinstance(message.result, str) else ""
                         raise RuntimeError("Claude Code reported an unsuccessful turn"
-                                           + (f": {why[:300]}" if runs.error_class(why) == "overflow" else ""))
+                                           + (f": {why[:300]}" if runs.error_class(why) == "overflow" else
+                                              f": {limit}" if (limit := _limit_words(why, message.api_error_status, rejected)) else ""))
                     if tool_round and end_segment():
                         yield runs.interim()
                     elif not has_text and not used_tools and message.result:
@@ -1322,6 +1666,7 @@ class Brain:
         await self._client.query("/compact")
         notice = usage = None
         async for message in self._client.receive_response():
+            self._observe(message)      # a background helper goes on meanwhile
             if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
                 notice = self._compaction_notice(message)
             if isinstance(message, ResultMessage):
@@ -1349,11 +1694,13 @@ class Brain:
 
     def _revoke_proxy(self) -> None:
         if self._proxy_token:
-            tool_access.revoke(self._proxy_token)
+            tool_access.end_proxy(self._proxy_token)
             self._proxy_token = None
 
     async def disconnect(self) -> None:
         self._revoke_proxy()
+        if getattr(self, "_app_results", None) is not None:
+            self._app_results.unanswered()
         if self._idle and self._idle is not asyncio.current_task():
             self._idle.cancel()
         await self.settle_background()
@@ -1361,6 +1708,9 @@ class Brain:
         self._pending_notifications.clear()
         self._known_background.clear()
         self._background.clear()
+        self._forget_helpers()
+        self._outside_reports.clear()
+        self._reports_in_turn.clear()
         chat_tasks.end_source(self.session_id, 'claude', 'The Claude Code session closed')
         if self._client is not None:
             await self._client.disconnect()

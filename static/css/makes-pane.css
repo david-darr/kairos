@@ -64,7 +64,7 @@
 
 /* The make picker: this chat's makes. */
 .kairos-redesign .makes-pane .makes-picker-btn {
-  display: inline-flex; align-items: center; gap: 5px; height: 36px; box-sizing: border-box; padding: 0 9px 0 11px; border: 1px solid var(--rd-line-strong);
+  display: inline-flex; align-items: center; gap: 5px; height: 36px; box-sizing: border-box; padding: 0 11px; border: 1px solid var(--rd-line-strong);
   border-radius: var(--rd-radius-pill); background: var(--rd-glass-tint); color: var(--rd-ink); font: 500 13px/1 var(--rd-font-ui); cursor: pointer;
   -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
 }
@@ -229,10 +229,11 @@
     position: fixed; inset: var(--window-controls-h, 0px) 0 0 0; top: var(--window-controls-h, 0px); width: 100%; padding: 0; border: 0; border-radius: 0;
     background: var(--rd-ground); box-shadow: none;
   }
-  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel::before { display: none; }
-  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .makes-head { display: none; }
-  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .artifact-preview { margin: 0; border-radius: 0; }
-  .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .artifact-toolbar { padding: 0 12px 8px; }
+  /* Beside other panes the document stands in their stack, which wears .artifact-panel in its place (chatPaneStack.js). */
+  .kairos-redesign .makes-pane.artifact-viewer:is(.artifact-panel, .chat-pane-stack *)::before { display: none; }
+  .kairos-redesign .makes-pane.artifact-viewer:is(.artifact-panel, .chat-pane-stack *) .makes-head { display: none; }
+  .kairos-redesign .makes-pane.artifact-viewer:is(.artifact-panel, .chat-pane-stack *) .artifact-preview { margin: 0; border-radius: 0; }
+  .kairos-redesign .makes-pane.artifact-viewer:is(.artifact-panel, .chat-pane-stack *) .artifact-toolbar { padding: 0 12px 8px; }
 
   .kairos-redesign .makes-phone-bar {
     display: flex; flex-direction: column; gap: 8px; flex: none; order: -1; box-sizing: border-box; min-width: 0;
@@ -254,7 +255,7 @@
   }
   .kairos-redesign .makes-phone-btn svg { width: 20px; height: 20px; }
   .kairos-redesign .makes-phone-title {
-    display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 8px 0 14px; border: 0;
+    display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 14px; border: 0;
     border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink); font: 600 14px/1.2 var(--rd-font-ui); text-align: left;
   }
   .kairos-redesign button.makes-phone-title { cursor: pointer; }

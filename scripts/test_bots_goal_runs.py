@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bots_chat_harness import OWNER, Harness  # noqa: E402
+from core import runs  # noqa: E402
 from services import bot_chat_service as service, bot_goal_runs as goals, chat_live  # noqa: E402
 
 
@@ -161,6 +162,29 @@ class GoalRunTests(GoalCase):
         goal = self.goal()
         self.assertEqual((goal["status"], goal["turn"]), ("failed", 3), "the step was tried twice")
         self.assertEqual(len(self.h.prompts), 3)
+
+    async def test_a_failed_step_that_may_have_acted_outside_is_not_started_again(self):
+        """It could post, send or hand on the same thing twice (F176). One that only read is tried again as before."""
+        original = self.h.brain.events
+        for name, again in (("Read", True), ("mcp__linkedin__create_post", False)):
+            with self.subTest(name):
+                sid, prompts = self.h.thread(self.bot, name), []
+                self.h.replies[:] = ["first " + line("continue", "[late] second")] + (["second " + line("completed", "", "done")] if again else [])
+
+                async def stops_late(prompt, stream=True):
+                    prompts.append(prompt)
+                    if len(prompts) == 2:
+                        yield runs.tool_started("1", name, {"text": "Lantern is out."})
+                        raise RuntimeError("provider down")
+                    async for item in original(prompt, stream):
+                        yield item
+
+                self.h.brain.events = stops_late
+                await self.h.send(sid, "announce it", mode="goal")
+                await self.h.idle()
+                goal = goals.current(sid)
+                self.assertEqual((goal["status"], len(prompts)), ("completed", 3) if again else ("failed", 2))
+                self.assertEqual("It had already used: create post." in goal["detail"], not again)
 
     async def test_a_transient_failure_that_clears_on_retry_carries_on(self):
         self.h.replies.append("first " + line("continue", "[fail-once] second"))

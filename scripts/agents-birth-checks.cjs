@@ -26,7 +26,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
   const setAdvanced = on => js(`import('/static/js/botsUi.js').then(m => { m.setAdvanced(${on}); return true; })`);
   const store = () => chatBackend.latest;
 
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, liveHoldIds: undefined, sessionFields: { ...(demoState.sessionFields || {}) } });
+  // The create dialog before 2.4.0 (bots_redesign, on by default since 2026-12-23); bots-make24-checks.cjs holds the New bot page.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined, liveHoldIds: undefined, sessionFields: { ...(demoState.sessionFields || {}) } });
   const botsToRemove = [];
   try {
     demoState.botsLive = true;
@@ -42,8 +43,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.simple')`);
     await capture?.('desktop-bots-birth-dialog');
-    assert.equal(await js(`document.querySelectorAll('${dialog} .blp-swatch').length`), 6, 'creation leads with the six Kip colours');
-    assert.ok(await js(`!!document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar')`), 'creation shows a Kip face');
+    // 2026-12-18, Codex's Kip and bot looks (8d9acf40): the dialog leads with the Kip preview and "Edit look"; the six
+    // colours (and every other part) are in the shared look editor it opens (botsLookDialog.js), saved only by Save look.
+    assert.ok(await js(`!!document.querySelector('${dialog} .kb-mini kairos-mascot svg.ajar')`), 'creation shows a Kip face');
+    await click(`${dialog} .kb-mini .kb-edit`);
+    await waitFor("!!document.querySelector('dialog.kb-look[open] .kb-swatch')");
+    assert.equal(await js("document.querySelectorAll('dialog.kb-look .kb-swatch').length"), 6, 'creation leads with the six Kip colours');
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-footer button')].find(b => b.textContent === 'Cancel').click()");
+    await waitFor("!document.querySelector('dialog.kb-look')");
+    assert.ok(await js(`!!document.querySelector('${dialog}')`), 'closing the look editor keeps the creation dialog');
     await pressEscape();
     await waitFor(`!document.querySelector('${dialog}')`);
     assert.equal(creates(mark).length, 0, 'an untouched Escape creates nothing');
@@ -95,15 +103,34 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     await select(`${dialog} select[aria-label="Model version"]`, 'workspace-large');
     await select(`${dialog} select[aria-label="Reasoning"]`, 'high');
     assert.ok(await js(`document.querySelector('${dialog} .agent-model-summary').textContent.includes('Claude · Workspace Large · high')`), 'the summary shows connection, version and effort');
-    const firstFace = await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`);
-    for (const [key, value] of [['shape', 'tall'], ['body', '#D99A92'], ['accessory', 'scarf']]) await click(`${dialog} [aria-label="Kip ${key}"] [data-value="${value}"]`);
-    assert.notEqual(await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`), firstFace, 'the picker updates the live preview');
-    assert.equal(await js(`document.querySelectorAll('${dialog} [aria-label="Kip body"] [role=radio]').length`), 6, 'the six pastels');
-    await js(`(() => { const pick = document.querySelector('${dialog} [aria-label="Kip shape"] [aria-checked=true]'); pick.focus(); pick.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })); })()`);
-    assert.equal(await js(`document.querySelector('${dialog} [aria-label="Kip shape"] [aria-checked=true]').dataset.value`), 'squircle', 'arrow keys move the radio choice');
-    const before = await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`);
-    await click(`${dialog} .blp-shuffle`);
-    assert.notEqual(await js(`(() => { const s = document.querySelector('${dialog} .blp-face kairos-mascot svg.ajar'); return s.dataset.shape + '|' + s.dataset.acc + '|' + s.querySelector('.aj-body').innerHTML.length + '|' + getComputedStyle(s).getPropertyValue('--m-body'); })()`), before, 'Shuffle changes the face');
+    // 2026-12-18 (8d9acf40): the look is picked in the shared look editor ("Edit look"): its tiles and swatches are buttons
+    // (data-kb), its tabs move with the arrow keys, Shuffle is in its footer, and Save look hands the look to the draft.
+    const spec = scope => `JSON.parse(document.querySelector(${q(scope)} + ' kairos-mascot')?.getAttribute('spec') || 'null')`;
+    const look = `${dialog} .kb-mini`, editor = 'dialog.kb-look .kb-canvas';
+    const firstSpec = await js(spec(look));
+    await click(`${dialog} .kb-mini .kb-edit`);
+    await waitFor("!!document.querySelector('dialog.kb-look[open] .kb-swatch')");
+    const tab = name => js(`[...document.querySelectorAll('dialog.kb-look .kb-tab')].find(b => b.textContent === ${q(name)}).click()`);
+    await click('dialog.kb-look [data-kb="shape-tall"]');
+    await click('dialog.kb-look [data-kb="color-d99a92"]');
+    await tab('Extras');
+    await waitFor("!!document.querySelector('dialog.kb-look [data-kb=\"extra-scarf\"]')");
+    await click('dialog.kb-look [data-kb="extra-scarf"]');
+    assert.deepEqual(await js(`(() => { const s = ${spec(editor)}; return [s.shape, s.color, s.extra]; })()`), ['tall', '#D99A92', 'scarf'], 'the editor updates the live preview');
+    assert.equal(await js(`(() => { const s = document.querySelector('${editor} kairos-mascot svg.ajar'); return s && s.dataset.shape + '|' + s.dataset.extra; })()`), 'tall|scarf', 'and draws it');
+    await tab('Body');
+    assert.equal(await js("document.querySelectorAll('dialog.kb-look .kb-swatch').length"), 6, 'the six pastels');
+    await js("(() => { const t = document.querySelector('dialog.kb-look .kb-tab[aria-selected=true]'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); })()");
+    assert.equal(await js("document.querySelector('dialog.kb-look .kb-tab[aria-selected=true]').textContent"), 'Style', 'arrow keys move the tab choice');
+    assert.equal(await js("document.activeElement.textContent"), 'Style', 'and focus goes with it');
+    const before = JSON.stringify(await js(spec(editor)));
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-footer button')].find(b => b.textContent === 'Shuffle').click()");
+    assert.notEqual(JSON.stringify(await js(spec(editor))), before, 'Shuffle changes the face');
+    const saved = await js(spec(editor));
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-footer button')].find(b => b.textContent === 'Save look').click()");
+    await waitFor("!document.querySelector('dialog.kb-look')");
+    assert.notDeepEqual(await js(spec(look)), firstSpec, 'Save look updates the creation preview');
+    assert.equal(await js(spec(look) + '.shape'), saved.shape, 'with the saved look');
     mark = writes.length;
     await click(`${dialog} .bots-btn.primary`);
     const made = await waitCreate(mark);
@@ -112,6 +139,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     assert.equal(body.profile.soul, 'Custom standing text', 'the edited text, not the preset, is saved');
     assert.deepEqual(body.model, { endpoint_id: 'm1', model_override: 'workspace-large', model_effort: 'high' }, 'creation saves connection, version and reasoning');
     assert.ok(body.profile.avatar && body.profile.avatar.character, 'creation persists the picker look');
+    assert.equal(body.profile.avatar.shape, saved.shape, 'the look saved in the editor (2026-12-18)');
     await waitFor(`!document.querySelector('${dialog}')`);
     const bot = demoState.botsCore.agents.find(a => a.name === botName);
     assert.ok(bot, 'the bot exists');
@@ -154,13 +182,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     store().root();
     const open = () => navigate('botsShell', { agentId: bot.id, sessionId: sid });
     const live = '.bots-live', liveBody = `${live} .bots-msg-body`;
+    // 2026-12-16: a desktop bot chat has the Chats prompt bar (#chat-input, #chat-send), not the old bot composer.
     const send = async text => {
-      await fill('.bots-composer-input', text);
-      await js("document.querySelector('.bots-composer-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
+      await fill('#chat-input', text);
+      await js("document.querySelector('#chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
       await waitFor(`!!document.querySelector('${live}')`);
     };
     await open();
-    await waitFor("!!document.querySelector('.bots-composer-input')");
+    await waitFor("!!document.querySelector('#chat-input')");
     await send('What changed today?');
     liveChunk(sid, 'A partial finding');
     await waitFor(`document.querySelector('${liveBody}')?.textContent.includes('A partial finding')`);
@@ -175,7 +204,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     await send('Stop this turn');
     liveChunk(sid, 'Saved so far');
     await waitFor(`document.querySelector('${liveBody}')?.textContent.includes('Saved so far')`);
-    await click('.bots-composer-primary');
+    await click('#chat-send');
     await waitFor(`!document.querySelector('${live}') && !!document.querySelector('.bots-quiet-row')`);
     assert.ok(await js("[...document.querySelectorAll('.bots-msg.bot')].some(n => n.textContent.includes('Saved so far'))"), 'Stop keeps what streamed');
     assert.equal(await js("!!document.querySelector('.msg-cursor')"), false);
@@ -184,8 +213,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     // 9. A disabled bot can still be spoken to.
     demoState.botsCore.agents.find(a => a.id === bot.id).enabled = false;
     await navigate('home'); await open();
-    await waitFor("!!document.querySelector('.bots-composer-input')");
-    assert.equal(await js("document.querySelector('.bots-composer-input').disabled"), false, 'a switched-off bot can still be talked to');
+    await waitFor("!!document.querySelector('#chat-input')");
+    assert.equal(await js("document.querySelector('#chat-input').disabled"), false, 'a switched-off bot can still be talked to');
     demoState.botsCore.agents.find(a => a.id === bot.id).enabled = true;
 
     // 10. Ordinary Chats keep their own renderer: each chunk paints at once.

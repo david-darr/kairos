@@ -12,6 +12,7 @@ from unittest.mock import patch, AsyncMock
 DATA=tempfile.TemporaryDirectory(prefix='kairos-dialogue-',ignore_cleanup_errors=True)
 os.environ['JARVIS_DATA_DIR']=DATA.name
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 from fastapi import FastAPI, HTTPException
 import httpx
 from core.session_manager import session_manager
@@ -106,6 +107,28 @@ class Calls(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):calls.require(self.record['id'],'other')
         with self.assertRaises(HTTPException):calls.require('../../outside','david')
         with self.assertRaises(HTTPException):calls.stop_work(self.record,'someone-elses-task')
+
+    async def test_whose_job_the_work_asked_for_is(self):
+        """The person's, also when it has to wait; on a call a bot started, only once they have said something."""
+        from core import job_origin
+        from services.task_service import task_service
+        for name,ring,said,theirs in (('their call',False,False,True),('it rang them',True,False,False),('they answered',True,True,True)):
+            self.record['messages']=[{'role':'assistant','content':'Hello, the report is late.'}]+([{'role':'user','content':'Yes, do it.'}] if said else [])
+            if ring:self.record['opening']='The report is late.'
+            else:self.record.pop('opening',None)
+            future=asyncio.create_task(asyncio.sleep(0))
+            with self.subTest(name),patch.object(calls.task_scheduler,'start_in_background',return_value=future):
+                job=calls.delegate(self.record,'Report','Write the report',name)
+                self.assertIs(job_origin.of_task(job['task_id']),theirs)
+                self.assertIs('by_hand_on' in task_service.claim_next_card(source='voice_call',card_id=job['task_id']),theirs)
+            await future
+        session_manager.create_session()
+        with patch.object(calls.chat_live,'start',return_value={'turn_id':'t'}) as start,patch.object(calls,'_watch_chat_turn',AsyncMock()),\
+                patch('services.chat_bot_service.before_call_work'):
+            for ring,theirs in ((False,True),(True,False)):
+                self.record.update(messages=[],opening='Late.' if ring else '')
+                calls._delegate_to_chat(self.record,'Report','Write it','chat-'+str(ring))
+                self.assertIs(start.call_args.kwargs['persons_job'],theirs)
 
     async def test_delegation_reuses_strong_agent_and_existing_task_scheduler(self):
         future=asyncio.create_task(asyncio.sleep(0))
@@ -445,8 +468,32 @@ class CliConversations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(said,'Sure. One idea.');self.assertEqual(spoke,'Hi. ')
         codex_args,agy_args=launched[0][0],launched[1][0]
         self.assertIn('read-only',codex_args);self.assertIn('--ephemeral',codex_args);self.assertIn('approval_policy="never"',codex_args)
-        self.assertEqual(agy_args[agy_args.index('--mode')+1],'plan');self.assertIn('--sandbox',agy_args)
+        for off in ('features.shell_tool=false','features.unified_exec=false','features.view_image=false','web_search="disabled"'):self.assertIn(off,codex_args)
+        from core import antigravity_frames
+        self.assertEqual(agy_args[agy_args.index('--agent')+1],antigravity_frames.AGENT);self.assertIn('--sandbox',agy_args)
+        self.assertIn('command(*)',agy_args[agy_args.index('--settings')+1])
         for _args,kwargs,proc in launched:
             self.assertNotIn('JARVIS_TOOL_TOKEN',kwargs['env']);self.assertIn(b'Name a cafe',proc.written);self.assertIn(b'RULES',proc.written)
+
+    async def test_an_antigravity_turn_ends_at_the_first_tool_it_reaches_for(self):
+        from core import cli_dialogue, codex_frames, antigravity_cli
+        ended=[]
+        steps=[{'event':'step_update','step_update':{'step_type':'tool','tool_name':'web_fetch','tool_info':{'parameters':{'Url':'http://x'}}}},
+               {'event':'step_update','step_update':{'step_type':'agent_response','text_delta':'What I found.'}},{'event':'result','result':{'status':'SUCCESS'}}]
+        class Proc:
+            returncode=None
+            def __init__(self):self.lines=[json.dumps(s).encode()+b'\n' for s in steps];self.stdin=self;self.stdout=self
+            def write(self,data):pass
+            async def drain(self):pass
+            def close(self):pass
+            async def readline(self):return self.lines.pop(0) if self.lines else b''
+            async def wait(self):return 0
+        async def spawn(*args,**kwargs):return Proc()
+        async def end(proc):ended.append(proc);proc.returncode=1
+        said=[]
+        with patch.object(antigravity_cli,'find_antigravity',return_value='agy'),patch('asyncio.create_subprocess_exec',spawn),patch.object(cli_dialogue,'_kill',end):
+            with self.assertRaises(ValueError):
+                async for text in cli_dialogue.ProcessConversation({'id':'a','kind':'antigravity_cli','model':''},None).stream([{'role':'user','content':'Hi'}]):said.append(text)
+        self.assertEqual((said,len(ended)),([],1))
 
 if __name__=='__main__':unittest.main()

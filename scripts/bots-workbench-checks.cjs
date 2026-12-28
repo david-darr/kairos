@@ -4,7 +4,7 @@ const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, writes, capture }) => {
   const q = JSON.stringify;
-  const restore = await isolateBotsCheck({ js, demoState }, { botsWorkbench: { bots: {}, profiles: [], settings: { max_running: 2, idle_minutes: 10 }, counter: 0, log: [] } });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsWorkbench: { bots: {}, profiles: [], settings: { max_running: 2, idle_minutes: 10 }, counter: 0, log: [] } });
   const originalSize = win.getContentSize();
   const preferences = await js(`Object.fromEntries([${q('kairos:bots-workbench-width')}].map(k => [k, localStorage.getItem(k)]))`);
   let botId, sid;

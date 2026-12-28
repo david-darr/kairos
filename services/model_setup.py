@@ -19,7 +19,6 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 from urllib.parse import urlsplit
 import uuid
@@ -29,6 +28,7 @@ import httpx
 import claude_agent_sdk
 
 from core import antigravity_cli, claude_cli, cli_env, model_discovery, model_endpoints, permissions
+from core.atomic_io import temp_beside
 from core.codex_cli import find_codex, managed_bin
 from core.providers import openai_compatible
 from services.forge_apps import child_env, command_args, resolve_command, CHOICES
@@ -227,8 +227,9 @@ def _write_binary(data):
     target = folder / ('codex.exe' if platform.system() == 'Windows' else 'codex')
     pending = None
     try:
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
-            pending = Path(stream.name)
+        handle, pending = temp_beside(target, suffix=".tmp")
+        pending = Path(pending)
+        with os.fdopen(handle, "wb") as stream:
             stream.write(data)
         if platform.system() != 'Windows':
             pending.chmod(0o755)

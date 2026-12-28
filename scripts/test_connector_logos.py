@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from core import connector_products  # noqa: E402
+from core import connector_products, integrations  # noqa: E402
 
 VENDOR = ROOT / "static" / "vendor" / "simple-icons"
 SOURCE = (ROOT / "static" / "js" / "connectorIcons.js").read_text(encoding="utf-8")
@@ -36,7 +36,7 @@ NAMED = ["Gmail", "Google Drive", "Google Calendar", "Google Docs", "Google Shee
 
 def known_products():
     ids = {s["id"] for s in connector_products.catalog()} | set(connector_products.COLORS) | set(connector_products.CLAUDE_AI.values())
-    ids |= set(connector_products._PRODUCTS) | set(NAMED)
+    ids |= set(connector_products._PRODUCTS) | set(NAMED) | {integrations.HIGGSFIELD["id"]}      # in the catalog only while its switch is on
     ids |= {p.stem for p in (ROOT / "core" / "connectors" / "platforms").glob("*.py") if not p.stem.startswith("_")}
     return sorted(ids)
 

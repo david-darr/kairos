@@ -58,6 +58,7 @@ from core.codex_features import disabled_feature_args
 from core.custom_tabs import USER_TABS_DIR, ensure_user_tab_dirs
 from core.middleware import local_api_base
 from core.session_manager import sent_text, session_manager
+from core.turn_taint import carry_on, take_input_mark
 from core.vault import resolve_vault_dir
 from core import cli_env, projects, runs, system_prompt
 
@@ -283,6 +284,22 @@ def unattended_mcp_override(account_id, allowed) -> list[str]:
     return ["-c", "mcp_servers=" + _toml(kept)]
 
 
+
+def _standing_rules(session_id) -> str:
+    """The chat owner's standing rules and corrections (services/standing_rules.py, host feature standing_rules)."""
+    from services import standing_rules
+    return standing_rules.for_session(session_id) if session_id else ""
+
+
+class StoppedShort(RuntimeError):
+    """A resumed turn that stopped after a step that may have acted outside Kairos. Its words are the person's to read
+    (services/chat_service.py user_error_message)."""
+
+    def __init__(self, used: list[str]):
+        super().__init__("This turn stopped part-way. Kairos did not run it again, because it may already have acted. It had already used: "
+                         f"{', '.join(used[:5])}. Look at what it did, then send a message to go on.")
+
+
 class CodexBrain:
     """One CodexBrain per conversation session. Create one, call connect()
     once (a no-op — nothing to keep open between turns), then run_turn(text)/
@@ -294,6 +311,8 @@ class CodexBrain:
     unattended_turn: bool = False
     # The connectors the owner named on a plain task (core/task_scheduler.py); none by default.
     allowed_connectors: list[str] | None = None
+    # The tool token of the turn that runs now (core/tool_access.py).
+    _tool_token: str | None = None
 
     def _mcp_fence(self) -> list[str]:
         if self.agent_id or self.agent_auto or (self.session_id and not self.unattended_turn):
@@ -349,7 +368,8 @@ class CodexBrain:
         self.read_only = read_only
         # Outside content the next turn starts marked by (routines and delegated cards set it, as for Claude).
         self.pending_reference_taint = False
-        self.carried_turn_taint = False   # the brokered turn's outside-content mark, across its ask_user rounds
+        self.carried_turn_taint = False   # the turn's outside-content mark, across its ask_user rounds (core/turn_taint.py)
+        self.carried_looked_outside = False
         # What the last turn's outside-content marks were, or None when it did not report (a turn that does not
         # run through the broker). Background runs read it; None counts as tainted (core/task_scheduler.py).
         self.last_turn_taint_sources = None
@@ -576,7 +596,7 @@ class CodexBrain:
                 if self.session_id and (session_manager.get_session(self.session_id) or {}).get("codex_thread_id"):
                     session_manager.set_codex_thread_id(self.session_id, None)
             prompt = user_text
-            self.carried_turn_taint = False
+            self.carried_turn_taint = self.carried_looked_outside = False
             self.last_turn_taint_sources = None
             while not self._cancelled:
                 reply = []
@@ -622,7 +642,7 @@ class CodexBrain:
             if not self._cancelled:
                 raise
         finally:
-            self.carried_turn_taint = False
+            self.carried_turn_taint = self.carried_looked_outside = False
             await codex_questions.clear(self.session_id)
 
     def _machine_refusal(self):
@@ -654,7 +674,7 @@ class CodexBrain:
             integration_ids=self.integration_ids, read_only=self.read_only,
             agent_roots=self._agent_roots() if self.agent_auto else None, reply_style=self.reply_style,
             chat_id=self.session_id,
-        )
+        ) + _standing_rules(self.session_id)
 
     def kairos_instructions(self) -> str:
         """What Kairos tells Codex (its developer instructions), also measured for the context readout."""
@@ -702,7 +722,7 @@ class CodexBrain:
         prompt = (f"{self.agent_prompt}\n\n[Earlier conversation:]\n{history}"
                   f"\n\n[Current message:]\n{user_text}")
         self.thread_id = None
-        with tempfile.TemporaryDirectory(prefix="kairos-codex-bot-") as cwd:
+        with tempfile.TemporaryDirectory(prefix="kairos-codex-bot-", ignore_cleanup_errors=True) as cwd:
             proc = await asyncio.create_subprocess_exec(
                 *codex_app_turn.app_server_args(self._codex_path(), codex_args()), cwd=cwd,
                 env=cli_env.env_for(self.cli_account), stdin=asyncio.subprocess.PIPE,
@@ -766,6 +786,9 @@ class CodexBrain:
         # whatever was on 8420. The token is revoked when the turn ends.
         tool_token = tool_access.issue(self.session_id, self.is_admin, self.agent_id, self.model,
                                        integration_ids=self.integration_ids, read_only=self.read_only)
+        self._tool_token = tool_token
+        taint = tool_access.resolve(tool_token).turn_taint
+        take_input_mark(self, taint)
         env = cli_env.env_for(self.cli_account, {**os.environ, "JARVIS_TOOL_TOKEN": tool_token,
                                                  "JARVIS_API_BASE": local_api_base()})
 
@@ -797,6 +820,7 @@ class CodexBrain:
         finally:
             from core import chat_tasks
             chat_tasks.end_source(self.session_id, 'codex', 'Ended with the Codex turn')
+            carry_on(self, taint)
             tool_access.revoke(tool_token)
             stopped = await _kill_process_tree(proc)
             # A self-healing retry (see _consume_process) ran its own process
@@ -909,6 +933,7 @@ class CodexBrain:
         snapshot = None
         open_tools: set[str] = set()
         turn_started = False
+        steps: list = []
         async with contextlib.aclosing(
             self._process_output(proc, lambda: turn_started and not open_tools)
         ) as output:
@@ -956,12 +981,14 @@ class CodexBrain:
                             yield runs.interim()
                 elif etype in ("item.started", "item.completed") and _codex_tool(event.get("item") or {}):
                     item = event["item"]
+                    tool_access.own_tool_ran(self._tool_token, *_codex_tool(item))
                     item_id = str(item.get("id") or "")
                     if item_id not in open_tools:
                         if has_text:
                             yield runs.interim()
                         has_text = final_answer = False
                         open_tools.add(item_id)
+                        steps.append(_codex_tool(item))
                         yield runs.tool_started(item_id, *_codex_tool(item))
                     if etype == "item.completed":
                         open_tools.discard(item_id)
@@ -995,11 +1022,11 @@ class CodexBrain:
             # mentioning Codex at all.
             logger.error("codex (chat %s) turn failed: exit %s, completed=%s, reported=%r, stderr=%r",
                          self.session_id, rc, completed, failure, stderr_tail)
-        if failure and any(term in failure.lower() for term in
-                           ("429", "rate limit", "rate_limit", "too many requests")):
+        limit = runs.limit_kind(failure)
+        if limit:
             # A fresh thread cannot repair an account limit. Surface it so
             # Chat can offer an explicit different model instead.
-            raise RuntimeError("Codex rate limited this turn")
+            raise RuntimeError("Codex reached its usage limit" if limit == "usage" else "Codex rate limited this turn")
         if rc != 0:
             # Self-heal any failed resume — not just the "no rollout found"
             # case (a persisted thread_id archived/deleted/pruned on the
@@ -1011,13 +1038,20 @@ class CodexBrain:
             # this session would keep resuming the same broken id and fail
             # the same way forever. Only fires when this was actually a
             # resume attempt, so a genuinely fresh thread that fails for
-            # some other reason isn't retried into a loop.
+            # some other reason isn't retried into a loop. Nor is a turn that
+            # did more than look (F176): it had resumed, and a second time it
+            # could post, send or change the same thing twice. The next message
+            # starts a fresh thread.
             if not is_fresh_thread:
                 self.thread_id = None
                 if self.session_id:
                     session_manager.set_codex_thread_id(self.session_id, None)
                 if self._cancelled:
                     return
+                from services.task_recovery import used_beyond
+                used = used_beyond(steps)
+                if used:
+                    raise StoppedShort(used)
                 async with contextlib.aclosing(self._run_process(user_text)) as retry:
                     async for item in retry:
                         yield item

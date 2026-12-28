@@ -48,7 +48,7 @@
 .ste-right { grid-column: 5; grid-row: 1; }
 .ste-split-timeline { grid-column: 1 / -1; grid-row: 2; }
 .ste-timeline { grid-column: 1 / -1; grid-row: 3; }
-.ste-pane, .ste-centre, .ste-timeline { background: var(--bg-panel-solid); border: 1px solid var(--ste-line); border-radius: 8px; min-height: 0; overflow: hidden; }
+.ste-pane, .ste-centre, .ste-timeline { background: var(--bg-panel-solid); border: 1px solid var(--ste-line); border-radius: var(--k-r); min-height: 0; overflow: hidden; }
 .ste-pane { display: flex; flex-direction: column; }
 .ste-tabpanel { flex: 1 1 auto; overflow-y: auto; padding: 8px 10px 12px; min-height: 0; }
 .ste-tabpanel[hidden] { display: none; }
@@ -180,7 +180,7 @@
 .ste-playhead:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The shortcut sheet. */
-.ste-sheet { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel-solid); color: var(--text); padding: 16px 20px; max-width: min(560px, calc(100vw - 32px)); box-shadow: var(--shadow-lifted); }
+.ste-sheet { border: 1px solid var(--border); border-radius: var(--k-r); background: var(--bg-panel-solid); color: var(--text); padding: 16px 20px; max-width: min(560px, calc(100vw - 32px)); box-shadow: var(--shadow-lifted); }
 .ste-sheet::backdrop { background: var(--scrim); }
 .ste-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 12px 0; font-size: 12.5px; }
 .ste-sheet dt { margin: 0; }
@@ -231,11 +231,12 @@
   color: var(--text) !important; padding: 3px 6px; display: block; }
 .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell .ste-asset { border-radius: 6px !important; padding: 0; background-color: var(--surface-2) !important; }
 .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell .btn[aria-pressed="true"]:not(.primary) { background-color: var(--accent-dim) !important; color: var(--accent) !important; border-color: var(--accent) !important; }
+/* The generic sizes are the old editor's; the 2.4.0 editor (.stv-shell, studio-video.css) is sized as its boards draw it. */
 @media (min-width: 761px) {
-  .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell :is(button, .btn, [role="button"]) { min-height: 28px; padding: 3px 11px; font-size: 12px; }
+  .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell:not(.stv-shell) :is(button, .btn, [role="button"]) { min-height: 28px; padding: 3px 11px; font-size: 12px; }
   .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell :is(.ste-move .btn) { min-height: 24px; padding: 1px 7px; font-size: 11px; }
-  .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-height: 28px; padding: 4px 8px; border-radius: 8px; font-size: 12.5px; }
-  .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell input[type="range"] { min-height: 22px; padding: 0; }
+  .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell:not(.stv-shell) :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-height: 28px; padding: 4px 8px; border-radius: var(--k-r); font-size: 12.5px; }
+  .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell:not(.stv-shell) input[type="range"] { min-height: 22px; padding: 0; }
   .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell .ste-tab { min-height: 30px; }
   .kairos-redesign [data-view][data-custom-tab="true"] .ste-shell .ste-clip { min-height: 0; }
 }
@@ -329,7 +330,7 @@
 .studio-view .ste-pin { position: absolute; width: 22px; height: 22px; min-height: 22px; margin: -22px 0 0 -2px; padding: 0; border: 2px solid var(--bg-panel-solid); border-radius: 50% 50% 50% 2px;
   background: var(--accent); color: var(--bg-panel-solid); font: 600 11px/18px var(--font-mono); text-align: center; pointer-events: auto; cursor: pointer; box-shadow: 0 1px 3px rgba(var(--shade-rgb), .35); }
 .ste-pin.draft { background: var(--text); }
-.ste-pin-form { position: absolute; width: min(260px, 38%); min-width: 190px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel-solid);
+.ste-pin-form { position: absolute; width: min(260px, 38%); min-width: 190px; padding: 8px; border: 1px solid var(--border); border-radius: var(--k-r); background: var(--bg-panel-solid);
   box-shadow: var(--shadow-lifted); pointer-events: auto; cursor: default; z-index: 6; }
 .ste-pin-form textarea { width: 100%; box-sizing: border-box; }
 
@@ -341,7 +342,7 @@
 .ste-comment .btn { grid-row: 2; }
 .ste-comment .ste-comment-text { grid-column: 3; overflow-wrap: anywhere; }
 .studio-view .ste-comment-go { border: 0; background: none; padding: 0 2px; min-height: 0; font: 600 11px var(--font-mono); color: var(--accent); cursor: pointer; }
-.ste-run { border: 1px solid var(--ste-line); border-radius: 8px; padding: 6px 8px; margin: 6px 0; background: var(--bg-panel-solid); }
+.ste-run { border: 1px solid var(--ste-line); border-radius: var(--k-r); padding: 6px 8px; margin: 6px 0; background: var(--bg-panel-solid); }
 .ste-run[data-status=pending] { border-color: var(--accent); background: var(--accent-dim); }
 .ste-run[data-status=undone], .ste-run[data-status=discarded] { opacity: .7; }
 .ste-run-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
@@ -399,7 +400,7 @@
 .ste-shots-route p { margin: 2px 0 0; overflow-wrap: anywhere; }
 /* A compact card on desktop: the thumbnail beside the facts and the buttons, so a whole card shows at the default pane size. */
 .ste-shot-grid { --ste-thumb-w: 144px; display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 6px; align-items: start; }
-.ste-shot { display: grid; grid-template-columns: var(--ste-thumb-w) minmax(0, 1fr); align-items: start; background: var(--bg-panel-solid); border: 1px solid var(--ste-line); border-radius: 8px; overflow: hidden; min-width: 0; }
+.ste-shot { display: grid; grid-template-columns: var(--ste-thumb-w) minmax(0, 1fr); align-items: start; background: var(--bg-panel-solid); border: 1px solid var(--ste-line); border-radius: var(--k-r); overflow: hidden; min-width: 0; }
 .ste-shot:focus-within { border-color: var(--border-strong); }
 .ste-shot.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ste-shot.playing .ste-shot-pick { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -431,7 +432,7 @@
 }
 
 /* The workprint or master switch, and the route the chosen one takes. */
-.ste-mode { display: flex; border: 1px solid var(--ste-line); border-radius: 8px; padding: 2px; gap: 2px; margin: 6px 0 2px; }
+.ste-mode { display: flex; border: 1px solid var(--ste-line); border-radius: var(--k-r); padding: 2px; gap: 2px; margin: 6px 0 2px; }
 .ste-mode label { position: relative; flex: 1 1 0; display: grid; gap: 0; align-content: center; min-height: 28px; padding: 3px 10px; border-radius: 6px; cursor: pointer; color: var(--text-dim); min-width: 0; }
 .ste-mode-name { font-size: 12px; font-weight: 600; }
 .ste-mode label small { font-size: 10.5px; color: var(--text-faint); }

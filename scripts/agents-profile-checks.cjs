@@ -62,7 +62,10 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     await capture?.('desktop-bots-profile-panel');
     await pressEscape();
     await waitFor(`!document.querySelector('${panel}')`);
-    assert.ok(await js("document.activeElement?.classList.contains('bots-hero-more') || document.activeElement === document.body"), 'focus returns to the header when the panel closes');
+    // The new Bots pages (on by default since 2026-12-23) give the header's More button their own class. Focus on the page
+    // itself no longer passes: someone on the keyboard would start again from the top.
+    const focused = await js("(() => { const n = document.activeElement, r = n.getBoundingClientRect(); return { more: n.matches('.bv-top .bv-tools button[aria-label=More]'), seen: r.width > 0 && r.height > 0, html: n.outerHTML.slice(0, 160) }; })()");
+    assert.ok(focused.more && focused.seen, 'focus returns to the header\'s More button when the panel closes: ' + focused.html);
     await openPanelFor(bot.id);
 
     // 2. A Memory draft survives a real poll, keeps focus and caret, and is saved only by choice.
@@ -100,10 +103,21 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     // 4. Identity: the look saves; field limits are in place.
     await openSection('identity');
     await waitFor(`!!document.querySelector('${card('identity')} .bots-avatar-editor')`);
+    // 2026-12-18, Codex's Kip and bot looks (8d9acf40): the inline Kip look picker became an "Edit look" button that
+    // opens the shared look editor (botsLookDialog.js); the accessory is its Extras tab and is saved by Save look as the
+    // v4 spec's `extra` (no v3 `acc`).
     mark = writes.length;
-    await click(`${card('identity')} [aria-label="Kip accessory"] [data-value=quill]`);
-    await waitPatch(mark, bot.id, p => p.avatar?.acc === 'quill', 'the look');
-    assert.equal((await record(bot.id)).avatar.acc, 'quill', 'the profile saved the look');
+    await click(`${card('identity')} [data-action=edit-look]`);
+    await waitFor("!!document.querySelector('dialog.kb-look[open] .kb-tab')");
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-tab')].find(b => b.textContent === 'Extras').click()");
+    await waitFor("!!document.querySelector('dialog.kb-look [data-kb=extra-quill]')");
+    await click('dialog.kb-look [data-kb=extra-quill]');
+    assert.equal(await js("document.querySelector('dialog.kb-look [data-kb=extra-quill]').getAttribute('aria-pressed')"), 'true', 'the quill is picked in the editor');
+    assert.ok(!patches(mark, bot.id).some(p => p.avatar), 'a pick in the editor saves nothing until Save look');
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-footer button')].find(b => b.textContent === 'Save look').click()");
+    await waitPatch(mark, bot.id, p => p.avatar?.extra === 'quill', 'the look');
+    await waitFor("!document.querySelector('dialog.kb-look')");
+    assert.equal((await record(bot.id)).avatar.extra, 'quill', 'the profile saved the look');
     assert.equal(await js(`document.querySelector('${card('identity')} .bots-identity .bots-text-row:nth-child(1) input').maxLength`), 100, 'name limit');
     assert.equal(await js(`document.querySelector('${card('identity')} .bots-identity .bots-text-row:nth-child(2) input').maxLength`), 200, 'job limit');
 
@@ -171,14 +185,14 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     // 10. A bot with no saved look gets the same default every time it is drawn, across reloads.
     const bare = demoState.botsCore.agents.find(a => a.id === friend.id);
     bare.color = null; delete bare.avatar;
-    const face = () => js(`document.querySelector('.bots-rail-row[data-agent-id=${friend.id}] img')?.src || ''`);
+    const face = () => js(`document.querySelector('.bl-bot[data-agent-id=${friend.id}] .bl-face img')?.src || ''`);
     // (The page remembers a look it already drew, so measure from a fresh load.)
     const loaded = async () => {
       await win.loadURL(base);
       // A desktop's Bots rail is in the Bots popup (2026-11-20), opened here as its Bots row would.
       await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('#rd-primary .rd-bots-row')");
       await js("import('/static/js/botsPopout.js').then(m => { m.openBotsPopout(); return true; })");
-      await waitFor(`!!document.querySelector('.bots-rail-row[data-agent-id=${friend.id}] img')`);
+      await waitFor(`!!document.querySelector('.bl-bot[data-agent-id=${friend.id}] .bl-face img')`);
       return face();
     };
     const firstFace = await loaded();

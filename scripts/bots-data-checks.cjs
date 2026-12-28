@@ -10,7 +10,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   const call = (path, method, body) => js(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' },
     body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
   const errorToasts = "[...document.querySelectorAll('#toast-host .toast.error')].map(n => n.textContent)";
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   try {
     demoState.botsLive = true;
     await win.loadURL(base);

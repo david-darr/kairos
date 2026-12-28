@@ -1,11 +1,12 @@
 import { openCreativeConnection } from '../creativeConnections.js';
+import { openConnector } from '../connectorOpen.js';
 import { api, el, toast, confirmDialog as baseConfirmDialog, customSelect, openPanelDialog } from "../api.js";
 import { ICONS } from "../icons.js";
 import { pill } from "../settingsKit.js";
 import { shareButton, githubStrip } from "../storePublish.js";
 import { libraryShareButton, renderSharedLibrary } from "../libraryShare.js";
 import { openOutside } from "../browserPane.js";
-import { builderMessage, startBuilderChat, openBuilderBrief } from "../builderBrief.js";
+import { builderMessage, builderModelField, startBuilderChat, openBuilderBrief } from "../builderBrief.js";
 import { addReaIntegration } from "../reaSetup.js";
 import { initToolStoreMobile } from "../redesignToolStoreMobile.js";
 import { workspaceEmpty } from '../workspaceParts.js';
@@ -757,6 +758,7 @@ export async function render(container, _tabId, options = {}) {
       if (item.enabled) {
         const open = el('button', { type: 'button', class: 'btn', text: item.id === 'roblox' ? 'Open workspace' : 'Manage connection', onclick: () => {
           if (item.id === 'roblox') navigate('roblox');
+          else if (item.connector) openConnector(item.connector);
           else openCreativeConnection(item.id, open, view);
         } });
         actions.prepend(open);
@@ -766,6 +768,7 @@ export async function render(container, _tabId, options = {}) {
       el('span', { class: 'tool-store-badge', text: item.enabled ? 'Enabled add-on' : item.installed ? 'Disabled add-on' : 'Optional add-on' }),
       el('h4', { text: item.name }), el('p', { text: item.description }),
       el('p', { class: 'meta', text: `Includes: ${(item.skills || []).join(', ')}. Installs separately from base Kairos.` }),
+      item.connector ? el('p', { class: 'meta', text: `The ${item.name} account is in Settings > Connectors.` }) : null,
       item.installed ? el('p', { class: 'meta', text: 'Disabling or removing keeps saved projects, styles and connections.' }) : null,
       actions,
     ]);
@@ -946,7 +949,6 @@ function svg(markup) {
   return span.firstElementChild;
 }
 
-function modelLabel(ep) { return `${ep.name} (${ep.model || "CLI default"})`; }
 const DATA_SOURCES = ["Gmail", "Calendar", "Canvas / School", "Custom API"];
 async function renderTabBuilder(container, dialog) {
   const endpoints = await api("/api/models", { signal: dialog.signal }).catch(() => []);
@@ -988,14 +990,8 @@ async function renderTabBuilder(container, dialog) {
   });
   const lookFeelInput = el("input", { placeholder: "Look & feel reference (optional), e.g. \"like the Tasks tab\"" });
 
-  const modelOptions = endpoints.map((ep) => el("option", { value: ep.id, text: modelLabel(ep) }));
-  const modelSelect = endpoints.length
-    ? customSelect({ style: "width:100%;" }, modelOptions)
-    : null;
-  const modelField = el("div", { class: "tab-build-field" }, [
-    el("label", { text: "Model to build it" }),
-    modelSelect || el("div", { class: "tab-build-error", text: "No models added yet. Add one in Settings > Add Models first." }),
-  ]);
+  const model = builderModelField(endpoints, () => { buildBtn.disabled = false; });
+  const modelField = model.node;
 
   const errorMsg = el("div", { class: "tab-build-error hidden" });
   const buildBtn = el("button", { type: "button", class: "btn tab-build-build-btn", text: "Build my tab" });
@@ -1028,7 +1024,7 @@ async function renderTabBuilder(container, dialog) {
     buildBtn.disabled = true;
     buildBtn.textContent = "Starting...";
     try {
-      await startBuilderChat(message, modelSelect.value, { signal: dialog.signal, onStarted: dialog.close });
+      await startBuilderChat(message, model.value(), { signal: dialog.signal, onStarted: dialog.close });
     } catch (e) {
       if (!container.isConnected) return;
       errorMsg.textContent = `Couldn't start: ${e.message}`;

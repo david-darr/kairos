@@ -18,6 +18,7 @@
 import { createMascot, KAIROS_SPEC } from './mascot.js';
 import { approvalPanel } from './notchPanels.js';
 import { splitBySize, refusalLine, uploadFile, askFolder } from './notchDrop.js';
+import { promptBar, knobRow, menu, modelMenu, MODES, BAR_ICONS } from './notchComposerBar.js';
 
 const PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/></svg>';
@@ -54,6 +55,18 @@ export async function sendDraft(draft, { post, models }) {
     if (!response.ok) throw new Error('The model could not be chosen for the new chat.');
     draft.modelSet = true;
   }
+  // The redesign's knobs (notchComposerBar.js): a folder to work in (admin only; the server vets the path again) and
+  // the permission mode, each set once on the new chat before its first turn, through the app's own routes.
+  if (draft.folder && !draft.folderSet) {
+    const response = await post(`/api/sessions/${encodeURIComponent(draft.sessionId)}/workspace`, { path: draft.folder });
+    if (!response.ok) throw new Error('That folder could not be used for the new chat.');
+    draft.folderSet = true;
+  }
+  if (draft.mode && draft.mode !== 'base' && !draft.modeSet) {
+    const response = await post(`/api/sessions/${encodeURIComponent(draft.sessionId)}/permission-mode`, { mode: draft.mode });
+    if (!response.ok) throw new Error((await json(response)).detail || 'The permission mode could not be set.');
+    draft.modeSet = true;
+  }
   if (draft.files.length && !draft.marked) {
     const response = await post('/api/notch/dropped', { session_id: draft.sessionId });
     if (!response.ok) throw new Error('The dropped files could not be added.');
@@ -66,10 +79,17 @@ export async function sendDraft(draft, { post, models }) {
   return draft.sessionId;
 }
 
-const emptyDraft = () => ({ text: '', files: [], folders: [], sessionId: null, requestId: null, modelSet: false, marked: false, model: 0 });
+// The knobs' defaults (David, 2026-12-16): no folder (the chat works in the vault), Local, Ask first.
+const emptyDraft = () => ({ text: '', files: [], folders: [], sessionId: null, requestId: null, modelSet: false, marked: false, model: 0,
+  folder: null, folderSet: false, mode: 'base', modeSet: false });
 
-export function createComposer({ bridge, post, render, isAdmin, onSent, reducedMotion }) {
+export function createComposer({ bridge, post, render, isAdmin, onSent, reducedMotion, v2 = () => false, snapOf = () => null }) {
   let open = false, draft = emptyDraft(), note = '', sending = false, listening = null;
+  let choosing = false;   // the system's folder or file dialog is open: it has the keyboard, and the composer waits
+  // The redesign's open menu under a knob ('model', 'mode' or null) and its node, drawn outside the shell.
+  let menuOpen = null, menuNode = null;
+  function closeMenu() { menuNode?.remove(); menuNode = null; if (menuOpen) { menuOpen = null; render(); } }
+  document.addEventListener('click', () => { if (menuOpen) closeMenu(); });
   let upload = null, folderRequest = null, models = null;
   const deps = { post, openChat: id => bridge.openChat?.(id), openApp: () => bridge.openApp?.('home'), focus: on => bridge.setFocus?.(!!on),
     dismiss() {}, reducedMotion };
@@ -77,13 +97,14 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
     if (models) return models;
     try {
       const response = await fetch('/api/models/choices', { credentials: 'same-origin', cache: 'no-store' });
-      models = response.ok ? await response.json() : [];
-    } catch { models = []; }
+      if (response.ok) models = await response.json();
+    } catch { /* not read: asked again on the next open or send */ }
     return models;
   }
   function setOpen(value) {
     if (open === value) return;
     open = value;
+    if (!open && menuOpen) { menuNode?.remove(); menuNode = null; menuOpen = null; }
     bridge.setFocus?.(open);  // the keyboard only while the composer is open
     if (open) loadModels().then(render);
     else if (listening) { listening.cancel(); listening = null; }
@@ -146,7 +167,9 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
     if (sending || (!draft.text.trim() && !draft.files.length && !draft.folders.length)) return;
     sending = true; note = 'Sending…'; render();
     try {
-      const sessionId = await sendDraft(draft, { post, models: await loadModels() });
+      const list = await loadModels();
+      if (!list && !draft.modelSet) throw new Error('The models could not be read. Try again.');
+      const sessionId = await sendDraft(draft, { post, models: list || [] });
       draft = emptyDraft(); note = ''; sending = false;
       setOpen(false);
       onSent(sessionId);
@@ -180,7 +203,78 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
     render();
   }
 
+  // The system's file dialog: chosen or cancelled, the composer is still here.
+  function chooseFiles(picker) {
+    choosing = true;
+    const back = () => { choosing = false; if (open) bridge.setFocus?.(true); };
+    picker.addEventListener('change', back, { once: true }); picker.addEventListener('cancel', back, { once: true });
+    picker.click();
+  }
+
+  // The redesign (boards Dark-composer and Dark-model): the Home prompt bar, the knob row and the model list.
+  function composerPanelV2() {
+    const node = build('section', 'n-panel n-compose2');
+    node.dataset.kind = 'composer';
+    node.setAttribute('aria-label', 'Quick chat');
+    const list = models || [];
+    const picker = build('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
+    picker.addEventListener('change', () => { if (picker.files?.length) addFiles(picker.files); });
+    const bar = promptBar({ placeholder: 'Ask Kairos anything', value: draft.text, listening, sending, canSend: models === null || !!list.length,
+      onInput: text => { draft.text = text; },
+      onKeyDown: event => {
+        if (event.key === 'Escape') { event.preventDefault(); if (menuOpen) closeMenu(); else setOpen(false); }
+        else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+      },
+      onAdd: () => chooseFiles(picker), onDictate: () => dictate(), onVoice: () => bridge.openApp?.('talk'), onSend: () => send() });
+    const attached = build('div', 'n2-attached');
+    const chip = (text, onRemove) => {
+      const item = build('span', 'n2-chip'); item.append(build('span', '', text));
+      const remove = build('button'); remove.type = 'button'; remove.setAttribute('aria-label', `Remove ${text}`); remove.innerHTML = BAR_ICONS.close;
+      remove.addEventListener('click', event => { event.stopPropagation(); onRemove(); }); item.append(remove); return item;
+    };
+    for (const file of draft.files) attached.append(chip(file.name, () => { draft.files = draft.files.filter(f => f !== file); render(); }));
+    for (const folder of draft.folders) attached.append(chip(`${folder.label}/`, async () => { draft.folders = draft.folders.filter(f => f !== folder); await dropSession(); render(); }));
+    attached.hidden = !attached.children.length;
+    const model = list.length ? list[draft.model % list.length] : null;
+    const toggle = which => { if (menuOpen === which) closeMenu(); else { menuNode?.remove(); menuNode = null; menuOpen = which; render(); } };
+    const knobs = knobRow({ folder: draft.folder, mode: draft.mode, admin: isAdmin(), model, snapOf,
+      // The system's folder dialog (electron/main.js usage-overlay:pick-folder); a second pick replaces the first.
+      onFolder: async () => {
+        if (draft.folderSet) return;
+        choosing = true;
+        let path = null;
+        try { path = await bridge.pickFolder?.(); } finally { choosing = false; }
+        if (path) draft.folder = path;
+        if (open) { bridge.setFocus?.(true); render(); }   // the dialog took the keyboard
+      },
+      onMode: () => { if (!draft.modeSet) toggle('mode'); },
+      onModel: () => { if (!draft.modelSet && list.length > 1) toggle('model'); }, modeMenu: menuOpen === 'mode' });
+    const status = build('div', 'n2-note', note); status.setAttribute('role', 'status');
+    node.append(bar.node, knobs.node, attached, status, picker);
+    // The open menu hangs under its knob, outside the shell (whose edges clip), placed once the panel is drawn.
+    const anchor = menuOpen === 'model' ? knobs.modelButton : menuOpen === 'mode' ? knobs.modeKnob : null;
+    if (anchor) {
+      menuNode?.remove();
+      menuNode = menuOpen === 'model'
+        ? modelMenu({ models: list, current: model?.id, snapOf, onPick: id => { draft.model = Math.max(0, list.findIndex(m => m.id === id)); closeMenu(); } })
+        : menu({ label: 'Permission mode', current: draft.mode, onPick: id => { draft.mode = id; closeMenu(); },
+          items: MODES.filter(mode => !mode.admin || isAdmin()).map(mode => ({ id: mode.id, label: mode.label })) });
+      menuNode.addEventListener('click', event => event.stopPropagation());
+      document.getElementById('root')?.append(menuNode);
+      requestAnimationFrame(() => {
+        if (!menuNode || !anchor.isConnected) return;
+        const r = anchor.getBoundingClientRect(), width = menuNode.offsetWidth;
+        menuNode.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 14)}px`;   // it scrolls inside the notch's window
+        const left = menuOpen === 'model' ? r.right - width : r.left;
+        menuNode.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, left))}px`;
+        menuNode.style.top = `${r.bottom + 6}px`;
+      });
+    }
+    return { key: 'composer', kind: 'composer', kip: listening ? 'listening' : 'idle', glow: '', node, sticky: () => true,
+      dispose() {}, focus() { bar.field.focus(); bar.field.setSelectionRange(bar.field.value.length, bar.field.value.length); } };
+  }
   function composerPanel() {
+    if (v2()) return composerPanelV2();
     const node = build('section', 'n-panel n-compose');
     node.dataset.kind = 'composer';
     node.setAttribute('aria-label', 'Quick chat');
@@ -218,7 +312,7 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
     const hint = build('span', 'n-compose-hint', 'New chat · Enter sends, Esc closes');
     const sendButton = iconButton('n-compose-send', 'Send', SEND, () => send());
     sendButton.disabled = sending || (models !== null && !list.length);
-    row.append(iconButton('n-compose-ic', 'Attach files', PLUS, () => picker.click()), model, hint,
+    row.append(iconButton('n-compose-ic', 'Attach files', PLUS, () => chooseFiles(picker)), model, hint,
       iconButton(`n-compose-ic n-compose-mic${listening ? ' on' : ''}`, listening ? 'Stop dictation' : 'Dictate', MIC, () => dictate()), sendButton);
     const status = build('div', 'n-panel-note', note); status.setAttribute('role', 'status');
     body.append(label, attached, row, status, picker);
@@ -229,8 +323,33 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
 
   // "Adding 3 files": a bar whose thumb is Kip, carrying them. Built once per
   // upload; progress moves the bar in place.
+  // The redesign's upload (board Dark-upload): Kip, "Adding 3 files to a new chat · 62%" over the names and the bar, Cancel.
+  function uploadPanelV2(job, words) {
+    const node = build('section', 'n-panel n-upload');
+    node.dataset.kind = 'upload';
+    node.setAttribute('aria-label', words);
+    const face = createMascot({ state: 'carry', size: 56, spec: KAIROS_SPEC }); face.classList.add('n-panel-kip');
+    const copy = build('div', 'n-panel-copy'), eyebrow = build('div', 'n-eyebrow');
+    const track = build('div', 'n-upload-track'); track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', words); track.setAttribute('aria-valuemin', '0'); track.setAttribute('aria-valuemax', '100');
+    track.append(build('div', 'n-upload-fill'));
+    copy.append(eyebrow, build('div', 'n-panel-title', job.names.slice(0, 3).join(', ') + (job.names.length > 3 ? '…' : '')), track);
+    const actions = build('div', 'n-panel-actions');
+    const cancel = build('button', 'n-act', 'Cancel'); cancel.type = 'button';
+    cancel.addEventListener('click', event => { event.stopPropagation(); job.controller.abort(); });
+    actions.append(cancel);
+    node.append(face, copy, actions);
+    const update = () => {
+      const share = Math.min(1, (job.done + job.part) / job.total), percent = Math.round(share * 100);
+      track.style.setProperty('--share', String(share));
+      track.setAttribute('aria-valuenow', String(percent)); eyebrow.textContent = `${words} · ${percent}%`;
+    };
+    update();
+    return { key: `upload:${job.id}`, kind: 'upload', kip: 'carry', glow: 'sage', node, update, dispose() {} };
+  }
   function uploadPanel(job) {
     const words = `Adding ${job.total} file${job.total === 1 ? '' : 's'} to a new chat`;
+    if (v2()) return uploadPanelV2(job, words);
     const node = build('section', 'n-panel n-upload');
     node.dataset.kind = 'upload';
     node.setAttribute('aria-label', words);
@@ -259,6 +378,9 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
 
   return {
     get open() { return open; },
+    get choosing() { return choosing; },
+    // The redesign's open knob menu, which counts as the notch for the pointer (notchShell.js hot()).
+    get menu() { return menuNode; },
     openComposer() { setOpen(true); },
     close() { setOpen(false); },
     addFiles, addFolders,
@@ -271,7 +393,7 @@ export function createComposer({ bridge, post, render, isAdmin, onSent, reducedM
     want() {
       if (upload) { const view = upload.view; return { key: view.key, make: () => view }; }
       if (!open) return null;
-      return { key: `composer:${draft.files.length}:${draft.folders.length}:${draft.model}:${!!listening}:${sending}:${note}:${models?.length ?? -1}`,
+      return { key: `composer:${draft.files.length}:${draft.folders.length}:${draft.model}:${!!listening}:${sending}:${note}:${models?.length ?? -1}:${v2()}:${draft.folder}:${draft.mode}:${menuOpen}`,
         make: () => { const panel = composerPanel(); requestAnimationFrame(() => panel.focus()); return panel; } };
     },
   };

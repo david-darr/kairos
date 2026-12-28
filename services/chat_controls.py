@@ -38,6 +38,18 @@ async def apply_permission_mode(session_id: str, mode: str, user: str, *, via: s
     return {"mode": mode}
 
 
+def _choosing_bot(session_id: str) -> dict | None:
+    """The bot that answers in this conversation, when it picks its model from a list (services/bot_model_choice.py): its
+    own conversation, or an ordinary chat it answers in, also while Kairos takes one message there."""
+    from core import chat_bot
+    from services import bot_model_choice
+    from services.agent_service import agent_service
+    session = session_manager.get_session(session_id) or {}
+    agent_id = session.get("agent_id") or chat_bot.attached(session)
+    bot = agent_service.get(agent_id) if agent_id else None
+    return bot if bot_model_choice.on(bot) else None
+
+
 async def set_model(session_id: str, model_endpoint_id: str | None, model_override: str | None,
                     effort: str | None, *, held: bool = False) -> dict:
     """Select a provider and a session-local model variant. Takes the session itself, unless the caller already
@@ -69,15 +81,30 @@ async def set_model(session_id: str, model_endpoint_id: str | None, model_overri
         # the session has no pin. Validate a new effort against that actual
         # version, while ordinary sessions keep the connection rule above.
         if override is None:
+            from core import chat_bot
             session = session_manager.get_session(session_id) or {}
-            if session.get("agent_id") and session.get("model_endpoint_id") == model_endpoint_id:
+            answers = session.get("agent_id") or chat_bot.attached(session)
+            if answers and session.get("model_endpoint_id") == model_endpoint_id:
                 from services.agent_service import agent_service
-                agent = agent_service.get(session["agent_id"])
+                agent = agent_service.get(answers)
                 if agent and agent.get("endpoint_id") == model_endpoint_id and agent.get("model_override") is not None:
                     resolved_model = agent["model_override"] or None
         if not model_catalog.validate_effort(endpoint["kind"], resolved_model, effort, _catalog_owner(endpoint)):
             raise HTTPException(400, "That reasoning level isn't supported by the selected model")
+    bot = _choosing_bot(session_id)
+    if bot is not None and endpoint is not None:
+        from services import bot_model_turn
+        if not bot_model_turn.may_use(bot["id"], endpoint["id"], override or endpoint.get("model")):
+            raise HTTPException(409, f"That model is not on {bot['name']}'s list. Add it in Access first.")
     async with (contextlib.nullcontext() if held else chat_service.session_operation(session_id)):
+        if bot is not None:
+            from services import bot_model_turn
+            if endpoint is None:   # no model named: back to the bot's own pick, starting from its default
+                bot_model_turn.unpin(session_id)
+                if not (session_manager.get_session(session_id) or {}).get("agent_id"):
+                    await bot_model_turn.follow_bot(session_id, bot)
+                return {"ok": True, "model_endpoint_id": None, "model_override": None, "effort": None}
+            bot_model_turn.pin(session_id, bot, endpoint["id"], override)
         await chat_service.close_session_brain(session_id)
         previous = session_manager.get_session(session_id)
         if endpoint and endpoint["kind"] == "codex_cli" and not (endpoint.get("model") if override is None else override) and previous.get("model_override") != override:

@@ -52,6 +52,9 @@ def raw_colors(path: Path) -> list[str]:
     if rel == "css/usage-overlay.css":
         start = text.find(":root{--n-body")
         skip.append((start, text.find("}", start)))  # the notch's own reverse palette
+    if rel == "css/notch-v2.css":
+        start = text.find("body.n2{--n2-shell")
+        skip.append((start, text.find("}", start)))  # the redesigned notch's palette (Designs/Notch boards)
     found = []
     for number, line in enumerate(text.splitlines(), 1):
         offset = sum(len(l) + 1 for l in text.splitlines()[:number - 1])
@@ -136,6 +139,26 @@ class ThemeTests(unittest.TestCase):
         found = [hit for path in files() for hit in raw_colors(path)]
         self.assertEqual(found, [], "use a theme token (static/css/style.css :root):\n" + "\n".join(found))
 
+    def test_no_stylesheet_turns_the_app_scrollbar_off(self):
+        # scrollbar-color, or any scrollbar-width but none and auto, puts the system's own scrollbar back (style.css says why).
+        stock = re.compile(r"scrollbar-color\s*:|scrollbar-width\s*:(?!\s*(?:none|auto)\b)", re.I)
+        found = []
+        for path in [*files(), *sorted((REPO / "tabs").glob("*/*.css")), *sorted((REPO / "tabs").glob("*/*.js")), *sorted((REPO / "electron").glob("*.css"))]:
+            text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), path.read_text(encoding="utf-8"), flags=re.S)
+            found += [f"{path.relative_to(REPO).as_posix()}:{n}" for n, line in enumerate(text.splitlines(), 1) if stock.search(line)]
+        self.assertEqual(found, [], "these show the system's scrollbar instead of the app's:\n" + "\n".join(found))
+
+    def test_framed_pages_carry_the_app_scrollbar(self):
+        import sys
+        sys.path.insert(0, str(REPO))
+        from core.frame_style import FRAME_SCROLLBARS
+        shared = re.search(r"FRAME_SCROLLBARS = '(.*)';", (STATIC / "js/frameScrollbars.js").read_text(encoding="utf-8")).group(1)
+        self.assertEqual(FRAME_SCROLLBARS, shared, "the server's copy and the page's are the same")
+        bare = [path.name for path in sorted((STATIC / "js").glob("*.js"))
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if ".srcdoc = `" in line and "FRAME_SCROLLBARS" not in line]
+        self.assertEqual(bare, [], "a page written into a frame has no app scrollbar")
+
     def test_every_stylesheet_closes_its_blocks(self):
         found = [f"{path.name}: line {line}" for path in sorted((STATIC / "css").glob("*.css"))
                  for line in unclosed_blocks(path.read_text(encoding="utf-8"))]
@@ -170,11 +193,21 @@ class ThemeTests(unittest.TestCase):
         table = night_tokens()
         self.assertEqual(table["--bg"], "var(--k-night-ground)", "the Night block was not found")
         grounds = ["--bg", "--bg-panel-solid", "--surface-2", "--sidebar-bg"]
-        texts = ["--text", "--text-dim", "--text-faint", "--accent", "--danger", "--success", "--warn"]
+        texts = ["--text", "--text-dim", "--text-faint", "--accent", "--danger", "--success", "--warn", "--k-gold-text"]
         low = [f"{text} on {ground}: {ratio(resolve(text, table), resolve(ground, table)):.2f}"
                for ground in grounds for text in texts
                if ratio(resolve(text, table), resolve(ground, table)) < 4.5]
         self.assertEqual(low, [], "Night below WCAG AA (4.5:1)")
+
+    def test_gold_text_has_a_value_in_each_look(self):
+        # F110: Night wrote gold words in Parchment's gold. Real words are measured by scripts/gold-text.cjs.
+        text = (STATIC / "css" / "kairos-theme.css").read_text(encoding="utf-8")
+        start, end = root_block(text)   # tokens() keeps the last value it meets, and that is Night's
+        day, night = {**tokens(), **dict(re.findall(r"(--[\w-]+):\s*([^;]+);", text[start:end]))}, night_tokens()
+        self.assertEqual(day["--k-gold-text"], "#83601F", "Parchment keeps its own")
+        self.assertEqual(resolve("--k-gold-text", night), resolve("--k-night-gold-hi", night), "the boards' Night gold for text")
+        for ground in ("--k-parchment", "--k-surface"):
+            self.assertGreaterEqual(ratio(resolve("--k-gold-text", day), resolve(ground, day)), 4.5, ground)
 
     def test_dark_text_reads_on_the_gold_fill(self):
         # The gold primary button and your own message: --k-on-gold on both ends of the gold fill,
@@ -187,6 +220,10 @@ class ThemeTests(unittest.TestCase):
         for gold in ("--k-gold-hi", "--k-night-gold-hi", *ends):
             self.assertGreaterEqual(ratio(resolve("--k-on-gold", table), resolve(gold, table)), 4.5, gold)
 
+    def test_text_reads_on_an_accent_fill(self):
+        # 2.4.0: --on-accent is the text on a plain accent fill (Studio's primary buttons), in both looks.
+        for table in (tokens(), night_tokens()):
+            self.assertGreaterEqual(ratio(resolve("--on-accent", table), resolve("--accent", table)), 4.5)
     def test_the_ink_pill_reads(self):
         table = tokens()
         self.assertGreaterEqual(ratio(resolve("--text", table), resolve("--bg-panel-solid", table)), 4.5)

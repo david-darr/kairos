@@ -16,14 +16,14 @@ export const KIP_CHARACTER = 'ajar';
 export const LAYER_ORDER = Object.freeze(['back', 'body', 'texture', 'neck', 'eyes', 'glasses', 'front', 'point']);
 
 // Part vocabularies. The first of each is the default.
-export const EYES = Object.freeze(['pill', 'round', 'wide', 'bright', 'level', 'sleepy', 'smiling', 'small']);
-export const GLASSES = Object.freeze(['none', 'round', 'half', 'frames', 'visor']);
-export const EXTRAS = Object.freeze(['none', 'laurel', 'quill', 'rays', 'scarf', 'wings', 'forelock', 'sprig']);
-export const TEXTURES = Object.freeze(['flat', 'halftone', 'pixel', 'engraved', 'grain']);
-export const EYE_NAMES = Object.freeze({ pill: 'Pill', round: 'Round', wide: 'Wide', bright: 'Bright', level: 'Level', sleepy: 'Sleepy', smiling: 'Smiling', small: 'Small' });
-export const GLASSES_NAMES = Object.freeze({ none: 'None', round: 'Spectacles', half: 'Half-moons', frames: 'Frames', visor: 'Visor' });
-export const EXTRA_NAMES = Object.freeze({ none: 'None', laurel: 'Laurel', quill: 'Quill', rays: 'Rays', scarf: 'Scarf', wings: 'Wings', forelock: 'Forelock', sprig: 'Sprig' });
-export const TEXTURE_NAMES = Object.freeze({ flat: 'Flat', halftone: 'Halftone', pixel: 'Pixel', engraved: 'Engraved', grain: 'Grain' });
+export const EYES = Object.freeze(['pill', 'round', 'wide', 'bright', 'level', 'sleepy', 'smiling', 'small', 'determined', 'curious', 'robotic']);
+export const GLASSES = Object.freeze(['none', 'round', 'half', 'frames', 'visor', 'shades', 'monocle', 'square']);
+export const EXTRAS = Object.freeze(['none', 'laurel', 'quill', 'rays', 'scarf', 'wings', 'forelock', 'sprig', 'beanie', 'crown', 'headphones', 'wizard', 'halo', 'bowtie', 'cape', 'backpack']);
+export const TEXTURES = Object.freeze(['flat', 'pixel', 'soft3d', 'fluffy', 'clay', 'glass', 'sketch', 'plush', 'neon', 'paper', 'retro', 'mono']);
+export const EYE_NAMES = Object.freeze({ pill: 'Pill', round: 'Round', wide: 'Wide', bright: 'Bright', level: 'Level', sleepy: 'Sleepy', smiling: 'Smiling', small: 'Small', determined: 'Determined', curious: 'Curious', robotic: 'Robotic' });
+export const GLASSES_NAMES = Object.freeze({ none: 'None', round: 'Spectacles', half: 'Half-moons', frames: 'Frames', visor: 'Visor', shades: 'Shades', monocle: 'Monocle', square: 'Square' });
+export const EXTRA_NAMES = Object.freeze({ none: 'None', laurel: 'Laurel', quill: 'Quill', rays: 'Rays', scarf: 'Scarf', wings: 'Wings', forelock: 'Forelock', sprig: 'Sprig', beanie: 'Beanie', crown: 'Crown', headphones: 'Headphones', wizard: 'Wizard', halo: 'Halo', bowtie: 'Bow tie', cape: 'Cape', backpack: 'Backpack' });
+export const TEXTURE_NAMES = Object.freeze({ flat: 'Flat', pixel: 'Pixel', soft3d: 'Soft 3D', fluffy: 'Fluffy 3D', clay: 'Clay', glass: 'Glass', sketch: 'Sketch', plush: 'Plush', neon: 'Neon', paper: 'Paper', retro: 'Retro 2D', mono: 'Mono' });
 
 // Keep the agent pastels in seed order. Kip also has three muted colours.
 export const AJAR_COLOR_KEYS = Object.freeze(['d9b260', 'b9d2e3', 'e8c39e', 'd99a92', 'b5c7a5', 'cdbfd9']);
@@ -37,7 +37,7 @@ export const bodyColorToken = key => key === 'ink' ? '--m-ink-body' : `${KIP_EXT
 // Look spec v3 ({ acc, finish }) read as v4: spectacles became the round glasses, every other
 // accessory an extra, the finish the texture.
 export const V3_ACCESSORIES = Object.freeze(['none', 'laurel', 'spectacles', 'quill', 'rays', 'scarf']);
-export const V3_FINISHES = Object.freeze(['flat', 'halftone', 'pixel']);
+export const V3_FINISHES = Object.freeze(['flat', 'pixel']);
 export function partsFromV3(acc, finish) {
   return { glasses: acc === 'spectacles' ? 'round' : 'none',
     extra: EXTRAS.includes(acc) ? acc : 'none',
@@ -57,6 +57,9 @@ const num = n => String(Math.round(n * 10) / 10);
 // the eye for them (.aj-eye hides, .aj-happy or .aj-shut shows). `half` is the half-width of both.
 const EYE_X = [55, 79];
 const EYE_DRAW = {
+  determined: { half: 7, draw: x => `<path class="aj-eye" d="M${x-6} ${x===55?65:71}l12 ${x===55?6:-6}V81a6 6 0 0 1-12 0Z"/>` },
+  curious: { half: 7, draw: x => `<circle class="aj-eye" cx="${x}" cy="75" r="${x===55?5:9}"/>` },
+  robotic: { half: 8, draw: x => `<rect class="aj-eye" x="${x-9}" y="71" width="18" height="8" rx="2"/>` },
   pill: { half: 7, draw: x => `<rect class="aj-eye" x="${x - 6}" y="62" width="12" height="26" rx="6"/>` },
   round: { half: 7, draw: x => `<circle class="aj-eye" cx="${x}" cy="75" r="8.5"/>` },
   wide: { half: 8, draw: x => `<g class="aj-eye"><rect x="${x - 7.5}" y="59" width="15" height="31" rx="7.5"/><circle class="aj-glint" cx="${x + 2}" cy="67" r="2.6"/></g>` },
@@ -78,6 +81,9 @@ export function eyesMarkup(style) {
 
 // -- glasses (drawn over the eyes) -----------------------------------------------------------------
 export function glassesMarkup(glasses) {
+  if (glasses==='monocle') return '<g class="acc acc-glasses"><circle cx="79" cy="75" r="13"/><path d="M91 78q8 8 4 23"/></g>';
+  if (glasses==='square') return '<path class="acc acc-glasses" d="M44 63h22v24H44ZM68 63h22v24H68ZM66 73h2"/>';
+  if (glasses==='shades') return '<g class="acc"><path fill="var(--m-art-0)" opacity=".84" d="M40 65H94L91 81Q81 95 70 82L67 73L64 82Q53 95 43 81Z"/><path stroke="var(--m-art-1)" stroke-width="2" d="M48 74l5-5m20 5 5-5"/></g>';
   if (glasses === 'round') return '<g class="acc acc-spectacles"><circle cx="55" cy="75" r="11"/><circle cx="79" cy="75" r="11"/><path d="M66 73 q1 -3 2 0"/></g>';
   if (glasses === 'half') return '<g class="acc acc-glasses"><path d="M44 74h22a11 11 0 0 1 -22 0Z"/><path d="M68 74h22a11 11 0 0 1 -22 0Z"/><path d="M66 74h2"/></g>';
   if (glasses === 'frames') return '<g class="acc acc-glasses"><rect x="44" y="64" width="22" height="22" rx="5"/><rect x="68" y="64" width="22" height="22" rx="5"/><path d="M66 73h2"/></g>';
@@ -87,6 +93,17 @@ export function glassesMarkup(glasses) {
 
 // -- extras (back, neck or front layer) ------------------------------------------------------------
 export function extraMarkup(extra) {
+  const wear = {
+    crown: '<path d="M32 47L25 22L43 30L50 10L60 28L77 17L74 42Z"/><circle fill="var(--m-art-2)" cx="51" cy="34" r="4"/>',
+    beanie: '<circle cx="45" cy="14" r="8"/><path fill="var(--m-art-3)" d="M23 52Q26 2 65 23L79 44Z"/><path d="M22 46L78 36L79 47L23 58Z"/>',
+    wizard: '<path fill="var(--m-art-4)" d="M23 47L52 7L74 15L55 18L74 44Z"/><path d="M14 46L79 38L78 47L16 55Z"/>',
+    headphones: '<path fill="none" stroke-width="6" d="M23 76Q21 18 79 26M118 76Q117 58 111 54"/><rect x="16" y="63" width="14" height="30" rx="7"/><rect x="110" y="63" width="14" height="30" rx="7"/>',
+    halo: '<ellipse fill="none" stroke="var(--m-art-5)" stroke-width="5" cx="63" cy="15" rx="30" ry="7"/>',
+    bowtie: '<path fill="var(--m-art-6)" d="M49 103L88 120V103L49 120Z"/><circle cx="69" cy="111" r="5"/>',
+    cape: '<path fill="var(--m-art-7)" d="M38 74L7 126Q70 115 131 126L102 74Z"/>',
+    backpack: '<rect fill="var(--m-art-8)" x="11" y="57" width="60" height="56" rx="13"/><rect x="8" y="80" width="18" height="26" rx="5"/>',
+  };
+  if (Object.hasOwn(wear,extra)) return { [['cape','backpack'].includes(extra)?'back':'front']: `<g class="acc" fill="var(--m-art-9)" stroke="var(--m-art-10)" stroke-width="2.4" stroke-linejoin="round">${wear[extra]}</g>` };
   if (extra === 'laurel') {
     const leaves = [];
     for (let k = 0; k < 7; k++) { const deg = 200 + k * 12, a = deg * Math.PI / 180, x = 70 + 48 * Math.cos(a), y = 76 + 48 * Math.sin(a);
@@ -111,18 +128,17 @@ export function extraMarkup(extra) {
 }
 
 // -- textures ------------------------------------------------------------------------------------
-// Halftone and pixel are drawn by mascot.js (a dot image, a cell grid); engraved and grain are
-// plain SVG patterns laid over the body inside the bite's clip. No filters.
-export function textureDefs(texture, id) {
-  if (texture === 'engraved') return `<pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(40)"><line class="aj-tx-line" x1="0" y1="0" x2="0" y2="6"/></pattern>`;
-  if (texture === 'grain') return `<pattern id="${id}" width="17" height="17" patternUnits="userSpaceOnUse"><g class="aj-tx-dot"><circle cx="3" cy="4" r="1"/><circle cx="11" cy="2" r=".8"/><circle cx="14" cy="10" r="1.1"/><circle cx="6" cy="12" r=".8"/><circle cx="9" cy="7" r=".6"/></g></pattern>`;
-  return '';
-}
-export const hasPatternTexture = texture => texture === 'engraved' || texture === 'grain';
-
+export function textureDefs() { return ''; }
+export const hasPatternTexture = () => false;
 // -- cleaning a look ---------------------------------------------------------------------------
 // A v4 look from any v3 or v4 look: unknown part names fall back to the default (the server refuses
 // them; a reader must never draw from an unvalidated string). Shape and colour are mascot.js's.
+export const MATERIAL_KEYS = ['eyeFinish','pointFinish','trimFinish'];
+export const MATERIALS = ['soft3d','fluffy','plush','clay','glass'];
+export function materialChoices(raw) {
+  if (!MATERIALS.includes(raw?.texture)) return {};
+  return Object.fromEntries(MATERIAL_KEYS.filter(k=>MATERIALS.includes(raw[k])).map(k=>[k,raw[k]]));
+}
 export function cleanParts(raw) {
   // A v3 record has acc and finish; a v4 record has the four parts. Never mix them (a v3 record
   // merged over defaults must not have its accessory hidden by a default 'none').
@@ -130,6 +146,7 @@ export function cleanParts(raw) {
   const from3 = partsFromV3(raw?.acc, raw?.finish);
   const pick = (value, list, fallback) => (list.includes(value) ? value : fallback);
   return {
+    ...(v4 ? materialChoices(raw) : {}),
     eyes: v4 ? pick(raw.eyes, EYES, EYES[0]) : EYES[0],
     glasses: v4 ? pick(raw.glasses, GLASSES, 'none') : from3.glasses,
     extra: v4 ? pick(raw.extra, EXTRAS, 'none') : from3.extra,
@@ -138,11 +155,11 @@ export function cleanParts(raw) {
 }
 
 // The smallest look that says the same thing: a v3 look when a v3 record can say it (the plain pill eyes, one
-// accessory, one of the six pastels, flat or halftone), else the v4 look. services/agent_service.py stores by the same
+// accessory, one of the six pastels, flat), else the v4 look. services/agent_service.py stores by the same
 // rule, so the iPhone app keeps reading every look it could read before.
 export function compactLook(look, pastels = AJAR_COLORS) {
   const one = look.glasses === 'none' ? V3_ACCESSORIES.includes(look.extra) : look.glasses === 'round' && look.extra === 'none';
-  if (look.eyes !== 'pill' || !one || !pastels.includes(look.color) || !['flat', 'halftone'].includes(look.texture)) return { ...look };
+  if (look.eyes !== 'pill' || !one || !pastels.includes(look.color) || !['flat'].includes(look.texture)) return { ...look };
   return { version: 3, character: look.character || 'ajar', shape: look.shape, color: look.color, acc: legacyAccessory(look), finish: look.texture };
 }
 

@@ -50,6 +50,7 @@ class ChannelEditBody(Body):
     style_pack: Optional[str] = Field(None, max_length=40)
     illustrated_mascot: Optional[str] = Field(None, max_length=17)
     long_per_week: Optional[int] = Field(None, ge=0, le=7)
+    posts_per_week: Optional[int] = Field(None, ge=0, le=21)
     renderer: Optional[str] = Field(None, max_length=10)
     fps: Optional[int] = Field(None, ge=0, le=60)
     made_for_kids: Optional[str] = Field(None, max_length=3)      # "yes", "no", or "" for not set
@@ -332,6 +333,45 @@ def approve_batch(body: BatchBody, user: str = Depends(require_user)):
 @router.post("/posts/{post_id}/reject")
 def reject_post(post_id: int, body: ReasonBody = ReasonBody(), user: str = Depends(require_user)):
     return _run(studio.reject, post_id, body.reason)
+
+
+class NoteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    at_s: float = Field(ge=0, le=6 * 3600)
+    kind: str = Field(pattern="^(edit|comment)$")
+    text: str = Field(min_length=1, max_length=2000)
+
+
+def _notes_feature():
+    from core import host_features
+    if not host_features.enabled("studio_content_v2"):
+        raise HTTPException(404, "Not available on this Kairos.")
+
+
+@router.get("/posts/{post_id}/notes")
+def post_notes(post_id: int, user: str = Depends(require_user)):
+    """Watching a video: the timed notes on a post (2.4.0, studio_content_v2)."""
+    _notes_feature()
+    return {"notes": _run(studio.notes, post_id)}
+
+
+@router.post("/posts/{post_id}/notes")
+def add_post_note(post_id: int, body: NoteBody, user: str = Depends(require_user)):
+    _notes_feature()
+    return _run(studio.add_note, post_id, body.at_s, body.kind, body.text)
+
+
+@router.delete("/posts/{post_id}/notes/{note_id}")
+def delete_post_note(post_id: int, note_id: int, user: str = Depends(require_user)):
+    _notes_feature()
+    return _run(studio.delete_note, post_id, note_id)
+
+
+@router.post("/posts/{post_id}/send-edits")
+def send_post_edits(post_id: int, user: str = Depends(require_user)):
+    """Send N edits: back to drafting with the Edit notes as direction; not a rejection."""
+    _notes_feature()
+    return _run(studio.send_edits, post_id)
 
 
 @router.post("/posts/{post_id}/redraft")

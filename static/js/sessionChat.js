@@ -1,3 +1,4 @@
+import { chatDraftBox } from './chatDrafts.js';
 import { keepReadingPosition } from './chatScrollAnchor.js';
 import { mountMobileModelSheet, renderMobileCatalogMenu, mountDesktopModelCard } from './mobileModelSheet.js';
 // One embedded conversation (2026-10-08): the Agents tab's chat pane and a
@@ -14,7 +15,7 @@ import { shouldSendOnEnter } from './composerKeyboard.js';
 import * as chatStream from './chatStream.js';
 import { renderMessageBody } from './chatContent.js';
 import { dismissPermissionPrompt, showPermissionPrompt } from './permissionPrompt.js';
-import { mountChatReferences, renderReferenceChips } from './chatReferences.js';
+import { addAppChips, mountChatReferences, renderReferenceChips } from './chatReferences.js';
 import { renderAgentHandoff, watchAgentHandoffs } from './agentHandoff.js';
 import { agentAvatar } from './agentAvatar.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from './voiceInput.js';
@@ -62,6 +63,9 @@ export async function mountSessionChat(host, options = {}) {
   const messages = transcript?.messages || el('div', { class: 'side-messages session-chat-messages', role: 'log', 'aria-label': label });
   const input = el('textarea', { class: 'side-chat-input', rows: '1', placeholder: options.placeholder || 'Message Kairos', 'aria-label': options.placeholder || 'Message Kairos' });
   const inputTop = el('div', { class: 'side-chat-input-top' }, [input]);
+  // Unsent words stay with their chat (chatDrafts.js). One without a session yet keeps nothing here (agentChat.js does).
+  const draft = chatDraftBox(input, transcript || options.readOnly ? undefined : sessionId || undefined);
+  draft.show();
   // Forge's continuous transcript owns its composer and deliberately has no
   // reference chips. Other embedded sessions use the full shared picker.
   const references = transcript ? { getSelected: () => [], clear() {}, dispose() {} } : mountChatReferences(input, inputTop, () => sessionId);
@@ -115,6 +119,7 @@ export async function mountSessionChat(host, options = {}) {
     const call = message?.call_summary_id ? callSummaryParts({ ...message, content: text }) : null;
     renderMessageBody(body, call ? call.summary : text, sessionId, role === 'assistant');
     if (call) { const fold = callDetailsNode(call.details, (node, markdown) => renderMessageBody(node, markdown, sessionId, true)); if (fold) body.append(fold); }
+    if (role === 'user') addAppChips(body, message?.references);
     return el('div', { class: `msg ${role}`, ...(message?.call_summary_id ? {'data-call-summary':message.call_summary_id} : {}) }, [body,
       ...(options.agent && role === 'assistant' ? [el('div', { class: 'agent-message-byline' }, [agentAvatar(options.agent, 24), el('span', { text: options.agent.name })])] : []),
       ...(role === 'user' && message?.attachments?.length ? [attachmentHistory(message.attachments, sessionId)] : []),
@@ -244,7 +249,7 @@ export async function mountSessionChat(host, options = {}) {
       transcript?.paint(replyBody, entry);
       if (entry.permission && entry.permission.id !== shownPermission) {
         shownPermission = entry.permission.id;
-        if (!transcript) showPermissionPrompt(entry.permission, () => { entry.permission = null; }, options.agent ? { mount: replyCard, inline: true } : {});
+        if (!transcript) showPermissionPrompt(entry.permission, () => { entry.permission = null; }, { returns: true, ...(options.agent ? { mount: replyCard, inline: true } : {}) });
       } else if (!entry.permission && shownPermission) {
         dismissPermissionPrompt(shownPermission);
         shownPermission = null;
@@ -500,7 +505,7 @@ export async function mountSessionChat(host, options = {}) {
         if (!input.value.trim()) return;
         const queued = queues.get(sessionId) || []; queues.set(sessionId, queued);
         queued.push({ text: input.value.trim(), references: references.getSelected(), attachments: attachments?.getSelected() || [] });
-        input.value = ''; references.clear(); attachments?.clear(); drawQueue();
+        input.value = ''; draft.sent(); references.clear(); attachments?.clear(); drawQueue();
       } else if (fromKeyboard) toast('A reply is still running. Wait for it, or press Stop.', 'error');
       else chatStream.stopTurn(sessionId);
       return;
@@ -509,7 +514,7 @@ export async function mountSessionChat(host, options = {}) {
     if (!text) return;
     if (!sessionId) {
       submitting = true;
-      try { sessionId = await options.createSession(); if (options.agent) session = await api(`/api/sessions/${sessionId}`); }
+      try { sessionId = await options.createSession(); draft.open(sessionId, { carry: true }); if (options.agent) session = await api(`/api/sessions/${sessionId}`); }
       catch (problem) { toast(problem.message, 'error'); return; }
       finally { submitting = false; }
       if (disposed) return;
@@ -526,7 +531,7 @@ export async function mountSessionChat(host, options = {}) {
     }
     references.clear();
     attachments?.clear();
-    input.value = ''; input.style.height = 'auto';
+    input.value = ''; draft.sent(); input.style.height = 'auto';
     runTurn(text, selected, attached);
   };
 
@@ -555,5 +560,5 @@ export async function mountSessionChat(host, options = {}) {
   drawQueue();
   if (options.initialMessage && session && !session.messages.length && !disposed && host.isConnected) { input.value = options.initialMessage; await submit(); }
   else if (options.initialMessage && !session) input.value = options.initialMessage;
-  return () => { disposeAnchor(); disposePhoneModels(); disposed = true; call?.dispose(); recorder?.cancel(); attachments?.dispose(); if (shownPermission) dismissPermissionPrompt(shownPermission); clearInterval(workingTimer); if (queues.get(sessionId)?.length) pausedQueues.add(sessionId); unsubscribe(); unsubscribeLive(); references.dispose(); handoffs.dispose(); transcript?.dispose(); };
+  return () => { draft.dispose(); disposeAnchor(); disposePhoneModels(); disposed = true; call?.dispose(); recorder?.cancel(); attachments?.dispose(); if (shownPermission) dismissPermissionPrompt(shownPermission); clearInterval(workingTimer); if (queues.get(sessionId)?.length) pausedQueues.add(sessionId); unsubscribe(); unsubscribeLive(); references.dispose(); handoffs.dispose(); transcript?.dispose(); };
 }

@@ -2,11 +2,11 @@
 // Node waits for Electron and propagates the actual suite result.
 const { spawnSync, execFileSync } = require('node:child_process');
 const path = require('node:path');
-const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'crm-smoke', 'school-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'chat-team-maker-checks', 'bot-reports-checks',
-  'chat-typing-latency-checks', 'context-menu-checks', 'role-figures-checks', 'electron-main-checks', 'side-browser-native-checks', 'phone-header-checks', 'web-capture-checks', 'film-checks', 'remote-mode-spike', 'remote-accounts-checks', 'routes-electron-checks', 'load-cut-off-checks', 'render-stall-checks'];
+const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'studio-screen-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'notch-redesign-checks', 'crm-smoke', 'school-smoke', 'swarm-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'chat-team-maker-checks', 'bot-reports-checks', 'remote-update-checks', 'usage-screens-width-checks','site-demo-checks',
+  'chat-typing-latency-checks', 'context-menu-checks', 'role-figures-checks', 'electron-main-checks', 'side-browser-native-checks', 'phone-header-checks', 'web-capture-checks', 'screen-recorder-checks', 'tiny-film-checks', 'studio-direction-proof', 'film-checks', 'remote-mode-spike', 'remote-accounts-checks', 'routes-electron-checks', 'call-float-electron-checks', 'load-cut-off-checks', 'render-stall-checks', 'app-page-checks'];
 // 2026-12-02: these start their own Electron or headless Chrome from plain Node, so the runner starts them with Node
 // (under the same lock); every other suite is given to Electron.
-const NODE_SUITES = ['electron-main-checks', 'side-browser-native-checks', 'phone-header-checks', 'remote-accounts-checks', 'routes-electron-checks'];
+const NODE_SUITES = ['electron-main-checks', 'side-browser-native-checks', 'phone-header-checks', 'remote-accounts-checks', 'routes-electron-checks', 'call-float-electron-checks'];
 // 2026-10-13: accept the documented script path as well as its short name.
 const requestedSuite = path.basename(process.argv[2] || '').replace(/\.cjs$/, '');
 // The phone sidebar checks share the mobile-tabs synthetic backend and layout helpers.
@@ -20,16 +20,23 @@ if (!SUITES.includes(suite)) {
 // every worktree. A serial-only suite (electron-slots.json) takes every slot. The suite inherits
 // JARVIS_ELECTRON_LOCK_HELD and JARVIS_ELECTRON_SLOT, so a suite with its own lock (studio-checks) does not wait on ours.
 // A slot whose owner is gone is cleared (2026-11-10: a force-killed runner never runs its exit handler); one without
-// owner.json counts as stale after staleMinutes (35): longer than an older runner's 30-minute ui-smoke limit and than
+// owner.json counts as stale after staleMinutes (45): longer than an older runner's 30-minute ui-smoke limit and than
 // the longest ui-smoke part's own limit (scripts/ui-smoke-parts.cjs).
 const fs = require('node:fs');
-const { PARTS, isFullRun, partOf } = require('./ui-smoke-parts.cjs');
+const { PARTS, isFullRun, partOf, unknownOptions } = require('./ui-smoke-parts.cjs');
 const slots = require('./electron-slots.cjs');
 function takeLock(serial, label) {
   slots.takeSlots({ all: serial, suite: label });
 }
 
 function runSuite(name, args) {
+  // The notch has two looks (host feature notch_redesign): 2.3's, then the one that ships, each in a process and a time limit of its own.
+  if (name === 'usage-overlay-smoke' && !process.env.KAIROS_SMOKE_NOTCH) {
+    let failed = 0;
+    try { for (const notch of ['old', 'new']) { process.env.KAIROS_SMOKE_NOTCH = notch; failed = runSuite(name, args) || failed; } }
+    finally { delete process.env.KAIROS_SMOKE_NOTCH; }
+    return failed;
+  }
   takeLock(slots.isSerialOnly(name, args), [name, ...args].join(' '));
   if (name === 'crm-smoke') {
     require('node:fs').accessSync(path.join(__dirname, '..', 'tabs', 'crm', 'view.js'));
@@ -47,7 +54,11 @@ function runSuite(name, args) {
     // 2026-11-30: the full suite reached the 30 minutes, so it runs in three parts (runFullUiSmoke below), each with
     // its own limit (ui-smoke-parts.cjs, about twice its measured time). Any other ui-smoke run keeps the 30 minutes.
     // 2026-11-10: video-render-smoke --long-form renders a 3 to 5 minute video twice over (a stop and a resume): up to an hour.
-    { stdio: 'inherit', windowsHide: true, timeout: part ? PARTS.find(p => p.part === part).limit * 60000 : name === 'ui-smoke' ? 1800000 : name === 'video-render-smoke' && args.includes('--long-form') ? 3600000 : 420000 });
+    { stdio: 'inherit', windowsHide: true, timeout: part ? PARTS.find(p => p.part === part).limit * 60000 : name === 'ui-smoke' ? 1800000 : name === 'video-render-smoke' && args.includes('--long-form') ? 3600000
+      : name === 'studio-checks' ? 600000  // the longest standalone suite: about 4 minutes alone, 7 beside other runs
+      : name === 'studio-direction-proof' ? 5400000  // real films with real model calls, one render at a time
+      : name === 'app-page-checks' ? 420000 + 2000 * Number(process.env.APP_PAGE_REST || 20)  // its two rests are as long as asked for
+      : 420000 });
   if (result.error) console.error(result.error.message);
   return result.status ?? 1;
 }
@@ -56,6 +67,7 @@ function runSuite(name, args) {
 // checks such as shell-speed-checks.cjs measure frames), holding every slot for the whole sequence so no other run
 // slips in beside or between them. A failed part does not stop the next, so one run shows every failing part. Exit 1 if any part failed.
 // The part's status file (ui-smoke.cjs partDone writes it); null when the part never got that far.
+process.env.KAIROS_DEFAULT_PUSH_RELAY ||= 'off';   // no test run may reach the live push relay (core/phone_push.py)
 const statusFile = path.join(require('node:os').tmpdir(), `kairos-smoke-status-${process.pid}.json`);
 function readStatus() { try { return JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return null; } finally { try { fs.rmSync(statusFile, { force: true }); } catch {} } }
 function runFullUiSmoke(args) {
@@ -87,6 +99,9 @@ ui-smoke part ${part}: its only failures were ${external.errors.length} "Failed 
 // 2026-11-05 (David: "Yes, make it"): `ui-smoke --changed` runs only the checks for
 // the files this branch changed (scripts/ui-smoke-areas.cjs); `ui-smoke --list` lists them.
 const args = process.argv.slice(3);
+if (suite === 'ui-smoke' && unknownOptions(args).length) {
+  throw new Error('ui-smoke has no ' + unknownOptions(args).join(', ') + '; ui-smoke --list names the areas');
+}
 if (suite === 'ui-smoke' && (args.includes('--changed') || args.includes('--list'))) {
   const { AREAS, plan } = require('./ui-smoke-areas.cjs');
   if (args.includes('--list')) {

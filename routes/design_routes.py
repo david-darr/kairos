@@ -978,6 +978,8 @@ async def render_result(job_id: str, request: Request, part: Optional[int] = Non
     error = request.headers.get("X-Kairos-Render-Error")
     if len(body) > 60 * 1024 * 1024:
         raise HTTPException(413, "Too large")
+    if job_id in design_render_bridge._talks:
+        return await design_render_bridge.complete_talk(job_id, body, part, error)
     if job_id in design_render_bridge._video_parts:
         return {"ok": await design_render_bridge.complete_video(job_id, body, part, error)}
     return {"ok": design_render_bridge.complete(job_id, body, error)}

@@ -36,6 +36,11 @@ export function fitToView(tiles, viewport, padding = 32) {
   const scale = Math.max(MIN_SCALE, Math.min(1, (width - padding * 2) / b.width, (height - padding * 2) / b.height));
   return { x: clampPosition((width - b.width * scale) / 2 - b.x * scale), y: clampPosition((height - b.height * scale) / 2 - b.y * scale), scale };
 }
+// The drawn map beside an open side card (board Map-ready): as wide as the room left, from the top, never larger than life.
+export function fitBeside(tiles, viewport, padding = 20) {
+  const at = fitToView(tiles, viewport, padding), b = bounds(tiles);
+  return { ...at, y: clampPosition(DRAWN.top * at.scale - b.y * at.scale) };
+}
 export function gesture(start, current, kind = 'pan') { return Math.hypot(current.x - start.x, current.y - start.y) < DRAG_THRESHOLD ? 'click' : ['bot', 'team'].includes(kind) ? kind : 'pan'; }
 export const dropTarget = (p, tiles, excluding) => [...tiles].reverse().find(t => t.id !== excluding && p.x >= t.x && p.x <= t.x + t.width && p.y >= t.y && p.y <= t.y + t.height) || null;
 export const botState = bot => bot?.needs_you || bot?.waiting_on_user || ['needs_you', 'waiting-on-user'].includes(bot?.status) ? { state: 'needs_you', label: 'Waiting for you' }
@@ -53,10 +58,28 @@ export function layoutTeams(teams, saved = {}, available = 1100) {
   let x = 0;
   return teams.map(t => { const size = teamSize(t.members.length, bestColumns(t.members.length, available)), pos = saved[t.id] ? point(saved[t.id]) : { x, y: 0 }; x += size.width + 40; return { ...t, ...size, ...pos }; });
 }
+// 2.4.0 as drawn (Designs/Bots sixth set, Team map): 300 px tiles of bot rows, in columns 104 px apart; each tile goes
+// into the shortest column, so a short team sits under another (Desk, then Money under it). Saved positions win.
+export const DRAWN = Object.freeze({ width: 300, header: 52, row: 58, padding: 10, empty: 40, gapX: 104, gapY: 24, left: 52, top: 44 });
+export function drawnHeight(count) { return DRAWN.header + DRAWN.padding + (count ? count * DRAWN.row - 8 : DRAWN.empty) + DRAWN.padding; }
+export function layoutDrawn(teams, saved = {}, available = 1100) {
+  const columns = Math.max(1, Math.floor((num(available, 1100) - DRAWN.left + DRAWN.gapX) / (DRAWN.width + DRAWN.gapX)));
+  const heights = Array(columns).fill(DRAWN.top);
+  return teams.map(t => {
+    const height = drawnHeight(t.members.length);
+    const column = heights.indexOf(Math.min(...heights));
+    const pos = saved[t.id] ? point(saved[t.id]) : { x: DRAWN.left + column * (DRAWN.width + DRAWN.gapX), y: heights[column] };
+    if (!saved[t.id]) heights[column] += height + DRAWN.gapY;
+    return { ...t, width: DRAWN.width, height, columns: 1, ...pos };
+  });
+}
 export const tagSlug = text => String(text || '').toLowerCase().trim().replace(/\s+/g, '-');
+// A name counts only where its @ stands at the start or after a space or a bracket, and not in an address or a package
+// (info@money.com, @money.com, @pia/core, @pia@2).
+const TAG = /(?<![^\s([{])@([\p{L}\p{N}_-]+)(?![\p{L}\p{N}_-]|[./@][\p{L}\p{N}_-])/gu;
 export function taggedBots(text, selected, data) {
   const ids = new Set(selected);
-  const tokens = String(text).match(/@[\p{L}\p{N}_-]+/gu)?.map(t => t.slice(1).toLowerCase()) || [];
+  const tokens = [...String(text ?? '').matchAll(TAG)].map(found => found[1].toLowerCase());
   for (const token of tokens) {
     if (token === 'everyone') data.bots.forEach(b => ids.add(b.id));
     data.bots.filter(b => [b.id, b.slug, tagSlug(b.name)].some(v => String(v || '').toLowerCase() === token)).forEach(b => ids.add(b.id));

@@ -51,9 +51,17 @@ def enabled(ident):
     return bool(rows.get(ident, {}).get('installed') and rows[ident].get('enabled'))
 
 
+def offered(provider):
+    """Whether `creative_tools` still reaches this provider: Higgsfield can be a connector of its own (core/creative_move.py)."""
+    from core import creative_move
+    return enabled(provider) and not (provider == 'higgsfield' and creative_move.moved())
+
+
 def require(ident):
     if not enabled(ident):
         raise ValueError('Install and enable this add-on in Tool Store first')
+    if ident == 'higgsfield' and not offered(ident):
+        raise ValueError("Higgsfield is a connector of its own now. Use its own tools (find them with the tool search); the person connects it in Settings > Connectors")
 
 
 def skill_available(slug):
@@ -61,6 +69,8 @@ def skill_available(slug):
 
 
 def tool_available(name):
+    if name == 'creative_tools':
+        return any(offered(provider) for provider in ('blender', 'higgsfield'))
     return name not in TOOLS or enabled(TOOLS[name])
 
 
@@ -118,7 +128,8 @@ def catalog():
     rows = _load()['packages']
     return [{**{k: v for k, v in manifest(ident).items() if k != 'files'},
              'installed': bool(rows.get(ident, {}).get('installed')),
-             'enabled': enabled(ident)} for ident in IDS]
+             'enabled': enabled(ident),
+             **({'connector': ident} if enabled(ident) and not offered(ident) else {})} for ident in IDS]      # its connection is in Settings > Connectors
 
 
 def verify_tab(slug):

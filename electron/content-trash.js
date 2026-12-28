@@ -39,11 +39,26 @@ function promptFor(described) {
       message: `Delete the ${thing} "${name}"?`,
       detail: "It moves to Recently deleted in Library > Makes. You can restore it there for 30 days; after that it is removed for good." };
   }
+  // A Studio channel (host feature studio_channel_delete): Kairos forgets it; the channel on the platform stays.
+  if (described.kind === "channel") {
+    const forever = described.action === "forever";
+    return { type: "warning", buttons: ["Cancel", forever ? "Delete forever" : "Delete"], defaultId: 0, cancelId: 0, noLink: true,
+      title: forever ? "Delete channel forever" : "Delete channel", message: `Delete the channel "${name}"${forever ? " forever" : ""}?`,
+      detail: forever ? "Its posts, their numbers and its sign-in in Kairos are removed now. The channel itself and your video files stay. This cannot be undone."
+        : "The team stops working on it, and its posts and numbers go with it. The channel itself stays on its platform. "
+          + "It moves to Recently deleted in Studio > Content. You can restore it there for 30 days; after that it is removed for good." };
+  }
   const what = described.kind === "character" ? "character" : "style";
+  // Delete forever in Studio's Recently deleted (host feature studio_delete_forever).
+  if (described.action === "forever") {
+    return { type: "warning", buttons: ["Cancel", "Delete forever"], defaultId: 0, cancelId: 0, noLink: true, title: `Delete ${what} forever`,
+      message: `Delete the ${what} "${name}" forever?`,
+      detail: "Every version and its pictures are removed now. Posted posts and rendered videos keep their files. This cannot be undone." };
+  }
   if (described.action === "purge") {
     return { type: "warning", buttons: ["Cancel", "Remove for good"], defaultId: 0, cancelId: 0, noLink: true, title: "Recently deleted",
       message: "Remove the expired items for good?",
-      detail: "Only characters and styles that have been in Recently deleted for 30 days or more go. This cannot be undone." };
+      detail: "Only characters, styles and channels that have been in Recently deleted for 30 days or more go. This cannot be undone." };
   }
   const later = "It moves to Recently deleted in Studio > Content. You can restore it there for 30 days; after that it is removed for good.";
   if (described.action === "switch") {

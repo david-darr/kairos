@@ -15,6 +15,7 @@
 // The pure helpers at the top load in plain Node (scripts/test_bots_avatar_editor.cjs).
 import { IMAGE_SHAPES, avatarImageUrl, cleanFraming, framingStyle } from './agentAvatar.js';
 import { EXPRESSIONS } from './botsKip.js';
+import { loadBotsCss } from './botsUi.js';
 
 export { IMAGE_SHAPES, cleanFraming, framingStyle };
 
@@ -95,6 +96,7 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
   let destroyed = false, pickerModule = null;
   const root = document.createElement('div');
   root.className = 'bots-avatar-editor';
+  loadBotsCss('/static/css/bots-avatar.css');   // its own look, wherever it is mounted (the settings panel, New bot, Edit look)
   host.replaceChildren(root);
 
   const base = () => (draft ? '/api/agents/avatar-drafts' : `/api/agents/${encodeURIComponent(state.agent.id)}/avatar-image`);
@@ -265,23 +267,17 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
     return el('div', { class: 'bots-avatar-generate' }, [input, count,
       button(state.busy === 'generate' ? 'Making it…' : 'Generate', () => generate(input.value), { disabled: !!state.busy, name: 'generate' })]);
   }
-  // The Kip look picker is built once and moved into each redraw, so its focus and choices persist.
-  let kipHolder = null;
   function kipDetails() {
-    if (!kipHolder) {
-      kipHolder = el('details', { class: 'bots-avatar-kip' }, [el('summary', { text: 'Kip look' })]);
-      // 2026-11-17: the Make a bot look picker (botsLookPicker.js), the same eight shapes and live preview as creation.
-      import('./botsLookPicker.js').then(({ lookPicker }) => {
-        if (destroyed) return;
-        const picker = lookPicker(state.agent.avatar || { id: state.agent.id, color: state.agent.color }, spec => {
-          state.agent.avatar = spec;
-          if (draft) host.dispatchEvent(new CustomEvent('bots-avatar-draft', { bubbles: true, detail: { avatar: spec } }));
-          else ctx.update({ avatar: spec });
-        }, { size: 150, kip: state.agent.builtin === 'front_desk' });
-        kipHolder.append(picker.root);
-      });
-    }
-    return kipHolder;
+    return el('button',{type:'button',class:'bots-btn','data-action':'edit-look',text:'Edit look',onclick:async()=>{
+      const { openLookDialog }=await import('./botsLookDialog.js');
+      if(destroyed)return;
+      openLookDialog(state.agent.avatar || {id:state.agent.id,color:state.agent.color},async spec=>{
+        if(destroyed)throw new Error('Editor closed');
+        if(draft)host.dispatchEvent(new CustomEvent('bots-avatar-draft',{bubbles:true,detail:{avatar:spec}}));
+        else await ctx.update({avatar:spec});
+        state.agent.avatar=spec;draw();
+      },{kip:state.agent.builtin==='front_desk'});
+    }});
   }
 
   function draw() {
@@ -323,7 +319,7 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
     if (state.makeOpen) make.open = true;
     make.addEventListener('toggle', () => { state.makeOpen = make.open; });
     const error = state.error ? el('p', { class: 'bots-error', role: 'alert', text: state.error }) : null;
-    root.replaceChildren(...parts, el('label', { class: 'bots-avatar-expression' }, [el('span', { text: 'Expression' }), expression]), picture, make, error);
+    root.replaceChildren(...parts, el('label', { class: 'bots-avatar-expression' }, [el('span', { text: 'Expression' }), expression]), picture, make, ...(error ? [error] : []));
     if (focused) root.querySelector(`[data-action="${focused}"], [data-control="${focused}"]`)?.focus();
   }
   draw();

@@ -127,12 +127,12 @@ const BARE = '/usr/bin:/bin:/usr/sbin:/sbin';
   assert.ok(main.includes('env: { ...process.env, ...extraEnv, JARVIS_DATA_DIR:'), "the Mac env goes under the backend's own keys");
   assert.ok(main.includes('startBackend(await prepareBackendEnv())'));
   assert.ok(/process\.platform === "darwin"\) \{\s*prepareBackendEnv\(\);\s*Menu\.setApplicationMenu/.test(main), 'the menu is set on a Mac only');
-  assert.ok(/before-quit", \(event\) => \{\s*if \(process\.platform === "darwin" && !quitConfirmed && backendReady && DESKTOP_SECRET/.test(main));
+  assert.ok(/before-quit", \(event\) => \{\s*if \(!leaveSettled && \(backendReady/.test(main), 'the question comes before anything stops (scripts/test_leave_question.cjs runs it)');
   assert.ok(main.includes('click: quitNow,'), "the tray's Quit does not ask again");
-  assert.ok(main.includes('quitConfirmed = true; isQuitting = true; autoUpdater.quitAndInstall();'),
-    "an update's restart does not ask, and the hidden-on-close main window lets it quit");
-  assert.ok(/powerMonitor\.on\("shutdown", \(\) => \{\s*quitConfirmed = true;/.test(main));
-  assert.ok(/&& macHost\.quitQuestion\(lastQuitCheck\)\) \{/.test(main), 'before-quit refuses only when the last check says ask');
+  assert.ok(/quitConfirmed = true; leaveSettled = true; isQuitting = true;\s*install\(\);/.test(main) && main.includes('offerUpdate(info.version, () => autoUpdater.quitAndInstall())') && main.includes('restartForUpdate(install, { told })'),
+    "an update's restart does not ask the Mac's question, and the hidden-on-close main window lets it quit");
+  assert.ok(/powerMonitor\.on\("shutdown", \(\) => \{\s*quitConfirmed = true; leaveSettled = true;/.test(main));
+  assert.ok(/const mac = process\.platform === "darwin" && !quitConfirmed && !!DESKTOP_SECRET && !!macHost\.quitQuestion\(lastQuitCheck\);/.test(main), "the Mac's question is asked only when the last check says so");
   assert.ok(main.includes('if (process.platform === "darwin") watchQuitCheck();'));
   assert.ok(main.includes('`${BACKEND_URL}/api/internal/desktop/quit-check`') && main.includes('"X-Kairos-Desktop": DESKTOP_SECRET'));
   assert.ok(main.includes('{ trafficLightPosition: { x: 26, y: 13 } }'), 'main window traffic lights');
@@ -170,7 +170,11 @@ const BARE = '/usr/bin:/bin:/usr/sbin:/sbin';
     '${{ runner.temp }}/window-pictures/*.png']);
   for (const step of ['stapler staple "$DMG"', "spctl -a -t open --context context:primary-signature", 'syspolicy_check distribution',
     'launch-check.sh "$APPS/Kairos.app" installed', 'latest_mac_yml.py check', 'macho_files.py', 'window-shots.cjs']) assert.ok(flow.includes(step), step);
-  assert.ok(read('scripts/mac-ci/launch-check.sh').includes('__pycache__'));
+  const check = read('scripts/mac-ci/launch-check.sh');
+  assert.ok(check.includes('__pycache__'));
+  // The terminal command is started between the two looks at the app's files, so a file it leaves is found.
+  const order = ['listing > "$BEFORE"', '"$CLI/kairos" --version', 'listing > "$AFTER"', 'codesign --verify'].map((part) => check.indexOf(part));
+  assert.ok(order.every((at, i) => at > (i ? order[i - 1] : 0)), `launch-check.sh: ${order}`);
   // The pictures come after the build's files are uploaded, cannot fail the job, and say so when they fail.
   const at = (name) => { const i = flow.indexOf(`- name: ${name}`); assert.ok(i > 0, name); return i; };
   assert.ok(at('Upload the DMG, the zip and the feed') < at('Window pictures (Home, a chat, Settings; Night and Light)'));

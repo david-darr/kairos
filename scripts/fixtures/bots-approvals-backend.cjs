@@ -63,7 +63,7 @@ module.exports = ({ state, data, now }) => {
       e.threads[body.thread_id] = body.mode;
     } else {
       if (raises(e.mode, body.mode)) throw new Refusal(409, `Raising approval to ${LABEL[body.mode]} needs your confirmation in the desktop app.`);
-      e.mode = body.mode;
+      e.mode = need(id).approval_mode = body.mode;
       if (scope === 'all_threads') for (const t of Object.keys(e.threads)) e.threads[t] = null;
     }
     e.revision += 1;
@@ -98,7 +98,7 @@ module.exports = ({ state, data, now }) => {
     request.phase = order[1];
     if (name === 'commit') {
       if (request.thread_id) { e.threads[request.thread_id] = request.mode; (e.grants ||= {})[request.thread_id] = request.mode; }
-      else e.mode = request.mode;
+      else e.mode = need(body.bot_id).approval_mode = request.mode;
       e.revision += 1;
       delete e.requests[body.request_id];
       return { ...view(body.bot_id, request.thread_id), request_id: body.request_id, phase: 'committed' };
@@ -108,7 +108,7 @@ module.exports = ({ state, data, now }) => {
 
   const outbound = id => {
     const e = entry(id);
-    return { policy: e.outbound.policy, cap: e.outbound.cap, used: e.used, reserved: 0, remaining: Math.max(0, e.outbound.cap - e.used), date: '2026-10-29', zone: 'UTC', resets_at: 1793318400 };
+    return { policy: e.outbound.policy, always_ask: need(id).outbound?.always_ask === true, cap: e.outbound.cap, used: e.used, reserved: 0, remaining: Math.max(0, e.outbound.cap - e.used), date: '2026-10-29', zone: 'UTC', resets_at: 1793318400, counts_at_full: state.hostOn?.('full_autonomy') === true };
   };
   function send(id, body) {
     const e = entry(id);

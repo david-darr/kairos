@@ -54,6 +54,9 @@ class Addons(unittest.TestCase):
         with self.assertRaises(ValueError): creative.connect_blender('alice', 9876, 'token-that-is-long-enough')
         self.assertFalse(addons.tool_available('creative_tools'))
         addons.change('higgsfield', 'install')
+        self.assertFalse(addons.tool_available('creative_tools'))       # a connector of its own (F229): this tool is Blender's
+        self.assertEqual(creative.catalog('alice'), [])
+        self.values['host_features'] = {'higgsfield_connector': False}
         self.assertTrue(addons.tool_available('creative_tools'))
         self.assertFalse(addons.enabled('blender'))
         self.assertEqual([c['id'] for c in creative.catalog('alice')], ['higgsfield'])

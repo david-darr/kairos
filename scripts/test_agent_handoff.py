@@ -421,6 +421,28 @@ class CoordinationTests(unittest.TestCase):
             for card in cards:
                 self.assertIn(card["id"], resume.call_args.args[1])
 
+    def test_a_card_that_waits_for_a_key_holds_finished_results_back_for_30_minutes_and_no_longer(self):
+        self.assignment("Part one"), self.assignment("Part two")
+        done, waits = self.assigned_cards()
+        agent_handoff.close_batch(self.agent["id"], session_id=self.source)
+        task_service._tasks[waits["id"]]["access_check"] = {"ok": False, "problems": [{"fix_kind": "key"}]}
+        at = waits["requester"]["created_at"] + agent_handoff.RESUME_CEILING_SECONDS
+        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock) as resume:
+            asyncio.run(agent_handoff.wake_batches(now=at + 60))
+            resume.assert_not_awaited()          # nothing is finished, so nothing is held back: no turn for that
+            task_service.claim_next_card(card_id=done["id"])
+            task_service.finish_card(done["id"], "Part one done")
+            agent_handoff.finished(done, "Part one done")
+            self.accept_reviews()
+            asyncio.run(agent_handoff.wake_batches(now=at - 60))
+            resume.assert_not_awaited()
+            asyncio.run(agent_handoff.wake_batches(now=at + 120))
+            resume.assert_awaited_once()
+        said = resume.call_args.args[1]
+        self.assertIn("Part one done", said)
+        line = next(row for row in said.splitlines() if waits["id"] in row)
+        self.assertIn("waits for the person's OK to use an API key", line)
+
     def test_three_settled_assignments_resume_once_with_every_result(self):
         for n in range(3):
             self.assignment(f"Check part {n}")

@@ -43,6 +43,7 @@ from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
 
+from core import atomic_io
 from core.bot_held_secrets import SECRET_FOLDER, held
 
 FILE = "browse-logins.enc"
@@ -133,7 +134,7 @@ def _save(account_id: str, data: dict) -> None:
         os.chmod(temp, 0o600)
     except OSError:
         pass
-    os.replace(temp, path)
+    atomic_io.put_in_place(temp, path)
 
 
 def _text(value, name: str, limit: int = MAX_FIELD, allow_empty: bool = True) -> str:

@@ -19,7 +19,7 @@ from core import bot_maker_tools as maker  # noqa: E402
 from services import agent_service as svc  # noqa: E402
 
 ORIGINAL = ("round", "squircle", "tall")
-NEW = ("dome", "wide", "hex", "scallop", "ghost")
+NEW = ("dome", "wide", "hex", "scallop", "ghost", "pebble", "capsule", "star", "cloud", "diamond", "sprout", "mochi", "shield", "cat", "octopus")
 SPEC = {"version": 3, "character": "ajar", "color": "#D9B260", "acc": "none", "finish": "flat"}
 
 

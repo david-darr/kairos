@@ -3,6 +3,7 @@ import { botKip } from './botsKip.js';
 import { loadBotsModule, toggleBotSettings, closeBotSettings } from './botsPanelHost.js';
 import { TABS, tabFor, badgeCount, badgeDigits, stepPill, kipState, watchLine, todayView } from './botsFrontDeskModel.js';
 import { icon } from './botsIcons.js';
+import { calledKip } from './kipCompanion.js';
 
 const sharedApi = async (...args) => (await import('./api.js')).api(...args);
 const dispose = handle => typeof handle === 'function' ? handle() : (handle?.dispose || handle?.destroy)?.call(handle);
@@ -164,7 +165,7 @@ export function mountFrontDesk(host, options = {}) {
     try { watching = await call('/api/front-desk/watch'); } catch { watching = null; }
     if (disposed) return;
     if (watching) sendPresence();
-    const line = watchLine(watching, [...new Set(tabCards.map(card => card.tab_name).filter(Boolean))]);
+    const line = watchLine(watching, [...new Set(tabCards.map(card => card.tab_name).filter(Boolean))], calledKip());
     const connect = watching?.state === 'not_connected';
     for (const node of [watchHead, watchDock]) {
       node.hidden = !line; node.dataset.on = String(watching?.state === 'working');
@@ -186,7 +187,7 @@ export function mountFrontDesk(host, options = {}) {
       part.more ? h('p', { class: 'fd-caption', text: `${part.more} more` }) : null]);
     today.replaceChildren(...[h('h2', { class: 'fd-today-title', text: 'Today' }), view.date ? h('p', { class: 'fd-caption', text: view.date }) : null,
       ...view.sections.map(block), ...view.tabs.map(block),
-      h('button', { type: 'button', class: 'bots-btn fd-today-add', text: 'Add a tab for Kip to watch', onclick: () => navigate({ tab: 'tool-store' }) })].filter(Boolean));
+      h('button', { type: 'button', class: 'bots-btn fd-today-add', text: `Add a tab for ${calledKip()} to watch`, onclick: () => navigate({ tab: 'tool-store' }) })].filter(Boolean));
     if (!options.todayHost) today.hidden = false;
   }
   const onWide = () => { loadToday(); };

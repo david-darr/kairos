@@ -88,6 +88,36 @@ const path = require('node:path');
   assert.equal(first.getInFlight('forge-test').status, 'stopped');
   assert.equal(first.stopTurn('forge-test'), false);
 
+  // C1 (2.4.0): a late packet for a finished turn, even with a newer revision, adds nothing to it.
+  {
+    const kept = second.getInFlight('forge-test');
+    const revision = kept.revision || 0;
+    broadcast({ type: 'chunk', sessionId: 'forge-test', turnId: 'turn-1', revision: revision + 50, chunk: ' and more' });
+    broadcast({ type: 'tool_step', sessionId: 'forge-test', turnId: 'turn-1', revision: revision + 51,
+      value: { phase: 'started', id: 'late', name: 'Write', at: 2 } });
+    assert.equal(second.getInFlight('forge-test').text, 'Working live', 'a stopped turn takes no late text');
+    assert.equal(second.getInFlight('forge-test').toolSteps.length, 1, 'nor a late step');
+    assert.equal(second.getInFlight('forge-test').status, 'stopped');
+  }
+
+  // Item ids (2.4.0, Chat §1): a step or event a viewer already holds is not added twice; one without an id is
+  // added as before.
+  {
+    first.startTurn('items-test', 'Forge', 'Go', []);
+    await new Promise(resolve => setImmediate(resolve));
+    const run = runs['items-test'];
+    const step = (more, itemId) => { run.revision++; broadcast({ type: 'tool_step', sessionId: 'items-test', turnId: 'turn-1',
+      revision: run.revision, ...(itemId ? { itemId, kind: 'tool_step', parentId: 'turn-1' } : {}), value: { phase: 'started', name: 'Read', at: 1, ...more } }); };
+    step({ id: 'a' }, 'turn-1:step:0');
+    step({ id: 'a' }, 'turn-1:step:0');
+    step({ id: 'b' }, 'turn-1:step:1');
+    step({ id: 'c' });
+    step({ id: 'c' });
+    const seen = first.getInFlight('items-test');
+    assert.deepEqual(seen.toolSteps.map(s => s.id), ['a', 'b', 'c', 'c']);
+    assert.equal(seen.revision, run.revision, 'a repeated item still moves the revision on');
+  }
+
   // A snapshot that was fetched for the previous turn can arrive after the next message was sent (a fast reply, a busy page):
   // it shows the old turn finished, and must not finish the new one with the old turn's text (chat-scroll-checks, 2026-12-06).
   {
@@ -126,6 +156,9 @@ const path = require('node:path');
   assert.equal(at(70, waiting({ permission: { id: 'p' } })), null, 'waiting on the person, not the model');
   assert.equal(at(70, waiting({ connected: false })), null, 'only once the request is sent');
   assert.equal(at(70, waiting({ waitingSince: null })), null);
+  assert.equal(at(4, waiting({ readingFolder: true })).label, 'Reading the folder for undo…', 'said at once, not after a minute');
+  assert.equal(at(4, waiting({ readingFolder: false })), null);
+  assert.equal(at(4, waiting({ readingFolder: true, stopping: true })), null);
   const codexWaiting = waiting({ text: 'Working on it', waitingOnOpenAI: true });
   assert.equal(at(70, codexWaiting).label, 'Waiting on OpenAI');
   assert.equal(at(80, codexWaiting).label, 'Waiting on OpenAI', 'no ticking announcement');

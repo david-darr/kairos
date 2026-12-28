@@ -3,6 +3,9 @@ import { group, row, pill, note, empty, hueFor } from './settingsKit.js';
 import * as M from './studioContentModel.js';
 import { libraryShareButton } from './libraryShare.js';
 import { ICONS } from './icons.js';
+import * as V2 from './studioContentV2.js';
+import { studioFeatures, call } from './studioPages.js';
+import { loadReferenceStyles, comparePanel, scorePanel, readCompare } from './studioReferences.js';
 
 // The Content section of the Studio tab: channels, the pipeline board, approvals, the scoreboard, the weekly report
 // and the numbers import for the Content Studio team (routes/content_studio_routes.py). Drawn with the Settings kit
@@ -66,14 +69,17 @@ const SOCIAL_NAMES = { tiktok: 'TikTok', instagram: 'Instagram' };
 const say = error => toast(M.loadFailure(error), 'error');
 const longDate = seconds => new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
-let stylesheet;
-function loadStyles() {
-  stylesheet ||= new Promise(resolve => {
-    const link = el('link', { rel: 'stylesheet', href: '/static/css/studio-content.css' });
-    link.addEventListener('load', () => resolve(), { once: true }); link.addEventListener('error', () => resolve(), { once: true });
-    document.head.append(link);
-  });
-  return stylesheet;
+const stylesheets = new Map();
+function loadStyles(v2 = false) {
+  const one = href => {
+    if (!stylesheets.has(href)) stylesheets.set(href, new Promise(resolve => {
+      const link = el('link', { rel: 'stylesheet', href });
+      link.addEventListener('load', () => resolve(), { once: true }); link.addEventListener('error', () => resolve(), { once: true });
+      document.head.append(link);
+    }));
+    return stylesheets.get(href);
+  };
+  return Promise.all([one('/static/css/studio-content.css'), v2 ? one('/static/css/studio-content-v2.css') : null]);
 }
 
 function btn(label, action, cls = '', attrs = {}) {
@@ -113,11 +119,27 @@ function handsOffHost() {
   return host;
 }
 
-// openVideos: Studio's own switch to its Videos section (the editor), from the rail's Editor item.
-export async function mountContent(host, { signal, openVideos } = {}) {
-  await loadStyles();
+// openVideos: Studio's own switch to its Videos section (the editor), from the rail's Editor item. v2 (host feature
+// studio_content_v2): the 2.4.0 layout (studioContentV2.js), with the Libraries menu in tools, the Studio tabs' right end.
+export async function mountContent(host, { signal, openVideos, v2 = false, tools = null } = {}) {
+  await loadStyles(v2);
+  // Which of the 2.4.0 gap parts this Kairos has on: reading a reference and its matched points (studio_references).
+  const features = await studioFeatures().catch(() => ({}));
+  if (features.studio_references || features.studio_style_traits) loadReferenceStyles();
+  // The voices a video can be narrated in, by name (host feature video_kairos_voices); without it the voice stays a typed id.
+  const voices = features.video_kairos_voices ? await api('/api/tab-studio/narrator-voices', { toast: false }).catch(() => null) : null;
+  const voiceWhy = () => voices.ready || !voices.reason ? 'The voice that narrates videos in this style.' : `The Kairos voices cannot narrate yet: ${voices.reason}.`;
+  const voiceField = (current, empty) => {
+    if (!voices) return null;
+    const node = el('select', { 'aria-label': 'Narrator voice' }, M.voiceGroups(voices, current, empty).flatMap(([group, options]) => {
+      const nodes = options.map(([value, text]) => el('option', { value, text }));
+      return group ? [el('optgroup', { label: group }, nodes)] : nodes;
+    }));
+    node.value = current;
+    return node;
+  };
   // scope: 'all', a channel id, or 'lib:<library>'; tab: the tab inside the scope.
-  let disposed = false, tab = null, data = null, scope = 'all';
+  let disposed = false, tab = null, data = null, scope = 'all', page = null;
   let numbers = new Map(); // post id -> its newest number set (or null), read once per load
   const root = el('div', { class: 'sc', 'data-studio-content': '' });
   host.replaceChildren(root);
@@ -147,6 +169,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     await draw();
   }
   const reload = () => loadCore();
+
+  // 2.4.0 (spec, fourth set): the confirm prompts are one small sheet with the drawn sentence. Without v2 the older prompt stays.
+  async function confirmDrawn(kind, { name = '', title = null, privacy, legacy, opener } = {}) {
+    const spec = M.confirmSheet(kind, { privacy });
+    if (!v2 || !spec) return confirmDialog(legacy);
+    return V2.confirmSheet(title ? { ...spec, title } : spec, { name, opener });
+  }
 
   // The newest numbers of each post (GET /posts/<id>, the same read as the post's details), cached until the next load.
   async function numbersFor(postIds) {
@@ -202,7 +231,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   }
 
   async function resolveWarning(channelId, label) {
-    const ok = await confirmDialog({ title: 'Resume this channel?', message: `Read the platform's notice for ${label} and fix what it names first. Resuming lets the team make posts for it again.`, confirmLabel: 'Resume channel', danger: false });
+    const ok = await confirmDrawn('resume', { name: label, legacy: { title: 'Resume this channel?', message: `Read the platform's notice for ${label} and fix what it names first. Resuming lets the team make posts for it again.`, confirmLabel: 'Resume channel', danger: false } });
     if (!ok) return;
     await send(`/channels/${channelId}/resume`); toast('Channel resumed.'); await reload();
   }
@@ -219,6 +248,27 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       ...urgent.map(f => el('div', { class: 'sc-alert' }, [el('div', { class: 'sc-alert-text', text: f.message })]))]);
   }
 
+  // 2.4.0: the platform warnings as one line under the chips (today's alerts() all open from "N more").
+  function warningsV2() {
+    const warned = data.channels.filter(c => c.paused && c.status !== 'archived').map(c => {
+      const text = M.warningFor(c.id, data.findings), cut = text.indexOf(': ');
+      return { id: c.id, handle: c.handle, title: cut > 0 ? text.slice(0, cut) : `${M.platformName(c.platform)} paused ${c.handle}`, reason: cut > 0 ? text.slice(cut + 2) : '',
+        resolve: () => resolveWarning(c.id, `${M.platformName(c.platform)} ${c.handle}`) };
+    });
+    const others = M.urgentFindings(data.findings).map(f => f.message);
+    return V2.warningLine(warned, others, opener => { const all = alerts(); if (all) openPanelDialog({ title: 'Platform warnings', body: el('div', { class: 'sc-dialog' }, [all]), className: 'sc-dialog-panel', opener }); });
+  }
+  // 2.4.0: setup not finished, as one line over the Overview's tiles; Open shows today's whole checklist.
+  function setupLineV2() {
+    const steps = setupSteps(), left = M.setupLeft(steps), required = steps.filter(s => s.required);
+    const next = left[0];
+    const action = next ? stepActions(next).filter(Boolean)[0]?.querySelector('button') || null : null;
+    if (action) action.classList.add('primary');
+    return V2.setupLine({ done: required.length - left.length, total: required.length, next: next?.title, action,
+      open: () => { page = { name: 'setup' }; focusAfter = '.sc2-page-title'; draw(); },
+      hide: async () => { data.setup = await put('/setup', { dismissed: true }); toast('Setup hidden.'); await draw(); } });
+  }
+
   // -- empty state -----------------------------------------------------------------------------
 
   function emptyState() {
@@ -233,7 +283,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   // -- connections (a library: the account's YouTube project, page reads, the niches) --------------------------
 
-  function connectionsView() {
+  async function connectionsView() {
     const out = [];
     const cap = data.maxLive ? ` At most ${data.maxLive} niches can be live at once.` : '';
     out.push(el('div', { class: 'sc-bar' }, [note('How Kairos reads your numbers and posts for you. Channels you created are in the list on the left. Kairos never creates accounts.' + cap), btn('Add a channel', () => addChannelDialog())]));
@@ -244,7 +294,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       description: niche.status === 'live' ? `${niche.slots} posting slot${niche.slots === 1 ? '' : 's'}. ${channels.length} channel${channels.length === 1 ? '' : 's'}.` : 'Retired. History kept.',
       control: pill(niche.status === 'live' ? 'Live' : 'Retired', niche.status === 'live' ? 'ok' : 'muted') }));
     out.push(group({ title: 'Niches', description: 'The themes your channels share. The team proposes new ones; you confirm them in Analytics.' }, niches.length ? niches : [empty('No niches yet.')]));
-    return out;
+    if (v2) {
+      // 2.4.0: each group becomes a tile, two columns; its rows (states, Connect, Settings, Set up, page reads) are today's.
+      const tiles = out.slice(1).map(g => ({ title: g.querySelector('.set-section-title')?.textContent || '', key: g.dataset.tile || '', body: g }));
+      return V2.connectionTiles(tiles, [V2.outline('Add a channel', () => addChannelDialog()), features.studio_channel_delete ? await trashEntryNode('channel') : null].filter(Boolean));
+    }
+    if (features.studio_channel_delete) out.push(await trashGroup('channel'));
+    return out.filter(Boolean);
   }
   // After Google's consent page, the status is read again when the person comes back to Kairos.
   function reloadOnReturn() { window.addEventListener('focus', () => { if (alive()) reload(); }, { once: true }); }
@@ -419,7 +475,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       row({ title: secretName, description: app.has_secret ? 'Saved and sealed. Kairos never shows it again.' : 'Sealed as soon as you save it. Kairos never shows it again.', control: secret, stack: true })];
     let audited = null, redirect = null, config = null;
     if (tiktok) {
-      audited = el('input', { type: 'checkbox', role: 'switch', 'aria-label': 'My app passed TikTok\'s audit' });
+      audited = el('input', { type: 'checkbox', role: 'switch', class: 'sc2-switch', 'aria-label': 'My app passed TikTok\'s audit' });
       audited.checked = !!app.audited;
       rows.push(row({ title: 'My app passed TikTok\'s audit', control: audited, attrs: { 'data-social-audit': '' },
         description: app.audited ? 'You choose who can see each post. If TikTok still refuses as unaudited, Kairos turns this off and says so.' : app.note }));
@@ -443,7 +499,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       secret.value = ''; toast(`${title} saved.`); await reload();
     }, 'primary', { 'aria-label': `Save the ${title}` });
     const drop = app.key ? btn('Remove app', async () => {
-      const ok = await confirmDialog({ title: `Remove the ${title}?`, message: `Kairos forgets its keys and every ${SOCIAL_NAMES[platform]} channel connection made with it. To remove the grant on ${SOCIAL_NAMES[platform]} itself, use its own settings.`, confirmLabel: 'Remove app', danger: true });
+      const ok = await confirmDrawn('remove-app', { name: SOCIAL_NAMES[platform], title: `Remove the ${title}?`, legacy: { title: `Remove the ${title}?`, message: `Kairos forgets its keys and every ${SOCIAL_NAMES[platform]} channel connection made with it. To remove the grant on ${SOCIAL_NAMES[platform]} itself, use its own settings.`, confirmLabel: 'Remove app', danger: true } });
       if (!ok) return;
       await remove(`/social/apps/${platform}`); toast(`${title} removed.`); await reload();
     }, 'quiet', { 'aria-label': `Remove the ${title}` }) : null;
@@ -513,13 +569,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   // -- one channel's Settings: its state (archive, restore, a platform warning), then how its videos are made -----------
 
-  function lookForm(channel) {
+  function lookForm(channel, asTiles = false) {
     const look = textInput('Look id', { value: channel.look || '', maxlength: '80', placeholder: 'For example, sport' });
     const aspect = selectOf('Aspect', M.ASPECTS, channel.aspect || '');
     const notes = el('textarea', { rows: 4, 'aria-label': 'Voice notes', maxlength: '1000', placeholder: 'How this channel talks. For example, calm and curious, no hype.' });
     notes.value = channel.notes || '';
-    const voice = textInput('Narrator voice', { value: channel.voice || '', maxlength: '40', placeholder: 'For example, af_heart' });
-    const pack = selectOf('Style pack', M.packOptions(data.styles?.available), channel.style_pack || '');
+    const voice = voiceField(channel.voice || '', 'The first video sets it') || textInput('Narrator voice', { value: channel.voice || '', maxlength: '40', placeholder: 'For example, af_heart' });
+    const pack = selectOf('Style pack', M.packOptions(data.styles?.available, features.studio_free_direction), channel.style_pack || '');
     const mascotOptions = (data.styles?.illustrated_mascots || []).map(m => [`${m.id}:${m.version}`, `${m.name} · v${m.version}`]);
     const mascot = selectOf('Recurring mascot', [['', 'New cast in each video'], ...mascotOptions], channel.illustrated_mascot || '');
     const mascotRow = row({ title: 'Recurring mascot', description: 'Optional for Illustrated Stories. The team uses this approved version for the lead role.', control: mascot });
@@ -537,16 +593,46 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const youtube = channel.platform === 'youtube';
     const longWeek = el('input', { type: 'number', min: '0', max: '7', step: '1', 'aria-label': 'Long videos a week', value: String(channel.long_per_week ?? 1) });
     longWeek.value = String(channel.long_per_week ?? 1);
+    // Posts a week (host feature studio_posts_per_week): sent only when the person changed it, so a channel without its own number
+    // keeps about one a day.
+    const postWeek = features.studio_posts_per_week ? el('input', { type: 'number', min: '0', max: String(M.MAX_POSTS_WEEK), step: '1', 'aria-label': 'Posts a week' }) : null;
+    if (postWeek) postWeek.value = String(M.postsWeek(channel));
     const niche = data.niches.find(n => n.id === channel.niche_id);
     const status = el('p', { class: 'set-error', role: 'alert' });
     const save = btn('Save settings', async () => {
       status.textContent = '';
       const week = Number(longWeek.value);
       if (youtube && (!Number.isInteger(week) || week < 0 || week > 7)) { status.textContent = 'Long videos a week is a whole number from 0 to 7.'; return; }
-      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(usesEpisodeCast() ? { illustrated_mascot: mascot.value } : {}), ...(youtube ? { long_per_week: week } : {}) }); }
+      const posts = postWeek && Number(postWeek.value);
+      if (postWeek && (!Number.isInteger(posts) || posts < 0 || posts > M.MAX_POSTS_WEEK || postWeek.value.trim() === '')) { status.textContent = `Posts a week is a whole number from 0 to ${M.MAX_POSTS_WEEK}.`; return; }
+      try { await send(`/channels/${channel.id}/edit`, { ...(postWeek && posts !== M.postsWeek(channel) ? { posts_per_week: posts } : {}), look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(usesEpisodeCast() ? { illustrated_mascot: mascot.value } : {}), ...(youtube ? { long_per_week: week } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       toast('Settings saved.'); await reload();
     }, 'primary', { 'aria-label': `Save the settings of ${M.channelName(channel)}` });
+    if (asTiles) {
+      // 2.4.0: the board's four tiles. Fields the board does not draw (look id, aspect, frame rate, voice notes) stay in
+      // "More settings" under them, so nothing a channel has today goes away. Save sends them all, as today.
+      const saveV2 = V2.gold('Save', () => save.click(), { 'aria-label': `Save the settings of ${M.channelName(channel)}` });
+      save.removeAttribute('aria-label'); save.hidden = true;
+      const archive = V2.outline('Archive', async () => {
+        const ok = await confirmDrawn('archive', { name: M.channelName(channel), legacy: { title: 'Archive this channel?', message: `${M.channelName(channel)} leaves the rotation. Its history is kept and you can restore it.`, confirmLabel: 'Archive', danger: false } });
+        if (!ok) return;
+        await send(`/channels/${channel.id}/archive`); toast('Channel archived.'); await reload();
+      }, { 'aria-label': `Archive ${M.channelName(channel)}` });
+      const conn = channel.platform === 'youtube' ? youtubeConnectionGroup(channel) : SOCIAL_NAMES[channel.platform] ? socialConnectionGroup(channel) : null;
+      return V2.channelSettings([
+        { title: 'Look', key: 'look', rows: [['Style', pack], ['Renderer', renderer], usesEpisodeCast() || channel.illustrated_mascot ? ['Mascot', mascot] : null] },
+        { title: 'Sound', key: 'sound', rows: [['Voice', voice]] },
+        { title: 'Audience', key: 'audience', rows: [['Made for kids', kids], ['Posts a week', postWeek ? V2.stepper(postWeek, 'post a week') : el('span', { class: 'sc2-dim', text: 'One a day' }), { 'data-cadence': '' }],
+          youtube ? ['Long videos a week', V2.stepper(longWeek, 'long video a week')] : null] },
+        conn ? { title: M.platformName(channel.platform), key: 'connection', body: conn.body } : null],
+      { start: [archive, deleteChannelButton(channel)], end: [status, save, saveV2] },
+      [group({ title: 'More settings', description: 'The rest of how this channel\'s videos look and sound.' }, [
+        row({ title: 'Look', description: 'A Studio video look id. Leave it empty to let the Editor choose.', control: look, stack: true }),
+        row({ title: 'Aspect', control: aspect }),
+        row({ title: 'Frame rate', description: '60 is smoother for fast motion and takes about twice as long to render.', control: fps }),
+        row({ title: 'Voice notes', description: 'The Script Writer follows these.', control: notes, stack: true })])]);
+    }
     return [
       group({ title: 'How its videos look', description: 'The Editor renders this channel\'s videos in its style pack, look and aspect.' }, [
         row({ title: 'Style pack', description: 'Applied when the team picks a topic. Choose a built-in style or an approved custom pack.', control: pack }),
@@ -557,13 +643,24 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         row({ title: 'Frame rate', description: '60 is smoother for fast motion and takes about twice as long to render. Shorts and most explainers look fine at 30.', control: fps })]),
       group({ title: 'How it sounds', description: 'The Script Writer follows the voice notes; the narrator voice reads every video.' }, [
         row({ title: 'Voice notes', control: notes, stack: true }),
-        row({ title: 'Narrator voice', description: 'The Kokoro voice that narrates every video on this channel. Left empty, the first narrated video sets it.', control: voice, stack: true })]),
+        row({ title: 'Narrator voice', description: voices ? 'The voice that narrates every video on this channel.' : 'The Kokoro voice that narrates every video on this channel. Left empty, the first narrated video sets it.', control: voice, stack: true })]),
       group({ title: 'Audience and cadence' }, [
         row({ title: 'Made for kids', description: 'Answer honestly: YouTube asks this for every upload. A post can answer for itself. Blocky world videos draw children and cannot be prepared until this is set here or on the post. On YouTube, made-for-kids videos have comments and personalised ads turned off (general knowledge, not checked).', control: kids }),
-        row({ title: 'Cadence', description: `The team makes about one post a day per channel and brings each one to you. ${niche ? `Its niche, ${niche.name}, has ${niche.slots ?? 0} posting slot${niche.slots === 1 ? '' : 's'}; slots move with the scoreboard.` : ''}`.trim(),
+        postWeek ? null : row({ title: 'Cadence', description: `The team makes about one post a day per channel and brings each one to you. ${niche ? `Its niche, ${niche.name}, has ${niche.slots ?? 0} posting slot${niche.slots === 1 ? '' : 's'}; slots move with the scoreboard.` : ''}`.trim(),
           control: pill('Once a day', 'muted'), attrs: { 'data-cadence': '' } }),
+        postWeek ? row({ title: 'Posts a week', description: 'The team plans within it, and hands-off posting stops at it. Long videos are counted apart.', control: postWeek, attrs: { 'data-cadence': '' } }) : null,
         youtube ? row({ title: 'Long videos a week', description: 'Longer videos in chapters, on top of the daily Shorts. The team plans within it, and each plan comes to you before it renders.', control: longWeek }) : null]),
       status, el('div', { class: 'sc-actions' }, [save])];
+  }
+
+  // Delete (host feature studio_channel_delete): the desktop asks first, naming the channel; a post on its way refuses it.
+  function deleteChannelButton(channel) {
+    if (!features.studio_channel_delete) return null;
+    const name = M.channelName(channel), item = { id: String(channel.id), name }, attrs = { 'aria-label': `Delete ${name}`, 'data-delete-channel': '' };
+    if (!v2) return btn('Delete', () => deleteItem('channel', item), 'quiet danger', attrs);
+    const node = V2.outline('Delete', () => deleteItem('channel', item), attrs);
+    node.classList.add('sc2-red');
+    return node;
   }
 
   function channelStatusGroup(channel) {
@@ -574,11 +671,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     else {
       if (warning) controls.push(btn('Resolve warning', () => resolveWarning(channel.id, name), '', { 'aria-label': `Resolve warning for ${channel.handle}` }));
       controls.push(btn('Archive', async () => {
-        const ok = await confirmDialog({ title: 'Archive this channel?', message: `${name} leaves the rotation. Its history is kept and you can restore it.`, confirmLabel: 'Archive', danger: false });
+        const ok = await confirmDrawn('archive', { name, legacy: { title: 'Archive this channel?', message: `${name} leaves the rotation. Its history is kept and you can restore it.`, confirmLabel: 'Archive', danger: false } });
         if (!ok) return;
         await send(`/channels/${channel.id}/archive`); toast('Channel archived.'); await reload();
       }, 'quiet', { 'aria-label': `Archive ${name}` }));
     }
+    const remove = deleteChannelButton(channel);
+    if (remove) controls.push(remove);
     const niche = data.niches.find(n => n.id === channel.niche_id);
     return group({ title: 'Channel', description: 'A channel you created yourself. Kairos never creates accounts.' }, [
       row({ icon: avatar(channel), title: channel.handle,
@@ -588,6 +687,8 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   }
 
   function settingsView(channel) {
+    // 2.4.0: the platform warning already shows above the chips, with Resolve; Archive sits under the tiles.
+    if (v2 && channel.status !== 'archived') return lookForm(channel, true);
     if (channel.status === 'archived') return [channelStatusGroup(channel), note('An archived channel keeps its history. Restore it to change its settings.')];
     return [channelStatusGroup(channel), ...(SOCIAL_NAMES[channel.platform] ? [socialConnectionGroup(channel)] : []),
       ...(channel.platform === 'youtube' ? [youtubeConnectionGroup(channel)] : []), ...lookForm(channel)];
@@ -645,7 +746,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       if (post.platform === 'youtube' && !post.direct_post_blocker) {
         actions.push(btn('Post to YouTube', async () => {
           const privacy = data.ytPost?.privacy || 'private';
-          const ok = await confirmDialog({ title: 'Post to YouTube?', message: `"${post.title}" is uploaded exactly as approved, as ${privacy}, with YouTube's AI-content label. YouTube may keep it private until your Google project passes its API audit.`, confirmLabel: 'Post to YouTube', danger: false });
+          const ok = await confirmDrawn('youtube', { name: post.title, privacy, legacy: { title: 'Post to YouTube?', message: `"${post.title}" is uploaded exactly as approved, as ${privacy}, with YouTube's AI-content label. YouTube may keep it private until your Google project passes its API audit.`, confirmLabel: 'Post to YouTube', danger: false } });
           if (!ok) return;
           const out = await send(`/posts/${post.id}/publish-youtube`);
           dialog.close(); toast(M.publishText(out)); await reload();
@@ -718,13 +819,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   async function postToYouTube(item) {
     const privacy = data.ytPost?.privacy || 'private';
-    const ok = await confirmDialog({ title: 'Post to YouTube?', message: `"${item.title}" is uploaded exactly as approved, as ${privacy}, with YouTube's AI-content label${item.scheduled_at ? `, scheduled for ${M.timeText(item.scheduled_at)}` : ''}. YouTube may keep it private until your Google project passes its API audit.`, confirmLabel: 'Post to YouTube', danger: false });
+    const ok = await confirmDrawn('youtube', { name: item.title, privacy, legacy: { title: 'Post to YouTube?', message: `"${item.title}" is uploaded exactly as approved, as ${privacy}, with YouTube's AI-content label${item.scheduled_at ? `, scheduled for ${M.timeText(item.scheduled_at)}` : ''}. YouTube may keep it private until your Google project passes its API audit.`, confirmLabel: 'Post to YouTube', danger: false } });
     if (!ok) return;
     toast(M.publishText(await send(`/posts/${item.post_id}/publish-youtube`))); await reload();
   }
 
   async function postToInstagram(item) {
-    const ok = await confirmDialog({ title: 'Post to Instagram?', message: `"${item.title}" goes out now as a Reel, exactly as approved, through your own Meta app, with Meta's AI label. Instagram's API has no schedule.`, confirmLabel: 'Post to Instagram', danger: false });
+    const ok = await confirmDrawn('instagram', { name: item.title, legacy: { title: 'Post to Instagram?', message: `"${item.title}" goes out now as a Reel, exactly as approved, through your own Meta app, with Meta's AI label. Instagram's API has no schedule.`, confirmLabel: 'Post to Instagram', danger: false } });
     if (!ok) return;
     const out = await send(`/posts/${item.post_id}/publish-instagram`);
     toast(out.state === 'posted' ? `Posted on Instagram.${out.note ? ` ${out.note}` : ''}` : out.note); await reload();
@@ -976,7 +1077,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const reads = data.pub?.page_reads;
     if (!reads) return null;
     const rows = Object.entries(reads.platforms).map(([platform, p]) => {
-      const toggle = el('input', { type: 'checkbox', role: 'switch', 'aria-label': `Read ${p.name} numbers from your signed-in pages`, ...(p.on ? { checked: '' } : {}) });
+      const toggle = el('input', { type: 'checkbox', role: 'switch', class: 'sc2-switch', 'aria-label': `Read ${p.name} numbers from your signed-in pages`, ...(p.on ? { checked: '' } : {}) });
       toggle.checked = !!p.on;
       toggle.addEventListener('change', async () => {
         try { await put('/analytics/pages', { [platform]: toggle.checked }); toast(toggle.checked ? `${p.name} page reads on.` : `${p.name} page reads off.`); await reload(); }
@@ -999,14 +1100,20 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       el('div', { class: 'sc-post-pills' }, [pill(`${Math.round((v.seconds || 0) / 6) / 10} min`, 'accent'), pill(`${(v.chapters || []).length} chapters`, 'muted')])]);
     const chapters = el('ol', { class: 'sc-chapters' }, (v.chapters || []).map(c => el('li', { text: `${M.clock(c.start)} ${c.title}` })));
     const plan = el('details', { class: 'sc-plan-text' }, [el('summary', { text: 'Every shot' }), el('pre', { class: 'sc-text', text: v.text || '' })]);
+    // The decision names the plan shown (2.4.0, R3). If it changed since this card was drawn, the desktop refuses it and
+    // the list is read again, so the person sees the plan as it is now before deciding.
+    const decide = async (what, body = {}) => {
+      try { await sendTo(`/api/videos/${v.video_id}/plan/${what}`, v.hash ? { ...body, expected_hash: v.hash } : body); }
+      catch (error) { if (String(error?.message || '').startsWith('409:')) await reload(); throw error; }
+    };
     const view = () => node.replaceChildren(header, chapters, plan, note('It renders only after you approve this plan. A change to the plan comes back to you.'),
       el('div', { class: 'sc-actions' }, [
-        btn('Approve plan', async () => { await sendTo(`/api/videos/${v.video_id}/plan/approve`); toast('Plan approved. The team can render it now.'); await reload(); }, 'primary', { 'aria-label': `Approve the plan of ${v.title}` }),
+        btn('Approve plan', async () => { await decide('approve'); toast('Plan approved. The team can render it now.'); await reload(); }, 'primary', { 'aria-label': `Approve the plan of ${v.title}` }),
         btn('Reject', () => asking(), 'quiet danger', { 'aria-label': `Reject the plan of ${v.title}` })]));
     const asking = () => {
       const reason = el('textarea', { rows: 3, 'aria-label': 'What should change?', maxlength: '500', placeholder: 'What should change? The team sees this.' });
       node.replaceChildren(header, chapters, plan, reason, el('div', { class: 'sc-actions' }, [
-        btn('Reject plan', async () => { await sendTo(`/api/videos/${v.video_id}/plan/reject`, { reason: reason.value.trim() }); toast('Plan rejected.'); await reload(); }, 'danger'),
+        btn('Reject plan', async () => { await decide('reject', { reason: reason.value.trim() }); toast('Plan rejected.'); await reload(); }, 'danger'),
         btn('Cancel', () => view(), 'quiet')]));
       reason.focus();
     };
@@ -1086,7 +1193,8 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   // secret. In a plain browser (no shell) it says where to do it instead.
   async function trashAct(body) {
     let asked;
-    try { asked = await sendTo(`${TRASH}/ask`, body); } catch (error) { toast(M.loadFailure(error), 'error'); return null; }
+    try { asked = await sendTo(body.action === 'forever' ? `${TRASH}/forever/ask` : `${TRASH}/ask`, body.action === 'forever' ? { kind: body.kind, id: body.id } : body); }
+    catch (error) { toast(M.loadFailure(error), 'error'); return null; }
     if (!asked.nonce) return { refused: asked };
     const shell = window.jarvis?.contentTrash;
     if (!shell) { toast('Delete and restore in Studio in the Kairos desktop app or the iPhone app.'); return null; }
@@ -1110,7 +1218,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   // Where an item is still used; a style can switch those uses to another style and be deleted in one step.
   function inUseDialog(kind, item, refused) {
-    const what = kind === 'character' ? 'character' : 'style';
+    const what = { character: 'character', channel: 'channel' }[kind] || 'style';
     const list = el('ul', { class: 'sc-problems', 'data-in-use': item.id }, (refused.uses || []).map(u => el('li', { text: u.label })));
     const parts = [note(`The ${what} ${item.name} is still used here, so it was not deleted.`), list];
     let footer = el('div', {}, [btn('Close', () => dialog.close(), 'quiet')]);
@@ -1125,6 +1233,8 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       }, 'danger', { 'aria-label': `Switch the uses of ${item.name} and delete it` })]);
     } else if (kind === 'character') {
       parts.push(note('Take it out of those styles and videos first. A rendered video keeps its files and does not count.'));
+    } else if (kind === 'channel') {
+      parts.push(note('Post or reject those first. Posts already out do not count.'));
     }
     const dialog = openPanelDialog({ title: `${item.name} is in use`, body: el('div', { class: 'sc-dialog' }, parts), footer, className: 'sc-dialog-panel' });
   }
@@ -1157,11 +1267,11 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const header = el('header', { class: 'sc-post-head' }, [el('h3', { class: 'sc-post-title', text: `Character sheet: ${title}` }),
       el('div', { class: 'sc-post-pills' }, [pill(M.characterStatus(v.status)[0], 'accent'), pill(v.family, 'muted')])]);
     const image = el('img', { class: 'sc-sheet-img', src: M.sheetUrl(v.id, v.version), alt: `Reference sheet of ${title}: every view, expression and mouth shape, and the palette`, loading: 'lazy' });
-    const view = () => node.replaceChildren(header, image, v.note ? el('p', { class: 'sc-dim', text: v.note }) : null,
+    const view = () => node.replaceChildren(...[header, image, v.note ? el('p', { class: 'sc-dim', text: v.note }) : null,
       note('Approving lets videos cast this version. Every frame is drawn from the same numbers, so it stays this character.'),
       el('div', { class: 'sc-actions' }, [
         btn('Approve', async () => { await sendTo(`${CHARACTERS}/${v.id}/versions/${v.version}/approve`); toast(`${v.name} version ${v.version} approved.`); await reload(); }, 'primary', { 'aria-label': `Approve ${title}` }),
-        btn('Reject', () => asking(), 'quiet danger', { 'aria-label': `Reject ${title}` })]));
+        btn('Reject', () => asking(), 'quiet danger', { 'aria-label': `Reject ${title}` })])].filter(Boolean));
     const asking = () => {
       const reason = el('textarea', { rows: 3, 'aria-label': 'What should change?', maxlength: '500', placeholder: 'What should change? The next version follows it.' });
       node.replaceChildren(header, image, reason, el('div', { class: 'sc-actions' }, [
@@ -1195,7 +1305,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const dialog = openPanelDialog({ title: 'New character', body, footer: el('div', {}, [make]), className: 'sc-dialog-panel' });
   }
 
-  async function versionDialog(character) {
+  async function characterForm(character) {
     const got = await api(`${CHARACTERS}/${character.id}`), spec = got.spec;
     // A character with an outfit (role figures, classic block) is changed through its outfit; its palette follows from it.
     const label = key => key[0].toUpperCase() + key.slice(1).replace('_', ' ');
@@ -1218,20 +1328,28 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const name = textInput('Name', { value: spec.name, maxlength: '40' });
     const why = textInput('What changed', { maxlength: '300', placeholder: 'For example, warmer orange for the autumn series' });
     const status = el('p', { class: 'set-error', role: 'alert' });
+    const save = async () => {
+      status.textContent = '';
+      const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles, ...shapes].map(([key, , node]) => [key, node.value])),
+        ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}),
+        ...(roleSelect ? { role: roleSelect.value } : {}), name: name.value });
+      if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return false; }
+      try { await sendTo(`${CHARACTERS}/${character.id}/versions`, { changes, note: why.value.trim() }); }
+      catch (error) { status.textContent = M.loadFailure(error); return false; }
+      toast('New version saved as a draft.'); return true;
+    };
+    return { spec, colours, styles, shapes, build, roleSelect, accessory, name, why, status, save };
+  }
+  async function versionDialog(character) {
+    const { colours, styles, shapes, build, roleSelect, accessory, name, why, status, save: saveForm } = await characterForm(character);
     const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version. Older versions stay as they were, and videos keep the version they cast.'),
       group({}, [row({ title: 'Name', control: name, stack: true }), ...[...colours, ...styles, ...shapes].map(([, title, node]) => row({ title, control: node })),
         roleSelect ? row({ title: 'Role', control: roleSelect }) : null,
         build ? row({ title: 'Build', control: build }) : null, accessory ? row({ title: 'Accessory', control: accessory }) : null,
         row({ title: 'What changed', control: why, stack: true })].filter(Boolean)), status]);
     const save = btn('Save new version', async () => {
-      status.textContent = '';
-      const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles, ...shapes].map(([key, , node]) => [key, node.value])),
-        ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}),
-        ...(roleSelect ? { role: roleSelect.value } : {}), name: name.value });
-      if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return; }
-      try { await sendTo(`${CHARACTERS}/${character.id}/versions`, { changes, note: why.value.trim() }); }
-      catch (error) { status.textContent = M.loadFailure(error); return; }
-      dialog.close(); toast('New version saved as a draft.'); await draw();
+      if (!await saveForm()) return;
+      dialog.close(); await draw();
     }, 'primary');
     const dialog = openPanelDialog({ title: `New version of ${character.name}`, body, footer: el('div', {}, [save]), className: 'sc-dialog-panel' });
   }
@@ -1240,6 +1358,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const got = await api(CHARACTERS);
     const out = [el('div', { class: 'sc-bar' }, [note('Reusable character library. Approve a sheet to cast that version across videos. Characters made for one video render automatically.'),
       btn('New character', () => newCharacterDialog())])];
+    const charGroups = new Map();
     if (!got.characters.length) out.push(empty('No reusable characters yet. Characters created for individual videos stay in those projects.'));
     for (const character of got.characters) {
       const rows = [...character.versions].reverse().map(v => {
@@ -1259,12 +1378,24 @@ export async function mountContent(host, { signal, openVideos } = {}) {
           await sendTo(`${CHARACTERS}/${character.id}/to-role`); toast(`${character.name} is now a role figure. Make its sheet to send it for approval.`); await draw();
         }, 'primary', { 'aria-label': `Convert ${character.name} to a role figure` })
         : btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` });
-      out.push(group({ title: character.retired ? `${character.name} (flat person, retired)` : character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
+      const charGroup = group({ title: character.retired ? `${character.name} (flat person, retired)` : character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
         actions: [change,
-          btn('Delete', () => deleteItem('character', character), 'quiet danger', { 'aria-label': `Delete ${character.name}` })] }, rows));
+          btn('Delete', () => deleteItem('character', character), 'quiet danger', { 'aria-label': `Delete ${character.name}` })] }, rows);
+      out.push(charGroup); charGroups.set(character.id, charGroup);
     }
-    const deleted = await trashGroup('character');
+    const deleted = v2 ? null : await trashGroup('character');
     if (deleted) out.push(deleted);
+    if (v2) {
+      const entry = await trashEntryNode('character');
+      // 2.4.0: a card a character; its versions, sheets, New version and Delete open in a panel, as today.
+      const panel = (title, node) => event => openPanelDialog({ title, body: el('div', { class: 'sc-dialog' }, [node]), className: 'sc-dialog-panel', opener: event?.currentTarget });
+      return V2.characterCards(got.characters.map(c => {
+        const latest = c.versions.at(-1), sheet = [...c.versions].reverse().find(v => v.sheet_url)?.sheet_url;
+        const approved = c.versions.some(v => v.status === 'approved');
+        return { id: c.id, name: c.name, version: latest?.version, sheet, review: latest?.status === 'awaiting_approval',
+          state: c.retired ? 'Retired' : approved ? 'Approved' : 'Draft', open: () => openPageNow('character', c.id), reviewNow: () => select('approvals') };
+      }), [entry].filter(Boolean));
+    }
     return out;
   }
 
@@ -1335,7 +1466,8 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const dialog = openPanelDialog({ title: `Duplicate ${pack.name}`, body, footer: el('div', {}, [go]), className: 'sc-dialog-panel' });
   }
 
-  function editDialog(pack) {
+  // The style's edit fields and their save; today's dialog and the 2.4.0 edit page share them.
+  function styleForm(pack) {
     const spec = pack.spec;
     const name = textInput('Name', { maxlength: '60', value: spec.name });
     const summary = el('textarea', { rows: 2, 'aria-label': 'Summary', maxlength: '300' }); summary.value = spec.summary || '';
@@ -1343,20 +1475,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful'], ['cinematic', 'Cinematic']], spec.music.mood);
     const caseSel = selectOf('Caption case', [['sentence', 'Sentence case'], ['upper', 'Upper case']], spec.captions.case);
     const captions = selectOf('Captions', [['on', 'On'], ['off', 'Off']], spec.captions.on ? 'on' : 'off');
-    const voice = textInput('Narrator voice', { maxlength: '40', value: spec.voice.voice });
+    const voice = voiceField(spec.voice.voice) || textInput('Narrator voice', { maxlength: '40', value: spec.voice.voice });
     const three = spec.base === 'glossy-3d', status3d = data.styles?.renderers;
     const renderer = three ? selectOf('3D renderer', M.rendererOptions(status3d), spec.renderer) : null;
     if (renderer && !status3d?.blender?.supported) renderer.querySelector('option[value="blender"]').disabled = spec.renderer !== 'blender';
     const why = textInput('What changed', { maxlength: '300', placeholder: 'For example, calmer music for the night series' });
     const status = el('p', { class: 'set-error', role: 'alert' });
-    const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version, a draft until you approve its sample. Older versions stay as they were.'),
-      group({}, [row({ title: 'Name', control: name, stack: true }), row({ title: 'Summary', control: summary, stack: true }),
-        row({ title: 'Director brief', description: 'The long notes the team follows when it makes a video in this pack.', control: brief, stack: true }),
-        row({ title: 'Music mood', control: mood }), row({ title: 'Captions', control: captions }), row({ title: 'Caption case', control: caseSel }),
-        row({ title: 'Narrator voice', description: 'A Kokoro voice id, for example af_heart.', control: voice, stack: true }),
-        three ? row({ title: '3D renderer', description: M.rendererText('blender', status3d).startsWith('Blender, but') ? 'three.js is built in. Blender isn\'t installed on this computer; install it yourself from blender.org to pick it.' : 'three.js is built in and fast. Blender is installed here: softer, more realistic light, much slower.', control: renderer }) : null,
-        row({ title: 'What changed', control: why, stack: true })]), status]);
-    const save = btn('Save new version', async () => {
+    const save = async () => {
       status.textContent = '';
       const changes = {};
       if (name.value.trim() !== spec.name) changes.name = name.value.trim();
@@ -1367,10 +1492,25 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       if (on !== spec.captions.on || caseSel.value !== spec.captions.case) changes.captions = { on, case: caseSel.value };
       if (voice.value.trim() !== spec.voice.voice) changes.voice = { voice: voice.value.trim() };
       if (renderer && renderer.value !== spec.renderer) changes.renderer = renderer.value;
-      if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return; }
+      if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return false; }
       try { await sendTo(`${STYLES}/${encodeURIComponent(pack.id)}/versions`, { changes, note: why.value.trim() }); }
-      catch (error) { status.textContent = M.loadFailure(error); return; }
-      dialog.close(); toast('New version saved as a draft.'); await reload();
+      catch (error) { status.textContent = M.loadFailure(error); return false; }
+      toast('New version saved as a draft.'); return true;
+    };
+    return { spec, name, summary, brief, mood, caseSel, captions, voice, renderer, three, status3d, why, status, save };
+  }
+  function editDialog(pack) {
+    const { spec, name, summary, brief, mood, caseSel, captions, voice, renderer, three, status3d, why, status, save: saveForm } = styleForm(pack);
+    const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version, a draft until you approve its sample. Older versions stay as they were.'),
+      group({}, [row({ title: 'Name', control: name, stack: true }), row({ title: 'Summary', control: summary, stack: true }),
+        row({ title: 'Director brief', description: 'The long notes the team follows when it makes a video in this pack.', control: brief, stack: true }),
+        row({ title: 'Music mood', control: mood }), row({ title: 'Captions', control: captions }), row({ title: 'Caption case', control: caseSel }),
+        row({ title: 'Narrator voice', description: voices ? voiceWhy() : 'A Kokoro voice id, for example af_heart.', control: voice, stack: true }),
+        three ? row({ title: '3D renderer', description: M.rendererText('blender', status3d).startsWith('Blender, but') ? 'three.js is built in. Blender isn\'t installed on this computer; install it yourself from blender.org to pick it.' : 'three.js is built in and fast. Blender is installed here: softer, more realistic light, much slower.', control: renderer }) : null,
+        row({ title: 'What changed', control: why, stack: true })]), status]);
+    const save = btn('Save new version', async () => {
+      if (!await saveForm()) return;
+      dialog.close(); await reload();
     }, 'primary');
     const dialog = openPanelDialog({ title: `Edit ${pack.name}`, body, footer: el('div', {}, [save]), className: 'sc-dialog-panel' });
   }
@@ -1413,6 +1553,34 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     return row({ title: `Version ${v.version}`, description: bits.join(' ') || ' ', control: controls, below, attrs: { 'data-pack-version': `${pack.id}-${v.version}` } });
   }
 
+  // A reference video's lines, the exact-match choice and the scorecard: the pack card and the 2.4.0 style page share them.
+  function packReferenceRows(pack) {
+    const rows = [];
+    if (pack.origin?.reference) rows.push(row({ title: 'Reference video', description: M.referenceText(pack.origin.reference), stack: true }));
+    // An exact match waits for the person's own click here (or in the iPhone app); no tool or chat message makes one.
+    for (const v of M.exactRequests(pack)) {
+      const choose = choice => async () => {
+        // The desktop shell makes the choice (electron/exact-choice.js: its own prompt, its own secret); a web page cannot.
+        const shell = window.jarvis?.styleExact;
+        if (!shell) { toast('Choose an exact match in the Kairos desktop app or the iPhone app.'); return; }
+        const done = await shell.choose({ pack_id: pack.id, version: v.version, choice, nonce: v.exact_request.nonce });
+        if (!done?.ok) { if (!done?.cancelled) toast(done?.message || 'That did not work.'); return; }
+        clearSharedReads();   // the shell changed the pack outside api(), so the next read must not reuse a cached one
+        toast(choice === 'exact' ? 'Exact match made as a new draft version.' : 'Kept original.'); await reload();
+      };
+      rows.push(row({ title: `Exact match of the reference, version ${v.version}: your choice`, stack: true, attrs: { 'data-exact-choice': String(v.version) },
+        below: el('div', { class: 'sc-exact' }, [el('p', { class: 'sc-text', text: v.exact_request.notice || '' }),
+          el('p', { class: 'sc-text', text: 'Until you choose, this style is inspired by the reference, with original characters.' }),
+          el('div', { class: 'sc-actions' }, [btn('Match exactly', choose('exact'), 'primary'), btn('Keep it original', choose('original'), 'quiet')])]) }));
+    }
+    for (const grant of pack.origin?.exact_grants || []) rows.push(row({ title: 'Exact match', description: M.exactGrantText(grant), stack: true }));
+    const card = [...pack.versions].reverse().find(v => v.sample?.scorecard)?.sample?.scorecard;
+    if (card) {
+      rows.push(row({ title: 'How close the sample came to the reference', stack: true, below: el('ul', { class: 'sc-limits' }, M.scorecardLines(card).map(text => el('li', { text }))) }));
+    }
+    return rows;
+  }
+
   async function stylesView() {
     const got = await api(STYLES);
     data.styles = got;
@@ -1425,6 +1593,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     }
     const out = [el('div', { class: 'sc-bar' }, [note('Choose a built-in style in Channel Settings, or approve a custom style from its sample.'),
       el('div', { class: 'sc-actions' }, actions)])];
+    const groups = new Map();
     for (const pack of got.built_in || []) {
       if (pack.episode_cast) out.push(group({ title: pack.name, description: pack.note }, []));
     }
@@ -1435,28 +1604,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       if (pack.origin?.cannot_match?.length) {
         rows.push(row({ title: 'What Kairos cannot draw from the brief', stack: true, below: el('ul', { class: 'sc-limits' }, pack.origin.cannot_match.map(text => el('li', { text }))) }));
       }
-      if (pack.origin?.reference) rows.push(row({ title: 'Reference video', description: M.referenceText(pack.origin.reference), stack: true }));
-      // An exact match waits for the person's own click here (or in the iPhone app); no tool or chat message makes one.
-      for (const v of M.exactRequests(pack)) {
-        const choose = choice => async () => {
-          // The desktop shell makes the choice (electron/exact-choice.js: its own prompt, its own secret); a web page cannot.
-          const shell = window.jarvis?.styleExact;
-          if (!shell) { toast('Choose an exact match in the Kairos desktop app or the iPhone app.'); return; }
-          const done = await shell.choose({ pack_id: pack.id, version: v.version, choice, nonce: v.exact_request.nonce });
-          if (!done?.ok) { if (!done?.cancelled) toast(done?.message || 'That did not work.'); return; }
-          clearSharedReads();   // the shell changed the pack outside api(), so the next read must not reuse a cached one
-          toast(choice === 'exact' ? 'Exact match made as a new draft version.' : 'Kept original.'); await reload();
-        };
-        rows.push(row({ title: `Exact match of the reference, version ${v.version}: your choice`, stack: true, attrs: { 'data-exact-choice': String(v.version) },
-          below: el('div', { class: 'sc-exact' }, [el('p', { class: 'sc-text', text: v.exact_request.notice || '' }),
-            el('p', { class: 'sc-text', text: 'Until you choose, this style is inspired by the reference, with original characters.' }),
-            el('div', { class: 'sc-actions' }, [btn('Match exactly', choose('exact'), 'primary'), btn('Keep it original', choose('original'), 'quiet')])]) }));
-      }
-      for (const grant of pack.origin?.exact_grants || []) rows.push(row({ title: 'Exact match', description: M.exactGrantText(grant), stack: true }));
-      const card = [...pack.versions].reverse().find(v => v.sample?.scorecard)?.sample?.scorecard;
-      if (card) {
-        rows.push(row({ title: 'How close the sample came to the reference', stack: true, below: el('ul', { class: 'sc-limits' }, M.scorecardLines(card).map(text => el('li', { text }))) }));
-      }
+      rows.push(...packReferenceRows(pack));
       if (spec?.director_brief) {
         rows.push(row({ title: 'Director brief', stack: true, below: el('details', { class: 'sc-brief' }, [el('summary', { text: 'Show the brief' }), el('p', { class: 'sc-text', text: spec.director_brief })]) }));
       }
@@ -1467,13 +1615,29 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         el('a', { class: 'btn quiet', href: latest.export_url.replace(/v=\d+$/, `v=${pack.approved_version || latest.version}`), download: '', text: 'Export', 'aria-label': `Export ${pack.name}` })];
       if (pack.approved_version) tools.push(libraryShareButton('style_pack', pack.id, { text: 'Share' }));
       tools.push(btn('Delete', () => deleteItem('style_pack', pack), 'quiet danger', { 'aria-label': `Delete ${pack.name}` }));
-      out.push(group({ title: pack.name, description: [spec?.summary, M.packOriginText(pack.origin), M.packUseText(pack)].filter(Boolean).join(' '), cls: 'sc-style-pack',
-        actions: tools }, rows));
+      const packGroup = group({ title: pack.name, description: [spec?.summary, M.packOriginText(pack.origin), M.packUseText(pack)].filter(Boolean).join(' '), cls: 'sc-style-pack',
+        actions: tools }, rows);
+      out.push(packGroup); groups.set(pack.id, packGroup);
     }
     const built = got.built_in.map(p => row({ title: p.name, description: p.note, control: pill(p.available ? 'Available' : 'Not built yet', p.available ? 'ok' : 'muted'), attrs: { 'data-pack': p.id } }));
     out.push(group({ title: 'Built into Kairos', description: 'The engines every pack is drawn by.' }, built));
-    const deleted = await trashGroup('style_pack');
+    const deleted = v2 ? null : await trashGroup('style_pack');
     if (deleted) out.push(deleted);
+    if (v2) {
+      const entry = await trashEntryNode('style_pack');
+      // 2.4.0: a swatch card a style. A pack's full card (versions, sample, edit, export, delete) opens in a panel, as today.
+      const panel = (title, node) => event => openPanelDialog({ title, body: el('div', { class: 'sc-dialog' }, [node]), className: 'sc-dialog-panel', opener: event?.currentTarget });
+      const yours = got.packs.map(pack => {
+        const latest = pack.versions.at(-1);
+        return { id: pack.id, name: pack.name, palette: (pack.versions.find(v => v.version === pack.approved_version) || latest)?.spec?.look?.palette ?? pack.spec?.look?.palette,
+          state: pack.approved_version ? 'Approved' : 'Draft', review: !pack.approved_version && latest?.status === 'awaiting_approval', open: () => openPageNow('style', pack.id) };
+      });
+      const builtIn = (got.built_in || []).map(p => ({ id: p.id, name: p.name, palette: null, state: p.available ? '' : 'Not built yet',
+        open: panel(p.name, group({ title: p.name, description: p.note }, [row({ title: 'Choose it', description: 'Pick it for a channel in that channel\'s Settings.' })])) }));
+      const starters = actions.slice(2);
+      return V2.styleCards(yours, builtIn, [...starters, V2.outline('Import', () => importDialog())],
+        [entry].filter(Boolean));
+    }
     return out;
   }
 
@@ -1497,6 +1661,17 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     out.push(group({ title: 'Recent decisions', description: 'Every retirement, promotion and swap is kept with its numbers.' },
       sorted.recent.length ? sorted.recent.slice(0, 12).map(d => decisionRow(d)) : [empty('No decisions yet.')]));
     out.push(settingsGroup());
+    return out;
+  }
+
+  // Analytics in the 2.4.0 layout keeps today's decisions, strategies and team settings under the drawn tiles.
+  // The decisions have their own page now (Analytics' Decisions tile opens it).
+  function scoreboardKept(board) {
+    const out = [];
+    for (const [role, rows] of Object.entries(board.strategies || {})) {
+      if (rows.length) out.push(group({ title: M.roleTitle(role) }, M.rankRows(rows).map(r => scoreRow(r, r.status === 'dropped' ? 'Dropped' : r.is_default ? 'Default' : ''))));
+    }
+    out.push(settingsGroup(), note(`${M.weightsText(board.weights)} ${M.minimumText(board.minimum)}`));
     return out;
   }
 
@@ -1532,16 +1707,18 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     return row({ title: [M.decisionTitle(d)], description: [d.reason, M.decisionNumbers(d) ? ` (${M.decisionNumbers(d)})` : '', M.decisionEvidence(d) ? ` ${M.decisionEvidence(d)}` : ''].join(''),
       control: controls || [pill(label, tone), el('span', { class: 'sc-dim', text: longDate(d.at) })], attrs: { 'data-decision-id': d.id } });
   }
-  function decisionAsk(d) {
+  async function confirmDecision(d) {
     const consequence = d.kind === 'retire' ? ` Its live channels are archived with their history kept. Nothing is deleted.`
       : d.kind === 'add' ? ' The niche starts with no channels. Create them yourself on each platform, then add them in Channels.' : '';
+    const ok = await confirmDialog({ title: `${M.decisionTitle(d)}?`, message: `${d.reason}${consequence}`, confirmLabel: 'Confirm', danger: false });
+    if (!ok) return;
+    await send(`/decisions/${d.id}/confirm`, { actor: 'user' }); toast('Confirmed.'); await reload();
+  }
+  async function rejectDecision(d) { await send(`/decisions/${d.id}/reject`, { reason: '' }); toast('Rejected. Nothing changed.'); await reload(); }
+  function decisionAsk(d) {
     return decisionRow(d, [
-      btn('Confirm', async () => {
-        const ok = await confirmDialog({ title: `${M.decisionTitle(d)}?`, message: `${d.reason}${consequence}`, confirmLabel: 'Confirm', danger: false });
-        if (!ok) return;
-        await send(`/decisions/${d.id}/confirm`, { actor: 'user' }); toast('Confirmed.'); await reload();
-      }, 'primary', { 'aria-label': `Confirm: ${M.decisionTitle(d)}` }),
-      btn('Reject', async () => { await send(`/decisions/${d.id}/reject`, { reason: '' }); toast('Rejected. Nothing changed.'); await reload(); }, 'quiet danger', { 'aria-label': `Reject: ${M.decisionTitle(d)}` })]);
+      btn('Confirm', () => confirmDecision(d), 'primary', { 'aria-label': `Confirm: ${M.decisionTitle(d)}` }),
+      btn('Reject', () => rejectDecision(d), 'quiet danger', { 'aria-label': `Reject: ${M.decisionTitle(d)}` })]);
   }
 
   // -- format cards and ports ----------------------------------------------------------------------
@@ -1549,6 +1726,23 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   async function formatsView() {
     const got = await get('/formats');
     const packs = got.style_packs || [];
+    if (v2) {
+      // 2.4.0: a card a format; its full card (beats, sources, ports) opens in a panel, exactly as today.
+      const board = await get('/scoreboard').catch(() => null);
+      const platformsOf = card => {
+        const niches = new Set(got.ports.filter(p => p.format_id === card.id && p.status !== 'retired' && p.status !== 'rejected').map(p => p.niche_id));
+        const seen = data.channels.filter(c => niches.has(c.niche_id) && c.status !== 'archived').map(c => c.platform);
+        if (!seen.length && card.audience?.platform) seen.push(card.audience.platform);
+        return [...new Set(seen)].map(M.platformName);
+      };
+      return V2.formatCards(got.formats.map(card => {
+        const ranked = board?.formats?.find(r => r.id === card.id || r.name === card.name);
+        // Active once the scoreboard can judge it; Testing while its posts gather numbers.
+        return { id: card.id, name: card.name, state: card.status === 'retired' ? 'Retired' : ranked?.eligible && ranked.score != null ? 'Active' : 'Testing',
+          score: ranked?.eligible ? ranked.score : null, platforms: platformsOf(card),
+          open: event => openPanelDialog({ title: card.name, body: el('div', { class: 'sc-dialog' }, [formatCard(card, got.ports.filter(p => p.format_id === card.id), packs)]), className: 'sc-dialog-panel', opener: event?.currentTarget }) };
+      }));
+    }
     const out = [note('A format card is the structure of a video that worked somewhere else: its premise, beats, length and audience, with the links and dates behind every number. The Researcher can propose porting it into one of your niches with a new premise, our own mascot, title and look. The Evaluator checks each port before any episode is made, and every post still waits for your OK.')];
     if (!got.formats.length) out.push(empty('No format cards yet. The Researcher writes one when it finds a format that works, with its sources.'));
     for (const card of got.formats) out.push(formatCard(card, got.ports.filter(p => p.format_id === card.id), packs));
@@ -1643,7 +1837,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   // Each step's real state from the server (services/content_studio/setup.py plus what this screen loads), the action
   // inline, until every required step is done. Hide puts it away; Set up in the rail brings it back.
 
-  const setupSteps = () => M.setupSteps({ setup: data.setup || {}, channels: data.channels, styles: data.styles, sheets: data.sheets,
+  const setupSteps = () => M.setupSteps({ own: !!features.studio_free_direction, setup: data.setup || {}, channels: data.channels, styles: data.styles, sheets: data.sheets,
     packsWaiting: data.packsWaiting, yt: data.yt, social: data.social, pubItems: pubItems(), approvals: data.approvals });
   const setupShown = () => !!data.setup && !data.setup.dismissed && !M.setupDone(setupSteps());
 
@@ -1675,6 +1869,25 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         el('p', { class: 'sc-step-why', text: step.why }),
         el('p', { class: 'sc-step-status', 'data-step-status': '', text: step.text }),
         ...stepActions(step)])]);
+  }
+
+  // Run one cycle and the daily routines: setup step 7 and the 2.4.0 Team page share them (each asks first).
+  const capText = () => { const c = data.setup?.team?.budget?.monthly_usd; return c != null ? `$${Math.round(c)}` : null; };
+  async function runCycle(channelId) {
+    const c = channelOf(channelId), cap = capText();
+    if (!c) return;
+    const ok = await confirmDialog({ title: `Run one cycle for ${c.handle}?`, message: `The Producer runs today's cycle for ${M.channelName(c)} now: a topic, a script, a render and a post draft. ${M.handsOff(data.setup) ? 'Hands-off posting is on, so the Producer approves it and Kairos posts it.' : 'The post waits for your OK in Approvals; nothing is posted.'}${cap ? ` It counts toward the team's ${cap} monthly cap.` : ''}`, confirmLabel: 'Run one cycle', danger: false });
+    if (!ok) return;
+    const out = await send('/setup/run-cycle', { channel_id: c.id });
+    data.setup = out.setup; toast(out.started ? `The Producer started a cycle for ${c.handle}. ${M.handsOff(data.setup) ? 'It approves the post itself (hands-off posting).' : 'Its post comes to Approvals.'}` : 'That cycle is already running.'); await draw();
+  }
+  async function setRoutines(enabled) {
+    if (!enabled) { const out = await send('/setup/routines', { enabled: false }); data.setup = out.setup; toast('Routines paused.'); await draw(); return true; }
+    const cap = capText();
+    const ok = await confirmDialog({ title: 'Turn on the team\'s daily routines?', message: `The Producer runs the content cycle every day for every live channel, the weekly review on Mondays, and the Executor takes a daily metrics snapshot. ${M.approvalLine(data.setup)} ${cap ? `Spending stops at the ${cap} monthly cap.` : 'No monthly spend cap is set: set one in Bots > Usage first.'}`, confirmLabel: 'Turn on routines', danger: false });
+    if (!ok) return false;
+    const out = await send('/setup/routines', { enabled: true }); data.setup = out.setup; toast(`Routines on: ${out.changed.join(', ') || 'already on'}.`); await draw();
+    return true;
   }
 
   function stepActions(step) {
@@ -1715,20 +1928,10 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         const choices = data.channels.filter(c => c.status === 'live' && !c.paused);
         const pick = choices.length ? selectOf('Channel for one cycle now', choices.map(c => [String(c.id), M.channelName(c)]), String(firstLive?.id ?? choices[0].id)) : null;
         const cap = step.cap != null ? `$${Math.round(step.cap)}` : null;
-        const run = pick ? btn(step.running ? 'Cycle running' : 'Run one cycle now', async () => {
-          const c = channelOf(Number(pick.value));
-          const ok = await confirmDialog({ title: `Run one cycle for ${c.handle}?`, message: `The Producer runs today's cycle for ${M.channelName(c)} now: a topic, a script, a render and a post draft. ${M.handsOff(data.setup) ? 'Hands-off posting is on, so the Producer approves it and Kairos posts it.' : 'The post waits for your OK in Approvals; nothing is posted.'}${cap ? ` It counts toward the team's ${cap} monthly cap.` : ''}`, confirmLabel: 'Run one cycle', danger: false });
-          if (!ok) return;
-          const out = await send('/setup/run-cycle', { channel_id: c.id });
-          data.setup = out.setup; toast(out.started ? `The Producer started a cycle for ${c.handle}. ${M.handsOff(data.setup) ? 'It approves the post itself (hands-off posting).' : 'Its post comes to Approvals.'}` : 'That cycle is already running.'); await draw();
-        }, 'primary', { 'aria-label': 'Run one cycle now', ...(step.running ? { disabled: '' } : {}) }) : null;
+        const run = pick ? btn(step.running ? 'Cycle running' : 'Run one cycle now', () => runCycle(Number(pick.value)), 'primary', { 'aria-label': 'Run one cycle now', ...(step.running ? { disabled: '' } : {}) }) : null;
         const total = step.routinesTotal;
-        const routines = !total ? null : step.routinesOn < total ? btn('Turn on daily routines', async () => {
-          const ok = await confirmDialog({ title: 'Turn on the team\'s daily routines?', message: `The Producer runs the content cycle every day for every live channel, the weekly review on Mondays, and the Executor takes a daily metrics snapshot. ${M.approvalLine(data.setup)} ${cap ? `Spending stops at the ${cap} monthly cap.` : 'No monthly spend cap is set: set one in Bots > Usage first.'}`, confirmLabel: 'Turn on routines', danger: false });
-          if (!ok) return;
-          const out = await send('/setup/routines', { enabled: true }); data.setup = out.setup; toast(`Routines on: ${out.changed.join(', ') || 'already on'}.`); await draw();
-        }, step.ran ? 'primary' : '', { 'aria-label': 'Turn on the team\'s daily routines' })
-          : btn('Pause routines', async () => { const out = await send('/setup/routines', { enabled: false }); data.setup = out.setup; toast('Routines paused.'); await draw(); }, 'quiet', { 'aria-label': 'Pause the team\'s routines' });
+        const routines = !total ? null : step.routinesOn < total ? btn('Turn on daily routines', () => setRoutines(true), step.ran ? 'primary' : '', { 'aria-label': 'Turn on the team\'s daily routines' })
+          : btn('Pause routines', () => setRoutines(false), 'quiet', { 'aria-label': 'Pause the team\'s routines' });
         return [pick ? row(el('label', { class: 'sc-inline-field' }, [el('span', { class: 'sc-dim', text: 'Channel' }), pick]), run) : null, row(routines),
           el('p', { class: 'sc-dim', 'data-cap': '', text: cap ? `Monthly spend cap: ${cap}. The team stops when it is reached.` : 'No monthly spend cap is set yet (Bots > Usage).' })];
       }
@@ -1867,9 +2070,9 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     characters: 'Characters for the Flat 2D pack, each version with its reference sheet.', connections: 'Your YouTube project, your TikTok and Meta apps, TikTok and Instagram page reads, and the niches.' };
   let focusAfter = null;
   // Go to a scope: 'all', a channel id or 'lib:<library>'. Each scope opens on its first tab.
-  function go(next, nextTab = null) { scope = M.parseScope(next); tab = nextTab; focusAfter = `[data-scope="${scope}"]`; draw(); }
+  function go(next, nextTab = null) { scope = M.parseScope(next); tab = nextTab; page = null; focusAfter = `[data-scope="${scope}"]`; draw(); }
   // A tab of the current scope; from a library it is a tab of All channels.
-  function select(next) { if (typeof scope === 'string' && scope !== 'all') scope = 'all'; tab = next; draw(); }
+  function select(next) { if (typeof scope === 'string' && scope !== 'all') scope = 'all'; tab = next; page = null; draw(); }
 
   function waitingCount(channelId = null) {
     if (channelId == null) return data.approvals.length + data.plans.length + data.sheets.length + data.packsWaiting.length;
@@ -1956,7 +2159,10 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   async function draw() {
     if (!data) return;
     // Before any channel: the team in two lines, then the setup checklist (no rail yet, so it always shows here).
+    // 2.4.0: the Setup page stands in for Content until the first channel (no chips or sections yet).
+    if (!data.niches.length && !data.channels.length && v2 && data.setup) { page = { name: 'setup' }; return drawV2(); }
     if (!data.niches.length && !data.channels.length) { root.replaceChildren(emptyState(), ...(data.setup ? [setupCard()] : [])); return; }
+    if (v2) return drawV2();
     const channel = typeof scope === 'number' ? channelOf(scope) : null;
     if (typeof scope === 'number' && !channel) scope = 'all';
     const tabs = M.tabsFor(scope);
@@ -1977,11 +2183,356 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     root.replaceChildren(el('div', { class: `sc-shell${tab === 'calendar' && tabs.length ? ' is-narrow-rail' : ''}`, 'data-scope': String(scope), 'data-tab': tabs.length ? tab : '' }, [rail(), main]));
     // A narrow tab bar scrolls: keep the open tab in view.
     if (bar) { const on = bar.querySelector('[aria-selected=true]'); if (on) bar.scrollLeft = Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2); }
-    if (focusAfter) { root.querySelector(focusAfter)?.focus(); focusAfter = null; }
+    if (focusAfter) { const target = root.querySelector(focusAfter); if (target) { target.focus(); focusAfter = null; } }
     const shown = `${scope}/${tab}`, build = views(channel);
     try {
       const content = await build();
       if (alive() && `${scope}/${tab}` === shown && panel.isConnected) panel.replaceChildren(...content.filter(Boolean));
+      if (focusSetup && panel.isConnected) { focusSetup = false; const title = root.querySelector('.sc-setup-title'); title?.focus(); title?.scrollIntoView?.({ block: 'start' }); }
+    } catch (error) { if (alive() && panel.isConnected) panel.replaceChildren(el('p', { role: 'alert', class: 'sc-error', text: M.loadFailure(error) }), btn('Try again', () => draw())); }
+  }
+
+  // -- the 2.4.0 layout (studio_content_v2) -----------------------------------------------------------
+  // Rejecting from a card or the overview: today's reason box, in a small panel.
+  function rejectDialog(post, opener) {
+    const reason = el('textarea', { rows: 3, 'aria-label': 'Why are you rejecting this?', maxlength: '500', placeholder: 'Why are you rejecting it? The team sees this.' });
+    const body = el('div', { class: 'sc-dialog' }, [reason]);
+    const dialog = openPanelDialog({ title: `Reject ${post.title}`, body, className: 'sc-dialog-panel', opener });
+    body.append(el('div', { class: 'sc-actions' }, [btn('Reject post', async () => {
+      await send(`/posts/${post.id}/reject`, { reason: reason.value.trim() }); dialog.close(); toast('Rejected.'); await reload();
+    }, 'danger'), btn('Redraft instead', async () => {
+      await send(`/posts/${post.id}/reject`, { reason: reason.value.trim() }); await send(`/posts/${post.id}/redraft`); dialog.close(); toast('Sent back for a new draft.'); await reload();
+    }, 'quiet'), btn('Cancel', () => dialog.close(), 'quiet')]));
+    reason.focus();
+  }
+  // A reason, then the action (the plan's and the sheet's Reject on their 2.4.0 cards; the reason goes to the team).
+  function reasonDialog({ title, confirm, placeholder, run, opener }) {
+    const reason = el('textarea', { rows: 3, 'aria-label': 'What should change?', maxlength: '500', placeholder });
+    const body = el('div', { class: 'sc-dialog' }, [reason]);
+    const dialog = openPanelDialog({ title, body, className: 'sc-dialog-panel', opener });
+    body.append(el('div', { class: 'sc-actions' }, [btn(confirm, async () => { await run(reason.value.trim()); dialog.close(); }, 'danger'), btn('Cancel', () => dialog.close(), 'quiet')]));
+    reason.focus();
+  }
+  const cardPanel = (title, node, opener) => openPanelDialog({ title, body: el('div', { class: 'sc-dialog' }, [node]), className: 'sc-dialog-panel', opener });
+  // A long video plan and a character sheet as 2.4.0 approval cards: the same calls as today's cards.
+  function planOther(v) {
+    const decide = async (what, body = {}) => {
+      try { await sendTo(`/api/videos/${v.video_id}/plan/${what}`, v.hash ? { ...body, expected_hash: v.hash } : body); }
+      catch (error) { if (String(error?.message || '').startsWith('409:')) await reload(); throw error; }
+    };
+    return { kind: 'plan', key: v.video_id, title: v.title, sub: `Long video plan · ${(v.chapters || []).length} chapters`, minutes: Math.max(1, Math.round((v.seconds || 0) / 60)), at: v.submitted_at,
+      open: opener => cardPanel(`Long video plan: ${v.title}`, planCard(v), opener),
+      approve: async () => { await decide('approve'); toast('Plan approved. The team can render it now.'); await reload(); },
+      reject: opener => reasonDialog({ title: `Reject the plan of ${v.title}`, confirm: 'Reject plan', placeholder: 'What should change? The team sees this.', opener,
+        run: async reason => { await decide('reject', { reason }); toast('Plan rejected.'); await reload(); } }) };
+  }
+  function sheetOther(v) {
+    const title = `${v.name}, version ${v.version}`, base = `${CHARACTERS}/${v.id}/versions/${v.version}`;
+    return { kind: 'sheet', key: `${v.id}-${v.version}`, title: v.name, sub: `Character · version ${v.version}`, image: M.sheetUrl(v.id, v.version), at: v.submitted_at,
+      open: opener => cardPanel(`Character sheet: ${title}`, sheetCard(v), opener),
+      approve: async () => { await sendTo(`${base}/approve`); toast(`${v.name} version ${v.version} approved.`); await reload(); },
+      reject: opener => reasonDialog({ title: `Reject ${title}`, confirm: 'Reject sheet', placeholder: 'What should change? The next version follows it.', opener,
+        run: async reason => { await sendTo(`${base}/reject`, { reason }); toast('Rejected.'); await reload(); } }) };
+  }
+  // Watching a video that waits for approval (Dark-review board): its notes at their moments, Reject, Send N edits and Approve.
+  function openWatch(post) { page = { name: 'watch', arg: post.id }; focusAfter = '.sc2-page-title'; draw(); }
+  // Edit post: a sheet over the video with Title, Caption, Script and Made for kids (the post's own edit route).
+  function editPostDialog(post, opener, after) {
+    const area = (label, value, rows, max) => { const n = el('textarea', { rows, 'aria-label': label, maxlength: max }); n.value = value || ''; return n; };
+    const f = { title: textInput('Title', { value: post.title, maxlength: '200' }), caption: area('Caption', post.caption, 4, '5000'), script: area('Script', post.script_ref, 5, '20000'),
+      kids: selectOf('Made for kids', M.KIDS_CHOICES, M.kidsValue(post.made_for_kids)) };
+    const sheet = V2.editPostSheet(f, { cancel: () => dialog.close(), save: async () => {
+      const changes = M.postChanges(post, { title: f.title.value, caption: f.caption.value, script: f.script.value, kids: f.kids.value });
+      if (Object.keys(changes).length) Object.assign(post, await send(`/posts/${post.id}/edit`, changes));
+      dialog.close(); toast('Saved.'); after?.();
+    } });
+    const dialog = openPanelDialog({ title: 'Edit post', body: sheet.body, footer: sheet.footer, className: 'sc-dialog-panel sc2-sheet-panel', opener });
+    f.title.focus();
+  }
+  async function watchPageView(ctx) {
+    const post = data.approvals.find(p => p.id === page.arg);
+    const notes = (await get(`/posts/${post.id}/notes`)).notes || [];   // unread, the page says so: Approve asks about edits not sent
+    const backToList = async () => { page = null; await reload(); };
+    const sendNow = async count => { await send(`/posts/${post.id}/send-edits`); toast(`${count === 1 ? 'One edit' : `${count} edits`} sent back to the team.`); await backToList(); };
+    return V2.watchPage(ctx, { post, notes, src: M.playableSource(post.render_ref), seconds: post.seconds,
+      reject: opener => rejectDialog(post, opener),
+      approve: async unsent => {
+        if (unsent) {
+          const pick = await V2.choiceSheet({ title: 'Send your edits first?', sentence: unsent === 1 ? 'One edit is not sent yet.' : `${unsent} edits are not sent yet.`,
+            first: { label: 'Approve as it is', value: 'approve' }, second: { label: M.sendEditsLabel(unsent), value: 'send' } });
+          if (pick === 'send') return sendNow(unsent);
+          if (pick !== 'approve') return;
+        }
+        await send(`/posts/${post.id}/approve`); toast('Approved. It is in Publishing, ready to prepare.'); await backToList();
+      },
+      sendEdits: count => sendNow(count),
+      addNote: body => send(`/posts/${post.id}/notes`, body),
+      resolve: async note => { await remove(`/posts/${post.id}/notes/${note.id}`); },
+      edit: opener => editPostDialog(post, opener, () => draw()),
+      parts: [['Script', post.script_ref], ['Caption', post.caption], ['Tags', post.tags], ['Thumbnail', post.thumbnail], ['Why this topic', post.pick_reason]] });
+  }
+  // The style's sample beside the reference it came from, at matched points, each with what was measured and whether to trust it
+  // (studio_references). The frames are temporary; the sample must exist.
+  function referenceCompareTile(pack, version) {
+    const ref = pack.origin?.reference;
+    if (!features.studio_references || !ref?.id) return null;
+    const host = el('div', { class: 'sc2-compare-host', 'data-compare-host': '', 'aria-live': 'polite' });
+    const go = V2.outline('Compare frames', async () => {
+      host.replaceChildren(el('p', { class: 'sc2-dim', role: 'status', text: 'Reading the matched points...' }));
+      try { const result = await readCompare(ref.id, pack.id, version); host.replaceChildren(...[comparePanel(result), scorePanel(result)].filter(Boolean)); }
+      catch (error) { host.replaceChildren(el('p', { class: 'set-error', role: 'alert', text: M.loadFailure(error) })); }
+    }, { 'aria-label': `Compare ${pack.name} with its reference video` });
+    return V2.sideTile('Matched points', [host], { key: 'matched', link: go });
+  }
+  // Recently deleted for one library, as a page of its own (Restore, and Remove expired when something is past 30 days).
+  async function trashPageView(ctx) {
+    const kind = page.arg, label = M.trashLabel(kind);
+    const items = M.trashOf((await api(TRASH)).items, kind);
+    const features = await studioFeatures().catch(() => ({}));
+    // Delete forever (studio_delete_forever): the desktop asks first, naming the item; a use refuses it with its reason.
+    const forever = features.studio_delete_forever ? async item => {
+      const out = await trashAct({ action: 'forever', kind, id: item.id });
+      if (!out?.done) return;
+      toast(out.done.message || `Deleted ${item.name} forever.`); await reload();
+    } : null;
+    return V2.trashPage(ctx, { kind, label, expired: M.trashExpired(items), forever,
+      items: items.map(item => ({ id: item.id, name: item.name, hue: hueFor(item.name), text: M.trashRow(item).text })),
+      restore: async item => { const out = await trashAct({ action: 'restore', kind, id: item.id }); if (!out?.done) return; toast(out.done.message || `Restored ${item.name}.`); await reload(); },
+      removeExpired: async () => { const out = await trashAct({ action: 'purge' }); if (!out?.done) return; toast('Removed what was past 30 days.'); await reload(); } });
+  }
+  // The button under a library's tiles that opens its Recently deleted page, with how many are in it.
+  async function trashEntryNode(kind) {
+    let count = 0;
+    try { count = M.trashOf((await api(TRASH)).items, kind).length; } catch { return null; }
+    return V2.trashEntry(count, () => openPageNow('trash', kind), M.trashLabel(kind));
+  }
+  // A channel's connection line on its overview: its state and the way to fix or sync it.
+  function connectionOf(channel) {
+    if (channel.platform === 'youtube') {
+      const link = data.ytPost?.channels?.find(c => c.channel_id === channel.id);
+      const [label] = link ? M.linkState(link) : M.connectionState(data.ytPost);
+      const ok = !!data.yt?.connected;
+      return { ok, label: ok ? 'Connected' : label, action: ok ? V2.syncButton(async () => { const res = await send('/analytics/youtube/sync'); toast(M.syncText(res.result)); await reload(); })
+        : V2.outline('Settings', () => { tab = 'settings'; draw(); }) };
+    }
+    const conn = (data.social?.connections || []).find(c => c.channel_id === channel.id);
+    return { ok: !!conn?.connected, label: conn?.connected ? 'Connected' : 'Not connected', action: conn?.connected ? null : V2.outline('Settings', () => { tab = 'settings'; draw(); }) };
+  }
+  const v2ctx = () => ({
+    data, scope, tab, tools, channelOf, pubItems, needsInput, numbersFor, waitingCount, connectionOf,
+    go: next => go(next), setTab: (next, focus = false) => { if (typeof scope === 'string' && scope.startsWith('lib:')) return go(next); tab = next; page = null; if (focus) focusAfter = '.sc2-tabs [role=tab][aria-selected=true]'; draw(); },
+    setPubFilter: f => { pubFilter = f; }, addChannel: () => addChannelDialog(),
+    // A page under a section (Decisions, Team, a style, a character); Back returns to the section.
+    openPage: (name, arg = null) => { if (['team', 'decisions', 'setup'].includes(name)) { scope = 'all'; tab = null; } page = { name, arg }; focusAfter = '.sc2-page-title'; draw(); },
+    back: () => { page = null; draw(); }, teamOn: () => page?.name === 'team', onPage: () => !!page,
+    createIn: lib => lib === 'styles' ? briefDialog() : newCharacterDialog(),
+    approve: async post => { await send(`/posts/${post.id}/approve`); toast('Approved. It is in Publishing, ready to prepare.'); await reload(); },
+    reject: (post, opener) => rejectDialog(post, opener), watch: post => openWatch(post),
+    prepareAgain: async item => { await prepareItem(item); },
+    openNeed: r => { if (r.filter) pubFilter = r.filter === 'to_post' ? 'ready' : r.filter; tab = r.tab; draw(); },
+    openPub: (item, node) => openPub(item, node), openDetails: (item, node) => openDetails(item, node), itemActions: item => itemActions(item),
+    styleName: channel => M.channelLookText(channel, data.styles?.available),
+  });
+  function openPageNow(name, arg) { page = { name, arg }; focusAfter = '.sc2-page-title'; draw(); }
+  function pageViews(ctx) {
+    return {
+      team: async () => {
+        const hands = await import('./studioHandsOff.js');
+        // Not read is not "off": the page then says so with Try again. Only a Kairos without the route has them off.
+        const state = await hands.readHandsOff().catch(error => { if (/^404\b/.test(error?.message || '')) return { on: false, paused: false }; throw error; });
+        if (data.failed.includes('settings')) { data.settings = await get('/settings'); data.failed = data.failed.filter(name => name !== 'settings'); }
+        const step = setupSteps().find(st => st.id === 'start') || {};
+        const bots = data.setup?.team?.bots || [], asking = bots.filter(b => b.mode === 'ask').length;
+        const pct = M.weightPercents(data.settings?.weights || { views: 0.4, watch: 0.4, engagement: 0.2 });
+        const app = () => import('./app.js');
+        return V2.teamPage(ctx, {
+          handsOff: state.on, paused: state.paused, batch: !!data.settings?.batch_approval,
+          setHandsOff: async on => { if (!await hands.setHandsOff(on)) return false; toast(on ? 'Hands-off posting is on.' : 'Hands-off posting is off. Every post waits for your OK.'); },
+          setPaused: async on => { await hands.setTeamPause(on); toast(on ? 'The team is paused.' : 'The team is running again.'); },
+          setBatch: async on => { data.settings = await put('/settings', { batch_approval: on }); toast(on ? 'Batch approval is on.' : 'Batch approval is off.'); },
+          botCount: bots.length, bots: bots.length ? `${bots.length} · ${asking === bots.length ? 'all at Ask' : `${asking} at Ask`}` : 'Not added',
+          openBots: () => app().then(m => m.switchTab('botsHome')),
+          routinesOn: step.routinesOn || 0, routinesTotal: step.routinesTotal || 0, setRoutines,
+          cap: step.cap ?? null, changeCap: () => app().then(m => m.switchTab('settings', { section: 'bot-usage' })),
+          channels: data.channels.filter(c => c.status === 'live' && !c.paused), running: !!step.running, runCycle,
+          weights: M.WEIGHTS.map(([k, label]) => [k, { views: 'Views at 7 days', watch: 'Watch time', engagement: 'Follows and engagement' }[k] || label, pct[k]]),
+          saveWeights: async values => {
+            const built = M.weightsFromPercents(values);
+            if (built.error) return built.error;
+            data.settings = await put('/settings', { weights: built.weights }); toast('Weights saved. Scores use them from now on.');
+          },
+          reports: () => openTeamReport(), templates: () => openTeamTemplate(), setup: () => ctx.openPage('setup'),
+        });
+      },
+      setup: () => V2.setupPage(ctx, setupSteps(), { whole: !data.channels.length && !data.niches.length, actionsFor: step => el('span', { class: 'sc-actions' }, stepActions(step).filter(Boolean)),
+        hide: data.channels.length || data.niches.length ? async () => { data.setup = await put('/setup', { dismissed: true }); toast('Setup hidden. Team > Setup brings it back.'); page = null; await draw(); } : null }),
+      style: async () => {
+        const got = await api(STYLES); data.styles = got;
+        const pack = got.packs.find(x => x.id === page.arg);
+        if (!pack) { page = null; return [empty('That style is gone.')]; }
+        const shown = pack.versions.find(v => v.version === pack.approved_version) || pack.versions.at(-1);
+        const spec = shown?.spec || pack.spec, base = `${STYLES}/${encodeURIComponent(pack.id)}/versions/${shown.version}`;
+        const uses = data.channels.filter(c => c.style_pack === pack.id).length;
+        const refs = packReferenceRows(pack);
+        return V2.stylePage(ctx, {
+          name: pack.name, approved: !!pack.approved_version, state: pack.approved_version ? 'Approved' : M.packStatus(pack.versions.at(-1))[0],
+          sub: `Version ${shown.version}${uses ? ` · ${uses} channel${uses === 1 ? '' : 's'}` : ''}`,
+          sample: shown.sample_url || (shown.sample?.status === 'ready' ? `${base}/sample.mp4` : null), sheet: shown.sheet_url || null,
+          base: spec?.base, palette: V2.paletteOf(spec?.look?.palette), facts: M.packFacts(spec, got.renderers).filter(([k]) => k !== 'Look'),
+          versions: [...pack.versions].reverse().map(v => {
+            const rendering = v.sample?.status === 'rendering', [label] = M.packStatus(v);
+            const action = v.status === 'awaiting_approval' ? V2.gold('Review', () => select('approvals'), { 'aria-label': `Review ${pack.name} version ${v.version}` })
+              : v.status === 'draft' || v.status === 'rejected' ? V2.outline(rendering ? 'Rendering' : 'Make sample', async () => {
+                const out = await sendTo(`${STYLES}/${encodeURIComponent(pack.id)}/versions/${v.version}/sample`);
+                const now = out.versions?.find(x => x.version === v.version);
+                toast(now?.sample?.status?.startsWith('waiting') ? 'Character sheets sent for your OK first. Approve them, then make the sample.' : 'Rendering the sample. It takes a few minutes.'); await reload();
+              }, { 'aria-label': `Make the sample of ${pack.name} version ${v.version}`, ...(rendering ? { disabled: '' } : {}) }) : null;
+            return { version: v.version, state: v.status === 'rejected' ? 'Rejected' : label, approved: v.status === 'approved', rejected: v.status === 'rejected', note: v.reason || v.note || '', action };
+          }),
+          brief: spec?.director_brief || '', cannot: pack.origin?.cannot_match || [],
+          kept: [...(refs.length ? [group({ title: 'Reference', cls: 'sc2-tile-group' }, refs)] : []), referenceCompareTile(pack, shown.version)].filter(Boolean),
+          edit: () => openPageNow('style-edit', pack.id), duplicate: () => duplicateDialog(pack),
+          exportHref: pack.versions.at(-1)?.export_url?.replace(/v=\d+$/, `v=${pack.approved_version || pack.versions.at(-1).version}`),
+          share: pack.approved_version ? libraryShareButton('style_pack', pack.id, { text: '' }) : null,
+          remove: () => deleteItem('style_pack', pack),
+        });
+      },
+      character: async () => {
+        const got = await api(CHARACTERS);
+        const c = got.characters.find(x => x.id === page.arg);
+        if (!c) { page = null; return [empty('That character is gone.')]; }
+        const approved = [...c.versions].reverse().find(v => v.status === 'approved'), shown = approved || c.versions.at(-1);
+        const sheet = shown?.sheet_url || [...c.versions].reverse().find(v => v.sheet_url)?.sheet_url || null;
+        // The version's own design (GET /api/characters/{id}/versions/{v}): its family, build, accessory and colours.
+        const d = shown ? (await api(`${CHARACTERS}/${encodeURIComponent(c.id)}/versions/${shown.version}`, { toast: false }).catch(() => null))?.spec || {} : {};
+        const words = v => (Array.isArray(v) ? v.join(', ') : v == null || typeof v === 'object' ? '' : String(v)).replace(/[-_]/g, ' ').replace(/^./, m => m.toUpperCase());
+        const design = [['Starting design', [d.name, d.family].filter(Boolean).join(', ')], ['Build', words(d.build || d.proportions)], ['Accessory', words(d.accessory)]]
+          .filter(([, v]) => v);
+        const pal = d.palette || d.colours || {};
+        const colours = [['body', 'Body'], ['body_shade', 'Shade'], ['head', 'Head'], ['accent', 'Accent'], ['limb', 'Limbs']].filter(([k]) => typeof pal[k] === 'string' && pal[k].startsWith('#'))
+          .slice(0, 4).map(([k, label]) => [label, pal[k]]);
+        return V2.characterPage(ctx, {
+          name: c.name, approved: !!approved, state: c.retired ? 'Retired' : approved ? 'Approved' : M.characterStatus(c.versions.at(-1)?.status)[0],
+          sub: [words(c.family), approved ? `videos cast version ${approved.version}` : 'not cast yet'].filter(Boolean).join(' · '),
+          sheet, poses: ['Front', 'Side', 'Back', 'Happy'], design, colours, usedIn: c.used_in ? words(c.used_in) : '',
+          versions: [...c.versions].reverse().map(v => {
+            const [label] = M.characterStatus(v.status);
+            const action = v.status === 'awaiting_approval' ? V2.gold('Review', () => select('approvals'), { 'aria-label': `Review ${c.name} version ${v.version}` })
+              : v.status === 'draft' || v.status === 'rejected' ? V2.outline('Make sheet', async () => {
+                await sendTo(`${CHARACTERS}/${c.id}/versions/${v.version}/sheet`); toast('Sheet made. It is waiting for your OK in Approvals.'); await reload();
+              }, { 'aria-label': `Make the sheet of ${c.name} version ${v.version}` }) : null;
+            return { version: v.version, state: label, approved: v.status === 'approved', rejected: v.status === 'rejected', note: v.reason || v.note || '', action };
+          }),
+          newVersion: c.retired ? null : () => openPageNow('character-edit', c.id), remove: () => deleteItem('character', c),
+          kept: c.retired ? [V2.outline('Convert to a role figure', async () => { await sendTo(`${CHARACTERS}/${c.id}/to-role`); toast(`${c.name} is now a role figure. Make its sheet to send it for approval.`); await draw(); })] : [],
+        });
+      },
+      'style-edit': async () => {
+        const got = await api(STYLES); data.styles = got;
+        const pack = got.packs.find(x => x.id === page.arg);
+        if (!pack) { page = null; return [empty('That style is gone.')]; }
+        const f = styleForm(pack), next = Math.max(...pack.versions.map(v => v.version)) + 1;
+        const done = () => { page = { name: 'style', arg: pack.id }; draw(); };
+        return V2.editPage(ctx, { title: `Edit ${pack.name}`, sub: `Saves as version ${next}, a draft`, cancel: done, save: async () => { if (await f.save()) done(); }, status: f.status,
+          left: [['Name', f.name, true], ['Summary', f.summary, true], ['Music mood', V2.choiceChips(f.mood)], ['Captions', V2.selectSwitch(f.captions, 'Captions')],
+            ['Caption case', V2.choiceChips(f.caseSel)], ['Narrator voice', f.voice], f.renderer ? ['3D renderer', V2.choiceChips(f.renderer)] : null],
+          right: [['Director brief', f.brief, true], ['What changed', f.why, true]] });
+      },
+      'character-edit': async () => {
+        const got = await api(CHARACTERS);
+        const c = got.characters.find(x => x.id === page.arg);
+        if (!c) { page = null; return [empty('That character is gone.')]; }
+        const f = await characterForm(c), next = Math.max(...c.versions.map(v => v.version)) + 1;
+        const sheet = [...c.versions].reverse().find(v => v.sheet_url)?.sheet_url || null;
+        const done = () => { page = { name: 'character', arg: c.id }; draw(); };
+        return V2.editPage(ctx, { title: `New version of ${c.name}`, sub: `Saves as version ${next}, a draft`, cancel: done, save: async () => { if (await f.save()) done(); }, status: f.status,
+          sheet: { src: sheet, name: c.name, poses: ['Front', 'Side', 'Back', 'Happy'] },
+          right: [['Name', f.name, true], ['Colours', V2.colourChips(f.colours), true], ...f.styles.map(([, t, n]) => [t, V2.choiceChips(n)]), ...f.shapes.map(([, t, n]) => [t, n.tagName === 'SELECT' ? V2.choiceChips(n) : n]),
+            f.roleSelect ? ['Role', f.roleSelect] : null, f.build ? ['Build', V2.choiceChips(f.build)] : null, f.accessory ? ['Accessory', V2.choiceChips(f.accessory), true] : null, ['What changed', f.why, true]] });
+      },
+      watch: () => watchPageView(ctx),
+      trash: () => trashPageView(ctx),
+      decisions: async () => V2.decisionsPage(ctx, M.sortDecisions((await get('/decisions')).decisions), { confirm: confirmDecision, reject: rejectDecision }),
+    };
+  }
+  function v2views(channel, ctx) {
+    if (typeof scope === 'string' && scope.startsWith('lib:')) return views(channel);
+    const ways = () => {
+      const seen = [...new Set(M.forChannel(data.channels, null).filter(c => !channel || c.id === channel.id).map(c => c.platform))];
+      return V2.postWays(ctx, seen.map(platform => ({ platform, way: platform === 'youtube' ? (data.ytPost?.connected ? 'API' : 'Upload page') : (data.social?.connections || []).some(c => c.connected && channelOf(c.channel_id)?.platform === platform) ? 'API' : 'Upload page',
+        open: () => { const c = channel || data.channels.find(x => x.platform === platform); if (c) go(c.id, 'settings'); } })));
+    };
+    const own = {
+      dashboard: async () => channel ? V2.channelOverview(ctx, channel) : [setupShown() ? setupLineV2() : null, ...await V2.overview(ctx)],
+      approvals: () => {
+        const owner = M.postChannels(pubItems());
+        const plans = channel ? data.plans.filter(p => owner[p.post_id] === channel.id) : data.plans;
+        const others = [...plans.map(planOther), ...(channel ? [] : data.sheets.map(sheetOther))];
+        return V2.approvals(ctx, channel, channel ? [] : data.packsWaiting.map(v => packCard(v)), others);
+      },
+      pipeline: () => V2.pipeline(ctx, channel),
+      calendar: () => { if (!data.pub) return pubFailed(); pubWeek ??= data.pub.this_week; return V2.calendar(ctx, channel, pubWeek, data.pub.this_week, w => { pubWeek = w; draw(); }); },
+      publishing: () => data.pub ? V2.publishing(ctx, channel, pubFilter, f => { pubFilter = f; draw(); }, ways()) : pubFailed(),
+      analytics: async () => {
+        ctx.sync = data.yt?.connected ? async () => { const res = await send('/analytics/youtube/sync'); toast(M.syncText(res.result)); await reload(); } : null;
+        if (channel) {
+          const [kept, board] = await Promise.all([channelAnalytics(channel), get('/scoreboard').catch(() => null)]);
+          return V2.analytics(ctx, channel, board, kept.slice(2).filter(Boolean));
+        }
+        const [board, decisions] = await Promise.all([get('/scoreboard'), get('/decisions')]);
+        ctx.decisions = M.sortDecisions(decisions.decisions);
+        return V2.analytics(ctx, null, board, scoreboardKept(board));
+      },
+      report: async () => {
+        const [rep, posted, board] = await Promise.all([get('/report'), get('/posts?state=posted'), get('/scoreboard').catch(() => null)]);
+        // A channel's Report: the same, filtered to that channel; its Import brings numbers in for that channel's posts.
+        const mine = channel ? posted.posts.filter(p => p.channel_id === channel.id || M.postChannels(pubItems())[p.id] === channel.id) : posted.posts;
+        const lines = String(rep.text || '').split('\n').filter(l => l.trim());
+        const notes = group({ title: 'The team\'s report', description: `${longDate(rep.from)} to ${longDate(rep.to)}` },
+          [el('div', { class: 'sc-report', 'data-report': '' }, lines.slice(1).map(l => el('p', { class: l.startsWith('  ') ? 'sc-report-sub' : '', text: l.trim() })))]);
+        return V2.report(ctx, rep, board, { channel, kept: channel ? [] : [notes],
+          inbox: async () => { await send('/report/send'); toast('Report sent to your Inbox.'); },
+          importNumbers: event => {
+            // 2.4.0: the three-step sheet (File, Columns, Check) with today's rules.
+            let dialog = null;
+            const body = V2.importSheet(mine, { cancel: () => dialog?.close(),
+              importRows: async rows => { const stored = await send('/metrics/import', rows); toast(`Imported ${stored.stored} rows.`); return stored.stored; } });
+            dialog = openPanelDialog({ title: 'Import numbers', body: el('div', { class: 'sc2' }, [body]), className: 'sc-dialog-panel sc2-sheet-panel', opener: event?.currentTarget });
+          } });
+      },
+    }[tab];
+    if (own) return own;
+    const kept = views(channel);
+    return kept ? async () => [el('div', { class: 'sc2-keep' }, (await kept()).filter(Boolean))] : null;
+  }
+  async function drawV2() {
+    const channel = typeof scope === 'number' ? channelOf(scope) : null;
+    if (typeof scope === 'number' && !channel) scope = 'all';
+    const lib = typeof scope === 'string' && scope.startsWith('lib:');
+    // A channel has its own Report too (design chat, 2026-12-18), between Analytics and Settings.
+    const own = M.tabsFor(scope), tabs = lib ? V2.libraryTabs() : V2.sectionOrder(typeof scope === 'number' && !own.some(t => t[0] === 'report') ? [...own, ['report', 'Report']] : own);
+    if (!lib && !tabs.some(t => t[0] === tab)) tab = 'dashboard';
+    // A page sits under its section: Decisions under Analytics, Team under Overview (All channels only).
+    const libPage = page && ['style', 'character', 'style-edit', 'character-edit', 'trash'].includes(page.name);
+    // Watching a video can be opened from a channel's Approvals too; it is gone once the post is decided.
+    if (page?.name === 'watch' && !data.approvals.some(p => p.id === page.arg)) page = null;
+    if (page && ((channel && page.name !== 'watch') || (lib && !libPage) || (!lib && libPage))) page = null;
+    if (page) tab = { decisions: 'analytics', team: 'dashboard', setup: 'dashboard', watch: 'approvals' }[page.name] || tab;
+    const ctx = v2ctx();
+    if (lib) ctx.tab = scope;
+    V2.libraries(ctx);
+    const panel = el('div', { class: 'sc2-body', id: 'sc-body', role: 'tabpanel', 'aria-labelledby': `sc-tab-${lib ? scope : tab}` }, [el('p', { role: 'status', text: 'Loading...' })]);
+    const whole = page?.name === 'setup';
+    root.replaceChildren(el('div', { class: 'sc2', 'data-scope': String(scope), 'data-tab': lib ? '' : tab, ...(whole ? { 'data-page': 'setup' } : {}) }, whole ? [panel] : [
+      data.failed.length ? el('p', { class: 'set-error', role: 'alert', text: 'Some parts did not load. Try again in a moment.' }) : null,
+      V2.chips(ctx), warningsV2(), V2.sections(ctx, tabs, channel), panel].filter(Boolean)));
+    if (focusAfter) { const target = root.querySelector(focusAfter); if (target) { target.focus(); focusAfter = null; } }
+    const key = () => `${scope}/${tab}/${page?.name || ''}`, shown = key(), build = page ? pageViews(ctx)[page.name] : v2views(channel, ctx);
+    try {
+      const content = build ? await build() : [];
+      if (alive() && key() === shown && panel.isConnected) panel.replaceChildren(...content.filter(Boolean));
+      // A page's title is drawn with its content: focus it once it is there.
+      if (focusAfter && panel.isConnected) { const target = root.querySelector(focusAfter); if (target) { target.focus(); focusAfter = null; } }
       if (focusSetup && panel.isConnected) { focusSetup = false; const title = root.querySelector('.sc-setup-title'); title?.focus(); title?.scrollIntoView?.({ block: 'start' }); }
     } catch (error) { if (alive() && panel.isConnected) panel.replaceChildren(el('p', { role: 'alert', class: 'sc-error', text: M.loadFailure(error) }), btn('Try again', () => draw())); }
   }

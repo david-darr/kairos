@@ -66,15 +66,18 @@ Never add **Application** permissions: Kairos uses delegated ones only, so it ca
 3. If the browser cannot reach Kairos (another computer, a locked-down browser), choose **Use a code instead**, open
    <https://microsoft.com/devicelogin> anywhere, and type the code Kairos shows.
 
-## Switches, and what always asks you
+## Switches, and what asks you
 
 Each account has **Mail: Read, Write, Send**, **Calendar: Read, Write** and **Files: Read, Write**. Turning on a
 switch Microsoft has not granted yet opens Microsoft's page for just that permission. Turning one off stops Kairos
 using it at once; Microsoft keeps the grant until you remove it at <https://myapps.microsoft.com> (work or school) or
 <https://account.live.com/consent/Manage> (personal).
 
-Sending email, deleting files or events, sharing, making links, removing a share and sending invitations always ask
-you, in chats, scheduled runs and bots alike. The kill switch and the blocked-recipient list in Settings > General >
+Sending email, deleting files or events, sharing, making links, removing a share and sending invitations ask you,
+in chats, scheduled runs and bots alike. A bot at the Full level does these without asking: moving things to the trash,
+inviting people, sharing with someone you named, and sending email, except after reading outside content, when it may
+only answer in the same conversation. Deleting a meeting you organised that has guests asks you at every level, because
+its guests are told it is cancelled. The kill switch and the blocked-recipient list in Settings > General >
 Safety cover Microsoft too. A bot or a routine uses Microsoft only when you tick its tools by name in the bot's Access
 and name the account.
 

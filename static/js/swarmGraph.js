@@ -8,6 +8,7 @@
 // task's real state or owner changed between snapshots; nothing animates on
 // its own, and there are no invented progress values.
 import { el } from "./api.js";
+import { reasonWords } from "./swarmReasons.js";
 
 const NODE_W = 196, NODE_H = 78, GAP_X = 64, GAP_Y = 12, PAD = 26;
 const LANE_PAD = 14, LABEL_W = 132, MIN_SCALE = 0.35, MAX_SCALE = 1.8;
@@ -283,7 +284,7 @@ export function createGraph({ onSelect } = {}) {
       let meta = state;
       if (state === "ready") meta = waiting ? `Waiting on ${waiting} task${waiting === 1 ? "" : "s"}` : "Eligible";
       else if (state === "running") meta = attempt?.used ? `Claimed · ${attempt.used.toLocaleString()} of ${attempt.max_units.toLocaleString()} tokens` : "Claimed";
-      else if (state === "blocked") meta = attempt?.error || "Blocked; no reason recorded";
+      else if (state === "blocked") meta = reasonWords(attempt?.error) || "Blocked; no reason recorded";
       else if (state === "review") meta = "Awaiting review evidence";
       const card = el("button", {
         type: "button", class: "swarm-node", "data-task": task.id, "data-state": state,

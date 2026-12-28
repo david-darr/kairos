@@ -183,6 +183,23 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(KeyError):
             suggestions.hide(first["id"], user="someone-else")
 
+    async def test_dont_suggest_this_and_undo(self):
+        first = suggestions.add("Reply to Sam", "Ask for a date", {"app": "mail", "ref": "uid1"}, "check_in", "run-1")
+        self.assertTrue(suggestions.hide(first["id"], user=OWNER, never=True)["never"])
+        later = time.time() + 30 * 86400
+        with patch.object(suggestions.time, "time", return_value=later):
+            self.assertIsNone(suggestions.add("Reply to Sam", "Again", None, "asked"), "never again, after two weeks too")
+            self.assertIsNone(suggestions.add("Answer Sam", "", {"app": "mail", "ref": "uid1"}, "check_in"),
+                              "nor from the same mail")
+            self.assertIsNotNone(suggestions.add("Answer Sam", "", {"app": "mail", "ref": "uid2"}, "check_in"))
+        back = suggestions.unhide(first["id"], user=OWNER)
+        self.assertEqual((back["status"], back.get("never")), ("open", None))
+        self.assertIn(first["id"], [s["id"] for s in suggestions.list_suggestions(OWNER)])
+        suggestions.hide(first["id"], user=OWNER)
+        self.assertEqual(suggestions.unhide(first["id"], user=OWNER)["status"], "open", "Undo after Hide")
+        with self.assertRaises(KeyError):
+            suggestions.unhide(first["id"], user="someone-else")
+
     async def test_report_is_branch_aware_and_resources_are_inert(self):
         task = self.start()
         await self.h.idle()

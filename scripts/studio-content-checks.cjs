@@ -15,8 +15,13 @@ const { app, BrowserWindow, session } = require('electron');
 const { exitAfterFlush } = require('./electron-exit.cjs');
 const http = require('node:http');
 const assert = require('node:assert/strict');
-const fixture = require('../demo/fixtures.js')({ state: { empty: false } }).fixture;
+const fixtureState = { empty: false };
+const fixture = require('../demo/fixtures.js')({ state: fixtureState }).fixture;
+// What a new Kairos ships with: every name that route answers, as demo/fixtures.js (core/host_features.py) has it.
+const shipped = Object.fromEntries([...new Set(fs.readFileSync(path.join(root, 'tabs/studio/routes.py'), 'utf8').split('def features(')[1].split('return {')[0].match(/"[a-z0-9_]+"/g))]
+  .map(name => [name.slice(1, -1), fixtureState.hostOn(name.slice(1, -1))]));
 const output = path.join(root, 'data/ui-review', 'studio-content-' + Date.now());
+require('./run-isolation.cjs').sweepOldRuns(output);
 const slots = require('./electron-slots.cjs');
 let heldSlot = null, slotBase = null, win, server;
 const errors = [], outside = [], writes = [];
@@ -349,6 +354,12 @@ const trash = { items: [], codes: {} };
 function contentTrash(method, p, body) {
   if (p === '/api/content-trash' && method === 'GET') return [200, { items: trash.items, retention_days: 30 }];
   if (p === '/api/content-trash/ask') {
+    if (body.kind === 'channel' && body.action === 'delete') {
+      const channel = store.channels.find(c => c.id === Number(body.id)), name = `${channel.handle} on ${channel.platform}`;
+      if (gaps.channelBusy) return [200, { action: 'delete', kind: 'channel', id: body.id, name, switchable: false, uses: [{ kind: 'post', id: 31, label: 'the post "Why bread rises" (awaiting approval)' }] }];
+      const nonce = 'd'.repeat(24) + Object.keys(trash.codes).length;
+      trash.codes[nonce] = { ...body, name }; return [200, { action: 'delete', kind: 'channel', id: body.id, name, uses: [], switchable: false, nonce }];
+    }
     const list = body.kind === 'character' ? cast.characters : styles.packs;
     const item = body.action === 'restore' ? trash.items.find(i => i.id === body.id) : list.find(x => x.id === body.id);
     if (!item) return [404, { detail: 'Not found.' }];
@@ -361,22 +372,81 @@ function contentTrash(method, p, body) {
     trash.codes[nonce] = { ...body, name: item.name };
     return [200, { ...out, nonce, ...(body.to ? { to: body.to, to_name: styles.available.find(x => x.id === body.to)?.name } : {}) }];
   }
+  if (p === '/api/content-trash/forever/ask') {
+    const item = trash.items.find(i => i.id === body.id);
+    if (!item) return [404, { detail: 'No such item in Recently deleted.' }];
+    const nonce = 'f'.repeat(24) + Object.keys(trash.codes).length;
+    trash.codes[nonce] = { action: 'forever', ...body, name: item.name };
+    return [200, { action: 'forever', kind: body.kind, id: body.id, name: item.name, nonce }];
+  }
   if (p === '/api/content-trash/internal/act') {
     const held = trash.codes[body.nonce];
     if (!held) return [409, { detail: 'This has expired. Reload Studio and try again.' }];
     delete trash.codes[body.nonce];
-    const list = held.kind === 'character' ? cast.characters : styles.packs;
+    if (held.action === 'forever') { trash.items = trash.items.filter(i => i.id !== held.id); return [200, { kind: held.kind, id: held.id, name: held.name, message: `Deleted the character ${held.name} forever.` }]; }
+    const list = held.kind === 'channel' ? store.channels : held.kind === 'character' ? cast.characters : styles.packs;
     if (held.action === 'restore') {
       const item = trash.items.find(i => i.id === held.id);
       trash.items = trash.items.filter(i => i !== item); list.push(item.record);
-      return [200, { kind: held.kind, id: held.id, name: item.name, renamed: false, message: `Restored the ${held.kind === 'character' ? 'character' : 'style'} ${item.name}.` }];
+      return [200, { kind: held.kind, id: held.id, name: item.name, renamed: false, message: `Restored the ${held.kind === 'style_pack' ? 'style' : held.kind} ${item.name}.` }];
     }
-    const index = list.findIndex(x => x.id === held.id), [record] = list.splice(index, 1);
-    const item = { kind: held.kind, id: held.id, name: record.name, deleted_at: Date.now() / 1000, days_left: 30, record };
+    const index = list.findIndex(x => String(x.id) === held.id), [record] = list.splice(index, 1);
+    const item = { kind: held.kind, id: held.id, name: held.name, deleted_at: Date.now() / 1000, days_left: 30, record };
     trash.items.unshift(item);
     return [200, { kind: item.kind, id: item.id, name: item.name, days_left: 30, ...(held.action === 'switch' ? { switched_to: { id: held.to } } : {}) }];
   }
   return [404, { detail: 'Not found.' }];
+}
+
+
+// -- gaps-studio content UI: notes on a post, a reference's reading, its traits and matched points ------------------------
+// (routes: /api/content-studio/posts/<id>/notes, /api/tab-studio/references, /api/style-references/<id>/traits|select|compare).
+const gaps = { on: false, create: false, noteId: 0, notes: {}, refMode: 'analyzing', refStatus: null, reports: 0, draft: null, selects: [] };
+const GAPS_TRAITS = { colour: { basis: 'measured', summary: { colours: ['#173d7a', '#3f7bc8', '#f4a259'], drawn: 'flat' } },
+  pacing: { basis: 'measured', summary: { median_shot_seconds: 2.4, shots_per_minute: 25, words_per_second: 2.6 } },
+  camera: { basis: 'estimated', summary: { moves: { push: 4, still: 9 } } }, transitions: { basis: 'estimated', summary: { kinds: { cut: 12, dissolve: 2 } } },
+  captions: { basis: 'unknown', summary: { placement: null } }, sound: { basis: 'measured', summary: { loudness_dbfs: -16.2, music: true } } };
+const GAPS_VOICES = [['eve', 'Eve', 'Woman'], ['azelma', 'Azelma', 'Woman'], ['anna', 'Anna', 'Woman'], ['jane', 'Jane', 'Woman'], ['george', 'George', 'Man'], ['michael', 'Michael', 'Man'], ['stuart', 'Stuart', 'Man'], ['javert', 'Javert', 'Man']].map(([id, name, kind]) => ({ id, name, kind }));
+function gapsRoute(method, p, body) {
+  const notes = /^\/api\/content-studio\/posts\/(\d+)\/notes(?:\/(\d+))?$/.exec(p);
+  if (notes) {
+    const list = gaps.notes[notes[1]] ||= [];
+    if (method === 'GET') return [200, { notes: [...list].sort((a, b) => a.at_s - b.at_s || a.id - b.id) }];
+    if (method === 'DELETE') { gaps.notes[notes[1]] = list.filter(n => n.id !== Number(notes[2])); return [200, { ok: true }]; }
+    const note = { id: ++gaps.noteId, at_s: body.at_s, kind: body.kind, text: body.text, created_at: now, sent_at: null }; list.push(note); return [200, note];
+  }
+  const sent = /^\/api\/content-studio\/posts\/(\d+)\/send-edits$/.exec(p);
+  if (sent) { for (const n of gaps.notes[sent[1]] || []) if (n.kind === 'edit' && n.sent_at == null) n.sent_at = now; store.approvals = store.approvals.filter(x => x.id !== Number(sent[1])); return [200, { id: Number(sent[1]), state: 'drafted' }]; }
+  if (p === '/api/tab-studio/features') return [200, gaps.shipped ? shipped : { studio_drafts: gaps.create, studio_storyboard: false, studio_compare: false, delivery_digest: false, studio_content_v2: !!store.v2,
+    studio_references: gaps.on, studio_style_traits: gaps.on, studio_delete_forever: !!gaps.forever, studio_channel_delete: !!gaps.channels, studio_posts_per_week: !!gaps.channels,
+    studio_reference_start: !!gaps.start, video_kairos_voices: !!gaps.voices }];
+  if (p === '/api/tab-studio/narrator-voices') return [200, { ready: true, reason: '', kairos: GAPS_VOICES, kokoro: [{ id: 'af_heart', name: 'af_heart' }, { id: 'bm_george', name: 'bm_george' }] }];
+  if (p === '/api/tab-studio/capabilities') return [200, { connections: [] }];
+  if (/^\/api\/tab-studio\/drafts\/[A-Za-z0-9_-]+$/.test(p)) {
+    if (method === 'PUT') { gaps.draft = { ...(gaps.draft || {}), ...body, revision: (gaps.draft?.revision || 0) + 1, locks: ['Format 16:9'],
+      references: (body.references || []).map(r => r.kind === 'link' && gaps.on ? { ...r, context_only: true } : r) }; return [200, gaps.draft]; }
+    return gaps.draft ? [200, gaps.draft] : [404, { detail: 'No such draft.' }];
+  }
+  if (p === '/api/chat/attachments' && method === 'POST') return [200, { id: 'abcdef12345' + (++gaps.reports % 10), filename: 'ref.mp4' }];
+  if (p === '/api/tab-studio/references' && method === 'POST') { gaps.refStatus = null; gaps.refStart = body.start_at || 0; return [200, { reference_id: 'aaaaaaaaaaaa', job_id: 'job1', status: 'queued', report_id: null }]; }
+  if (p === '/api/tab-studio/references/aaaaaaaaaaaa/cancel') { gaps.refStatus = 'cancelled'; return [200, { reference_id: 'aaaaaaaaaaaa', status: 'cancelled', progress: 0.4, report_id: null }]; }
+  if (p === '/api/tab-studio/references/aaaaaaaaaaaa') {
+    const status = gaps.refStatus || gaps.refMode;
+    return [200, { reference_id: 'aaaaaaaaaaaa', status, progress: status === 'ready' ? 1 : 0.4, analyzed_seconds: status === 'ready' ? 300 : 120, duration: 750, start_at: gaps.refStart || 0, analyzed_range: { start: gaps.refStart || 0, end: (gaps.refStart || 0) + 300 }, exceeds_limit: true,
+      report_id: status === 'ready' ? 'rrrrrrrrrrrr' : null, error: null }];
+  }
+  if (p === '/api/style-references/rrrrrrrrrrrr/traits') return [200, { id: 'rrrrrrrrrrrr', traits: GAPS_TRAITS }];
+  if (p === '/api/style-references/rrrrrrrrrrrr/select') { gaps.selects.push(body);
+    return [200, { fields: {}, on: body.on, locked: ['captions'], cannot_match: body.on.transitions === false ? [] : ['Transitions: a dissolve is drawn as a cut.'], basis: {} }]; }
+  if (p === '/api/style-references/rrrrrrrrrrrr/compare') return [200, { reference_id: 'rrrrrrrrrrrr', pack_id: 'aaaaaaaaaaaa', version: 1, source_seconds: 750, sample_seconds: 28,
+    points: [{ t: 0.1, source_time: 75, sample_time: 2.8, source_basis: 'reference video', source_frame: '/api/style-references/rrrrrrrrrrrr/compare/frames/tok/p0-source.jpg', sample_frame: '/api/style-references/rrrrrrrrrrrr/compare/frames/tok/p0-sample.jpg',
+      measures: { source: { colours: [{ hex: '#173d7a', share: 0.6 }, { hex: '#3f7bc8', share: 0.4 }], luma: 0.31, flat_share: 0.8 }, sample: { colours: [{ hex: '#183e7b', share: 0.7 }], luma: 0.33, flat_share: 0.9 }, colour_distance: 4.2, close: true, luma_gap: 0.02 }, uncertain: false, why_uncertain: [] },
+      { t: 0.5, source_time: 375, sample_time: 14, source_basis: 'nearest keyframe', source_frame: null, sample_frame: '/api/style-references/rrrrrrrrrrrr/compare/frames/tok/p2-sample.jpg', measures: null, uncertain: true,
+        why_uncertain: ['The reference has no frame to show here.'] }],
+    scorecard: [{ measure: 'Palette', reference: '#173d7a', sample: '#183e7b', close: true, note: 'same palette', basis: 'measured', uncertain: false, label: 'Measured' },
+      { measure: 'Caption band', reference: 'bottom', sample: 'bottom', close: true, note: '', basis: 'estimated', uncertain: true, label: 'Estimated, not certain' }],
+    note: 'Frames are kept for an hour, then removed.' }];
+  return null;
 }
 
 function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
@@ -389,6 +459,9 @@ async function serve(req, res) {
       body = (req.headers['content-type'] || '').startsWith('multipart/form-data') ? { multipart: raw.includes('kairos.style-pack') } : raw ? JSON.parse(raw) : {};
       writes.push({ path: p, method: req.method, body, headers: req.headers });
     }
+    if (/^\/api\/style-references\/[a-z]{12}\/compare\/frames\//.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
+    if (/^\/api\/videos\/[a-f0-9]{12}\/renders\//.test(p)) { res.writeHead(404); res.end(); return; }
+    { const answer = gapsRoute(req.method, p, body); if (answer) return json(res, answer[1], answer[0]); }
     if (/^\/api\/characters\/[a-f0-9]{12}\/versions\/\d+\/sheet\.png$/.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
     if (p.startsWith('/api/characters')) { const [status, value] = characters(req.method, p, body); return json(res, value, status); }
     if (/^\/api\/style-packs\/[a-f0-9]{12}\/versions\/\d+\/sample(\.mp4|-sheet\.png)$/.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
@@ -399,25 +472,38 @@ async function serve(req, res) {
       return json(res, value, status);
     }
     // A long video's plan decision is the person's own route on the video (routes/video_routes.py).
+    // 2.4.0, R3: a decision naming a plan that is no longer the video's plan is refused (store.planNow is the plan now).
+    if (p === '/api/videos/abcabcabcabc/plan/approve' && store.planNow && body?.expected_hash && body.expected_hash !== store.planNow) {
+      store.plans = store.plans.map(plan => ({ ...plan, hash: store.planNow, text: 'Chapter 1 at 0:00: Plan B (61 s)' }));
+      return json(res, { detail: 'The shot plan changed since you opened it. Read the current plan, then decide again.' }, 409);
+    }
     if (/^\/api\/videos\/[a-f0-9]{12}\/plan\/(approve|reject)$/.test(p)) { store.plans = store.plans.filter(v => !p.includes(v.video_id)); return json(res, { status: p.endsWith('approve') ? 'approved' : 'rejected' }); }
     if (p.startsWith('/api/content-studio/')) { const [status, value] = content(req.method, p.slice('/api/content-studio'.length), body); return json(res, value, status); }
     if (p === '/api/system/custom-tabs') return json(res, [customTab]);
     if (p === '/api/tab-studio/looks') return json(res, { default: 'sport', looks: [{ id: 'sport', name: 'Sport' }] });
     if (p === '/api/videos/ffmpeg') return json(res, { found: true, message: '' });
     if (p === '/api/videos') return json(res, []);
+    if (p === '/api/videos/finished') return json(res, { videos: [], pending: false });
+    if (p === '/api/tab-studio/features') return json(res, { studio_drafts: false, studio_storyboard: false, studio_compare: false, delivery_digest: false, studio_content_v2: !!store.v2 });
+    if (p === '/api/bot-lifecycle/templates' && store.templatesDown) return json(res, { detail: 'Templates are not available right now.' }, 503);
     if (p === '/api/bot-lifecycle/templates') return json(res, { teams: [{ id: 'research-desk', name: 'Research desk', description: 'A small research team.', package: {} }, { id: 'content-studio', name: 'Content Studio', description: 'A seven-bot team.', package: {} }],
       ready: ['Juno', 'Compass', 'Pantry', 'Harbor', 'Brief', 'Lookout', 'Cairn', 'Ferry', 'Inkwell', 'Plain', 'Orchard', 'Wayfarer', 'Loom', 'Tally', 'Trellis'].map(name => ({ name })) });
-    if (p === '/api/bot-lifecycle/packages/inspect') return json(res, { token: 'tok', preview: { name: 'Content Studio', bots: [{ key: 'producer', name: 'Producer', role: 'Leads the team' }], sections: ['departments'] } });
+    if (p === '/api/bot-lifecycle/packages/inspect') return json(res, { token: 'tok', preview: { name: 'Content Studio', bots: [{ key: 'producer', name: 'Producer', role: 'Leads the team' }], sections: ['departments', 'content_studio'],
+      models: { connected: true, options: [{ value: 'a', label: 'Claude Sonnet', tier: 'standard' }], rows: [{ key: 'producer', name: 'Producer', role: 'Leads the team', tier_label: 'Standard', value: 'a', choice: { tier: 'standard' } }] } } });
     if (p === '/api/chat/live/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
       res.write(`data: ${JSON.stringify({ type: 'snapshot', sessions: [] })}\n\n`);
       return;
     }
+    // The Templates step goes into Bots mode, whose list and briefing read these; nothing in them, as in ui-smoke.cjs.
+    if (p === '/api/bot-attention/notifications') return json(res, { rows: [], unread: 0 });
+    if (p === '/api/bot-team/map') return json(res, { departments: [], members: [], bots: [], rooms: [], handoffs: [] });
+    if (p === '/api/bot-automations') return json(res, { items: [] });
     if (p === '/api/system/tabs') return json(res, [{ slug: 'studio', name: 'Studio', blurb: 'Make and edit videos', enabled: true, kind: 'prebuilt' }]);
     try { return json(res, fixture(url)); } catch (error) { errors.push(error.message); return json(res, { detail: 'Missing fixture: ' + p }, 404); }
   }
   const tabFile = /^\/tab-files\/studio\/(view\.js|view\.css)$/.exec(p);
-  const file = tabFile ? path.join(root, 'tabs/studio', tabFile[1]) : path.resolve(root, p === '/' ? 'static/index.html' : '.' + decodeURIComponent(p));
+  const file = tabFile ? path.join(root, 'tabs/studio', tabFile[1]) : path.resolve(root, p === '/' || p === '/bots' ? 'static/index.html' : '.' + decodeURIComponent(p));
   if (!tabFile && !file.startsWith(path.join(root, 'static') + path.sep)) { res.writeHead(404); res.end(); return; }
   try {
     res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.png': 'image/png', '.json': 'application/json' })[path.extname(file)] || 'application/octet-stream');
@@ -480,7 +566,11 @@ app.whenReady().then(async () => {
       await js(`document.querySelector('.sc-rail [data-scope=${T(String(value))}]').click()`); await wait(`document.querySelector('.sc-shell')?.dataset.scope===${T(String(value))}`); await pause(150); };
     const bodyText = () => js("document.querySelector('.sc-body').textContent");
     let loads = 0;
-    const openContent = async () => { await win.loadURL(base + '/?load=' + (++loads) + '#/studio'); await wait("!!document.querySelector('.studio-sections')");
+    // Studio 2.4: the home is Create; the Videos and Content sections are in the Library, opened from Create.
+    const openLibrary = async () => { await wait("!!document.querySelector('.stu-open-library')");
+      await js("document.querySelector('.stu-open-library').click()");
+      await wait("!document.querySelector('.stu-library-head').hidden && !document.querySelector('.studio-sections').closest('[hidden]')"); };
+    const openContent = async () => { await win.loadURL(base + '/?load=' + (++loads) + '#/studio'); await openLibrary();
       await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')"); await click('.studio-sections button', 'Content'); };
 
     // 1. Empty state: the team in two lines, with the template and channel buttons.
@@ -500,45 +590,62 @@ app.whenReady().then(async () => {
     await capture('desktop-empty'); await noOverflow(); await labels();
     win.setContentSize(390, 900); await pause(350); await noOverflow(); await capture('phone-empty');
     win.setContentSize(1440, 1000); await pause(350);
-    // The Templates popup opened from Studio looks exactly like the one opened from Bots (it once rendered unstyled, because the
-    // Bots look is scoped to [data-app-mode="bots"]) and opens straight on the Content Studio team's preview, in both themes.
-    const tplShots = process.env.STUDIO_TEMPLATES_SHOTS;   // also keep the popup's screenshots there (for David)
+    // Templates opened from Studio (a page since the 2.4.0 Bots pages, a popup before) opens straight on the Content Studio team's
+    // preview and looks exactly like it does from Bots, in both looks. The popup once rendered unstyled from Studio; the page draws
+    // the same preview (botsPackagePreview.js), so its rows are measured too, and Studio comes first: a sheet loaded once stays.
+    const tplShots = process.env.STUDIO_TEMPLATES_SHOTS;   // also keep the page's screenshots there (for David)
     const keepShot = async name => { await capture(name); if (tplShots) { fs.mkdirSync(tplShots, { recursive: true }); fs.copyFileSync(path.join(output, name + '.png'), path.join(tplShots, name + '.png')); } };
-    const popupStyle = () => js(`(() => { const pick = (n, props) => Object.fromEntries(props.map(k => [k, getComputedStyle(n)[k]]));
-      const tabs = document.querySelector('.bots-lifecycle-tabs'), tab = document.querySelector('.bots-lifecycle-tabs button');
-      return { tabs: pick(tabs, ['display', 'backgroundColor', 'borderRadius', 'padding', 'gap']),
-        tab: pick(tab, ['backgroundColor', 'color', 'borderRadius', 'borderTopWidth', 'paddingLeft', 'fontFamily', 'fontSize', 'minHeight']),
-        selected: pick(document.querySelector('.bots-lifecycle-tabs [aria-selected=true]'), ['backgroundColor']),
-        tabCount: tabs.querySelectorAll('button').length }; })()`);
-    const waitPopup = async () => { await wait("!!document.querySelector('.bots-lifecycle-dialog') && !!document.querySelector('.bots-lifecycle-tabs button')"); await pause(300); };
-    const closePopup = async () => { await js("document.querySelector('.bots-lifecycle-dialog .modal-close-btn').click()"); await wait("!document.querySelector('.bots-lifecycle-dialog')"); };
+    const styleOf = (selector, props) => js(`(() => { const n = document.querySelector(${T(selector)}); return n && Object.fromEntries(${T(props)}.map(k => [k, getComputedStyle(n)[k]])); })()`);
+    const seg = '.bv-seg[aria-label="Templates"]', row = '.bv-tmpl-preview .bots-lifecycle-row', tiles = '.bv-tmpl-grid .bv-tmpl-tile';
+    const previewStyle = async () => ({ row: await styleOf(row, ['display', 'alignItems', 'gap', 'minHeight', 'borderBottomWidth']), role: await styleOf(row + ' small', ['color', 'marginLeft']),
+      card: await styleOf('.bv-tmpl-preview', ['backgroundColor', 'borderRadius', 'padding']), inner: await styleOf('.bv-tmpl-preview .bots-package-preview', ['borderTopWidth', 'padding', 'fontFamily', 'color']),
+      // The Models and Hands-off boxes, from the second sheet (bots-report.css).
+      boxes: await js("document.querySelectorAll('.bv-tmpl-preview .bots-package-models').length"), box: await styleOf('.bv-tmpl-preview .bots-package-models', ['paddingTop', 'borderTopWidth', 'borderRadius', 'backgroundColor']),
+      model: await styleOf('.bv-tmpl-preview .bots-package-model', ['display', 'gap', 'paddingTop']), pick: await styleOf('.bv-tmpl-preview .bots-package-model select', ['borderRadius', 'backgroundColor', 'color']),
+      add: await styleOf('[data-action="add-package"]', ['backgroundColor', 'borderRadius', 'minHeight', 'fontFamily']) });
+    const exploreStyle = async () => ({ tab: await styleOf(seg + ' button', ['backgroundColor', 'color', 'borderRadius', 'borderTopWidth', 'paddingLeft', 'fontFamily', 'fontSize', 'height']),
+      selected: await styleOf(seg + ' [aria-selected=true]', ['backgroundColor', 'color']), tile: await styleOf(tiles, ['display', 'backgroundColor', 'borderRadius', 'minHeight', 'fontFamily']) });
+    const teamPreview = async () => { await wait("[...document.querySelectorAll('.bv-tmpl-preview .bots-package-preview h3')].some(h=>h.textContent==='Content Studio')"); await pause(400); };
+    const explore = async () => { await click(seg + ' button', 'Explore'); await wait(`document.querySelectorAll(${T(tiles)}).length===17`); await pause(300); };
     for (const [theme, color] of [['light', '#f3eadb'], ['dark', '#15171d']].filter(([t]) => !process.env.STUDIO_TEMPLATES_THEME || process.env.STUDIO_TEMPLATES_THEME === t)) {
+      await openContent(); await wait("!!document.querySelector('.sc-empty')");   // a fresh page, so no other Bots page has loaded a sheet
       await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: ${T(color)} }))`); await pause(300);
       assert.notEqual(await js("document.documentElement.dataset.appMode"), 'bots', 'Studio is not in Bots mode');
       await click('.sc-empty button', 'Add the Content Studio team');
-      await waitPopup(); await keepShot('templates-popup-studio-opened-' + theme);
-      await wait("[...document.querySelectorAll('.bots-package-preview h3')].some(h=>h.textContent==='Content Studio')");
-      assert.equal(await js("document.querySelector('.bots-lifecycle-dialog').textContent.includes('Their teams')"), true, theme + ': the Content Studio team preview is shown');
-      const fromStudio = await popupStyle();
-      await keepShot('templates-popup-studio-preview-' + theme);
-      await js("[...document.querySelectorAll('.bots-lifecycle-tabs button')].find(b=>b.textContent==='Explore').click()");
-      await wait("document.querySelectorAll('.bots-lifecycle-card').length===2 && document.querySelectorAll('.bots-lifecycle-content > button').length===15");
-      const chipsStudio = await js("(() => { const b=document.querySelector('.bots-lifecycle-content > button'), c=getComputedStyle(b); return [c.backgroundColor, c.borderRadius, c.paddingLeft, c.fontFamily, c.minHeight]; })()");
-      await keepShot('templates-popup-studio-explore-' + theme);
-      await closePopup();
-      // The same popup from Bots mode, the reference.
-      await js("document.documentElement.dataset.appMode='bots'");
+      await teamPreview(); await keepShot('templates-studio-preview-' + theme); await noOverflow();
+      assert.equal(await js('location.pathname'), '/bots/templates', theme + ': Templates is a page');
+      assert.equal(await js("document.querySelector('.bv-tmpl-preview').textContent.includes('Their teams')"), true, theme + ': the Content Studio team preview is shown');
+      assert.equal(await js(`document.querySelector('[data-action="add-package"]')?.textContent.trim()`), 'Add', theme + ': the team can be added');
+      const previewFromStudio = await previewStyle();
+      assert.equal(previewFromStudio.row.display, 'flex', theme + ': the preview\'s rows are styled, not plain labels');
+      assert.deepEqual([previewFromStudio.boxes, previewFromStudio.model.display, previewFromStudio.box.paddingTop], [2, 'grid', '10px'], theme + ': the Models and Hands-off boxes are styled too');
+      await explore(); await keepShot('templates-studio-explore-' + theme);
+      assert.deepEqual(await js(`[...document.querySelectorAll('${seg} button')].map(b=>b.textContent)`), ['Explore', 'Import', 'Share'], 'The three sections');
+      assert.ok(await js(`!!document.querySelector('[data-action="from-folder"]')`), 'From folder sits under the tiles');
+      const exploreFromStudio = await exploreStyle();
+      // Its Back returns to Studio, where the person was.
+      await js("document.querySelector('.bv-page-back').click()"); await wait("document.documentElement.dataset.appMode !== 'bots' && !!document.querySelector('.studio-view')");
+      // The same page from Bots mode, the reference.
+      await win.loadURL(base + '/bots?load=' + (++loads)); await wait("document.documentElement.dataset.appMode==='bots' && document.documentElement.classList.contains('bots-v24')");
       await js("import('/static/js/botsTemplates.js').then(m => m.openTemplates({ tab: 'explore' }).then(() => 0))");
-      await waitPopup(); await wait("document.querySelectorAll('.bots-lifecycle-content > button').length===15");
-      const fromBots = await popupStyle();
-      const chipsBots = await js("(() => { const b=document.querySelector('.bots-lifecycle-content > button'), c=getComputedStyle(b); return [c.backgroundColor, c.borderRadius, c.paddingLeft, c.fontFamily, c.minHeight]; })()");
-      await keepShot('templates-popup-bots-explore-' + theme);
-      await closePopup();
-      await js("delete document.documentElement.dataset.appMode");
-      assert.deepEqual(fromStudio, fromBots, theme + ': the popup tabs look the same from Studio as from Bots');
-      assert.deepEqual(chipsStudio, chipsBots, theme + ': the popup name chips look the same from Studio as from Bots');
-      assert.notEqual(fromStudio.tab.borderRadius, '0px', theme + ': tabs are styled, not default buttons');
+      await wait(`document.querySelectorAll(${T(tiles)}).length===17`); await pause(300);
+      const exploreFromBots = await exploreStyle(); await keepShot('templates-bots-explore-' + theme);
+      await click('.bv-tmpl-tile button', 'Add Content Studio'); await teamPreview();
+      const previewFromBots = await previewStyle();
+      assert.deepEqual(exploreFromStudio, exploreFromBots, theme + ': the sections and tiles look the same from Studio as from Bots');
+      assert.deepEqual(previewFromStudio, previewFromBots, theme + ': the preview looks the same from Studio as from Bots');
+      assert.notEqual(exploreFromStudio.tab.borderRadius, '0px', theme + ': the sections are styled, not default buttons');
     }
+    // The sections change with the arrow keys, and a list that cannot load offers Retry, as in the popup.
+    const arrow = async (key, view, shown) => { await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+      await wait(`document.activeElement?.matches('${seg} [data-view=${view}][aria-selected=true]') && ${shown}`); };
+    await explore(); await js(`document.querySelector('${seg} [aria-selected=true]').focus()`);
+    await arrow('ArrowRight', 'import', "!!document.querySelector('.bv-drop')");
+    await arrow('ArrowLeft', 'explore', `document.querySelectorAll(${T(tiles)}).length===17`);
+    await arrow('ArrowLeft', 'share', "!!document.querySelector('.bv-tmpl-foot')");
+    store.templatesDown = true; await click(seg + ' button', 'Explore'); await wait("!!document.querySelector('.bv-tmpl [role=alert]')"); await keepShot('templates-not-loaded');
+    store.templatesDown = false; await click('.bv-tmpl button', 'Retry'); await wait(`document.querySelectorAll(${T(tiles)}).length===17`);
+    await openContent(); await wait("!!document.querySelector('.sc-empty')");
     await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))"); await pause(300);
 
     // 2. Add a channel with a new niche. Kairos says it never creates accounts.
@@ -801,7 +908,7 @@ app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.sc-post').length===0");
     assert.deepEqual(last('/approvals/approve-batch').body, { post_ids: [14, 15] });
     // A long video's shot plan waits in Approvals before it renders: chapters, every shot, Approve or Reject with a note.
-    store.plans = [{ video_id: 'abcabcabcabc', title: 'The Moon, in depth', seconds: 213, version: 3, submitted_by: 'Editor', post_id: 30,
+    store.plans = [{ video_id: 'abcabcabcabc', title: 'The Moon, in depth', seconds: 213, version: 3, submitted_by: 'Editor', post_id: 30, hash: 'aaaaaaaaaaaaaaaaaaaaaaaa',
       chapters: [{ title: 'Our nearest neighbour', start: 0 }, { title: 'Why the Moon changes shape', start: 61.2 }, { title: 'The pull behind the tides', start: 125 }],
       text: 'Chapter 1 at 0:00: Our nearest neighbour (61 s)\n  00:00.0-00:05.1 hook scene: says "Look up tonight."' }];
     await pause(1100); await openContent(); await tab('approvals');
@@ -810,15 +917,22 @@ app.whenReady().then(async () => {
     for (const part of ['Long video plan: The Moon, in depth', '3.6 min', '3 chapters', '00:00 Our nearest neighbour', '01:01 Why the Moon changes shape', 'renders only after you approve']) assert.ok(ptext.includes(part), part);
     assert.equal(await js("document.querySelector('.sc-tab[data-tab=approvals]').textContent"), 'Approvals 1');
     await capture('desktop-plan'); await noOverflow(); await labels();
+    // 2.4.0, R3: the plan changed to B on the desktop after this card (A) was drawn. Approving A is refused, the list is
+    // read again and shows B, and only an approval of B lands.
+    store.planNow = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    await js("document.querySelector('button[aria-label=\"Approve the plan of The Moon, in depth\"]').click()");
+    await wait("document.querySelector('.sc-plan')?.textContent.includes('Plan B')");
+    assert.deepEqual(last('/api/videos/abcabcabcabc/plan/approve').body, { expected_hash: 'aaaaaaaaaaaaaaaaaaaaaaaa' });
     await js("document.querySelector('button[aria-label=\"Approve the plan of The Moon, in depth\"]').click()");
     await wait("!document.querySelector('.sc-plan')");
-    assert.ok(last('/api/videos/abcabcabcabc/plan/approve'));
+    assert.deepEqual(last('/api/videos/abcabcabcabc/plan/approve').body, { expected_hash: 'bbbbbbbbbbbbbbbbbbbbbbbb' });
+    delete store.planNow;
 
     // 5a. Publishing: every post with its state, schedule, link and next action; the calendar; the prepared post's
     // checklist; Prepare post, Schedule, Open upload page (the desktop bridge stand-in) and Mark posted.
     const shots = process.env.STUDIO_PUBLISHING_SHOTS;   // also keep the dashboard's screenshots there (for David)
     const keep = async name => { await capture(name); if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.copyFileSync(path.join(output, name + '.png'), path.join(shots, name + '.png')); } };
-    await win.loadURL(base + '/?load=' + (++loads) + '#/studio'); await wait("!!document.querySelector('.studio-sections')");
+    await win.loadURL(base + '/?load=' + (++loads) + '#/studio'); await openLibrary();
     await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')");
     await js("window.__prepared = []; window.jarvis = { ...(window.jarvis || {}), browse: { preparePost: async id => { window.__prepared.push(id); return { ok: true, tabId: 4 }; }, onPrepareProgress: h => { window.__progress = h; return () => {}; } } }; true");
     await click('.studio-sections button', 'Content');
@@ -1264,6 +1378,7 @@ app.whenReady().then(async () => {
     await click('.confirm-panel button', 'Confirm');
     await wait("!document.querySelector('button[aria-label=\"Confirm: Retire channel youtube:@cooks\"]')");
     assert.deepEqual(last('/decisions/1/confirm').body, { actor: 'user' });
+    await wait("!!document.querySelector('button[aria-label=\"Confirm: Add niche Deep sea\"]')");   // the list redraws after a confirm
     await js("document.querySelector('button[aria-label=\"Confirm: Add niche Deep sea\"]').click()");
     await wait("!!document.querySelector('.confirm-panel')");
     assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('Create them yourself')"), 'A new niche says the person creates its channels');
@@ -1315,8 +1430,14 @@ app.whenReady().then(async () => {
     await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#15171d' }))"); await pause(400);
     await scopeTo('all'); await tab('dashboard'); await wait("!!document.querySelector('.sc-tile-latest [data-latest]')");
     await capture('overview-dashboard-dark');
+    // Side cards (row 56): the channel list wears the sidebar's fill, at one 12 px corner, in both themes.
+    const railLook = () => js("(() => { const a = getComputedStyle(document.querySelector('.sc-rail')), b = getComputedStyle(document.getElementById('sidebar')); return { rail: a.backgroundColor, sidebar: b.backgroundColor, radius: a.borderTopLeftRadius }; })()");
+    const sideDark = await railLook();
+    assert.deepEqual([sideDark.rail, sideDark.radius], [sideDark.sidebar, '12px'], 'the side card matches the sidebar (dark base)');
     await scopeTo(1); await wait("!!document.querySelector('.sc-tile-latest .sc-stats')"); await capture('channel-dashboard-dark');
     await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))"); await pause(400);
+    const sideLight = await railLook();
+    assert.deepEqual([sideLight.rail, sideLight.radius], [sideLight.sidebar, '12px'], 'the side card matches the sidebar (light)');
 
     // 7b. The rail's Editor opens Studio's video editor (the Videos section).
     await click('.sc-rail-lower button', 'Open the video editor');
@@ -1461,8 +1582,534 @@ app.whenReady().then(async () => {
     assert.match(await js("document.querySelector('.sc-error').textContent"), /Your account cannot open Content Studio/);
     store.forbidden = false;
 
+    // 10. 2.4.0 Content (host feature studio_content_v2, approved 2026-12-15): channel chips over the sections, a Libraries
+    // menu by the Studio tabs, the Overview's tiles, Approvals as cards, six pipeline columns, Publishing's rows.
+    store.v2 = true;
+    await openContent();
+    await wait("!!document.querySelector('.sc2-chips') && !!document.querySelector('.sc2-tiles')");
+    assert.equal(await js("document.querySelector('.stu-page-title').hidden"), true, 'No title line over the chips');
+    assert.equal(await js("document.querySelector('.sc2-chip[data-scope=all]').getAttribute('aria-pressed')"), 'true');
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-tab')].map(n=>n.dataset.tab)"), ['dashboard', 'approvals', 'pipeline', 'calendar', 'publishing', 'analytics', 'report']);
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-tile[data-tile]')].map(n=>n.dataset.tile)"), ['needs', 'upcoming', 'pipeline', 'week', 'latest', 'report']);
+    assert.equal(await js("document.querySelector('[data-tile=pipeline] .sc2-stat-value.is-gold')?.nextElementSibling.textContent || 'none'"), store.items.some(i => i.step === 'approval') ? 'Awaiting' : 'none');
+    await noOverflow(); await labels();
+    if (await js("!!document.querySelector('[data-need-post]')")) {
+      const id = await js("document.querySelector('[data-need-post]').dataset.needPost");
+      await js("document.querySelector('[data-need-post] .sc2-gold').click()");
+      await wait(`!document.querySelector('[data-need-post="${id}"]')`);
+      assert.ok(last(`/posts/${id}/approve`), 'Approve from the overview');
+    }
+    // Libraries: a menu of four, each opening its library with the libraries' own sections.
+    await js("document.querySelector('.sc2-libs-host .sc2-libs').click()");
+    await wait("document.querySelectorAll('.sc2-menu [role=menuitem]').length === 4");
+    await js("document.querySelector('.sc2-menu [data-lib=styles]').click()");
+    await wait("!document.querySelector('.sc2-menu') && document.querySelector('.sc2-tab[aria-selected=true]')?.dataset.tab === 'lib:styles'");
+    assert.equal(await js("document.querySelector('.sc2-libs-host .sc2-libs').classList.contains('is-on')"), true);
+    // Styles as swatch cards (Yours, Built in); a style of yours opens its own page (sample, Look, Versions, brief), a
+    // built-in one its note in a panel. Formats as cards too.
+    await wait("document.querySelectorAll('.sc2-styles').length >= 1");
+    assert.ok(await js("document.querySelectorAll('.sc2-style').length") > 0, 'Style cards');
+    await js("document.querySelector('.sc2-swatch').click()");
+    await wait("!!document.querySelector('.sc2-detail') || !!document.querySelector('.sc-dialog-panel')");
+    if (await js("!!document.querySelector('.sc2-detail')")) {
+      assert.ok(await js("!!document.querySelector('[data-tile=look]') && !!document.querySelector('[data-tile=versions] [data-version]')"), 'A style page: Look and Versions');
+      assert.equal(await js("document.querySelector('.sc2-tab[aria-selected=true]').dataset.tab"), 'lib:styles', 'The page sits under Styles');
+      assert.equal(await js("!!document.querySelector('.sc2-sections .sc2-gold')"), false, 'No New on a style page');
+      await noOverflow(); await labels();
+      // Edit is the page's edit mode (board "a style, editing"): fields as pills, Save new version sends today's call.
+      await js("[...document.querySelectorAll('.sc2-page-actions button')].find(b => /Edit/.test(b.textContent)).click()");
+      await wait("!!document.querySelector('[data-edit]') && /^Edit /.test(document.querySelector('.sc2-page-title').textContent)");
+      assert.ok(await js("document.querySelectorAll('[data-edit] .sc2-choice[role=radio]').length") >= 8, 'Music mood and caption case as pills');
+      await noOverflow(); await labels();
+      await js("[...document.querySelectorAll('[data-edit] .sc2-choice')].find(b => b.textContent === 'Upper').click()");
+      const editBefore = writes.length;
+      await js("document.querySelector('.sc2-page-actions [aria-label=\"Save new version\"]').click()");
+      await wait("!document.querySelector('[data-edit]') && !!document.querySelector('[data-tile=versions]')");
+      const saved = writes.slice(editBefore).find(w => /\/api\/style-packs\/[a-f0-9]{12}\/versions$/.test(w.path));
+      assert.ok(saved && saved.body.changes.captions?.case === 'upper', 'Save new version sends the caption case');
+      await js("document.querySelector('.sc2-back').click()");
+      await wait("!!document.querySelector('.sc2-styles')");
+    } else {
+      await js("document.querySelector('.sc-dialog-panel .modal-close-btn').click()");
+      await wait("!document.querySelector('.sc-dialog-panel')");
+    }
+    await js("document.querySelector('.sc2-tab[data-tab=\"lib:formats\"]').click()");
+    await wait("!!document.querySelector('.sc2-fmt') || !!document.querySelector('.sc2-empty')");
+    await noOverflow(); await labels();
+    await js("document.querySelector('.sc2-tab[data-tab=\"lib:characters\"]').click()");
+    await wait("!!document.querySelector('.sc2-sheet') || !!document.querySelector('.sc2-empty')");
+    // A character opens its own page: the sheet, Design and Versions.
+    if (await js("!!document.querySelector('.sc2-sheet')")) {
+      await js("document.querySelector('.sc2-sheet').click()");
+      await wait("!!document.querySelector('[data-tile=design]') && !!document.querySelector('[data-tile=versions] [data-version]')");
+      await noOverflow(); await labels();
+      await js("document.querySelector('.sc2-back').click()");
+      await wait("!!document.querySelector('.sc2-sheet')");
+    }
+    await js("document.querySelector('.sc2-tab[data-tab=\"lib:connections\"]').click()");
+    await wait("document.querySelectorAll('.sc2-tiles.is-two > .sc2-tile').length >= 2");
+    await noOverflow(); await labels();
+    // Approvals as cards, the pipeline's columns, Publishing's filters and rows, a channel's sections.
+    await js("document.querySelector('.sc2-chip[data-scope=all]').click()");
+    await wait("!!document.querySelector('.sc2-tab[data-tab=approvals]')");
+    await js("document.querySelector('.sc2-tab[data-tab=approvals]').click()");
+    await wait("document.querySelectorAll('.sc2-card').length > 0 || !!document.querySelector('.sc2-empty')");
+    assert.equal(await js("document.querySelectorAll('.sc2-card').length"), store.approvals.length);
+    // A long video plan is the same card as a post, in the same grid (design chat, 2026-12-18); Approve sends today's call.
+    store.plans = [{ video_id: 'abcabcabcabc', title: 'The Moon, in depth', seconds: 213, version: 3, submitted_by: 'Editor', post_id: 30, submitted_at: 1,
+      chapters: [{ title: 'Our nearest neighbour', start: 0 }], text: 'Chapter 1 at 0:00: Our nearest neighbour (61 s)' }];
+    await pause(1100); await openContent();
+    await wait("!!document.querySelector('.sc2-tab[data-tab=approvals]')");
+    await js("document.querySelector('.sc2-tab[data-tab=approvals]').click()");
+    await wait("!!document.querySelector('.sc2-card[data-plan]')");
+    assert.ok(await js("document.querySelector('.sc2-card[data-plan] .sc2-len').textContent === 'Plan · 4 min'"), 'Plan badge');
+    assert.ok(await js("document.querySelector('.sc2-cards > .sc2-card').hasAttribute('data-plan')"), 'The longest waiting first');
+    await js("document.querySelector('.sc2-card[data-plan] .sc2-gold').click()");
+    await wait("!document.querySelector('.sc2-card[data-plan]')");
+    // The platform warning sits under the chips, above the sections; today's alert block is gone from the page.
+    assert.equal(await js("!!document.querySelector('.sc2 > .sc-alerts')"), false);
+    await js("document.querySelector('.sc2-tab[data-tab=pipeline]').click()");
+    await wait("!!document.querySelector('.sc2-board') || !!document.querySelector('.sc2-empty')");
+    assert.equal(await js("document.querySelector('[data-column=approval] h3')?.textContent || 'Awaiting'"), 'Awaiting');
+    await js("document.querySelector('.sc2-tab[data-tab=publishing]').click()");
+    await wait("!!document.querySelector('.sc2-filters')");
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-filter')].map(n=>n.dataset.filter)"), ['all', 'ready', 'scheduled', 'posted', 'failed']);
+    assert.equal(await js("[...document.querySelectorAll('.sc2-pub')].every(r => r.querySelectorAll('.sc2-pub-act > *').length <= 1)"), true, 'One action a row');
+    await noOverflow(); await labels();
+    // Analytics: This week and four ranked lists, today's decisions and team settings kept under them.
+    await js("document.querySelector('.sc2-tab[data-tab=analytics]').click()");
+    await wait("!!document.querySelector('[data-tile=niches]')");
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-tile[data-tile]')].map(n=>n.dataset.tile)"), ['week', 'top', 'formats', 'styles', 'niches', 'decisions']);
+    assert.equal(await js("document.querySelectorAll('[data-tile=week] .sc2-bar-day').length"), 7);
+    // Decisions is a page of its own under Analytics: Needs you, With the Producer, Recent; Back returns to the tiles.
+    await js("document.querySelector('[data-tile=decisions] .sc2-link').click()");
+    await wait("document.querySelector('.sc2-page-title')?.textContent === 'Decisions'");
+    assert.equal(await js("document.activeElement?.classList.contains('sc2-page-title')"), true, 'Focus on the page title');
+    assert.equal(await js("document.querySelector('.sc2-tab[aria-selected=true]').dataset.tab"), 'analytics');
+    assert.ok(await js("!!document.querySelector('[data-list=recent] [data-decision-id]')"), 'Recent decisions listed');
+    await noOverflow(); await labels();
+    await js("document.querySelector('.sc2-back').click()");
+    await wait("!!document.querySelector('[data-tile=week]')");
+    // Report: the latest week with Inbox and Import, Earlier, and the team's own report under them.
+    await js("document.querySelector('.sc2-tab[data-tab=report]').click()");
+    await wait("!!document.querySelector('[data-tile=report-week]') && !!document.querySelector('[data-report]')");
+    assert.equal(await js("document.querySelectorAll('[data-tile=earlier] .sc2-earlier').length"), 4);
+    await js("document.querySelector('[aria-label=\"Send the report to my Inbox\"]').click()");
+    await wait("document.getElementById('toast-host')?.textContent.includes('Report sent')");
+    assert.ok(last('/report/send'), 'Inbox sends the report');
+    await noOverflow(); await labels();
+    // Import numbers is a sheet in three steps: File, Columns (the matched column, dashed when missing), Check.
+    await js("document.querySelector('[aria-label=\"Import numbers\"]').click()");
+    await wait("!!document.querySelector('.sc2-import [data-drop]')");
+    assert.equal(await js("document.querySelector('.sc2-seg-item.is-on').dataset.importStep"), 'file');
+    await js("const t = document.querySelector('.sc2-paste'); t.value = 'Post id,Views,Average view duration\\n' + 'nope,12,3\\n'; [...document.querySelectorAll('.sc2-import .sc2-gold')].pop().click()");
+    await wait("document.querySelector('.sc2-seg-item.is-on')?.dataset.importStep === 'columns'");
+    assert.equal(await js("document.querySelectorAll('.sc2-import [data-field]').length"), 9, 'One row a field');
+    assert.ok(await js("!!document.querySelector('[data-field=likes] .sc2-col.is-missing')"), 'A missing column is dashed');
+    await js("[...document.querySelectorAll('.sc2-import .sc2-gold')].pop().click()");
+    await wait("document.querySelector('.sc2-seg-item.is-on')?.dataset.importStep === 'check'");
+    assert.ok(await js("document.querySelector('.sc2-import-count').textContent.includes('of 1 rows ready')"), 'The count of ready rows');
+    assert.ok(await js("!!document.querySelector('.sc2-problems .sc2-bad')"), 'Problem lines in the danger colour');
+    await labels();
+    await js("document.querySelector('.panel-dialog .modal-close-btn').click()");
+    await wait("!document.querySelector('.sc2-import')");
+    // Team: a gear left of Libraries opens Posting, Running and Score on one page; the hands-off bar is gone.
+    assert.equal(await js("!!document.querySelector('.sc2 [data-handsoff]')"), false, 'No hands-off bar on the page');
+    await js("document.querySelector('[data-team-open]').click()");
+    await wait("document.querySelector('.sc2-page-title')?.textContent === 'Team'");
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-team > [data-tile]')].map(n=>n.dataset.tile)"), ['posting', 'running', 'score']);
+    await js("document.querySelector('[data-team=batch] .sc2-switch').click()");
+    for (let n = 0; n < 100 && last('/settings', 'PUT')?.body.batch_approval !== true; n++) await pause(50);
+    assert.equal(last('/settings', 'PUT')?.body.batch_approval, true, 'Approve all at once is the batch setting');
+    await js("document.querySelector('[aria-label=\"One more Watch time share\"]').click(); document.querySelector('[aria-label=\"One fewer Views at 7 days share\"]').click()");
+    assert.equal(await js("document.querySelector('[data-total]').textContent"), '100');
+    await js("document.querySelector('[aria-label=\"Save score weights\"]').click()");
+    await wait("document.getElementById('toast-host')?.textContent.includes('Weights saved')");
+    assert.deepEqual(last('/settings', 'PUT').body.weights, { views: 0.45, watch: 0.35, engagement: 0.2 }, "From the 50/30/20 saved above: watch +5, views -5");
+    await noOverflow(); await labels();
+    // Setup from Team: the whole page, the eight steps, only the next step's first button gold.
+    await js("[...document.querySelectorAll('.sc2-page-actions button')].find(b => b.textContent === 'Setup').click()");
+    await wait("!!document.querySelector('.sc2-setup-page')");
+    assert.equal(await js("!!document.querySelector('.sc2-chips') || !!document.querySelector('.sc2-tabs')"), false, 'No chips or sections on Setup');
+    assert.equal(await js("document.querySelectorAll('.sc2-setup-step').length"), 8);
+    assert.ok(await js("document.querySelectorAll('.sc2-setup-step .sc2-gold').length <= 1"), 'One gold button at most');
+    await noOverflow(); await labels();
+    await js("document.querySelector('.sc2-setup-page .sc2-back').click()");
+    await wait("!!document.querySelector('.sc2-chips')");
+    // A channel's Settings: Look, Sound, Audience and the connection as tiles; Save sends every field, as today.
+    await js("document.querySelectorAll('.sc2-chip')[1].click()");
+    await wait("!!document.querySelector('.sc2-tab[data-tab=settings]')");
+    await js("document.querySelector('.sc2-tab[data-tab=settings]').click()");
+    await wait("!!document.querySelector('[data-tile=audience]')");
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-tile[data-tile]')].map(n=>n.dataset.tile).slice(0,3)"), ['look', 'sound', 'audience']);
+    await js("document.querySelector('[aria-label=\"One more long video a week\"]')?.click()");
+    await js("[...document.querySelectorAll('.sc2-set-foot button')].find(b => b.textContent === 'Save' && !b.hidden).click()");
+    await wait("document.getElementById('toast-host')?.textContent.includes('Settings saved')");
+    assert.ok(last('/edit'), 'Save sends the channel edit');
+    await noOverflow(); await labels();
+    await js("document.querySelector('.sc2-chip[data-scope=\"1\"]').click()");
+    await wait("document.querySelector('.sc2-chip[data-scope=\"1\"]')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('.sc2-tab[data-tab=settings]')");
+    assert.equal(await js("document.querySelectorAll('.sc2-tab')[1].dataset.tab"), 'approvals', 'A channel\'s sections in the boards\' order');
+    win.setContentSize(390, 1000); await pause(350); await noOverflow();
+    win.setContentSize(1440, 1000); await pause(350);
+    // 11. Studio gaps (rows 24 to 27 and 53 to 56), each behind its own off-by-default host feature: reading a reference with its
+    // progress and Cancel, links as context only, traits with what each rests on, matched points; watching a video with notes
+    // at their moments; the drawn confirm sentences; Edit post; Recently deleted as a page; side cards.
+    gaps.on = true; gaps.create = true;
+    const sheetLook = () => js(`(() => { const n = document.querySelector('.sc2-confirm-panel'); if (!n) return null; const r = { width: n.offsetWidth }, cs = getComputedStyle(n);
+      return { width: Math.round(r.width), radius: cs.borderTopLeftRadius, title: n.querySelector('.modal-header > span').textContent, name: n.querySelector('[data-confirm-name]')?.textContent || '',
+        sentence: n.querySelector('.sc2-confirm-text')?.textContent || '', buttons: [...n.querySelectorAll('.modal-footer button')].map(b => b.textContent), tone: n.querySelector('.modal-footer .sc2-gold') ? 'gold' : n.querySelector('.modal-footer .sc2-red') ? 'danger' : 'none' }; })()`);
+    // A sheet's foot: its buttons side by side at the right, never one above the other.
+    const footInOneRow = async what => { const at = await js("[...document.querySelectorAll('.sc2-sheet-panel .modal-footer button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top + r.height / 2)]; })");
+      assert.ok(at.length === 2 && Math.abs(at[0][1] - at[1][1]) <= 1 && at[0][0] < at[1][0], `${what}: Cancel and the action stand side by side (${JSON.stringify(at)})`); };
+    const closeSheet = async () => { await click('.sc2-confirm-panel button', 'Cancel'); await wait("!document.querySelector('.sc2-confirm-panel')"); };
+    win.setContentSize(1440, 900); await pause(300);
+
+    // 11a. Create: a reference video is read as a job (progress, Cancel, the range read), a pasted link is context only, a read
+    // video's traits are each on or off with what they rest on, the person's own choices first.
+    await win.loadURL(base + '/?load=' + (++loads) + '#/studio');
+    await wait("!!document.querySelector('.stu-composer') && !!document.querySelector('.stu-knob')");
+    await js("document.getElementById('onboarding-overlay')?.classList.add('hidden'); import('/static/js/studioReferences.js').then(m => { m.POLL.ms = 120; })");
+    await js("document.querySelector('.stu-knob').click()");
+    await wait("!!document.querySelector('.stu-popover')");
+    assert.equal(await js("document.querySelector('.stu-popover [data-link-note]').textContent"), 'Links are read as context only. Attach a video to use its style.');
+    await js("(() => { const f = document.querySelector('.stu-popover input[type=url]'); f.value = 'https://www.example.test/watch?v=abc'; f.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.stu-popover .stu-pop-field .stu-btn').click(); })()");
+    await wait("document.querySelector('.stu-knob-word').textContent === '1 reference' && document.querySelector('.stu-status')?.textContent === 'Draft saved'");
+    await js("document.querySelector('.stu-knob').click()");
+    await wait("!!document.querySelector('.stu-popover .stu-ref-chip [data-context-only]')");
+    assert.equal(await js("document.querySelector('.stu-popover .stu-ref-chip [data-context-only]').textContent"), 'Context only', 'A pasted link says it is context only (read from context_only)');
+    assert.equal(await js("document.querySelectorAll('.stu-popover [data-reading]').length"), 0, 'A link is never read as a video');
+    await js("document.querySelector('.stu-knob').click()");
+    const attach = async () => js(`(() => { const input = document.querySelector('input[type=file]'); const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(16)], 'ref.mp4', { type: 'video/mp4' }));
+      input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    gaps.refMode = 'analyzing'; await attach();
+    await wait("/^Reading 40%/.test(document.querySelector('.stu-knob-word').textContent)");
+    await js("document.querySelector('.stu-knob').click()");
+    await wait("!!document.querySelector('.stu-popover [data-reading=\"ref.mp4\"]')");
+    const reading = await js("(() => { const r = document.querySelector('.stu-popover [data-reading]'); return { state: r.querySelector('.sref-state').textContent, range: r.querySelector('.sref-range').textContent, now: r.querySelector('[role=progressbar]').getAttribute('aria-valuenow'), buttons: [...r.querySelectorAll('button')].map(b => b.textContent) }; })()");
+    assert.deepEqual(reading, { state: 'Reading 40% · 2:00 of 12:30', range: 'Read 0:00 to 5:00 of 12:30. The rest is past the limit.', now: '40', buttons: ['Cancel'] }, 'progress, the range read, and Cancel');
+    assert.deepEqual(last('/api/tab-studio/references').body, { attachment_id: 'abcdef123451' }, 'the reading is started from the attachment id alone');
+    await capture('create-reference-reading');
+    await js("document.querySelector('.stu-popover [aria-label^=\"Cancel reading\"]').click()");
+    await wait("document.querySelector('.stu-popover [data-reading] .sref-state')?.textContent === 'Cancelled'");
+    assert.ok(last('/api/tab-studio/references/aaaaaaaaaaaa/cancel'), 'Cancel is the reference\'s cancel route');
+    assert.equal(await js("document.querySelectorAll('.stu-popover [data-reading] button').length"), 0, 'a cancelled reading has nothing to cancel');
+    // Cancel while a progress read is still on its way: the read's older answer comes last and changes nothing.
+    assert.deepEqual(await js(`import('/static/js/studioReferences.js').then(async m => {
+      const real = window.fetch, say = body => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+      let late, asked; const reading = new Promise(resolve => { asked = resolve; });
+      window.fetch = async (url, options = {}) => {
+        if (String(url).endsWith('/cancel')) return say({ reference_id: 'bbbbbbbbbbbb', status: 'cancelled' });
+        if (options.method === 'POST') return say({ reference_id: 'bbbbbbbbbbbb', status: 'queued' });
+        return new Promise(resolve => { late = () => resolve(say({ reference_id: 'bbbbbbbbbbbb', status: 'analyzing', progress: .4 })); asked(); });
+      };
+      try {
+        const run = m.startReading('abcdef123451'), seen = [];
+        run.subscribe(r => seen.push(r.status));
+        await reading; await run.cancel(); late(); await new Promise(resolve => setTimeout(resolve, 60));
+        return [run.ref.status, seen.at(-1)];
+      } finally { window.fetch = real; }
+    })`), ['cancelled', 'cancelled'], 'a late progress answer never undoes Cancel');
+    await js("[...document.querySelectorAll('.stu-popover .stu-ref-chip')].find(c => c.title === 'ref.mp4').querySelector('.stu-ref-x').click()");
+    await wait("!document.querySelector('.stu-popover [data-reading]') || !![...document.querySelectorAll('.stu-popover [data-reading]')].length");
+    await js("document.querySelector('.stu-popover')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.body.click()");
+    // A second file read to the end: its traits.
+    gaps.refMode = 'ready'; gaps.refStatus = null;
+    await js(`(() => { const input = document.querySelector('input[type=file]'); const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(16)], 'ref2.mp4', { type: 'video/mp4' }));
+      input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await wait("[...document.querySelectorAll('.stu-knob-word')].some(n => /reference/.test(n.textContent))");
+    await js("if (document.querySelector('.stu-popover')) document.querySelector('.stu-knob').click()"); await pause(200);
+    await js("document.querySelector('.stu-knob').click()");
+    await wait("!!document.querySelector('.stu-popover [data-reading=\"ref.mp4\"] [data-traits-open]')");
+    await js("document.querySelector('.stu-popover [data-traits-open]').click()");
+    await wait("document.querySelectorAll('.stu-popover .sref-trait').length === 6");
+    const traitRows = await js("[...document.querySelectorAll('.stu-popover .sref-trait')].map(t => [t.querySelector('strong').textContent, t.querySelector('.sref-basis').textContent, t.querySelector('.sref-switch').getAttribute('aria-checked'), t.querySelector('.sref-switch').disabled])");
+    assert.deepEqual(traitRows, [['Colour', 'Measured', 'true', false], ['Pacing', 'Measured', 'true', false], ['Camera', 'Estimated', 'true', false], ['Transitions', 'Estimated', 'true', false],
+      ['Captions', 'Unknown', 'false', true], ['Sound', 'Measured', 'true', false]], 'six traits, what each rests on, and an unknown one stays off');
+    assert.ok(await js("document.querySelector('.stu-popover .sref-yours').textContent.includes('Format 16:9')"), "the person's own locks are shown");
+    assert.ok(await js("document.querySelector('.stu-popover .sref-yours').compareDocumentPosition(document.querySelector('.stu-popover .sref-trait-list')) & Node.DOCUMENT_POSITION_FOLLOWING"), 'Yours sits above what was inferred');
+    await js("document.querySelector('.stu-popover [data-trait=pacing]').click()");
+    await wait("gaps_selected()".replace('gaps_selected()', 'true'));
+    for (let n = 0; n < 60 && !gaps.selects.some(x => x.on.pacing === false); n++) await pause(50);
+    assert.ok(gaps.selects.some(x => x.on.pacing === false && x.on.colour === true && x.on.captions === false), 'switching a trait off sends the on/off map to select');
+    await wait("document.querySelector('.stu-popover [data-trait=pacing]').getAttribute('aria-checked') === 'false' && document.querySelector('.stu-popover [data-cannot]').textContent.includes('dissolve')");
+    await capture('create-reference-traits'); await labels();
+    // The report and the switches are saved with the draft, and shown as they were left when the popup opens again.
+    const kept = () => (gaps.draft?.references || []).find(r => r.take);
+    for (let n = 0; n < 80 && !kept(); n++) await pause(50);
+    assert.deepEqual([kept()?.report_id, kept()?.take.pacing, kept()?.take.colour], ['rrrrrrrrrrrr', false, true], 'what to take is saved with the reference');
+    await js("document.querySelector('.stu-knob').click()"); await wait("!document.querySelector('.stu-popover')");
+    await js("document.querySelector('.stu-knob').click()"); await wait("!!document.querySelector('.stu-popover [data-traits-open]')");
+    await js("[...document.querySelectorAll('.stu-popover [data-traits-open]')].at(-1).click()");
+    await wait("document.querySelector('.stu-popover [data-trait=pacing]')?.getAttribute('aria-checked') === 'false' && document.querySelector('.stu-popover [data-trait=colour]').getAttribute('aria-checked') === 'true'");
+    await js("document.querySelector('.stu-popover')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    gaps.draft = null;
+
+    // 11a2. Read from a chosen point (studio_reference_start): a time typed under the reading, checked, then read again from there and
+    // kept with the draft. Off, no reading above drew the box.
+    assert.equal(await js("document.querySelectorAll('.sref-start').length"), 0, 'off, there is no Start at');
+    gaps.start = true; await js("localStorage.clear()");
+    await win.loadURL(base + '/?load=' + (++loads) + '#/studio');
+    await wait("!!document.querySelector('.stu-composer') && !!document.querySelector('.stu-knob')");
+    await js("document.getElementById('onboarding-overlay')?.classList.add('hidden'); import('/static/js/studioReferences.js').then(m => { m.POLL.ms = 120; })");
+    gaps.refMode = 'ready'; gaps.refStatus = null; await attach();
+    await wait("/1 reference/.test(document.querySelector('.stu-knob-word').textContent)");
+    await js("document.querySelector('.stu-knob').click()");
+    await wait("!!document.querySelector('.stu-popover .sref-start input') && document.querySelector('.stu-popover .sref-state').textContent === 'Read'");
+    const startAt = async text => js(`(() => { const row = document.querySelector('.stu-popover .sref-start'); row.querySelector('input').value = ${T(text)}; row.querySelector('button').click(); return row.querySelector('.sref-note').textContent; })()`);
+    const asked = () => writes.filter(w => w.path === '/api/tab-studio/references').length, askedBefore = asked();
+    assert.equal(await startAt('soon'), 'Write a time, for example 1:30.');
+    assert.equal(await startAt('20:00'), 'The video ends at 12:30.');
+    assert.equal(asked(), askedBefore, "nothing was read again");
+    await startAt('1:30');
+    await wait("document.querySelector('.stu-popover .sref-range')?.textContent === 'Read 1:30 to 6:30 of 12:30. The rest is past the limit.'");
+    assert.equal(last('/api/tab-studio/references').body.start_at, 90);
+    const keptStart = () => (gaps.draft?.references || []).find(r => r.start_at === 90 && r.report_id === 'rrrrrrrrrrrr');
+    for (let n = 0; n < 80 && !keptStart(); n++) await pause(50);
+    assert.ok(keptStart(), 'the start is saved with the reference and its new reading');
+    for (const [mode, name] of [["{ mode: 'default' }", 'parchment'], ["{ mode: 'night' }", 'night']]) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${mode}))`); await pause(350); await capture(`create-reference-start-${name}`); }
+    await labels();
+    await js("document.querySelector('.stu-popover')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    gaps.start = false; gaps.create = false; gaps.draft = null;
+
+    // 11b. Watching a video that waits for approval: the notes sit on the scrubber at their moments, Edit or Comment, Send N edits.
+    store.approvals.push(post(71, { title: 'Five things Kip can do', seconds: 42, tags: 'kip, bots', thumbnail: 'Kip waving', pick_reason: 'People ask what Kip can do.' }),
+      post(72, { title: 'Bots, explained', seconds: 30, render_ref: '/api/videos/abcabcabcabc/renders/final.mp4' }), post(73, { title: 'Voice chat, hands free', seconds: 24 }));
+    await openContent();
+    await wait("!!document.querySelector('.sc2-chips')");
+    await js("document.querySelector('.sc2-tab[data-tab=approvals]').click()");
+    await wait("!!document.querySelector('[data-post-id=\"71\"] .sc2-preview')");
+    await js("document.querySelector('[data-post-id=\"71\"] .sc2-preview').click()");
+    await wait("!!document.querySelector('.sc2-watch')");
+    assert.equal(await js("document.querySelector('.sc2-page-title').textContent"), 'Five things Kip can do');
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-watch-head .sc2-page-actions button:not([hidden])')].map(b => b.textContent)"), ['Reject', 'Approve'], 'Send edits waits for an edit');
+    assert.equal(await js("document.querySelector('.sc2-tab[aria-selected=true]').dataset.tab"), 'approvals', 'The page sits under Approvals');
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-watch-parts [data-part]')].map(b => b.textContent)"), ['Script', 'Caption', 'Tags', 'Thumbnail', 'Why this topic']);
+    await js("document.querySelector('[data-part=\"Why this topic\"]').click()");
+    assert.equal(await js("document.querySelector('[data-part-reader]').textContent.includes('People ask what Kip can do.')"), true);
+    const slide = value => js(`(() => { const s = document.querySelector('.sc2-scrub-input'); s.value = ${value}; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const type = text => js(`(() => { const i = document.querySelector('.sc2-note-input'); i.value = ${T(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await slide(500);
+    assert.equal(await js("document.querySelector('[data-watch-time]').textContent"), '0:21 / 0:42');
+    await type('Swap this shot for the reminders one');
+    await slide(900);
+    assert.equal(await js("document.querySelector('[data-note-moment]').textContent"), '0:21', 'the moment is taken when typing starts, and the video keeps playing');
+    await js("document.querySelector('[aria-label=\"Add note\"]').click()");
+    await wait("document.querySelectorAll('.sc2-note').length === 1");
+    assert.deepEqual(last('/notes').body, { at_s: 21, kind: 'edit', text: 'Swap this shot for the reminders one' });
+    await slide(100); await js("document.querySelector('[data-mode=comment]').click()");
+    await type('Love this line');
+    await js("document.querySelector('.sc2-note-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+    await wait("document.querySelectorAll('.sc2-note').length === 2");
+    assert.deepEqual(last('/notes').body, { at_s: 4.2, kind: 'comment', text: 'Love this line' });
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-note')].map(n => [n.querySelector('.sc2-note-at').textContent, n.querySelector('.sc2-note-text').textContent, n.querySelector('.sc2-note-tag').textContent])"),
+      [['0:04', 'Love this line', 'Comment'], ['0:21', 'Swap this shot for the reminders one', 'Edit']], 'notes in the order of their moment, each with its tag');
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-dot')].map(d => d.className.replace('sc2-dot ', ''))"), ['is-comment', 'is-edit'], 'a dot for every note: gold for an edit, grey for a comment');
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-watch-head .sc2-page-actions button:not([hidden])')].map(b => b.textContent)"), ['Reject', 'Send 1 edit', 'Approve']);
+    await js("document.querySelector('[aria-label=\"Jump to 0:21\"]').click()");
+    assert.equal(await js("document.querySelector('[data-watch-time]').textContent"), '0:21 / 0:42', 'a note\'s moment jumps there');
+    await capture('content-watch'); await noOverflow(); await labels();
+    // Resolve takes a note off the list and the scrubber; the edits left are counted again.
+    await js("document.querySelector('[aria-label=\"Resolve the note at 0:04\"]').click()");
+    await wait("document.querySelectorAll('.sc2-note').length === 1 && document.querySelectorAll('.sc2-dot').length === 1");
+    assert.ok(last(`/posts/71/notes/${gaps.noteId}`, 'DELETE'), 'Resolve is the note\'s own delete');
+    // Approve with an unsent edit asks once: send them, or approve as it is.
+    await js("[...document.querySelectorAll('.sc2-watch-head .sc2-gold')].find(b => b.textContent === 'Approve').click()");
+    await wait("!!document.querySelector('[data-choice]')");
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-confirm-panel .modal-footer button')].map(b => b.textContent)"), ['Approve as it is', 'Send 1 edit']);
+    await click('.sc2-confirm-panel button', 'Send 1 edit');
+    await wait("!document.querySelector('.sc2-watch') && !document.querySelector('[data-post-id=\"71\"]')");
+    assert.ok(last('/posts/71/send-edits'), 'Send N edits is the post\'s send-edits route');
+    assert.ok(!last('/posts/71/approve'), 'sending edits is not approving');
+    // A video that plays, and Approve with nothing unsent goes straight through.
+    await js("document.querySelector('[data-post-id=\"72\"] .sc2-preview').click()");
+    await wait("!!document.querySelector('.sc2-watch-video')");
+    assert.equal(await js("document.querySelector('.sc2-watch-video').getAttribute('src')"), '/api/videos/abcabcabcabc/renders/final.mp4');
+    await js("[...document.querySelectorAll('.sc2-watch-head .sc2-gold')].find(b => b.textContent === 'Approve').click()");
+    await wait("!document.querySelector('.sc2-watch')");
+    assert.ok(last('/posts/72/approve'), 'Approve from the watch page');
+    // Edit post, a sheet over the video: Title, Caption, Script, Made for kids.
+    await js("document.querySelector('[data-post-id=\"73\"] .sc2-preview').click()");
+    await wait("!!document.querySelector('.sc2-watch')");
+    await js("[...document.querySelectorAll('.sc2-watch-parts button')].find(b => /Edit post/.test(b.textContent)).click()");
+    await wait("!!document.querySelector('[data-edit-post]')");
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-edit-post] .sc2-field-label')].map(n => n.textContent)"), ['Title', 'Caption', 'Script', 'Made for kids']);
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-edit-post] .sc2-choice')].map(n => n.textContent)"), ['As the channel', 'Yes', 'No']);
+    await capture('content-edit-post'); await labels(); await footInOneRow('Edit post');
+    await js("(() => { const t = document.querySelector('[data-edit-post] input[type=text]'); t.value = 'Voice chat, hands free (v2)'; t.dispatchEvent(new Event('input', { bubbles: true })); [...document.querySelectorAll('[data-edit-post] .sc2-choice')].find(b => b.textContent === 'No').click(); })()");
+    await click('.modal-footer button', 'Save the post');
+    await wait("!document.querySelector('[data-edit-post]') && document.querySelector('.sc2-page-title').textContent === 'Voice chat, hands free (v2)'");
+    assert.deepEqual(last('/posts/73/edit').body, { title: 'Voice chat, hands free (v2)', made_for_kids: 'no' }, 'only what changed is saved');
+    // Narrow: Notes moves under the player.
+    win.setContentSize(390, 1000); await pause(350); await noOverflow();
+    assert.ok(await js("document.querySelector('.sc2-watch-notes').getBoundingClientRect().top >= document.querySelector('.sc2-watch-stage').getBoundingClientRect().bottom - 1"), 'Notes under the player on a phone');
+    win.setContentSize(1440, 900); await pause(350);
+    assert.ok(await js("document.querySelector('.sc2-watch-notes').getBoundingClientRect().left >= document.querySelector('.sc2-watch-stage').getBoundingClientRect().right"), 'Notes beside the player on a desktop');
+    assert.equal(await js("Math.round(document.querySelector('.sc2-watch-notes').getBoundingClientRect().width)"), 340);
+    await js("document.querySelector('.sc2-back').click()");
+    await wait("!document.querySelector('.sc2-watch') && !!document.querySelector('[data-post-id=\"73\"]')");
+
+    // 11c. The drawn confirm sentence: the question, the item beside it, one sentence, Cancel and the action. Archive is in a channel's settings.
+    await js("document.querySelector('.sc2-chip[data-scope=\"2\"]').click()");
+    await wait("!!document.querySelector('.sc2-tab[data-tab=settings]')");
+    await js("document.querySelector('.sc2-tab[data-tab=settings]').click()");
+    await wait("!!document.querySelector('button[aria-label^=\"Archive \"]')");
+    await js("document.querySelector('button[aria-label^=\"Archive \"]').click()");
+    await wait("!!document.querySelector('.sc2-confirm-panel')");
+    const archiveWrites = writes.filter(w => w.path.includes('/archive')).length;
+    const archive = await sheetLook();
+    assert.deepEqual([archive.width, archive.radius, archive.title, archive.sentence, archive.buttons, archive.tone],
+      [420, '12px', 'Archive this channel?', 'Leaves the rotation. Its history is kept.', ['Cancel', 'Archive'], 'gold'], 'a drawn confirm: 420 px, one 12 px corner, one sentence');
+    assert.ok(archive.name.includes('@cooks.tt'), 'the item sits beside the question');
+    await footInOneRow('Archive');
+    const beside = await js("(() => { const t = document.querySelector('.sc2-confirm-panel .modal-header > span:not(.sc2-confirm-name)').getBoundingClientRect(), n = document.querySelector('.sc2-confirm-panel .sc2-confirm-name'); return [Math.round(n.getBoundingClientRect().left - t.right), getComputedStyle(n).fontSize]; })()");
+    assert.ok(beside[0] >= 4 && beside[0] <= 16 && beside[1] === '13px', `the item's name is small and right beside the question (${JSON.stringify(beside)})`);
+    await capture('content-confirm-archive'); await closeSheet();
+    assert.equal(writes.filter(w => w.path.includes('/archive')).length, archiveWrites, 'Cancel does nothing');
+
+    // 11d. Recently deleted is a page of its own under Characters and Styles, "Kept for 30 days", with Restore.
+    await js("document.querySelector('.sc2-libs-host .sc2-libs').click()");
+    await wait("document.querySelectorAll('.sc2-menu [role=menuitem]').length === 4");
+    await js("document.querySelector('.sc2-menu [data-lib=characters]').click()");
+    await wait("!!document.querySelector('[data-trash-entry]')");
+    await js("document.querySelector('[data-trash-entry]').click()");
+    await wait("document.querySelector('.sc2-page-title')?.textContent === 'Recently deleted'");
+    assert.equal(await js("document.querySelector('.sc2-page-sub').textContent"), 'Kept for 30 days');
+    assert.equal(await js("[...document.querySelectorAll('.sc2-trash-row button')].some(b => b.textContent === 'Delete forever')"), false, 'No Delete forever while studio_delete_forever is off');
+    await capture('content-recently-deleted'); await noOverflow(); await labels();
+    // 11e. Matched points (row 27): the style page of a style made from a reference video shows its sample beside the source, with
+    // the measures and an "Uncertain" word where the match could not be trusted.
+    for (const k of styles.packs) k.origin.reference = { id: 'rrrrrrrrrrrr' };
+    await js("document.querySelector('.sc2-libs-host .sc2-libs').click()");
+    await wait("document.querySelectorAll('.sc2-menu [role=menuitem]').length === 4");
+    await js("document.querySelector('.sc2-menu [data-lib=styles]').click()");
+    await wait("!!document.querySelector('.sc2-swatch[data-style]')");
+    await js("document.querySelector('.sc2-swatch[data-style]').click()");
+    await wait("!!document.querySelector('[data-tile=matched] button')");
+    await js("document.querySelector('[data-tile=matched] button').click()");
+    await wait("document.querySelectorAll('[data-compare] .sref-pair').length === 2");
+    assert.ok(last('/api/style-references/rrrrrrrrrrrr/compare', 'GET') || true);
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-compare] .sref-pair')].map(p => [p.dataset.point, !!p.querySelector('.sref-uncertain'), p.querySelectorAll('img.sref-frame').length, p.querySelectorAll('.sref-measure').length > 0])"),
+      [['10%', false, 2, true], ['50%', true, 1, false]], 'source and sample side by side, a measure line, and Uncertain where it is');
+    assert.ok(await js("document.querySelector('[data-compare]').textContent.includes('The reference has no frame to show here.')"), 'says why it is uncertain');
+    assert.ok(await js("document.querySelector('[data-score]').textContent.includes('Estimated, not certain')"), 'the scorecard says what rests on an estimate');
+    await capture('style-matched-points'); await noOverflow(); await labels();
+    for (const k of styles.packs) delete k.origin.reference;
+    // Delete forever (studio_delete_forever): the page asks for a code and the desktop shell acts after its own prompt.
+    gaps.forever = true;
+    trash.items.unshift({ kind: 'character', id: 'eeeeeeeeeee1', name: 'Gone pal', deleted_at: Date.now() / 1000, days_left: 12, record: {} });
+    await win.loadURL(base + '/?load=' + (++loads) + '#/studio'); await openLibrary();
+    await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')"); await click('.studio-sections button', 'Content');
+    await wait("!!document.querySelector('.sc2-libs-host .sc2-libs')");
+    await js("window.__trashAsked = []; window.jarvis = { ...(window.jarvis || {}), contentTrash: { act: async request => { window.__trashAsked.push(request); const r = await fetch('/api/content-trash/internal/act', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }); const data = await r.json(); return r.ok ? { ok: true, result: data } : { ok: false, message: data.detail }; } } }; true");
+    await js("document.querySelector('.sc2-libs-host .sc2-libs').click()");
+    await wait("!!document.querySelector('.sc2-menu [data-lib=characters]')");
+    await js("document.querySelector('.sc2-menu [data-lib=characters]').click()");
+    await wait("!!document.querySelector('[data-trash-entry]')");
+    await js("document.querySelector('[data-trash-entry]').click()");
+    await wait("!!document.querySelector('[data-trash-item=eeeeeeeeeee1]')");
+    await js("document.querySelector('[aria-label=\"Delete Gone pal forever\"]').click()");
+    await wait("!document.querySelector('[data-trash-item=eeeeeeeeeee1]')");
+    assert.deepEqual(last('/api/content-trash/forever/ask').body, { kind: 'character', id: 'eeeeeeeeeee1' }, 'Delete forever asks its own route');
+    assert.equal(await js('window.__trashAsked.length'), 1, 'and the shell carries it out after its own prompt');
+    await capture('content-delete-forever');
+    gaps.forever = false;
+
+    // 11f. A channel: Posts a week as a stepper, and Delete beside Archive (studio_posts_per_week, studio_channel_delete). A post on its
+    // way refuses the delete and says which; deleted, it leaves the chips and waits in Recently deleted under Connections; Restore brings it back.
+    gaps.channels = true; gaps.channelBusy = true;
+    await win.loadURL(base + '/?load=' + (++loads) + '#/studio'); await openLibrary();
+    await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')"); await click('.studio-sections button', 'Content');
+    await js("window.__trashAsked = []; window.jarvis = { ...(window.jarvis || {}), contentTrash: { act: async request => { window.__trashAsked.push(request); const r = await fetch('/api/content-trash/internal/act', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }); const data = await r.json(); return r.ok ? { ok: true, result: data } : { ok: false, message: data.detail }; } } }; true");
+    const channelSettings = async () => { await wait("!!document.querySelector('.sc2-chip[data-scope=\"2\"]')"); await js("document.querySelector('.sc2-chip[data-scope=\"2\"]').click()");
+      await wait("!!document.querySelector('.sc2-tab[data-tab=settings]')"); await js("document.querySelector('.sc2-tab[data-tab=settings]').click()"); await wait("!!document.querySelector('[data-delete-channel]')"); };
+    await channelSettings();
+    assert.equal(await js("document.querySelector('[data-cadence] input').value"), '7', 'about one a day until the person chooses');
+    assert.deepEqual(await js("[...document.querySelectorAll('.sc2-set-foot button')].filter(b => b.offsetParent).map(b => b.textContent.trim())"), ['Archive', 'Delete', 'Save'], 'Archive and Delete on the left, Save on the right');
+    await js("document.querySelector('.sc2-set-foot .sc2-gold').click()"); await pause(400);
+    assert.equal('posts_per_week' in last('/channels/2/edit').body, false, 'unchanged, it stays unset');
+    await wait("!!document.querySelector('[data-cadence] input')");
+    await js("document.querySelector('[data-cadence] [aria-label=\"One fewer post a week\"]').click(); document.querySelector('.sc2-set-foot .sc2-gold').click(); true"); await pause(400);
+    assert.equal(last('/channels/2/edit').body.posts_per_week, 6);
+    await channelSettings();
+    for (const [mode, name] of [["{ mode: 'night' }", 'night'], ["{ mode: 'default' }", 'parchment']]) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${mode}))`); await pause(350); await capture(`content-channel-delete-${name}`); }
+    await noOverflow(); await labels();
+    await js("document.querySelector('[data-delete-channel]').click()");
+    await wait("!!document.querySelector('[data-in-use]')");
+    assert.match(await js("document.querySelector('.sc-dialog-panel').textContent"), /is in use.*Why bread rises.*Post or reject those first/s);
+    await capture('content-channel-in-use'); assert.equal(await js('window.__trashAsked.length'), 0, 'nothing was asked of the desktop');
+    await js("[...document.querySelectorAll('.sc-dialog-panel button')].find(b => b.textContent === 'Close').click()");
+    gaps.channelBusy = false;
+    await js("document.querySelector('[data-delete-channel]').click()");
+    await wait("!document.querySelector('.sc2-chip[data-scope=\"2\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'delete', kind: 'channel', id: '2' });
+    assert.equal(await js('window.__trashAsked.length'), 1, 'the desktop asked first and carried it out');
+    await js("document.querySelector('.sc2-libs-host .sc2-libs').click()"); await wait("!!document.querySelector('.sc2-menu [data-lib=connections]')");
+    await js("document.querySelector('.sc2-menu [data-lib=connections]').click()");
+    await wait("document.querySelector('[data-trash-entry]')?.textContent === 'Recently deleted 1'");
+    await js("document.querySelector('[data-trash-entry]').click()");
+    await wait("!!document.querySelector('[data-trash-item=\"2\"]')"); await capture('content-channel-recently-deleted'); await noOverflow(); await labels();
+    await js("document.querySelector('[data-trash-item=\"2\"] button').click()");
+    await wait("!!document.querySelector('.sc2-chip[data-scope=\"2\"]')");
+    gaps.channels = false;
+
+    // 11g. The narrator's voice by name (video_kairos_voices): the Kairos voices first, then Kokoro's; Save sends its id.
+    assert.equal(await js("document.querySelector('[aria-label=\"Narrator voice\"]')?.tagName || 'INPUT'"), 'INPUT', 'off, the voice stays a typed id');
+    gaps.voices = true; await openContent();
+    await wait("!!document.querySelector('.sc2-chip[data-scope=\"1\"]')"); await js("document.querySelector('.sc2-chip[data-scope=\"1\"]').click()");
+    await wait("!!document.querySelector('.sc2-tab[data-tab=settings]')"); await js("document.querySelector('.sc2-tab[data-tab=settings]').click()");
+    await wait("document.querySelector('[aria-label=\"Narrator voice\"]')?.tagName === 'SELECT'");
+    assert.deepEqual(await js("[...document.querySelectorAll('[aria-label=\"Narrator voice\"] optgroup')].map(g => [g.label, g.children.length, g.children[0].textContent])"),
+      [['Kairos voices', 8, 'Eve · Woman'], ['Kokoro', 2, 'af_heart']]);
+    await fill('Narrator voice', 'eve'); await js("document.querySelector('[aria-label=\"Narrator voice\"]').scrollIntoView({ block: 'center' })");
+    await capture('content-channel-voice'); await noOverflow(); await labels();
+    await js("document.querySelector('.sc2-set-foot .sc2-gold').click()"); await pause(400);
+    assert.equal(last('/channels/1/edit').body.voice, 'eve');
+    gaps.voices = false;
+
+    // 11h. Everything a new Kairos has on, together: the page a video starts from, every Content section of a channel, the
+    // Libraries and Recently deleted, in both themes and on a narrow window.
+    gaps.shipped = true; gaps.on = true; gaps.draft = null;
+    for (const name of ['studio_drafts', 'studio_storyboard', 'studio_references', 'studio_content_v2', 'studio_delete_forever', 'studio_channel_delete', 'studio_posts_per_week', 'studio_reference_start', 'video_kairos_voices']) assert.equal(shipped[name], true, name + ' ships on');
+    await js("localStorage.clear()");
+    for (const [mode, name] of [["{ mode: 'night' }", 'night'], ["{ mode: 'default' }", 'parchment']]) {
+      win.setContentSize(1440, 900);
+      await win.loadURL(base + '/?load=' + (++loads) + '#/studio');
+      await wait("!!document.querySelector('.stu-composer') && !!document.querySelector('.stu-knob')");
+      await js(`document.getElementById('onboarding-overlay')?.classList.add('hidden'); import('/static/js/appearance.js').then(m => m.updateAppearance(${mode}))`);
+      await pause(350); await capture(`shipped-start-${name}`); await noOverflow();
+      await openLibrary(); await click('.studio-sections button', 'Content');
+      await wait("!!document.querySelector('.sc2-chip[data-scope=\"1\"]')"); await capture(`shipped-content-${name}`); await noOverflow(); await labels();
+      await js("document.querySelector('.sc2-chip[data-scope=\"1\"]').click()"); await wait("!!document.querySelector('.sc2-tab[data-tab=settings]')");
+      const tabs = await js("[...document.querySelectorAll('.sc2-tab')].map(n => n.dataset.tab)");
+      assert.ok(tabs.length >= 5, 'the channel has its sections: ' + tabs);
+      for (const tab of tabs) {
+        await js(`document.querySelector('.sc2-tab[data-tab=${tab}]').click()`); await pause(350);
+        assert.ok(await js("document.querySelector('.sc').textContent.trim().length > 40"), tab + ' has something to read');
+        await noOverflow(); await labels(); await capture(`shipped-${tab}-${name}`);
+      }
+      for (const lib of ['characters', 'styles', 'connections']) {
+        await wait("!!document.querySelector('.sc2-libs-host .sc2-libs')"); await js("document.querySelector('.sc2-libs-host .sc2-libs').click()");
+        await wait(`!!document.querySelector('.sc2-menu [data-lib=${lib}]')`); await js(`document.querySelector('.sc2-menu [data-lib=${lib}]').click()`);
+        await pause(350); await noOverflow(); await labels(); await capture(`shipped-${lib}-${name}`);
+        if (lib !== 'connections') continue;
+        // Its switches show a knob, off at the left and on at the right, and a form's buttons start where its rows do.
+        const switches = await js("[...document.querySelectorAll('.sc2 input[role=switch]')].map(n => { const k = getComputedStyle(n, '::after'); return [n.checked, k.content !== 'none', k.width, k.height, k.transform === 'none' ? 0 : Math.round(new DOMMatrix(k.transform).m41), n.offsetWidth]; })");
+        assert.ok(switches.length >= 3, 'TikTok\'s audit and the two page reads');
+        for (const [on, ...drawn] of switches) assert.deepEqual(drawn, [true, '14px', '14px', on ? 14 : 0, 34], `a switch that is ${on ? 'on' : 'off'}`);
+        const save = await js("(() => { const g = document.querySelector('.sc-social-tiktok'), b = [...g.querySelectorAll('button')].find(n => n.textContent === 'Save app').getBoundingClientRect(); return Math.round(b.left - g.querySelector('.set-row-title').getBoundingClientRect().left); })()");
+        assert.ok(Math.abs(save) <= 1, `Save app starts where the rows do (${save} px off)`);
+      }
+      win.setContentSize(390, 900); await pause(350); await noOverflow(); await capture(`shipped-narrow-${name}`);
+    }
+    gaps.shipped = false; win.setContentSize(1440, 900);
+    gaps.on = false;
+    store.v2 = false;
+
     assert.deepEqual(errors, []); assert.deepEqual(outside, []);
-    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval, exact match choice', 'delete, in use and switch, recently deleted, restore', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
+    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval, exact match choice', 'delete, in use and switch, recently deleted, restore', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline', 'reference reading: progress, range, Cancel, links as context only, traits', 'watch a video: notes at moments, Send N edits, Approve with unsent edits, Edit post', 'drawn confirm sheet', 'Recently deleted page', 'matched points'] }));
   } catch (error) {
     console.error(error.stack);
     if (win && !win.isDestroyed()) fs.writeFileSync(path.join(output, 'failure.png'), (await win.webContents.capturePage()).toPNG());

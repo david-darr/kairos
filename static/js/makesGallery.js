@@ -16,6 +16,7 @@ import { workspaceEmpty as emptyState } from './workspaceParts.js';
 import { segmented, select, textField, textButton, tooltip, avatarStack } from './libraryControls.js';
 import { ICONS } from './icons.js';
 import { mountMake } from './makesViewer.js';
+import { deliverableKind, revisionName } from './chatDeliverableModel.js';
 import { drawSharedWithMe } from './sharedWithMe.js';
 import { fadeIn, createMakesPhoneBar, openMakesSheet, makesPhoneOn } from './makesPane.js';
 
@@ -230,7 +231,7 @@ function picture(item, render, blobs) {
 
 function card(item, render, blobs, refresh) {
   const kind = TYPE_NAME[item.kind] || 'Make';
-  const detail = item.kind === 'design' ? `${item.boards} board${item.boards === 1 ? '' : 's'}` : `v${item.version}${item.language ? ` · ${item.language}` : ''}`;
+  const detail = item.kind === 'design' ? `${item.boards} board${item.boards === 1 ? '' : 's'}` : `${revisionName(deliverableKind(item.kind), item.version)}${item.language ? ` · ${item.language}` : ''}`;
   const more = el('button', { type: 'button', class: 'rd-icon-btn makes-card-more', 'aria-label': `More for ${item.title}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', text: '⋯' });
   const open = el('button', { type: 'button', class: 'makes-card-open', 'aria-label': `Open ${item.title}` }, [
     picture(item, render, blobs),

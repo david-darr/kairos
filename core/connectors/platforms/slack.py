@@ -89,7 +89,7 @@ class Slack(Connector):
                        text=_MENTION.sub("", event.get("text") or ""), replying_to=replying_to,
                        message_id=ts or "", thread_id=thread or ts or "",
                        sent_at=datetime.fromtimestamp(float(ts), timezone.utc).isoformat() if ts else None,
-                       source_url=source_url, source_context=source_context)
+                       source_url=source_url, source_context=source_context, private=event.get("channel_type") == "im")
 
     async def send(self, conversation: str, text: str) -> None:
         async with self.http(headers={"Authorization": f"Bearer {self.setting('bot_token')}"}) as api:

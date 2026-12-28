@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, capture }) => {
   const q = JSON.stringify, originalSize = win.getContentSize();
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined, botsVoice: {
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined, botsVoice: {
     callsEnabled: true, catalog: { voices: [{ id: 'fixture', name: 'Fixture voice' }], models: ['fixture'] }, notes: {}, counter: 0, log: [],
   } });
   const call = (path, method = 'GET', body) => js(`fetch(${q(path)}, {method:${q(method)},headers:{'Content-Type':'application/json'},body:${body ? q(JSON.stringify(body)) : 'undefined'}}).then(async r=>({status:r.status,body:await r.json()}))`);
@@ -67,13 +67,34 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await capture?.('call-pill-other-tab');
     // Over a modal sheet (2026-11-10): the pill stays visible and usable on top of Settings, and off its panel.
     const onTop = `(()=>{const p=${pill},r=p.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !p.hidden&&!!hit&&p.contains(hit)})()`;
-    await js("import('/static/js/views/settings.js').then(m=>m.openSettingsWindow('appearance')).then(()=>true)");
+    // Every frame of the first second as it is painted, not one moment of it: Settings grows into place, and the pill once settled
+    // 3 px over its top edge while a single measure taken on the way still passed (2026-12-23).
+    const onPanel = await js(`(async()=>{const over=[],p=${pill};let on=true,since=0;const look=()=>{const s=document.querySelector('.modal-backdrop:not(.hidden) .settings-window')?.getBoundingClientRect(),r=p.getBoundingClientRect();
+      if(s){since||=performance.now();if(!(r.right<=s.left||r.left>=s.right||r.bottom<=s.top||r.top>=s.bottom))over.push(Math.round(performance.now()-since)+' ms: pill '+[r.top,r.bottom]+', Settings '+[s.top,s.bottom]);}
+      if(on)requestAnimationFrame(()=>setTimeout(look));};look();
+      await (await import('/static/js/views/settings.js')).openSettingsWindow('appearance');await new Promise(r=>setTimeout(r,1000));on=false;return over;})()`);
+    assert.deepEqual(onPanel, [], 'the pill never sits on the Settings panel, on the way in or settled');
     await waitFor("!!document.querySelector('.modal-backdrop:not(.hidden) .settings-window')");
     await waitFor(`${pill}.hasAttribute('data-over-modal') && ${onTop}`);
     assert.ok(await js(`(()=>{const r=${pill}.getBoundingClientRect(),s=document.querySelector('.modal-backdrop:not(.hidden) .settings-window').getBoundingClientRect();return r.right<=s.left||r.left>=s.right||r.bottom<=s.top||r.top>=s.bottom})()`), 'the pill never sits on the Settings panel');
     await capture?.('call-pill-over-settings');
     await js("document.querySelector('.modal-backdrop:not(.hidden) .settings-titlebar-btn[title=Close]').click()");
     await waitFor(`!document.querySelector('.modal-backdrop:not(.hidden) .settings-window') && !${pill}.hasAttribute('data-over-modal')`);
+    // A window too low for a strip above Settings: the pill is small and sits on the empty part of the title row, on no
+    // control and under nothing, so the call can always be ended (callPillPlace.js; the rules: scripts/test_call_pill_place.cjs).
+    const wholeSize = win.getContentSize();
+    try {
+      win.setContentSize(1100, 560); await waitFor('innerHeight<=560');
+      await js("import('/static/js/views/settings.js').then(m=>m.openSettingsWindow('appearance')).then(()=>true)");
+      await waitFor(`${pill}.hasAttribute('data-small')`); await delay(700);
+      assert.deepEqual(await js(`(()=>{const p=${pill},r=p.getBoundingClientRect(),s=document.querySelector('.modal-backdrop:not(.hidden) .settings-window'),out=[];
+        for(const n of s.querySelectorAll('button,a[href],input,select,textarea,[role=button]')){const c=n.getBoundingClientRect();if(c.width&&c.height&&!(r.right<=c.left||r.left>=c.right||r.bottom<=c.top||r.top>=c.bottom))out.push('covers '+(n.title||n.getAttribute('aria-label')||n.textContent).slice(0,40));}
+        for(const n of p.querySelectorAll('.call-pill-back,.call-pill-key')){const k=n.getBoundingClientRect(),hit=document.elementFromPoint(k.left+k.width/2,k.top+k.height/2);if(!n.contains(hit))out.push('under something: '+n.getAttribute('aria-label'));if(k.width<44||k.height<44)out.push('small key: '+n.getAttribute('aria-label'));}
+        if(r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight)out.push('outside the window');return out;})()`), [], 'a low window: the pill covers no control of Settings and every key can be pressed');
+      await capture?.('call-pill-low-window');
+      await js("document.querySelector('.modal-backdrop:not(.hidden) .settings-titlebar-btn[title=Close]').click()");
+      await waitFor(`!${pill}.hasAttribute('data-small') && !${pill}.hasAttribute('data-over-modal')`);
+    } finally { win.setContentSize(...wholeSize); await waitFor(`innerHeight>=${wholeSize[1] - 2}`); }
     // A modal dialog sits in the browser's top layer: the pill moves inside it while it is open, and back after.
     await js("(()=>{const d=document.createElement('dialog');d.id='pill-check-dialog';d.style.cssText='width:300px;height:200px';d.textContent='A modal sheet';document.body.append(d);d.showModal();return true})()");
     await waitFor(`${pill}.parentNode?.id==='pill-check-dialog' && ${onTop}`);

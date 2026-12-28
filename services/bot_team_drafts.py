@@ -83,7 +83,7 @@ def made_in_last_hour(owner: Optional[str], now: Optional[float] = None) -> int:
 
 
 def save(*, owner: Optional[str], session_id: str, package: dict, models: dict, connections: dict,
-         connections_on: bool, summary: dict) -> dict:
+         connections_on: bool, summary: dict, args: Optional[dict] = None, consent_text: str = "") -> dict:
     """Keep a new draft. An earlier draft from the same chat that was never installed is replaced, so a chat that
     refines its team has one draft to install."""
     with _LOCK:
@@ -94,8 +94,86 @@ def save(*, owner: Optional[str], session_id: str, package: dict, models: dict, 
         draft = {"id": uuid.uuid4().hex[:16], "owner": owner, "session_id": session_id, "at": time.time(),
                  "status": "draft", "package": package, "models": models, "connections": connections,
                  "connections_on": bool(connections_on), "summary": summary}
+        if args is not None:
+            # What it was built from, so the person can change its bots before install (edit_bots).
+            draft.update(args=copy.deepcopy(args), consent_text=str(consent_text or "")[:8000])
         _write(rows + [draft])
         return draft
+
+
+# -- the person's own changes before install (Make page board; host feature bots_make_page) --------------------------
+
+EDITABLE = ("name", "role", "instructions", "intro", "lead", "color", "shape", "accessory", "eyes", "glasses", "extra")
+
+
+def _look_from_avatar(avatar) -> dict:
+    """The card's avatar back to the draft's look names (its colour is a hex there)."""
+    from core import bot_maker_tools as maker
+    if not isinstance(avatar, dict):
+        return {}
+    names = {v.upper(): k for k, v in maker.COLORS.items()}
+    look = {k: avatar[k] for k in ("shape", "eyes", "glasses", "extra") if isinstance(avatar.get(k), str)}
+    color = str(avatar.get("color") or "")
+    if color:
+        look["color"] = names.get(color.upper(), color.lower())
+    return look
+
+
+def edit_bots(draft_id: str, owner: Optional[str], bots: list) -> dict:
+    """Replace the draft's bots: each is {key, ...changes} for one it has, or a new one without a key. Rebuilt with the
+    same checks as the chat's draft (core/bot_team_maker.build), so what installs is what install would accept. Rooms
+    follow a renamed bot and drop a removed one. The draft keeps its id."""
+    from core import bot_team_maker
+    with _LOCK:
+        row = get(draft_id, owner)
+        status = public(row)["status"]
+        if status != "draft":
+            raise DraftError("Only a draft that is not installed can be changed.")
+        if not isinstance(row.get("args"), dict):
+            raise DraftError("This draft was made before drafts could be changed. Ask for the team again.")
+        if not isinstance(bots, list) or not 1 <= len(bots) <= bot_team_maker.MAX_BOTS:
+            raise ValueError(f"A team has 1 to {bot_team_maker.MAX_BOTS} bots.")
+        args = copy.deepcopy(row["args"])
+        old = args.get("bots") or []
+        by_key = {f"bot-{n}": b for n, b in enumerate(old, start=1)}
+        rows, renamed, kept = [], {}, set()
+        for wanted in bots:
+            if not isinstance(wanted, dict):
+                raise ValueError("Each bot is an object.")
+            change = {k: v for k, v in wanted.items() if k in EDITABLE}
+            change.update({k: v for k, v in _look_from_avatar(wanted.get("avatar")).items() if k not in change})
+            key = wanted.get("key")
+            if key is not None:
+                if key not in by_key or key in kept:
+                    raise ValueError(f"{key} is not one of this draft's bots.")
+                kept.add(key)
+                base = copy.deepcopy(by_key[key])
+                if "name" in change and str(base.get("name") or "").strip().casefold() != str(change["name"]).strip().casefold():
+                    renamed[str(base.get("name") or "").strip().casefold()] = str(change["name"]).strip()
+                base.update(change)
+                rows.append(base)
+            else:
+                rows.append(change)
+        if sum(bool(r.get("lead")) for r in rows) > 1:
+            raise ValueError("Only one bot leads the team.")
+        gone = {str(b.get("name") or "").strip().casefold() for k, b in by_key.items() if k not in kept}
+        for room in args.get("rooms") or []:
+            members = room.get("members")
+            if isinstance(members, list):
+                moved = [renamed.get(m.strip().casefold(), m) for m in members if m.strip().casefold() not in gone]
+                if moved:
+                    room["members"] = moved
+                else:
+                    room.pop("members")
+        args["bots"] = rows
+        try:
+            built = bot_team_maker.build(args, row.get("consent_text") or "")
+        except ValueError as error:
+            raise ValueError(str(error)) from error
+        row.update(args=args, package=built["package"], models=built["models"], connections=built["connections"],
+                   connections_on=built["connections_on"], summary=built["summary"], edited_at=time.time())
+        _put(row)
+        return public(row)
 
 
 def installed_here(bot_id: str, session_id: str, window: float) -> bool:

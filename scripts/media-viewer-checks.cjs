@@ -33,6 +33,12 @@ module.exports = async function checkMediaViewer({ js, win, waitFor, capture, de
     }
   };
   demoState.mediaViewer = true;
+  // The stack a reply's pictures form where replies are not laid out like a document. The laid-out ones open the same viewer:
+  // media-reply-checks.cjs.
+  const flags = demoState.hostFeatures;
+  demoState.hostFeatures = { ...(flags || {}), chat_reply_media: false };
+  const readFeatures = () => js("import('/static/js/chatMediaFeatures.js').then(async m => { m.resetMediaFeatures(); await m.loadMediaFeatures(); return true; })");
+  await readFeatures();
   try {
     // ---- Desktop: what sits in the messages ------------------------------------------------------------
     win.setContentSize(1440, 900); await delay(150);
@@ -242,6 +248,8 @@ module.exports = async function checkMediaViewer({ js, win, waitFor, capture, de
     win.setContentSize(1440, 900); await delay(200);
   } finally {
     demoState.mediaViewer = false;
+    demoState.hostFeatures = flags;
+    await readFeatures().catch(() => {});
     await js(`import('/static/js/mediaViewer.js').then(m => m.closeMediaViewer())`).catch(() => {});
   }
   console.log('PASS: media viewer: inline pictures, stacks, sources, video, audio; every kind in the viewer; keyboard, focus, scroll, phone sheet and swipes.');

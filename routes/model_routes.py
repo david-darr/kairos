@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from core import cli_env, model_catalog, model_discovery, model_endpoints, model_marks, model_stats, quota_usage, runs, token_usage
+from core import cli_env, default_model, model_catalog, model_discovery, model_endpoints, model_marks, model_stats, quota_usage, runs, token_usage
 from core.middleware import require_admin, require_user
 from core.providers import openai_compatible
 
@@ -41,7 +41,17 @@ class CreateEndpointRequest(BaseModel):
 async def list_endpoints(user: str = Depends(require_user)) -> list[dict]:
     # `mark` names the provider logo the UI shows beside each model
     # (core/model_marks.py); None keeps the generic icon.
-    return [{**endpoint, "mark": model_marks.mark_for(endpoint)} for endpoint in model_endpoints.list_endpoints()]
+    # `default`: what runs where the person picked nothing (core/default_model.py), so a picker can name it.
+    default = (default_model.standing() or {}).get("id")
+    return [{**endpoint, "mark": model_marks.mark_for(endpoint), "default": endpoint["id"] == default}
+            for endpoint in model_endpoints.list_endpoints()]
+
+
+@router.get("/tasks-default")
+async def tasks_default(user: str = Depends(require_user)) -> dict:
+    """What a task or a bot's routine without a pick runs on, which can be Claude Code itself, with no connection: `id` is None."""
+    found = default_model.for_tasks() or {}
+    return {key: found.get(key) for key in ("id", "name", "kind")}
 
 
 @router.get("/choices")
@@ -50,8 +60,9 @@ async def model_choices(user: str = Depends(require_user)) -> list[dict]:
     Codex sign-in a connection uses when the profile has more than one of that kind (core/cli_sign_ins.py)."""
     from core import cli_sign_ins
     names = cli_sign_ins.names_by_endpoint()
+    default = (default_model.standing() or {}).get("id")
     return [{key: endpoint[key] for key in ("id", "name", "model", "kind", "supports_images")}
-            | {"mark": model_marks.mark_for(endpoint), "sign_in": names.get(endpoint["id"])}
+            | {"mark": model_marks.mark_for(endpoint), "sign_in": names.get(endpoint["id"]), "default": endpoint["id"] == default}
             for endpoint in model_endpoints.list_endpoints()]
 
 

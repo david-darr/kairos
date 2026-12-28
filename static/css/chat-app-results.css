@@ -1,0 +1,153 @@
+/* What a connected app made, in the reply that asked for it (static/js/chatAppResult.js; Designs/Chats/Connected apps; host
+   feature chat_app_results), and the price on the Permission card (static/js/permissionPrice.js). One 12 px corner; colours
+   are the app's own tokens, so every look follows. */
+.app-results { display: flex; flex-direction: column; gap: 18px; margin: 12px 0 2px; text-shadow: none; }
+.app-results[hidden] { display: none; }
+/* While an app works its own line shows it: no typing mark under the words. */
+.msg-body:has(+ .app-results:not([hidden])) > .msg-cursor { display: none; }
+.msg-body:has(+ .app-results:not([hidden])) > :has(+ .msg-cursor) { margin-bottom: 0; }
+.bots-msg > .app-results { width: 100%; }
+.ar { --ar-line: var(--rd-line-strong, var(--hairline)); --ar-dim: var(--rd-ink-dim, var(--text-dim)); --ar-panel: var(--rd-surface-solid, var(--bg-panel-solid)); --ar-ink: var(--rd-ink, var(--text));
+  --ar-gold: var(--rd-gold, var(--accent)); --ar-gold-ink: var(--rd-gold-ink, var(--k-gold-text));
+  /* The video player of mediaReply.js outside its reply (media-reply.css). */
+  --mr-max: 640px; --mr-line: var(--ar-line); --mr-tint: color-mix(in srgb, var(--text) 6%, var(--bg)); --mr-gap-ink: color-mix(in srgb, var(--bg) 70%, rgb(var(--on-image-shade))); --mr-gold: var(--ar-gold); --mr-gold-text: var(--accent);
+  position: relative; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; width: 100%; max-width: var(--ar-width, 640px); min-width: 0; color: var(--ar-ink); }
+.ar [hidden] { display: none !important; }
+.ar-said { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.ar-gap { flex: 1 1 0; }
+.ar-icon { display: inline-grid; place-items: center; flex: none; color: var(--ar-dim); }
+.ar-icon svg { display: block; }
+.ar-icon.is-ring { color: var(--ar-gold); }
+.ar-icon.is-ring svg { animation: ar-turn 1s linear infinite; }
+@keyframes ar-turn { to { transform: rotate(360deg); } }
+.ar-icon.is-bad { color: var(--ar-gold-ink); }
+
+/* The app line. */
+.ar-head { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ar-head.is-card { padding: 9px 12px 12px; background: var(--ar-panel); border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); }
+.ar-line { display: flex; align-items: center; gap: 9px; min-height: 30px; min-width: 0; font-size: 14px; line-height: 1.3; }
+.ar-app { flex: 0 1 auto; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-account { flex: 0 1 auto; min-width: 0; font-size: 13px; color: var(--ar-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-state { display: inline-flex; align-items: center; flex: none; gap: 7px; font-size: 13px; color: var(--ar-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ar-clock { margin-left: -7px; white-space: pre; }
+.ar-state[data-tone="bad"], .ar-state[data-tone="bad"] .ar-icon { color: var(--danger); }
+.ar-state[data-tone="gold"] { color: var(--ar-gold-ink); }
+.ar-what { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ar-text { flex: 1 1 220px; min-width: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 12em; overflow-y: auto; }
+.ar-text:focus { outline: none; }
+.ar-asked { flex: 1 1 100%; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--ar-dim); overflow-wrap: anywhere; }
+.ar-what.is-asking .ar-text { flex-basis: 100%; }
+.ar-pair { display: inline-flex; gap: 8px; margin-left: auto; }
+
+/* Buttons. */
+.ar-btn { box-sizing: border-box; flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); background: transparent; color: var(--ar-ink);
+  font: inherit; font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; }
+.ar-btn.is-gold { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ar-btn.is-quiet { padding: 0 8px; border-color: transparent; color: var(--ar-dim); }
+.ar-btn.is-quiet:hover:not(:disabled) { color: var(--ar-ink); }
+.ar-btn.ar-stop { height: 26px; margin-left: 5px; }
+.ar-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ar-ink) 7%, transparent); }
+.ar-btn.is-gold:hover:not(:disabled) { background: var(--accent); filter: brightness(1.05); }
+.ar-btn:disabled { opacity: .55; cursor: progress; }
+.ar-icon-btn { box-sizing: border-box; display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--k-r, 12px); background: transparent; color: var(--ar-dim); cursor: pointer; text-decoration: none; }
+.ar-icon-btn:hover { color: var(--ar-ink); background: color-mix(in srgb, var(--ar-ink) 8%, transparent); }
+.ar :is(button, a, [role="slider"]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Pictures: one large and the others beside it. */
+.ar-seen { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.ar-large { position: relative; display: block; box-sizing: border-box; flex: 0 1 var(--ar-large, 100%); min-width: 0; aspect-ratio: var(--ar-shape, 1.333); overflow: hidden; border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); background: var(--mr-tint); }
+.ar-large.is-video { width: 100%; flex: none; aspect-ratio: var(--ar-shape, 1.778); max-height: 420px; }
+.ar-large img { display: block; width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+.ar-empty { position: absolute; inset: 0; display: grid; place-items: center; background: linear-gradient(115deg, var(--ar-panel), color-mix(in srgb, var(--ar-ink) 12%, var(--ar-panel)) 45%, var(--ar-panel) 80%); }
+.ar-empty svg { width: 16px; height: 16px; }
+.ar-expand { position: absolute; top: 10px; right: 10px; color: var(--on-image); background: color-mix(in srgb, var(--k-night-ground-deep) 60%, transparent); }
+.ar-expand:hover { color: var(--on-image); background: color-mix(in srgb, var(--k-night-ground-deep) 80%, transparent); }
+.ar-thumbs { display: flex; flex-direction: column; flex: none; gap: 8px; width: 68px; max-height: 420px; overflow-y: auto; scrollbar-width: none; }
+.ar-thumb { position: relative; display: block; box-sizing: border-box; flex: none; width: 100%; aspect-ratio: var(--ar-shape, 1.333); padding: 0; overflow: hidden; border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); background: var(--mr-tint); }
+button.ar-thumb { cursor: pointer; }
+.ar-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ar-thumb[aria-pressed="true"] { border: 2px solid var(--ar-gold); }
+.ar .ar-thumb:focus-visible { outline-offset: -4px; }
+
+/* Videos (the player is mediaReply.js), sounds and files, one under the other. */
+.ar-stack { display: flex; flex-direction: column; gap: 8px; }
+.ar-video { min-width: 0; }
+/* As tall as the player will be: its picture, and the 44 px of its controls (media-reply.css). */
+.ar-video:empty { box-sizing: content-box; padding-bottom: 44px; aspect-ratio: var(--mr-video-ratio, 16 / 9); max-height: 480px; border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); background: var(--mr-tint); }
+.ar-stack .mr-video { margin: 0; contain: none; }
+.ar-bar { display: block; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--ar-ink) 14%, transparent); }
+.ar-bar > span { display: block; width: 100%; height: 100%; border-radius: 2px; background: var(--ar-gold); transform: translateX(-100%); transition: transform .2s linear; }
+/* Out of the view nothing moves. */
+.app-results.is-away *, .app-results.is-away *::before, .app-results.is-away *::after { animation-play-state: paused !important; }
+.ar-sound { display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 64px; padding: 0 12px 0 8px; border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); background: var(--ar-panel); }
+.ar-play { display: inline-grid; place-items: center; flex: none; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); cursor: pointer; }
+.ar-wave { display: flex; align-items: center; flex: 1 1 0; gap: 3px; height: 34px; min-width: 0; overflow: hidden; border-radius: 4px; cursor: pointer; }
+.ar-wave > span { flex: 1 1 0; min-width: 1px; height: calc(4px + 30px * var(--h, .12)); border-radius: 2px; background: color-mix(in srgb, var(--ar-ink) 26%, transparent); }
+.ar-wave > span.is-played { background: var(--ar-gold); }
+.ar-time { flex: none; font-size: 13px; color: var(--ar-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ar-row { display: flex; align-items: center; gap: 11px; box-sizing: border-box; min-height: 52px; padding: 7px 8px 7px 12px; border: 1px solid var(--ar-line); border-radius: var(--k-r, 12px); background: var(--ar-panel); }
+.ar-row-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: 1.35; text-align: left; border-radius: 4px; }
+button.ar-row-text { cursor: pointer; }
+.ar-row-name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-row-facts { font-size: 13px; color: var(--ar-dim); }
+.ar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Use in Studio. */
+.custom-select-menu.ar-studio { min-width: 300px; padding: 6px; }
+.ar-studio .custom-select-item { display: flex; align-items: center; gap: 11px; min-height: 38px; padding: 5px 10px; font-size: 14px; }
+.ar-studio .custom-select-icon { flex: none; width: 34px; height: 22px; display: grid; place-items: center; }
+.ar-studio .custom-select-text { display: flex; flex: 1 1 0; flex-direction: row; align-items: baseline; gap: 10px; min-width: 0; }
+.ar-studio .custom-select-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-studio .custom-select-description { flex: none; font-size: 13px; }
+.ar-studio-thumb { display: block; width: 34px; height: 22px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--text) 14%, transparent); }
+.ar-studio-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* The price on the Permission card. */
+.kairos-redesign .permission-card.has-price .permission-head h2 { font-size: 14.5px; }
+.permission-app { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 13px; font-weight: 500; min-width: 0; }
+/* An app's name is as long as it likes: cut with an ellipsis, whole on hover and for a screen reader. */
+.permission-app > :nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.has-price .permission-head > h2, .bv-paid-head > h3 { flex: none; }
+.permission-app > :nth-child(3) { flex: none; font-weight: 400; color: var(--rd-ink-dim, var(--text-dim)); }
+.has-price .permission-head-copy { min-width: 0; }
+.has-price .permission-head-copy .permission-app { margin-left: 0; max-width: 100%; }
+.permission-price span, .permission-more, .permission-target { overflow-wrap: anywhere; min-width: 0; }
+.has-price .permission-choices > .btn, .bv-paid .bots-cards-actions > .bots-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .permission-card.has-price .permission-target { padding: 10px 12px; border: 0; border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-ink) 7%, transparent); font-family: var(--rd-font-ui); font-size: 14px; line-height: 1.5; letter-spacing: 0; }
+.kairos-redesign .permission-dialog.has-price:not(.agent-inline-permission) .permission-target { font-family: var(--rd-font-ui); }      /* words, also on the phone's sheet */
+.permission-pressed { display: block; font-size: 13px; color: var(--rd-ink-dim, var(--text-dim)); }
+.permission-words { display: block; font-size: 13px; color: var(--rd-ink-dim, var(--text-dim)); max-height: 9em; overflow-y: auto; }
+.permission-more { margin: 0; font-size: 13px; line-height: 1.45; }
+.permission-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; }
+.permission-price strong { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.permission-price span { font-size: 13px; color: var(--rd-ink-dim, var(--text-dim)); }
+.permission-price.is-short strong { color: var(--danger); }
+.kairos-redesign .permission-card.has-price .permission-choices .btn { min-height: 32px; font-size: 13px; }
+/* The same card in a bot's chat, a room and Kip's (botsApprovalCards.js). */
+.bots-cards-panel.bv-ok.bv-paid { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; width: min(100%, 600px); padding: 14px; border: 1px solid var(--accent); background: var(--rd-surface-solid, var(--bg-panel-solid)); border-radius: var(--k-r, 12px); }
+:root.bots-v24 :is(.bv-chat, .bv-room) .bots-cards-panel.bv-ok.bv-paid { width: min(100%, 600px); gap: 10px; padding: 14px; border-color: var(--accent); background: var(--rd-surface-solid, var(--bg-panel-solid)); }
+:is(.bv-chat, .bv-room, .is-companion):has(.bots-card-composer .bv-paid) .bots-card-row.is-in-card { display: none; }
+.bv-paid-head { display: flex; align-items: center; gap: 8px; }
+.bv-paid-head > svg, .bv-paid-head > .bots-icon { flex: none; color: var(--accent-strong, var(--accent)); }
+:root .bv-paid-head .bv-ok-title { margin: 0; font-size: 14.5px; font-weight: 600; }
+.bv-paid-well { padding: 10px 12px; border-radius: var(--k-r, 12px); background: color-mix(in srgb, var(--text) 7%, transparent); font-size: 14px; line-height: 1.5; }
+.bv-paid .permission-args summary { font-size: 12px; color: var(--text-dim); cursor: pointer; }
+:root .bv-paid .bots-cards-actions { display: flex; justify-content: flex-end; gap: 6px; margin: 0; }
+:root.bots-v24 .bv-ok.bv-paid .bots-cards-actions .bots-btn { height: 32px; min-height: 32px; font-size: 13px; }
+
+/* A reply sizes to its words: the results count as 640 px in that, and shrink with a narrow column (as media-reply.css). */
+.app-results { container-type: inline-size; contain-intrinsic-inline-size: 640px; width: 100%; }
+/* A message far from the view is not laid out and has no height until it comes near (chat.css), and what it then takes can move the
+   line being read. One with results is tall, so it keeps its height: they are light, and pictures, videos and pages load only near the view. */
+#chat-messages:not(.is-arriving) .msg:has(> .app-results:not([hidden])),
+[data-app-mode="bots"] .bots-msg:has(.app-results:not([hidden])) { content-visibility: visible; }
+/* The two answers side by side on a line of their own, below "Look in". */
+@container (max-width: 460px) { .ar-pair { width: 100%; } .ar-pair .ar-btn { flex: 1 1 auto; min-width: 0; padding: 0 8px; } }
+@container (max-width: 380px) { .ar-account { display: none; } }
+@container (max-width: 300px) { .ar-cost { display: none; } }
+@container (max-width: 340px) { .ar-seen { flex-direction: column; } .ar-large { flex: none; width: 100%; } .ar-thumbs { flex-direction: row; width: 100%; overflow-x: auto; } .ar-thumb { width: 68px; } }
+@media (max-width: 768px) { .ar-btn, .ar-icon-btn, .ar-play { min-height: 44px; } .ar-icon-btn { width: 44px; } .ar-btn.ar-stop { height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .ar-icon.is-ring svg { animation: none; } .ar-bar > span { transition: none; } }
+/* While an app works its line says so; "Receiving response" above the words says it a second time. It keeps its place, so the
+   words do not move, and comes back for what the line does not say (chat-work.css has the same list). */
+.msg:has(> .app-results .ar[data-state='working']) > .chat-activity:is([data-state='sending'], [data-state='waiting'], [data-state='responding']):not([data-notice]):not(:has(.chat-computer-step)) { visibility: hidden; }

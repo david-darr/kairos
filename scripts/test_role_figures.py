@@ -336,6 +336,8 @@ console.log(JSON.stringify(blocked));"""
         out = subprocess.run([NODE, "-e", code, json.dumps([sheet, player])], capture_output=True, text=True, check=True, cwd=ROOT).stdout
         self.assertEqual(json.loads(out), [], "every module the sheet and the player import is allowed in the render worker")
         from core import video_longform
+        for name in ("bookends.js", "screenshot.js", "screen.js"):
+            self.assertIn(name, video_longform.ENGINE_FILES, "and so does a change to how recorded shots are drawn")
         self.assertIn("rolefigures.js", video_longform.ENGINE_FILES, "a change to the role drawing renders long videos' parts again")
 
 

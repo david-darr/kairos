@@ -8,6 +8,7 @@
 // It prints one line per request kind and exits 0 only if all three carry the token, and a control window in another
 // session (no header rule) is refused on the same three.
 const { app, BrowserWindow, session } = require('electron');
+require('./electron-exit.cjs');   // an uncaught error fails the run instead of opening an error box
 const fixture = require('./fixtures/remote-host-backend.cjs');
 
 app.commandLine.appendSwitch('disable-gpu');

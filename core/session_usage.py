@@ -63,6 +63,9 @@ def totals(rows: list[dict]) -> dict:
         "reported_runs": _reported(verified),
         "unverified_runs": len(rows) - len(verified),
         "partial_runs": sum(1 for row in verified if row.get("usage_complete") == 0 and _reported([row])),
+        # 2.4.0: runs whose provider calls are all recorded one by one (run_attempts): recorded since 2.4.0 with
+        # complete usage. Older runs, and runs cut short, have only their sum.
+        "attempts_known_runs": sum(1 for row in rows if row.get("root_id") is not None and row.get("usage_complete") == 1),
         "fresh_input_tokens": sum(fresh) if fresh else None,
         **{key: _sum(verified, key) for key in TOKEN_FIELDS},
         "total_tokens": _sum(verified, "total_tokens"),

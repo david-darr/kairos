@@ -403,10 +403,48 @@ class MobileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kinds, ["failed"])
         self.assertFalse(store._quiet_reply("failed", store.read_run("fail-1")["snapshot"], time.time()))
 
+    async def test_a_bots_failed_reply_is_the_chats_own_could_not_finish_or_the_bots(self):
+        # A turn that is a chat run here already said "could not finish", or its device has that kind turned off.
+        device = await self.enroll()
+        store.create_run("fail-2", self.session, "local", "fail-2", "fixture")
+        self.finish("fail-2", "failed")
+        store.enqueue_bot("failed", "a1", lambda owner: True, account="any", turn_id="fail-2")
+        with store.database() as db:
+            self.assertEqual([r[0] for r in db.execute("SELECT kind FROM outbox WHERE run_id IN ('fail-2','')")], ["failed"])
+        # Work with no chat run behind it: the same words, sent for the bot.
+        store.enqueue_bot("failed", "a1", lambda owner: True, account="any", turn_id="elsewhere")
+        with store.database() as db:
+            row = dict(db.execute("SELECT * FROM outbox WHERE run_id=''").fetchone())
+            db.execute("UPDATE outbox SET next_attempt=0")
+        self.assertEqual((row["kind"], json.loads(row["payload"])["kind"], json.loads(row["payload"])["url"]), ("failed", "failed", "/?agent=a1"))
+        sent = []
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: sent.append(req) or httpx.Response(201))) as client:
+            await mobile_notifications.deliver_due(client)
+        self.assertEqual(len(sent), 2, "the chat's and the bot's: neither is refused")
+        # Turned off: no failure, and never a "has results" in its place.
+        response = await self.client.put(f"/api/notifications/devices/{device}", json={
+            "completed": True, "failed": False, "permission": True, "bot_needs_you": True, "bot_results": True})
+        self.assertEqual(response.status_code, 200, response.text)
+        store.enqueue_bot("failed", "a2", lambda owner: True, account="any")
+        with store.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM outbox WHERE payload LIKE '%agent=a2%'").fetchone()[0], 0)
+
+    async def test_a_bots_failure_is_dropped_if_its_owner_stops_being_an_admin(self):
+        await self.enroll()
+        store.enqueue_bot("failed", "a1", lambda owner: True, account="any")
+        with store.database() as db:
+            db.execute("UPDATE outbox SET next_attempt=0")
+        sent = []
+        with patch.object(auth_manager, "is_admin", return_value=False):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: sent.append(req) or httpx.Response(201))) as client:
+                await mobile_notifications.deliver_due(client)
+        self.assertEqual(sent, [])
+
     async def test_questions_and_results_map_to_their_own_kinds(self):
         from services import bot_push
         self.assertEqual(bot_push.kind_for({"type": "agent.inbox", "item_kind": "question"}), "bot_needs_you")
         self.assertEqual(bot_push.kind_for({"type": "agent.inbox", "item_kind": "report"}), "bot_results")
+        self.assertEqual(bot_push.kind_for({"type": "agent.inbox", "item_kind": "report", "problem": True}), "failed")
         self.assertEqual(bot_push.kind_for({"type": "agent.review"}), "bot_results")
         self.assertIsNone(bot_push.kind_for({"type": "task.run"}))
 

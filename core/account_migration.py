@@ -55,7 +55,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from core import links, startup_progress
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import read_json, read_store, write_json_atomic
 from core.constants import DATA_DIR
 
 log = logging.getLogger(__name__)
@@ -318,7 +318,7 @@ def _expand(data_dir: str, entry: str) -> list:
 
 
 def layout_version(data_dir: str = DATA_DIR) -> int:
-    return int(read_json(os.path.join(data_dir, "layout.json"), {}).get("version") or 0)
+    return int(read_store(os.path.join(data_dir, "layout.json"), {}).get("version") or 0)
 
 
 _moved: dict = {}

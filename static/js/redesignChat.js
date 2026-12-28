@@ -2,9 +2,9 @@
 // once, after the chat DOM exists, and calls dispose() on unmount. While the
 // preview switch is on and the window is desktop width, this moves existing
 // nodes (nothing is rebuilt, so every listener, id and state survives):
-//  - the model picker goes from the header into the prompt, right after the
-//    + button and before the permission pill (desktop redesign, 2026-10-28:
-//    + / model / permissions on the left, the square send on the right);
+//  - the model picker goes from the header to the row under the prompt, on its right (2.4.0 prompt bar: the model
+//    button there is modelEffortPopup.js; the old picker button hides and its full menu opens from the card's
+//    All models row);
 //  - the history button (it opens the chat history popout) gets an icon, a
 //    "Chats" label and a count,
 //    and the chat title it used to carry sits beside it as its own heading.
@@ -40,8 +40,10 @@ export function mountRedesignChat(container, options = {}) {
   // filter cannot become the fixed-position container.
   const place = () => {
     if (!applied || menu.classList.contains("hidden")) return;
-    menu.style.left = "0"; menu.style.right = "auto";
-    fitMenu(menu, pill, { prefer: "above", fixed: false, cap: 440, keepSide: true, clear: pill.closest(".chat-input-bar") });
+    menu.style.left = "auto"; menu.style.right = "0";
+    const main = container.querySelector("#chat-main");
+    fitMenu(menu, pill, { prefer: main?.classList.contains("is-empty") ? "below" : "above", fixed: false, cap: 440, keepSide: true,
+      clear: container.querySelector(".chat-input-bar") });
   };
 
   const syncCount = () => {
@@ -59,7 +61,8 @@ export function mountRedesignChat(container, options = {}) {
     header.dispatchEvent(new Event('kairos:desktop-chat-layout'));
     applied = true;
     pillNext = pill.nextSibling;
-    left.querySelector(':scope > .overflow-wrapper').after(pill);
+    // The row under the bar is added by views/chat.js for desktop widths before this runs (its listener is first).
+    (container.querySelector(".chat-under-end") || left).append(pill);
     pill.classList.add("rd-in-composer");
 
     const icon = document.createElement("span");
@@ -100,6 +103,7 @@ export function mountRedesignChat(container, options = {}) {
     observers.forEach((o) => o.disconnect()); observers = [];
     if (lead) {
       // The tab strip, if it is in here, goes back to its own bar first (it is not the chat's to keep).
+      document.dispatchEvent(new CustomEvent('kairos:top-bar-lead', { detail: { leaving: lead } }));
       lead.querySelector(':scope > .wt-strip')?.remove();
       const tools = lead.querySelector(':scope > .chat-phone-tools');
       lead.replaceWith(toggle);

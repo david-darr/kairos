@@ -61,6 +61,13 @@ AUTONOMOUS_CYCLE = (
     "approves ready posts with content_studio_approve_post. Use only a channel's existing posting connection."
 )
 
+OWN_DIRECTION = (
+    "Current style workflow (supersedes older style advice, such as picking motion-type or one pack per channel). Nobody picks a style for the person: "
+    "pass style_pack only when the person named that style, or with a port they accepted. A channel or post that has a style, a look or a "
+    "brand from the person keeps it. Without one each film has its own direction, found from its subject; the post's brief gives the "
+    "direction of the channel's last such film, to keep or to leave."
+)
+
 
 def authoring_guidance(bot_id):
     """Supply current Studio behavior to imported bots with older standing instructions."""
@@ -71,6 +78,9 @@ def authoring_guidance(bot_id):
         return ""
     cast = (" Current Content Studio workflow for episode casts (supersedes older default-cast instructions). " + EPISODE_CAST
             if role in ("script_writer", "editor", "evaluator") else "")
+    from core import video_direction
+    if role in ("script_writer", "editor", "evaluator") and video_direction.on():
+        cast += " " + OWN_DIRECTION
     render = " " + RENDER_HANDOFF if role == "editor" else ""
     research = " " + RESEARCH_HANDOFF if role == "researcher" else ""   # its tool is the Researcher's alone
     delegation = " " + PRODUCER_HANDOFF if role == "producer" else ""

@@ -38,7 +38,7 @@ export async function mount(root, ctx) {
       view.bots.map(bot => h('option', { value: bot.id, text: bot.name, selected: bot.id === view.agentId }))) : null;
     picker?.addEventListener('change', () => pick(picker.value));
     const groups = groupByDay(view.entries);
-    list.replaceChildren(
+    list.replaceChildren(...[
       picker ? h('div', { class: 'bots-attn-tools' }, [picker]) : null,
       h('p', { class: 'bots-attn-note', text: 'Events Kairos recorded while this bot worked. Older events are removed after 30 days.' }),
       view.error ? h('p', { class: 'bots-attn-note error', role: 'alert', text: view.error }) : null,
@@ -46,7 +46,7 @@ export async function mount(root, ctx) {
         h('div', { class: 'bots-caps bots-attn-day-label', text: group.label }),
         h('div', { class: 'bots-attn-rows', role: 'list' }, group.entries.map(entry)),
       ])) : [h('p', { class: 'bots-attn-note', text: !view.agentId ? 'There are no bots yet.' : view.loaded ? 'No activity yet.' : 'Loading…' })]),
-    );
+    ].filter(Boolean));
   }
 
   function entry(item) {

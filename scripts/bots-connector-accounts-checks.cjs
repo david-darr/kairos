@@ -42,7 +42,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
   const openPopup = async () => {
     await js("document.body.click(); true");
     await click('#overflow-plus-btn');
-    await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.textContent.trim() === 'Connectors').click(); true");
+    await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => ['Manage connectors', 'Connectors'].includes(b.querySelector(':scope > span')?.textContent.trim()) && b.getClientRects().length).click(); true");
     await waitFor("!!document.querySelector('.connectors-popover .connectors-row')");
     await delay(350);
   };
@@ -116,13 +116,28 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
       }
     }
 
+    // -- a connector's own row in the + menu opens the list at that connector, and its frame shows which one ---------------------
+    const mouse = require('./mouse-press.cjs')({ js, win, delay });
+    win.setContentSize(1440, 900); await delay(400);   // the desktop's + menu has these rows; the phone's has one "Connectors"
+    await openChat();
+    await js("document.body.click(); true");
+    await mouse.press("document.querySelector('#overflow-plus-btn')", 'the + button');
+    const own = "[...document.querySelectorAll('#overflow-menu .chat-plus-connector')].filter(n => n.getClientRects().length).at(-1)";
+    await waitFor(`!!${own}`); await delay(350);
+    const wantedKey = await js(`${own}.dataset.key`);
+    await mouse.press(own, "a connector's row in the + menu");
+    await waitFor(`document.activeElement?.matches('.connectors-popover .connectors-row') && document.activeElement.dataset.key === ${JSON.stringify(wantedKey)}`);
+    await mouse.framed('the connector the list was opened for');
+    await key('Escape');
+    win.setContentSize(390, 844); await delay(400);
+
     // -- a new account is off in chats that use every connector until it is turned on (review S2) -------------------------------
     demoState.connectorOptIn = true;
     await js("import('/static/js/api.js').then(m => m.clearSharedReads?.()); true");
     await openChat();
     await openPopup();
     assert.equal(await js("document.querySelector('.connectors-row[data-key=\"i-atl2\"]').getAttribute('aria-checked')"), 'false', 'the new account is off here');
-    assert.match(await text('.connectors-row[data-key="i-atl2"] small'), /off until you turn it on/);
+    assert.equal(await text('.connectors-row[data-key="i-atl2"] small'), 'Off until you turn it on');
     assert.equal(await js("document.querySelector('.connectors-row[data-key=\"catalog:atlassian\"]').getAttribute('aria-checked')"), 'mixed');
     await js("document.querySelector('.connectors-row[data-key=\"i-atl2\"]').click(); true");
     for (let i = 0; i < 40 && !lastWrite('POST', /\/api\/sessions\/s1\/integrations$/); i++) await delay(100);

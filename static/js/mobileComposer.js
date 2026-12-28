@@ -30,7 +30,8 @@ export function mountMobileComposer({ composer, input, context, attachmentHost, 
     const expanded = composerExpanded({ focused: composer.contains(document.activeElement), draft: input.value, attachments: attachmentHost?.childElementCount || composer.querySelector('.chat-reference-chip'), recording: recording(), busy: busy() });
     if (composer.classList.contains('ms-composer-expanded') !== expanded) composer.classList.toggle('ms-composer-expanded', expanded);
     const chatPhone = !!composer.closest('.ms-conversation');
-    const placeholder = chatPhone ? 'Ask anything…' : 'Plan, ask, build…';
+    // data-says: words the chat needs at any width (an archived chat, a bot that answers; views/chat.js).
+    const placeholder = input.dataset.says ? input.dataset.says : chatPhone ? 'Ask anything…' : 'Plan, ask, build…';
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.style.height = 'auto';
     const height = expanded ? `${Math.min(160, Math.max(chatPhone ? 44 : 64, input.scrollHeight))}px` : '44px';

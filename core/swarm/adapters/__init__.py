@@ -50,6 +50,9 @@ class WorkerContext:
         return bool(self.agent.get("is_lead"))
 
 
+NO_ANTIGRAVITY = "Antigravity cannot work in a company yet. Choose another connection for this teammate."
+
+
 def capability_for(endpoint: dict) -> Capability:
     """What this connection can actually be asked to do.
 
@@ -69,6 +72,8 @@ def capability_for(endpoint: dict) -> Capability:
     if kind == "codex_cli":
         return Capability(structured_tools=True, bounded_output=True, cancellable=True,
                           reports_usage=True, reports_quota=False)
+    if kind == "antigravity_cli":
+        return Capability(no_worker=NO_ANTIGRAVITY)
     return Capability(structured_tools=True, bounded_output=True, cancellable=True,
                       reports_usage=True, reports_quota=False)
 
@@ -81,6 +86,8 @@ def build_worker(context: WorkerContext):
     if kind == "codex_cli":
         from .codex_worker import CodexWorker
         return CodexWorker(context)
+    if kind == "antigravity_cli":
+        raise ValueError(NO_ANTIGRAVITY)
     from .openai_worker import OpenAIWorker
     return OpenAIWorker(context)
 

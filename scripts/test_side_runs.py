@@ -53,6 +53,25 @@ class Scripted:
         return "SUMMARY: goals and decisions so far."
 
 
+class StillClosing:
+    """A Claude program that has answered, and holds its folder a moment longer than it takes to stop it."""
+    held = []
+
+    def __init__(self, options):
+        self.cwd = options.cwd
+
+    async def connect(self): pass
+    async def query(self, prompt): pass
+
+    async def disconnect(self):
+        self.held.append(open(os.path.join(self.cwd, "log"), "w"))
+
+    async def receive_response(self):
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+        yield AssistantMessage(content=[TextBlock(text="the whole answer")], model="m")
+        yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id="s")
+
+
 def side_runs(session_id=None, purpose=None):
     rows = [r for r in store.find_runs(limit=500) if r.get("purpose")]
     return [r for r in rows if (session_id is None or r["session_id"] == session_id)
@@ -76,7 +95,7 @@ class Base(unittest.TestCase):
 class Compaction(Base):
     def test_compact_leaves_one_labelled_run_with_usage(self):
         self.fill(16)
-        with patch.object(chat_service, "_build_brain", side_effect=lambda *a, **k: Scripted()):
+        with patch.object(chat_service, "_words_only", side_effect=lambda *a, **k: Scripted()):
             asyncio.run(chat_service.compact_session(self.sid))
         found = side_runs(self.sid, "compact")
         self.assertEqual(len(found), 1)
@@ -87,7 +106,7 @@ class Compaction(Base):
 
     def test_failed_side_call_is_recorded_failed(self):
         self.fill(16)
-        with patch.object(chat_service, "_build_brain", side_effect=lambda *a, **k: Scripted(fail=True)):
+        with patch.object(chat_service, "_words_only", side_effect=lambda *a, **k: Scripted(fail=True)):
             with self.assertRaises(RuntimeError):
                 asyncio.run(chat_service.compact_session(self.sid))
         run = side_runs(self.sid, "compact")[0]
@@ -97,7 +116,7 @@ class Compaction(Base):
 
     def test_no_reported_usage_stays_null(self):
         self.fill(16)
-        with patch.object(chat_service, "_build_brain", side_effect=lambda *a, **k: Scripted(usage=None)):
+        with patch.object(chat_service, "_words_only", side_effect=lambda *a, **k: Scripted(usage=None)):
             asyncio.run(chat_service.compact_session(self.sid))
         run = side_runs(self.sid, "compact")[0]
         self.assertIsNone(run["input_tokens"])
@@ -109,7 +128,7 @@ class OpenMic(Base):
     def test_open_mic_summary_leaves_one_labelled_run(self):
         session_manager.set_open_mic(self.sid, True)
         self.fill(6)
-        with patch.object(chat_service, "_build_brain", side_effect=lambda *a, **k: Scripted()):
+        with patch.object(chat_service, "_words_only", side_effect=lambda *a, **k: Scripted()):
             result = asyncio.run(chat_service.summarise_open_mic(self.sid))
         self.assertTrue(result["summarised"], result)
         self.assertEqual(len(side_runs(self.sid, "open_mic_summary")), 1)
@@ -198,6 +217,17 @@ class Upgrade(unittest.TestCase):
         finally:
             store.close()
             store.DB_FILE = previous
+
+
+class AnswersAreKept(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to remove a folder in use")
+    def test_an_answer_is_kept_when_its_folder_cannot_be_removed_yet(self):
+        from services import bot_side_jobs
+        self.addCleanup(lambda: [handle.close() for handle in StillClosing.held])
+        with patch.object(chat_summary, "ClaudeSDKClient", StillClosing), patch("claude_agent_sdk.ClaudeSDKClient", StillClosing):
+            self.assertEqual(asyncio.run(chat_summary._claude_summary("p", None)), "the whole answer")
+            self.assertEqual(asyncio.run(bot_side_jobs._run_claude(None, "p", "s", 30))[0], "the whole answer")
+        self.assertEqual(len(StillClosing.held), 2)
 
 
 if __name__ == "__main__":

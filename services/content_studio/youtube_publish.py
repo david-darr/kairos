@@ -257,6 +257,10 @@ async def publish(store, post_id, by, now=None, guard=None):
                             "asked_privacy": None, "kept_private": False, "by": by, "publish_at": None,
                             "note": "YouTube had already taken this upload; Kairos recorded it instead of uploading again."}
                 _set_pending(post_id, None)   # YouTube never took it: it may go now
+            # This route sends the approved file itself. A package made from another cut still stops it: the person read
+            # that package, so it is prepared again first.
+            from . import prepare
+            prepare.refuse_other_cut(post, (store.preparation_for(post_id) or {}).get("package"), PostingError)
             state = _load()
             try:
                 owned = await youtube._owned_channels(ident)

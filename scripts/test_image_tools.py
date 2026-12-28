@@ -435,6 +435,45 @@ class ToolTests(unittest.TestCase):
         self.assertIn("Not run:", self.invoke("image_treat", {"source": "assets/no.png"}, ctx))
         self.assertIn("Not run:", self.invoke("image_pattern", {}, ctx))
 
+    def test_the_tool_says_what_is_added_to_a_picture(self):
+        from core import host_features, video_tools
+        spec = tool_registry._REGISTRY["image_generate"]
+        for on in (False, True):
+            with patch.object(host_features, "enabled", lambda name, on=on: on and name == "studio_free_direction"):
+                said = video_tools.told(spec).description
+                self.assertEqual("the look's picture style is added for you" in said, not on)
+                self.assertEqual("a film with its own direction gets none" in said, on)
+                self.assertIn("Never ask for words in the picture", said)
+                self.assertEqual("In a design, never draw pictures" in said, on, "a film's drawn shot is drawn in code")
+                self.assertEqual("Never draw pictures" in said, not on)
+
+    def test_a_film_with_its_own_direction_gets_nothing_of_our_look(self):
+        from core import host_features, video_store
+        providers.save_provider("openai", "sk-test-secret-12345")
+        asked = []
+        def handler(req):
+            asked.append(json.loads(req.content)["prompt"])
+            return httpx.Response(200, json=payload())
+        providers._transport = httpx.MockTransport(handler)
+        beats = [{"id": "a", "kind": "title", "bars": 1, "text": "Rain"}]
+        ways = ({"way": "free", "colours": {"bg": "#102030", "text": "#F0E0D0"}}, {"way": "own", "idea": "Rain, seen from inside.", "colours": {"bg": "#102030", "text": "#F0E0D0", "accent": "#FF8800"}})
+        with patch.object(host_features, "enabled", lambda name: name == "studio_free_direction"):
+            for way in ways:
+                with self.subTest(way=way["way"]):
+                    sid = session_manager.create_session("own film", owner_user="local")["id"]
+                    ctx = tool_registry.ToolContext(session_id=sid, surface=tool_registry.OPENAI, is_admin=True, turn_taint=TurnTaint())
+                    video = video_store.create("Rain", look="own", beats=beats, owner="local", chat_key_=sid, direction=way)
+                    result = self.invoke("image_generate", {"prompt": "rain on a window"}, ctx)
+                    self.assertEqual(asked.pop(), "rain on a window. No text, letters, logos or watermarks.")
+                    self.assertIn("no style was added", result)
+                    self.assertIn("Choose a pattern", self.invoke("image_pattern", {}, ctx), "which pattern is the film's to choose")
+                    made = self.invoke("image_pattern", {"kind": "stripes"}, ctx)
+                    asset = re.search(r"assets/([a-f0-9]{64}\.png)", made).group(1)
+                    with Image.open(video_store.asset_path(video["id"], asset)) as picture:
+                        seen = {c for _, c in sorted(picture.convert("RGB").getcolors(1 << 24))[-2:]}
+                    ink = (0xFF, 0x88, 0) if "accent" in way["colours"] else (0xF0, 0xE0, 0xD0)
+                    self.assertEqual(seen, {(0x10, 0x20, 0x30), ink}, "the film's own ground and ink")
+
     def test_video_only_chat_saves_pictures_into_its_video(self):
         from core import video_checks, video_store
         sid = session_manager.create_session("video", owner_user="local")["id"]

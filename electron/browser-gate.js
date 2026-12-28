@@ -14,9 +14,13 @@
 //     privileged surface; everything else on localhost is the person's.
 
 function isLoopback(hostname) {
-  const name = (hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  // A name may end in a dot and mean the same.
+  let name = (hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (name === "localhost" || name.endsWith(".localhost")) return true;
-  if (name === "::1" || name === "0:0:0:0:0:0:0:1") return true;
+  if (name === "::" || name === "::1" || name === "0:0:0:0:0:0:0:1") return true;
+  // An IPv4 address written as IPv6 (URL gives ::ffff:7f00:1 for ::ffff:127.0.0.1) is judged as that IPv4 address.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(name);
+  if (mapped) name = mapped.slice(1).flatMap((half) => [parseInt(half, 16) >> 8, parseInt(half, 16) & 255]).join(".");
   // Only a bare IPv4 literal can be a loopback address. A prefix test like
   // /^127\./ also matches "127.0.0.1.example.test", which is an ordinary
   // registrable domain someone can own — blocking it would be wrong, and

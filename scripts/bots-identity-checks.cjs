@@ -65,7 +65,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   const expected = [];   // error toasts this check caused on purpose
 
   const savedInterface = await js("localStorage.getItem('kairos:bots-interface') || ''");
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   let botId = null, phone = false;
   try {
     demoState.botsLive = true;
@@ -125,6 +125,12 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor(`!!document.querySelector('${card('model')} .agent-model-picker')`);
     assert.match(await text(card('model')), /Keep warm/);
     assert.match(await text(card('model')), /If this model fails/);
+    assert.match(await text(card('model')), /up to three small paid requests[\s\S]*the next one here answers/, 'Model: what the two settings do today');
+    for (const mode of ['night', 'default']) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: '${mode}' }))`); await delay(400);
+      await js(`document.querySelector('${card('model')}').scrollIntoView({ block: 'end' }); true`); await delay(200);
+      await capture(`desktop-bots-model-words-${mode === 'night' ? 'night' : 'parchment'}`);
+    }
 
     await openSection('permissions');
     assert.equal(await js(`document.querySelectorAll('${card('permissions')} [aria-label=Approval] [role=radio]').length`), 5, 'Permissions: all five levels are shown');
@@ -208,7 +214,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     // one part 3 run). Wait for them, then assert the same.
     const historyButtons = `document.querySelectorAll('${card('history')} .bots-history-row .bots-btn').length > 0`;
     await waitFor(historyButtons).catch(() => {});
-    assert.equal(await js(historyButtons), true, 'the history rows keep their buttons after a restore');
+    assert.equal(await js(historyButtons), true, 'the history rows keep their buttons after a restore; the card says: ' + await js(`(document.querySelector('${card('history')} .bots-history-rows')?.textContent || 'no card').slice(0, 200)`));
 
     // ================= A change the bot made to itself, with a stale-safe Undo ==================================================
     const bot = () => demoState.botsCore.agents.find(a => a.id === botId);
@@ -284,6 +290,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     // ================= Avatar: upload, framing, refusal, fallback, reset =======================================================
     await mountPanel(botId, 'advanced');
     await openSection('identity');
+    await waitFor("!!document.querySelector('#bots-id-host .bots-avatar-file')");
     await upload();
     await waitFor(`!!document.querySelector('${card('identity')} .bots-avatar-editor [role=radiogroup][aria-label="Picture shape"]')`);
     assert.ok(await exists(`${card('identity')} [data-control=zoom]`) && await exists(`${card('identity')} [data-control=focus_x]`), 'the framing controls appear');
@@ -353,6 +360,12 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await click('#bots-id-host #bots-tab-library');
     await waitFor(`!!document.querySelector('${card('library')}')`);
     assert.match(await text(card('library')), /Memory/);
+    assert.match(await text(card('library')), /Saved files[\s\S]*To see them, open that conversation/);
+    for (const mode of ['night', 'default']) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: '${mode}' }))`); await delay(400);
+      await js(`document.querySelector('#bots-id-host .bots-panel-scroll [data-panel-card=library] > :last-child').scrollIntoView({ block: 'end' }); true`); await delay(200);
+      await capture(`desktop-bots-saved-files-${mode === 'night' ? 'night' : 'parchment'}`);
+    }
     await click('#bots-id-host #bots-tab-computer');
     await waitFor(`!!document.querySelector('${card('computer')} .bots-card')`);
     assert.match(await text(card('computer')), /Contained computer/);

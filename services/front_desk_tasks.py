@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 
+from core.accounts import same_person
 from core.atomic_io import read_json, write_json_atomic
 from typing import Optional
 
@@ -58,7 +59,7 @@ def front_context():
 
 
 def require_owner(user):
-    if front_context()[1] != user:
+    if not same_person(front_context()[1], user):
         raise KeyError("front desk")
 
 
@@ -72,10 +73,10 @@ def title_from(text):
 def list_tasks(user=None):
     from core.session_manager import session_manager
     bot, owner = front_context()
-    if user is not None and owner != user:
+    if user is not None and not same_person(owner, user):
         return []
     return [row for row in read_rows("tasks") if (s := session_manager.get_session(row["thread_id"]))
-            and s.get("agent_id") == bot["id"] and (s.get("owner_user") or "local") == owner]
+            and s.get("agent_id") == bot["id"] and same_person(s.get("owner_user") or "local", owner)]
 
 
 def get(task_id, user=None):
@@ -87,35 +88,45 @@ def get(task_id, user=None):
 
 def frame_for_thread(session_id):
     """Hook for P1's _context_note, including queued and subsequent turns."""
-    return TASK_FRAME if any(t["thread_id"] == session_id for t in read_rows("tasks")) else ""
+    return _frame(session_id) if any(t["thread_id"] == session_id for t in read_rows("tasks")) else ""
 
 
-def send_internal(session_id, text, *, send_id, frame=TASK_FRAME):
+def _frame(session_id):
+    from core import full_autonomy
+    from core.session_manager import session_manager
+    bot = (session_manager.get_session(session_id) or {}).get("agent_id") if full_autonomy.enabled() else None
+    return full_autonomy.TASK_FRAME if full_autonomy.on_for(bot, session_id) else TASK_FRAME
+
+
+def send_internal(session_id, text, *, send_id, frame=None):
     """Prefer P1's frozen internal door; adapt this branch's synchronous admission.
 
     The fallback uses the SAME receipt/claim/queue door. It never calls a model
     or chat_live.start directly. Integration should install send_internal and
     frame_for_thread in P1 so queued turns also receive the private frame.
     """
-    from core import bot_message_tree
+    from core import bot_message_tree, job_origin
     from services import bot_chat_service
+    frame = _frame(session_id) if frame is None else frame
     internal = getattr(bot_chat_service, "send_internal", None)
     if internal is not None:
         return internal(session_id, text, send_id=send_id, frame=frame)
     from core.session_manager import session_manager
     session = session_manager.get_session(session_id)
     bot, owner = front_context()
-    if not session or session.get("agent_id") != bot["id"] or (session.get("owner_user") or "local") != owner:
+    if not session or session.get("agent_id") != bot["id"] or not same_person(session.get("owner_user") or "local", owner):
         raise KeyError(session_id)
     bot_chat_service.require(owner, session_id)
     session = bot_message_tree.ensure(session_id)
     payload = bot_chat_service._clean_payload({"text": text, "send_id": send_id,
                                              "expected_leaf_id": session["thread"]["active_leaf_id"]})
+    payload["persons_job"] = job_origin.hands_on()
     bot_chat_service._check_send(session_id, payload)
     return bot_chat_service._admit(owner, session_id, bot, payload, frame)
 
 
-def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, channel_tag=None, send_id, watch_offer=False):
+def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, channel_tag=None, send_id, watch_offer=False, by_person=False,
+          outside=None):
     from core import bot_chat_store, session_manager_store
     from core.session_manager import session_manager
     from services import bot_threads
@@ -148,7 +159,8 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
                 if state is None:
                     send_internal(sid, ask, send_id=send_id)
                 elif state not in ("pending", "dispatching", "consumed"):
-                    raise ValueError("The task turn was interrupted. Open the task in Kip and resume it there.")
+                    from services.front_desk import called
+                    raise ValueError(f"The task turn was interrupted. Open the task in {called()} and resume it there.")
             return get(previous["id"], owner)
         task_id = hashlib.sha256((bot["id"] + ":" + send_id).encode()).hexdigest()[:20]
         key = "front_desk: " + task_id
@@ -160,10 +172,11 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
             with session_manager_store.transaction():
                 session = session_manager.create_session(title_from(ask), owner_user=owner)
                 sid = session["id"]
+                from core import default_model
                 endpoint = agent_service.chat_endpoint(bot)
                 if endpoint is None:
-                    raise ValueError("Choose a model for the front desk first")
-                session_manager.set_model_endpoint(sid, endpoint)
+                    raise ValueError(default_model.CONNECT)
+                session_manager.set_model_endpoint(sid, endpoint, by_default=not bot.get("endpoint_id"))
                 agent_service.make_agent_chat(sid, bot, attended=False)
                 session_manager.set_thread(sid, opened_by="task", main=False)
                 session_manager_store.set_channel_session(key, sid)
@@ -172,10 +185,12 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
             session_manager.set_untrusted_context(sid, "Kip watch source")
             if bot_policy.rank(bot_policy.effective_policy(bot["id"], sid).mode) > bot_policy.rank("edits"):
                 bot_policy.change_mode(bot["id"], "edits", scope="thread", thread_id=sid, user=owner)
+        if outside:     # started by a turn that had read outside content (core/full_autonomy.py): so is this work
+            session_manager.set_untrusted_context(sid, outside)
         task = {"id": task_id, "title": title_from(ask), "ask": ask, "thread_id": sid, "origin": origin,
                 "make_kind": make_kind, "source": source, "why": str(why or "")[:400],
                 "channel_tag": str(channel_tag or "")[:80], "resolved_at": None,
-                "created_at": time.time(), "send_id": send_id}
+                "created_at": time.time(), "send_id": send_id, **({"authored_by": "person"} if by_person else {})}
         if kind == "make" and make_kind != "files":
             from core import design_store
             design_store.set_design_mode(sid, True)

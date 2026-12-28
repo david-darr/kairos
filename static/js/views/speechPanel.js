@@ -1,7 +1,11 @@
 import { api, el, toast } from '../api.js';
 import { refreshSpeechStatus, listInputDevices, getInputDevice, setInputDevice, requestMicrophoneAccess, isRecordingSupported } from '../voiceInput.js';
 import { isSpeechOutputSupported, whenVoicesReady, resolveVoice, getPreferredVoice, setPreferredVoice } from '../voiceOutput.js';
-import { group, row, pill } from '../settingsKit.js';
+import { group, row, pill, toggle } from '../settingsKit.js';
+import { topCall, onPhone } from '../callBrowserFloat.js';
+import { topRow } from '../callTopModel.js';
+import { CALL_SETTINGS, CALL_CHOICES, callGroups, callSetting, setCallSetting, extraCallSettingRows } from '../callSettings.js';
+import { callChoiceControl } from '../chatCallSettings.js';
 import { voiceSettings } from '../callVoice.js';
 
 // Settings > Models and voice > Speech and voice (David's ask 2026-09-15). Since 2026-11-10 (Locked shape) the main path is one plain
@@ -23,6 +27,32 @@ import { voiceSettings } from '../callVoice.js';
 // still needs to know why dictation is unavailable.
 
 const POLL_MS = 700;
+
+// The "Calls" group: the same rows as a call's Call settings card, in its order and words. Other parts' rows first.
+async function drawCalls() {
+  // Only where this Kairos takes calls in a chat (host feature chat_calls); read here so Settings need not load the call.
+  const on = await api('/api/agent-calls/features', { toast: false }).then(found => !!found?.chat_calls, () => false);
+  if (!on) return null;
+  const extra = await extraCallSettingRows('settings');
+  const choiceRows = {};
+  // The card's groups, in its order: a choice row follows its switch and is dimmed while that switch is off.
+  const rows = [];
+  const top = await topCall().setting(), about = topRow(top, { phone: onPhone() });   // Keep the call on top: a browser's first row
+  for (const { settings, choice } of callGroups(top)) {
+    for (const name of settings) {
+      const spec = CALL_SETTINGS.find(item => item.name === name);
+      if (name === 'onTop' && !about.can) { rows.push(row({ title: spec.title, description: about.sub, cls: 'speech-call-fixed', attrs: { 'data-setting': name } })); continue; }
+      rows.push(row({ title: spec.title, description: spec.sub || '', attrs: { 'data-setting': name },
+        control: toggle({ checked: callSetting(name), label: spec.title, onChange: on => { setCallSetting(name, on); choiceRows[name]?.classList.toggle('is-dim', !on); } }) }));
+    }
+    if (choice) {
+      const node = row({ title: CALL_CHOICES[choice].title, cls: `speech-call-choice${callSetting(settings[0]) ? '' : ' is-dim'}`, attrs: { 'data-choice-row': choice },
+        control: callChoiceControl(choice, { cls: 'is-settings' }) });
+      choiceRows[settings[0]] = node; rows.push(node);
+    }
+  }
+  return group({ title: 'Calls', cls: 'speech-calls' }, top ? [rows[0], ...extra, ...rows.slice(1)] : [...extra, ...rows]);
+}
 
 export async function renderSpeechPanel(content, status) {
   const isAdmin = !!(status && status.is_admin);
@@ -242,11 +272,18 @@ export async function renderSpeechPanel(content, status) {
     }
     const devices = await drawDevices();
     if (devices && root.isConnected) main.push(devices);
+    // Calls (2.4.0, behind chat_calls): the Call settings card's rows, set here before any call (design chat, 2026-12-18).
+    const calls = await drawCalls();
+    if (calls && root.isConnected) main.push(calls);
 
     // More options, in named groups.
     const parts = [];
     const quality = [];
-    if (optional.kokoro) quality.push(optionalRow(optional.kokoro, 'Standard voice (Kokoro)', 'The voice Kairos Voice speaks with on any computer. One download, then it runs on this computer.'));
+    if (optional.pocket) quality.push(optionalRow(optional.pocket, 'Kairos voices', engines?.kairos?.pocket?.reason === 'This computer is too slow for the Kairos voices'
+      ? 'This computer is too slow for them, so calls use the voice below.' : 'Eight natural voices on this computer\'s processor. They start speaking at once.'));
+    const own = engines ? setup.pocketVoices(engines, { onChanged: () => draw() }) : null;
+    if (own) quality.push(row({ title: 'Standard voice', description: 'Everything that speaks uses it, unless a bot has its own.', below: own, cls: 'speech-hd-row' }));
+    if (optional.kokoro) quality.push(optionalRow(optional.kokoro, optional.pocket ? 'Backup voice (Kokoro)' : 'Standard voice (Kokoro)', optional.pocket ? 'Speaks when the Kairos voices cannot. Its own voices can also be chosen for a bot.' : 'The voice Kairos Voice speaks with on any computer. One download, then it runs on this computer.'));
     const hdNode = engines ? setup.hdVoiceSetup(engines, { isAdmin, onChanged: () => draw() }) : null;
     if (hdNode) quality.push(row({ title: 'HD voice (NVIDIA)', description: engines.hd?.installed ? 'Pick the HD voice and play a short sample.' : '', below: hdNode, cls: 'speech-hd-row' }));
     quality.push(...await voiceRows());
@@ -324,7 +361,7 @@ export async function renderSpeechPanel(content, status) {
       rows.push(row({ title: 'Recognition on the graphics card', description: [said, ' A whisper.cpp CUDA build you installed makes recognition faster on an NVIDIA card. Nothing downloads.'],
         control: el('div', { class: 'speech-model-actions' }, controls), stack: true, cls: 'speech-runtime' }));
     }
-    const where = [optional.kokoro?.runs_on ? `Standard voice: ${optional.kokoro.runs_on}` : '', engines?.hd?.installed ? `HD voice: on the ${engines.hd.card || 'NVIDIA card'}, in its own process, stopped after 5 minutes unused.` : '']
+    const where = [optional.kokoro?.runs_on ? `${optional.pocket ? 'Kokoro' : 'Standard voice'}: ${optional.kokoro.runs_on}` : '', engines?.hd?.installed ? `HD voice: on the ${engines.hd.card || 'NVIDIA card'}, in its own process, stopped after 5 minutes unused.` : '']
       .filter(Boolean).join(' ');
     if (where) rows.push(row({ title: 'Where the voices run', description: where }));
     if (engines?.hd?.installed) rows.push(row({ title: 'HD voice files', description: (engines.hd.sources || []).map(s => `${s.name} (${s.licence}, from ${s.from})`).join('; ') + '.' }));

@@ -13,6 +13,9 @@ const path = require('node:path');
     if (url === '/api/chat/live/snapshot') return { ok: true, json: async () => ({ type: 'snapshot', runs: {} }) };
     throw new Error(`Unexpected request: ${url}`);
   };
+  // Who is asked is said the same way by the check before sending and by the turn (static/js/views/chat.js).
+  assert.deepEqual(stream.answerFields({ answerBy: 'kairos', modelKey: 'm1|x' }), { answer_by: 'kairos', model_key: 'm1|x' });
+  assert.deepEqual(stream.answerFields({ answerBy: undefined, modelKey: null }), {});
   await stream.connect();
   const send = packet => viewers[0].onmessage({ data: JSON.stringify(packet) });
   const frame = () => new Promise(resolve => setTimeout(resolve, 150));  // past the timer backstop (no frames in bare Node)
@@ -45,10 +48,26 @@ const path = require('node:path');
   assert.equal(states.length, 1, 'changes in one frame arrive once, with the latest entry');
   assert.equal(states[0][3], true);
 
+  // A chat renamed while it works: what shows the turn says the new name at once, and lists are woken for it.
   states.length = 0;
-  send({ type: 'update', sessionId: 's1', turnId: 't1', revision: 103, changes: { status: 'done' } });
+  send({ type: 'update', sessionId: 's1', turnId: 't1', revision: 103, changes: { sessionTitle: 'Launch plan' } });
+  await frame();
+  assert.equal(stream.getInFlight('s1').sessionTitle, 'Launch plan');
+  assert.equal(states.length, 1, 'a rename wakes state listeners');
+
+  states.length = 0;
+  send({ type: 'update', sessionId: 's1', turnId: 't1', revision: 104, changes: { status: 'done' } });
   await frame();
   assert.deepEqual(states.map(s => s[1]), ['done'], 'a finished turn wakes state listeners');
+
+  // And while its finished turn still shows; nothing else reaches a turn that is over.
+  let named = null;
+  const offAll = stream.subscribeAll((id, entry) => { named = entry && [entry.sessionTitle, entry.status, entry.text.length]; });
+  const length = stream.getInFlight('s1')?.text.length;
+  send({ type: 'update', sessionId: 's1', turnId: 't1', revision: 105, changes: { sessionTitle: 'Launch, final', text: 'no' } });
+  assert.ok(length > 0, 'the finished turn is still held');
+  assert.deepEqual(named, ['Launch, final', 'done', length]);
+  offAll();
 
   off();
   states.length = 0;

@@ -34,6 +34,8 @@ function status() {
   return node;
 }
 
+const pocketName = state => { const own = state.kairos?.pocket || {}; return (own.voices || []).find(v => v.id === own.voice)?.name || 'Eve'; };
+
 // The Voice choice: one radio per option, a short cost and privacy line each, and the inline setup the picked one needs.
 // `kokoroReady` comes from GET /api/speech/status (the Kokoro readiness row). onChanged(state) runs after any change.
 export function voiceChoice(state, { kokoroReady = false, isAdmin = false, onChanged = () => {}, request = api } = {}) {
@@ -45,7 +47,7 @@ export function voiceChoice(state, { kokoroReady = false, isAdmin = false, onCha
     const input = el('input', { type: 'radio', name: 'speech-voice-choice', value: id, 'data-voice-choice': id });
     input.checked = id === state.choice;
     const hdOn = state.quality === 'hd' && state.hd?.ready;
-    const hint = id === 'kairos' ? (hdOn ? 'Speaking in HD on your graphics card.' : kokoroReady ? 'Speaking with Kokoro on this computer.' : 'Speaking with this device\'s voice until the Kokoro voice is downloaded under More options.')
+    const hint = id === 'kairos' ? (hdOn ? 'Speaking in HD on your graphics card.' : state.kairos?.pocket?.ready ? `Speaking as ${pocketName(state)} on this computer.` : kokoroReady ? 'Speaking with Kokoro on this computer.' : 'Speaking with this device\'s voice until the Kokoro voice is downloaded under More options.')
       : id === 'gpt_live' && !state.gpt_live?.available ? 'Add your OpenAI key to use it.'
       : id === 'elevenlabs' && !state.elevenlabs?.has_key ? 'Add your ElevenLabs key to use it.' : '';
     input.addEventListener('change', () => pick(id));
@@ -370,4 +372,34 @@ export function hdVoiceSetup(state, { isAdmin = false, onChanged = () => {}, req
     el('div', { class: 'speech-hd-voices', role: 'radiogroup', 'aria-label': 'HD voice' }, voices),
     el('p', { class: 'free-voice-limits', text: 'Iris is cloned from a clip its speaker donated for any use (CC0). Ryan and Aiden are built into Qwen3-TTS. When HD is on, calls, Open Mic, replies read aloud, voice notes and phone calls use the voice picked here, unless a bot has its own.' }),
     ...(remove ? [el('div', { class: 'free-voice-key' }, [remove])] : []), said]);
+}
+
+// The eight Kairos voices (host feature pocket_voice, core/pocket_voice.py): pick the standard one, play a sample. Null while
+// the feature is off or the voices are not ready (their download row says why).
+export function pocketVoices(state, { onChanged = () => {}, request = api, play = blob => new Audio(URL.createObjectURL(blob)).play() } = {}) {
+  const own = state.kairos?.pocket;
+  if (!own?.ready) return null;
+  const said = status();
+  const voices = own.voices.map(v => {
+    const input = el('input', { type: 'radio', name: 'speech-pocket-voice', value: v.id, 'data-pocket-voice': v.id });
+    input.checked = v.id === own.voice;
+    input.addEventListener('change', async () => {
+      try { onChanged(await request('/api/voice-engines/pocket/voice', { method: 'PUT', toast: false, body: JSON.stringify({ voice: v.id }) })); }
+      catch (error) { said.say(error?.message || 'The voice could not be changed.', 'error'); }
+    });
+    const listen = el('button', { type: 'button', class: 'btn quiet', text: 'Play', 'aria-label': `Play a sample of ${v.name}`, 'data-pocket-preview': v.id });
+    listen.addEventListener('click', async () => {
+      listen.disabled = true; said.say(`Playing ${v.name}...`);
+      try {
+        const response = await fetch('/api/voice-engines/pocket/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ voice: v.id }) });
+        if (!response.ok) { let detail = ''; try { detail = (await response.json()).detail; } catch {} throw new Error(detail || 'The sample could not be made.'); }
+        await play(await response.blob()); said.say('');
+      } catch (error) { said.say(error?.message || 'The sample could not be played.', 'error'); }
+      finally { listen.disabled = false; }
+    });
+    return el('div', { class: 'speech-hd-voice' }, [el('label', { class: 'speech-hd-option' }, [input, el('span', { class: 'speech-voice-option-text' }, [
+      el('span', { class: 'speech-voice-option-title', text: v.name }), el('span', { class: 'speech-voice-option-line', text: v.kind })])]), listen]);
+  });
+  return el('div', { class: 'free-voice-setup voice-engine-setup', 'data-voice-engine': 'pocket-voices' }, [
+    el('div', { class: 'speech-hd-voices', role: 'radiogroup', 'aria-label': 'Kairos voice' }, voices), said]);
 }

@@ -116,11 +116,26 @@ def _add(name, description, schema, effect, roles, fn):
 ANY = None
 
 
+def _posts_a_week(channel):
+    """The person's own number for the channel, when they chose one; the team plans within it."""
+    cap = studio.post_cap(channel)
+    return {} if cap is None else {"posts_a_week": cap, "posts_last_7_days": studio.posts_this_week(channel["id"])}
+
+
+from services.content_studio.formats import LAST_DIRECTION  # noqa: E402
+OWN_DIRECTION = "Nobody picked a style for this channel: each film has its own direction, found from its subject."
+
+
+def _style(channel, post=None):
+    pack = formats.style_of(channel, post)
+    return {"style_pack": pack} if pack else {"style_pack": None, "direction": OWN_DIRECTION}
+
+
 def _compact_channel(channel):
     return {"id": channel["id"], "niche_id": channel["niche_id"], "niche": channel["niche_name"], "platform": channel["platform"],
-            "handle": channel["handle"], "style_pack": channel.get("style_pack") or "motion-type",
+            "handle": channel["handle"], **_style(channel),
             "aspect": channel.get("aspect") or "9:16", "voice": channel.get("voice"),
-            "voice_notes": channel.get("notes"), "paused": bool(channel["paused"])}
+            "voice_notes": channel.get("notes"), "paused": bool(channel["paused"]), **_posts_a_week(channel)}
 
 
 def _latest_evidence(post_id, kind, field):
@@ -132,7 +147,8 @@ def _post_brief(post_id, role):
     post = studio.get_post(post_id)
     saved_channel = studio.get_channel(post["channel_id"])
     channel = _compact_channel(saved_channel)
-    channel["style_pack"] = post.get("style_pack") or channel["style_pack"]
+    channel.pop("direction", None)
+    channel.update(_style(saved_channel, post))
     brief = {"post_id": post_id, "title": post["title"], "angle": post["pick_reason"],
              "state": post["state"], "render_status": post["render_status"],
              "channel": channel, "long_form": bool(post["long_form"])}
@@ -142,7 +158,10 @@ def _post_brief(post_id, role):
             topic = studio.get_topic(post["topic_id"])
             brief["topic"] = {k: topic[k] for k in ("title", "source", "signal", "evidence_date")}
         pack = channel["style_pack"]
-        if pack in style_packs.SCENE_PRESETS:
+        if not pack:
+            if last := studio.last_direction(saved_channel["id"], but=post_id):
+                brief["last_film_direction"] = {**last, "use": LAST_DIRECTION}
+        elif pack in style_packs.SCENE_PRESETS:
             brief["style_direction"] = style_packs.SCENE_PRESETS[pack]["direction"]
         elif pack not in formats.STYLE_PACKS:
             from core import style_pack_store
@@ -191,9 +210,9 @@ def _pipeline(args, ctx, bot, role):
         return _data(ctx, "content studio compact pipeline", brief)
     channels = [{"id": c["id"], "niche_id": c["niche_id"], "niche": c["niche_name"], "platform": c["platform"], "handle": c["handle"],
                  "paused": bool(c["paused"]), "look": c["look"], "aspect": c["aspect"] or "9:16",
-                 "notes": c["notes"], "voice": c["voice"], "style_pack": c.get("style_pack") or "motion-type",
+                 "notes": c["notes"], "voice": c["voice"], **_style(c),
                  "renderer_3d": c.get("renderer") or "the style pack's own", "fps": c.get("fps") or 30,
-                 "long_videos_a_week": studio.long_cap(c), "long_videos_last_7_days": studio.long_this_week(c["id"])}
+                 "long_videos_a_week": studio.long_cap(c), "long_videos_last_7_days": studio.long_this_week(c["id"]), **_posts_a_week(c)}
                 for c in studio.list_channels(status="live")]
     strategies = {r: [{"id": s["id"], "name": s["name"], "default": bool(s["is_default"])}
                       for s in sorted(studio.list_strategies(r, "active"), key=lambda s: not s["is_default"])]
@@ -294,7 +313,10 @@ def _pick(args, ctx, bot, role):
     if post["long_form"]:
         tail += (" It is this week's long video for the channel: the Script Writer writes it in chapters, and the Editor sends its "
                  "shot plan to the person with content_studio_submit_plan before rendering.")
-    if post["style_pack"] not in formats.STYLE_PACKS:
+    if not post["style_pack"]:
+        tail += (" Nobody picked a style, so this film has its own direction: the Editor finds it in the subject and passes "
+                 "direction={way: own, idea} to video_create. The post's brief has the direction of the channel's last such film.")
+    elif post["style_pack"] not in formats.STYLE_PACKS:
         tail += (f" It is made in the user-made style pack {formats.all_packs()[post['style_pack']]['name']}: the Editor passes "
                  f"style_pack={post['style_pack']} to video_create, which applies the pack's approved look and voice. Supply a new cast for the episode.")
     channel_fps = (studio.get_channel(post["channel_id"]) if post.get("channel_id") else {} or {}).get("fps")
@@ -323,7 +345,7 @@ def _pick(args, ctx, bot, role):
         tail += (" Design a cast for this episode in video_create with {character: role_key, design: {...}} entries. "
                  "Use the role keys in the shots and give every character more than one action. Project designs render without a sheet.")
     if card:
-        tail += (f" It is an episode of the format \"{card['name']}\" in the {post['style_pack']} style pack: give it its own "
+        tail += (f" It is an episode of the format \"{card['name']}\"" + (f" in the {post['style_pack']} style pack" if post["style_pack"] else "") + ": give it its own "
                  "concept, script and opening, and keep every name, mascot, line and look of the source out of it.")
     return _data(ctx, "content studio post", {k: post[k] for k in ("id", "channel_id", "title", "state", "style_pack")}) + tail
 
@@ -421,6 +443,8 @@ def _channel_voice(post, render_ref):
 def _pack_matches(post, render_ref):
     """A flat-2d post's video uses scene beats with project designs or approved library pins; a post
     in a user-made pack is made in that pack's approved version."""
+    if not post["style_pack"]:
+        return      # its direction is its own
     user_pack = post["style_pack"] not in formats.STYLE_PACKS
     base = _base(post["style_pack"])
     if base not in style_packs.SCENE_PRESETS and base not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic", "world-25d") and not user_pack:
@@ -851,6 +875,8 @@ def _watch(args, ctx, bot, role):
 def _send_report(args, ctx, bot, role):
     result = delivery.deliver_report(studio)
     head = "The weekly report is in the person's Inbox." if result["delivered"] else "The report was built but could not be delivered."
+    if ctx.turn_taint:
+        ctx.turn_taint.mark("content studio report")
     return head + "\n" + wrap_untrusted("content studio report", result["text"])
 
 

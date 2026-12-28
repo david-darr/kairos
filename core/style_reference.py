@@ -233,9 +233,58 @@ def _exe() -> str:
     return exe
 
 
-def _run(argv, what, binary=False):
+class Cancelled(Exception):
+    """The read was cancelled (studio_references): FFmpeg is stopped and nothing is saved."""
+
+
+# A read's own progress callback and cancel flag, per thread, set only by analyse() when its caller gave them.
+_CTX = threading.local()
+
+
+def _check_cancel() -> None:
+    event = getattr(_CTX, "cancel", None)
+    if event is not None and event.is_set():
+        raise Cancelled("cancelled")
+
+
+def _tick(fraction, stage, **info) -> None:
+    callback = getattr(_CTX, "progress", None)
+    if callback is not None:
+        callback(min(1.0, max(0.0, fraction)), stage, **info)
+
+
+def _run_cancellable(argv, event):
+    """subprocess.run, except that the flag stops FFmpeg: polled a few times a second, the process is killed."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=_NO_WINDOW)
+    waited = 0.
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, creationflags=_NO_WINDOW)
+        while True:
+            try:
+                out, err = proc.communicate(timeout=.2)
+                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                waited += .2
+                if event.is_set():
+                    raise Cancelled("cancelled") from None
+                if waited > TIMEOUT:
+                    raise
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except Exception:
+                pass
+
+
+def _run(argv, what, binary=False):
+    _check_cancel()
+    event = getattr(_CTX, "cancel", None)
+    try:
+        if event is not None:
+            result = _run_cancellable(argv, event)
+        else:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"FFmpeg took too long to {what}.") from None
     if result.returncode:
@@ -345,7 +394,9 @@ def _map(path, kind="video") -> list[str]:
     index = info[kind]
     if index is None:
         raise ReferenceError("That file has no sound.")
-    return [*_input(path), "-map", f"0:{index}"]
+    # A read from a chosen point (studio_references): FFmpeg seeks before it decodes, and every time after that counts from there.
+    begin = getattr(_CTX, "start", 0.) or 0.
+    return [*(["-ss", f"{begin:.3f}"] if begin else []), *_input(path), "-map", f"0:{index}"]
 
 
 def cuts(path, span) -> list[float]:
@@ -422,9 +473,18 @@ def frames(path, span) -> np.ndarray:
     return np.frombuffer(raw[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3)
 
 
+def _at(path, t) -> list[str]:
+    """The input for one frame at `t`, counted from where the read starts."""
+    base = _map(path)
+    if base[0] == "-ss":
+        return ["-ss", f"{float(base[1]) + t:.3f}", *base[2:]]
+    return ["-ss", f"{t:.3f}", *base]
+
+
 def keyframe(path, t) -> bytes:
-    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", *_map(path), "-frames:v", "1", "-an", "-sn",
-                 "-vf", f"scale={KEYFRAME_WIDTH}:{KEYFRAME_WIDTH}:force_original_aspect_ratio=decrease", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
+    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", *_at(path, t), "-frames:v", "1", "-an", "-sn",
+                 "-vf", f"scale={KEYFRAME_WIDTH}:{KEYFRAME_WIDTH}:force_original_aspect_ratio=decrease:{ffmpeg_tools.JPEG_COLOUR}",
+                 "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
 
 
 def audio(path, span) -> np.ndarray:
@@ -720,31 +780,55 @@ def speech(samples) -> dict:
             "transcript": text[:4000], "_words": words}
 
 
-def analyse(path, transcribe=True) -> dict:
+def analyse(path, transcribe=True, progress=None, cancel=None, start=0.) -> dict:
     """The measured report of a video file (blocking: run it off the event loop) and its keyframes and contact sheet:
-    (report, [jpeg bytes], png bytes)."""
+    (report, [jpeg bytes], png bytes). progress(fraction 0..1, stage, **info) is told how far along the read is (info:
+    duration and span once probed); cancel is a threading.Event: set, the running FFmpeg call is stopped and Cancelled
+    is raised, with nothing saved (studio_references). start: the second of the video the read begins at; every time in the
+    report then counts from there (`source.start` says where that is)."""
+    previous = (getattr(_CTX, "progress", None), getattr(_CTX, "cancel", None), getattr(_CTX, "start", 0.))
+    _CTX.progress, _CTX.cancel, _CTX.start = progress, cancel, round(float(start or 0), 3)
+    try:
+        return _analyse(path, transcribe)
+    finally:
+        _CTX.progress, _CTX.cancel, _CTX.start = previous
+
+
+def _analyse(path, transcribe) -> dict:
     info = probe(path)
-    span = min(info["seconds"], MAX_SECONDS)
+    begin = getattr(_CTX, "start", 0.) or 0.
+    span = min(info["seconds"] - begin, MAX_SECONDS)
     if span < .5:
-        raise ReferenceError("The video is shorter than half a second.")
+        raise ReferenceError("The video is shorter than half a second." if not begin else "That start is past the end of the video.")
+    _tick(.04, "probe", duration=info["seconds"], span=round(span, 3), has_audio=info["audio"] is not None)
     stream = frames(path, span)
+    _tick(.25, "frames")
     cut_times = merge_cuts(cuts(path, span), colour_cuts(stream), span)
+    _tick(.4, "cuts")
     bounds = [0.] + cut_times + [round(span, 3)]
     lengths = [round(b - a, 3) for a, b in zip(bounds, bounds[1:])]
     times = keyframe_times(bounds)
-    images = [keyframe(path, t) for t in times]
+    images = []
+    for n, t in enumerate(times):
+        images.append(keyframe(path, t))
+        _tick(.4 + .35 * (n + 1) / max(1, len(times)), "keyframes")
     images = [raw for raw in images if raw.startswith(b"\xff\xd8")]
     sheet = ffmpeg_tools.contact_sheet(images, 4) if images else b""
     colours = palette(images)
+    _check_cancel()
     shots = camera(stream, bounds)
     moves = transitions(stream, cut_times)
+    _tick(.85, "camera")
     samples = audio(path, span) if info["audio"] is not None else None
+    _tick(.92, "sound")
+    _check_cancel()
     spoken = speech(samples) if transcribe else {"available": False, "reason": "not asked"}
+    _tick(.98, "speech")
     words = spoken.pop("_words", [])
     report = {
         "format": 1,
         "source": {"name": Path(path).name[:120], "seconds": info["seconds"], "analysed_seconds": round(span, 3),
-                   "truncated": info["seconds"] > MAX_SECONDS, "width": info["width"], "height": info["height"], "fps": info["fps"]},
+                   "truncated": info["seconds"] - begin > MAX_SECONDS, **({"start": begin} if begin else {}), "width": info["width"], "height": info["height"], "fps": info["fps"]},
         "shots": {"count": len(lengths), "cuts": cut_times, "lengths": lengths, "seconds": _stats(lengths),
                   "per_minute": round(len(lengths) / span * 60, 1)},
         "palette": colours,
@@ -761,12 +845,17 @@ def analyse(path, transcribe=True) -> dict:
 _ONE_AT_A_TIME = threading.Lock()
 
 
-def analyse_locked(path, transcribe=True):
-    """analyse() one video at a time in this process (each read is CPU heavy); a second waits up to WAIT seconds."""
-    if not _ONE_AT_A_TIME.acquire(timeout=WAIT):
-        raise RuntimeError("Another reference video is being read; try again in a few minutes.")
+def analyse_locked(path, transcribe=True, progress=None, cancel=None, start=0.):
+    """analyse() one video at a time in this process (each read is CPU heavy); a second waits up to WAIT seconds (and
+    gives up at once when its cancel flag is set)."""
+    deadline = time.monotonic() + WAIT
+    while not _ONE_AT_A_TIME.acquire(timeout=.5 if cancel is not None else WAIT):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("cancelled")
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Another reference video is being read; try again in a few minutes.")
     try:
-        return analyse(path, transcribe)
+        return analyse(path, transcribe, progress, cancel, start)
     finally:
         _ONE_AT_A_TIME.release()
 
@@ -813,7 +902,8 @@ def measured_text(report) -> str:
     s, shots, cap, au = report["source"], report["shots"], report["captions"], report["audio"]
     sec = shots["seconds"]
     lines = [f"Reference {report.get('id', '')}: {s['seconds']:g} s, {s['width']}x{s['height']}"
-             + (f", first {s['analysed_seconds']:g} s read" if s.get("truncated") else "") + ".",
+             + (f", {s['analysed_seconds']:g} s read from {s['start']:g} s in" if s.get("start")
+                else f", first {s['analysed_seconds']:g} s read" if s.get("truncated") else "") + ".",
              f"Shots: {shots['count']} ({shots['per_minute']:g} a minute); length mean {sec['mean']} s, median {sec['median']} s, "
              f"shortest {sec['min']} s, longest {sec['max']} s (10th to 90th percentile {sec['p10']} to {sec['p90']} s).",
              "Palette (share of the frame): " + ", ".join(f"{c['hex']} {c['share']:.0%}" for c in report["palette"]["colours"]) + ".",

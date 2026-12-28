@@ -5,7 +5,7 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   const widthKey = await js("import('/static/js/chatPaneStack.js').then(m => m.paneStorageKey('kairos:chat-pane-width'))");
   const execute = js;
   js = code => execute(code.replaceAll("'kairos:chat-pane-width'", JSON.stringify(widthKey)));
-  const open = name => js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_${name}', '${name}', document.querySelector('.artifact-card')))`);
+  const open = name => js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_${name}', '${name}', document.querySelector(':is(.artifact-card, .mr-doc-preview)')))`);
   const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
   const escape = () => js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
   const width = () => js("document.querySelector('#chat-main').getBoundingClientRect().width");
@@ -29,9 +29,9 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   };
   win.setContentSize(1920, 1080);
   await navigate('chat', { sessionId: 's1' });
-  await waitFor("!!document.querySelector('.artifact-card')");
+  await waitFor("!!document.querySelector(':is(.artifact-card, .mr-doc-preview)')");
   await js("localStorage.removeItem('kairos:chat-pane-width'); if (document.querySelector('#chat-history-toggle').getAttribute('aria-expanded') === 'true') document.querySelector('#chat-history-toggle').click()");
-  await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+  await js("(async () => { const card = document.querySelector(':is(.artifact-card, .mr-doc-preview)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
   await waitFor("!!document.querySelector('.artifact-document')");
   await split('default');
   assert.equal(await js("document.querySelector('.chat-pane-resizer').getAttribute('role')"), 'separator');
@@ -48,7 +48,9 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   const dragged = (await defaultWidth()) + 96;
   await split(dragged);
   assert.equal(await js("localStorage.getItem('kairos:chat-pane-width')"), String(dragged));
-  await close(); await open('project-brief.md'); await split(dragged);
+  await close();
+  assert.equal(await js("document.activeElement.matches('#chat-messages :is(.artifact-card, .mr-doc-preview)')"), true, 'Opened beside the chat from the viewer, closing gives the card its focus back');
+  await open('project-brief.md'); await split(dragged);
   // Persistence also survives a fresh document/module instance.
   await win.loadURL(base);
   await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
@@ -104,7 +106,7 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   assert.equal(await tabCount(), 1, 'The close button in the picker closes that make');
   await js("document.querySelector('.makes-picker-menu [data-tab-index]').dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))");
   assert.equal(await js("!!document.querySelector('.artifact-panel') || document.querySelector('.chat-layout').classList.contains('has-pane')"), false, 'Closing the last tab removes pane and split');
-  assert.equal(await js("document.activeElement.classList.contains('artifact-card')"), true, 'Close restores the opener');
+  assert.equal(await js("document.activeElement.matches(':is(.artifact-card, .mr-doc-preview)')"), true, 'Close restores the opener');
 
   // Every existing renderer still builds into its own tab.
   await open('workspace.pptx');
@@ -175,6 +177,11 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   await js("document.documentElement.classList.add('electron-shell')");
   // The conversation reveals with a clip, not a transform, so the fixed pane is correct even mid-animation.
   assert.equal(await js("document.querySelector('.artifact-panel').getBoundingClientRect().top"), 40, 'Phone preview clears the desktop window buttons (--window-controls-h, the 40 px band since 2026-12-09)');
+  assert.deepEqual(await js(`(() => { const heads = [...document.querySelectorAll('.artifact-panel .makes-head')].filter(n => n.getClientRects().length); if (!heads.length) return [];
+    const found = [], walk = rules => { for (const r of rules) { if (r.media && !matchMedia(r.media.mediaText).matches) continue; if (r.cssRules?.length && !r.selectorText) walk(r.cssRules); else if (r.style?.display && r.selectorText && heads[0].matches(r.selectorText)) found.push(r.selectorText + ' => ' + r.style.display + r.style.getPropertyPriority('display')); } };
+    for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch { /* another origin */ } } return found; })()`), [], 'on a phone the floating controls are the one header');
+  // No carets: the name of the make and the Makes button open their lists without an arrow.
+  assert.deepEqual(await js("[document.querySelector('.artifact-viewer .makes-phone-title')?.querySelectorAll('svg').length, document.querySelector('.artifact-viewer .makes-picker-btn')?.querySelectorAll('svg').length]"), [0, 1], 'the make\'s name has no arrow and Makes has its own icon only');
   await capture('artifact-phone-titlebar');
   await js("document.documentElement.classList.remove('electron-shell')");
   win.setContentSize(1920, 1080);
@@ -322,7 +329,7 @@ module.exports.makes = async function makesFiles({ js, win, waitFor, capture, ba
         assert.equal(await js("document.querySelector('.makes-pane').dataset.count"), '2', `both makes come back (${where})`);
         assert.equal(await js("document.querySelector('.chat-layout').classList.contains('pane-maximized')"), width > 1100, `Maximize is kept (${where})`);
         // Old saves (before the Makes pane) are read as they were.
-        await js("(() => { const saved = JSON.parse(localStorage.getItem('jarvis:artifact-pane')); delete saved.v; delete saved.open; localStorage.setItem('jarvis:artifact-pane', JSON.stringify(saved)); })()");
+        await js("(() => { const saved = JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex')); delete saved.v; delete saved.open; localStorage.setItem('jarvis:artifact-pane:Alex', JSON.stringify(saved)); })()");
         if (width > 1100) await click(`${active} .artifact-maximize`);
         await close();
         assert.deepEqual(errors.slice(failures), [], `no console errors or ResizeObserver loop (${where})`);
@@ -333,10 +340,10 @@ module.exports.makes = async function makesFiles({ js, win, waitFor, capture, ba
     await win.setContentSize(1440, 900); await delay(250);
     await navigate('chat', { sessionId: 's1' });
     await open('project-brief.md');
-    const saved = await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane'))");
+    const saved = await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex'))");
     assert.equal(saved.v, 2, 'the saved state is version 2'); assert.equal(saved.open, true); assert.equal(saved.tabs.length, 1);
     await close();
-    await js("localStorage.setItem('jarvis:artifact-pane', JSON.stringify({ tabs: [{ sessionId: 's1', url: '/generated-files/012345abcdef_project-brief.md', name: 'project-brief.md' }], active: 0, maximized: false }))");
+    await js("localStorage.setItem('jarvis:artifact-pane:Alex', JSON.stringify({ tabs: [{ sessionId: 's1', url: '/generated-files/012345abcdef_project-brief.md', name: 'project-brief.md' }], active: 0, maximized: false }))");
     await reload();
     await navigate('chat', { sessionId: 's1' });
     await waitFor(`!!document.querySelector('${active} .artifact-document')`);
@@ -346,7 +353,7 @@ module.exports.makes = async function makesFiles({ js, win, waitFor, capture, ba
     await open('project-brief.md');
     await click(`${active} .makes-close`);
     await waitFor("!document.querySelector('.chat-layout').classList.contains('has-pane')");
-    assert.equal(await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane')).open"), false);
+    assert.equal(await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex')).open"), false);
     await reload();
     await navigate('chat', { sessionId: 's1' });
     // It is never drawn at all: the pane is built parked, so it does not slide in and out while the saved makes are checked.

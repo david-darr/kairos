@@ -1,4 +1,5 @@
 import { api, el } from './api.js';
+import { defaultModel, defaultModelName, routinesLine } from './defaultModel.js';
 
 // 2026-10-14: one native, keyboard accessible control for both bot editors.
 // Polls call sync(), which leaves a draft and its focused control in place.
@@ -10,8 +11,8 @@ export function agentModelSummary(agent, models, catalog = []) {
   const endpoint = models.find(item => item.id === agent?.endpoint_id);
   const id = agent?.model_override;
   const entry = catalog.find(item => item.id === id || item.alias === id);
-  const version = id == null ? endpoint?.model || 'Default model' : (entry?.display_name || id || 'CLI default');
-  return `${endpoint?.name || 'Claude (default)'} · ${version}${agent?.model_effort ? ` · ${agent.model_effort}` : ''}`;
+  const version = id == null ? (endpoint || defaultModel(models))?.model || 'Default model' : (entry?.display_name || id || 'CLI default');
+  return `${endpoint?.name || defaultModelName(models)} · ${version}${agent?.model_effort ? ` · ${agent.model_effort}` : ''}`;
 }
 
 // The last catalog read for each connection, shared by every picker on the page.
@@ -20,7 +21,7 @@ const catalogs = new Map();
 export function agentModelPicker(models, initial = {}, onChange = () => {}) {
   let baseline = selection(initial), server = baseline, catalog = [], generation = 0;
   const connection = el('select', { 'aria-label': 'Connection' }, [
-    el('option', { value: '', text: 'Claude (default)' }),
+    el('option', { value: '', text: defaultModelName(models) }),
     ...models.map(item => el('option', { value: item.id, text: item.name })),
   ]);
   const version = el('select', { 'aria-label': 'Model version' });
@@ -37,7 +38,11 @@ export function agentModelPicker(models, initial = {}, onChange = () => {}) {
   const current = () => ({ endpoint_id: connection.value || null,
     model_override: version.value === '__custom__' ? custom.value.trim() : version.value || null,
     model_effort: effort.value || null });
-  const publish = (changed = false) => { summary.textContent = agentModelSummary(current(), models, catalog); if (changed) onChange(); };
+  // Without a pick a bot's routines can run on another model than its chats: said where the model is chosen.
+  let routines = '';
+  const say = () => { summary.textContent = [agentModelSummary(current(), models, catalog), connection.value ? '' : routines].filter(Boolean).join(' · '); };
+  const publish = (changed = false) => { say(); if (changed) onChange(); };
+  if (!initial.thread) api('/api/models/tasks-default', { toast: false }).then(runs => { routines = routinesLine(runs); say(); }).catch(() => {});
   const fillEffort = (wanted = null) => {
     const picked = current().model_override;
     const endpoint = models.find(item => item.id === connection.value);

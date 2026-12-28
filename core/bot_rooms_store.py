@@ -337,6 +337,13 @@ def add_message(room_id: str, thread_id: str, role: str, text: str, *, bot_id: s
         return _message(conn.execute("SELECT * FROM room_messages WHERE id=?", (message_id,)).fetchone()), True
 
 
+def carries_attachment(room_id: str, attachment_id: str) -> bool:
+    """Whether one of the room's own messages carries this upload (services/bot_room_files.py)."""
+    with transaction() as conn:
+        return conn.execute("SELECT 1 FROM room_messages, json_each(room_messages.meta, '$.attachments') AS file "
+                            "WHERE room_id=? AND json_extract(file.value, '$.id')=? LIMIT 1", (room_id, attachment_id)).fetchone() is not None
+
+
 def get_message(room_id: str, message_id: str) -> dict | None:
     with _LOCK:
         return _message(_conn().execute("SELECT * FROM room_messages WHERE room_id=? AND id=?", (room_id, message_id)).fetchone())

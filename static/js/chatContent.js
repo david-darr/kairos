@@ -13,11 +13,24 @@ import { mountArtifactReview } from './artifactReview.js';
 import { mountForeignReview } from './artifactForeignReview.js';
 import { reviewsChanged, reviewComposer } from './artifactReview.js';
 import { mountMake, MAKE_URL, MAKE_BADGES } from './makesViewer.js';
+import { deliverablesOn, makeCard, designCard, videoCard } from './chatDeliverableCard.js';
 import { installMakesDrafts } from './makesDraft.js';
 import { mobileOn } from './mobileShared.js';
 import { inlineMedia, fileCard, arrangeMedia, addSourceCards } from './mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from './mediaItems.js';
 import { mountMermaid, openFenceAtEnd } from './chatMermaid.js';
+import { mountMath, readingLive } from './chatMath.js';
+import { mayHoldMath } from './chatMathModel.js';
+import { mountNotes, mayHoldNote } from './chatNotes.js';
+import { mediaFeatures, loadMediaFeatures } from './chatMediaFeatures.js';
+import { sideCardOn, mountSideCard, kindOver } from './makesSideCard.js';
+import { onlyOwnChip } from './makesSideCardModel.js';
+import { mountPartPick } from './makesPartPick.js';
+import { deliverableKind, revisionName } from './chatDeliverableModel.js';
+import { readPane, writePane } from './makesPaneStore.js';
+import { evictions, thumbFor } from './makesEvictModel.js';
+import { evictOn } from './makesSideCard.js';
+import { replyMediaNode, arrangeReply, linkIsInline, copiesAfter } from './mediaReply.js';
 
 const GENERATED = /^\/generated-(?:images|files)\/[^/?#]+$/;
 const ARTIFACT_URL = /^(?:\/generated-(?:images|files)\/[^/?#]+|\/chat-files\/[a-f0-9]{24}|\/designs\/[a-f0-9]{12}|\/makes\/[a-f0-9]{12})$/;
@@ -69,15 +82,45 @@ export function withoutGoalBlocks(text) {
 
 // `remoteImage(url, alt)`: a caller that wants remote images offered rather
 // than dropped (the Vault reader's click-to-load) returns the node to show.
-export function renderMessageBody(body, text, sessionId, rich = true, { live = false, remoteImage = null } = {}) {
+// `finish(body)`: that reader's own last step (its callouts and links), after every painting; the chat's note boxes stay out.
+// One card for each thing Kairos makes (2.4.0 Chats item 5A, host feature chat_deliverable_cards): once the server
+// says the cards are on, a make's, a design's or a video's plain card gives its place to the preview card.
+function asDeliverable(card, build) {
+  deliverablesOn().then(on => { if (on && card.parentNode) card.replaceWith(build()); });
+}
+
+export function renderMessageBody(body, text, sessionId, rich = true, { live = false, remoteImage = null, finish = null } = {}) {
   text = withoutGoalBlocks(text);
   body._rawText = text;
+  body._sessionId = sessionId;
+  body._remoteImage = remoteImage;
+  body._finish = finish;
+  if (!live) { body._mathOpen = null; loadMediaFeatures(); }   // read once; after a failed read, asked again with the next text drawn
   body.classList.toggle('chat-prose', rich);
+  if (!live) body.classList.remove('has-blocks');
   if (!rich) { body._live = null; body.textContent = text; return; }
   if (live && !remoteImage && renderLiveIncrementally(body, text, sessionId)) return;
   body._live = null;
   body.replaceChildren(buildFragment(body, text, sessionId, live, remoteImage, {}));
+  finish?.(body);
 }
+
+// Replies laid out like a document (host feature chat_reply_media): the first read of the features, and a reply whose
+// media changed (the feature came on, or the viewer's tools made a copy) is painted again from its own text.
+loadMediaFeatures();
+document.addEventListener('kairos:reply-media-changed', event => {
+  const only = event.detail?.sessionId;
+  const { maths, notes } = mediaFeatures();
+  for (const body of document.querySelectorAll('.chat-prose')) {
+    if ((only && body._sessionId !== only) || body._live || typeof body._rawText !== 'string') continue;
+    const media = body._sessionId && body.matches('.msg.assistant .msg-body') && NEEDS_WHOLE.test(body._rawText);
+    if (!media && (only || !((maths && mayHoldMath(body._rawText)) || (notes && mayHoldNote(body._rawText))))) continue;
+    const cursor = body.querySelector(':scope > .msg-cursor');
+    body.replaceChildren(buildFragment(body, body._rawText, body._sessionId, false, body._remoteImage, {}));
+    body._finish?.(body);
+    if (cursor) body.append(cursor);
+  }
+});
 
 // A reply that is still streaming used to be parsed, sanitized, highlighted and laid out again from its first word on every
 // repaint, so each repaint cost more than the last. Here the blocks that are finished (every top-level block that another block
@@ -94,7 +137,7 @@ function renderLiveIncrementally(body, text, sessionId) {
   if (!intact) { body.replaceChildren(); state = body._live = { raw: '', nodes: [], tail: [], counts: {} }; }
   const rest = text.slice(state.raw.length);
   let tokens;
-  try { tokens = marked.lexer(rest, { gfm: true, breaks: false }); } catch { body._live = null; return false; }
+  try { tokens = readingLive(rest, () => marked.lexer(rest, { gfm: true, breaks: false })); } catch { body._live = null; return false; }
   const last = tokens.findLastIndex(token => token.type !== 'space');
   let committed = tokens.slice(0, Math.max(0, last)).map(token => token.raw).join('');
   // A tail that starts indented may still join the block before it (a list item's second paragraph): leave it all to the tail.
@@ -102,7 +145,7 @@ function renderLiveIncrementally(body, text, sessionId) {
   for (const node of state.tail) node.remove();
   state.tail = [];
   if (committed) {
-    const nodes = [...buildFragment(body, committed, sessionId, true, null, state.counts).childNodes];
+    const nodes = [...buildFragment(body, committed, sessionId, true, null, state.counts, true).childNodes];
     body.append(...nodes);
     state.nodes.push(...nodes); state.raw += committed;
   }
@@ -115,8 +158,10 @@ function renderLiveIncrementally(body, text, sessionId) {
   return true;
 }
 
-function buildFragment(body, text, sessionId, live, remoteImage, counts) {
-  const fragment = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: false }), {
+// `ended`: a finished part of a reply that is still streaming; the part after it is what is being written.
+function buildFragment(body, text, sessionId, live, remoteImage, counts, ended = false) {
+  const writing = live && !ended;
+  const fragment = DOMPurify.sanitize(readingLive(writing ? text : null, () => marked.parse(text, { gfm: true, breaks: false })), {
     ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ['href', 'src', 'alt', 'class', 'type', 'checked', 'disabled', 'start'],
     RETURN_DOM_FRAGMENT: true,
   });
@@ -125,12 +170,19 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
     node.removeAttribute('class');
     if (language) node.classList.add(language);
   }
+  if (mediaFeatures().maths && (mayHoldMath(text) || writing)) mountMath(fragment, body, { openFence: writing && openFenceAtEnd(text) });
+  if (mediaFeatures().notes && !body._finish) mountNotes(fragment, { live: writing });
+  if (fragment.querySelector('.chat-note, .chat-math.is-block')) body.classList.add('has-blocks');
   for (const input of fragment.querySelectorAll('input')) {
     input.type = 'checkbox'; input.disabled = true;
   }
   // Pictures, video and audio a reply links show in the message (the media
   // viewer, 2026-11-07). Their nodes survive re-paints while a reply streams.
   const reuse = body._media ??= new Map(), used = new Set();
+  // A reply from Kairos laid out like a document (host feature chat_reply_media, mediaReply.js). Only bodies with a
+  // chat behind them: the person's own messages are plain text, their attachments keep today's cards.
+  const asDocument = !!(sessionId && mediaFeatures().reply_media);
+  body.classList.toggle('mr-reply', asDocument);
   for (const node of fragment.querySelectorAll('a, img')) {
     const url = node.getAttribute(node.tagName === 'IMG' ? 'src' : 'href') || '';
     const label = node.tagName === 'IMG' ? node.getAttribute('alt') : node.textContent;
@@ -140,7 +192,11 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
       catch { filename = 'Generated file'; }
       const kind = mediaKind(filename);
       const item = { kind, name: filename, url, sessionId, src: isInlineMedia(kind) ? contentURL(sessionId, url) : '' };
-      node.replaceWith(isInlineMedia(kind) ? inlineMedia(item, reuse, used) : fileCard(item, label, { openInPane: openArtifact }));
+      const shown = asDocument && replyMediaNode(item, label, { reuse, used, inline: linkIsInline(node), openInPane: openArtifact });
+      if (shown) {
+        node.replaceWith(shown);
+        if (item.kind === 'image' && shown.classList.contains('mr-picture')) shown.after(...copiesAfter(item).map(copy => replyMediaNode(copy, copy.name, { reuse, used })));
+      } else node.replaceWith(isInlineMedia(kind) ? inlineMedia(item, reuse, used) : fileCard(item, label, { openInPane: openArtifact }));
     } else if (node.tagName === 'A' && VIDEO_URL.test(url) && sessionId) {
       const videoId = url.match(VIDEO_URL)[1];
       const title = (label || 'Video').replace(/^Video:\s*/, '');
@@ -152,6 +208,8 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
       } });
       action.disabled = true;
       const card = el('div', { class: 'artifact-card video-card-link', style: 'flex-wrap:wrap;max-width:100%;overflow:hidden' }, [info, action]);
+      asDeliverable(card, () => videoCard({ videoId, title, studio: enabled => document.dispatchEvent(new CustomEvent('jarvis:navigate', {
+        detail: { tab: enabled ? 'studio' : 'tool-store', videoId, category: 'Tabs', query: 'Studio' } })) }));
       Promise.all([api(`/api/videos/${videoId}`), api('/api/system/custom-tabs')]).then(async ([p, tabs]) => {
         action.dataset.enabled = String(tabs.some(t => t.id === 'studio'));
         action.textContent = action.dataset.enabled === 'true' ? 'Open in Studio' : 'Turn on Studio';
@@ -182,6 +240,7 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
         el('span', { class: 'artifact-arrow', text: '↗', 'aria-hidden': 'true' }),
       ]);
       api(`/api/designs/${designId}`).then(d => { detail.textContent = `${d.title} · ${d.boards ? Object.keys(d.boards).length : 0} boards · Open`; }).catch(() => { detail.textContent = 'Design · no longer available'; });
+      asDeliverable(card, () => designCard({ designId, title, open: opener => openDesignTab(sessionId, designId, opener) }));
       node.replaceWith(card);
     } else if (node.tagName === 'A' && MAKE_URL.test(url) && sessionId) {
       // A make (an app, document, diagram or code, core/chat_makes.py) opens in the Makes pane beside the chat.
@@ -196,8 +255,9 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
         // The make's stored title (a link may carry none, as a remix's first reply does).
         if (m.title) { card.querySelector('.artifact-info strong').textContent = m.title; card.setAttribute('aria-label', `Open ${m.title}`); }
         icon.textContent = (MAKE_BADGES[m.type] || 'Make').slice(0, 4).toUpperCase();
-        detail.textContent = `${MAKE_BADGES[m.type] || 'Make'} · v${m.latest} · Open beside the chat`;
+        detail.textContent = `${MAKE_BADGES[m.type] || 'Make'} · ${revisionName(deliverableKind(m.type), m.latest)} · Open beside the chat`;
       }).catch(() => { detail.textContent = 'No longer available'; });
+      asDeliverable(card, () => makeCard({ sessionId, makeId: url.match(MAKE_URL)[1], title, open: opener => openArtifact(sessionId, url, title, opener) }));
       node.replaceWith(card);
     } else if (node.tagName === 'IMG' && remoteImage && /^https?:\/\//i.test(url)) {
       node.replaceWith(remoteImage(url, label || ''));
@@ -229,8 +289,9 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
   }
   if (used.size || reuse.size) {
     for (const key of [...reuse.keys()]) if (!used.has(key)) reuse.delete(key);
+    if (asDocument) arrangeReply(fragment, body._mediaGroups ??= new Map());
     arrangeMedia(fragment, body._mediaStacks ??= new Map());
-    addSourceCards(fragment);
+    if (!asDocument) addSourceCards(fragment);
   }
   formBlocks(body, fragment, live, counts);
   return fragment;
@@ -240,13 +301,12 @@ function buildFragment(body, text, sessionId, live, remoteImage, counts) {
 // Design pane (chatDesignPane.js, retired) and the Documents pane's tab strip. What is open is a list of makes; a picker in the header
 // switches between them, and the rest of the header (Preview/Code, the version stepper, Copy, Download/Export, Maximize, Full screen,
 // Close) belongs to the make that is showing. Each make keeps its own live DOM while another shows, so switching never rebuilds a design
-// canvas or a file renderer. makesPane.js draws the shared header; the saved state keeps its old key (jarvis:artifact-pane).
+// canvas or a file renderer. makesPane.js draws the shared header; what is open is kept per account (makesPaneStore.js).
 let viewer = null;
 let nextTabId = 0;
 let restored = false;
 let restoring = false;
 let context = { sessionId: null, sessions: [] };
-const STORAGE_KEY = 'jarvis:artifact-pane';
 const MAX_MAKES = 20;
 const titleFor = id => context.sessions.find(session => session.id === id)?.title || 'another chat';
 const goToChat = id => import('./views/chat.js').then(module => module.openSessionById(id));
@@ -262,17 +322,15 @@ const isDraftUrl = url => typeof url === 'string' && url.startsWith('draft:');
 // they are read as they were and the pane shows, as it always did.
 function savePane() {
   if (!restored || restoring) return;
-  try {
-    // A draft (a make still being written, makesDraft.js) is never saved: the pane comes back to what it showed before it.
-    const kept = (viewer?.tabs || []).filter(tab => !tab.draft);
-    const shown = viewer?.active?.draft ? viewer.active.draft.previous : viewer?.active;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, tabs: kept.slice(0, MAX_MAKES).map(tab => ({
-      sessionId: tab.sessionId, url: tab.url, name: tab.name,
-      comments: tab.foreign.comments, note: tab.foreign.note, queued: tab.foreign.queued,
-    })), active: Math.max(0, kept.indexOf(shown)), maximized: !!viewer?.maximized,
-      // A pane open only for a draft is saved as it was before: closed (review L5).
-      open: viewer ? viewer.wanted !== false && !viewer.draftOpened : false }));
-  } catch { /* Device storage is optional. */ }
+  // A draft (a make still being written, makesDraft.js) is never saved: the pane comes back to what it showed before it.
+  const kept = (viewer?.tabs || []).filter(tab => !tab.draft);
+  const shown = viewer?.active?.draft ? viewer.active.draft.previous : viewer?.active;
+  writePane({ v: 2, tabs: kept.slice(0, MAX_MAKES).map(tab => ({
+    sessionId: tab.sessionId, url: tab.url, name: tab.name,
+    comments: tab.foreign.comments, note: tab.foreign.note, queued: tab.foreign.queued,
+  })), active: Math.max(0, kept.indexOf(shown)), maximized: !!viewer?.maximized,
+    // A pane open only for a draft is saved as it was before: closed (review L5).
+    open: viewer ? viewer.wanted !== false && !viewer.draftOpened : false });
 }
 
 export function setArtifactContext(sessionId, sessions = context.sessions) {
@@ -350,8 +408,7 @@ export async function mountArtifactPane(host) {
     restored = true;
     restoring = true;
     try {
-      let saved;
-      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { /* Invalid or disabled storage. */ }
+      const saved = readPane();
       const tabs = Array.isArray(saved?.tabs) ? saved.tabs.slice(0, MAX_MAKES).filter(tab => typeof tab?.sessionId === 'string' && typeof tab.name === 'string' && typeof tab.url === 'string' && tab.url.length <= 500 && ARTIFACT_URL.test(tab.url)) : [];
       if (tabs.length && !viewer) {
         // A pane that was closed when the app closed is built parked: it never slides in and out.
@@ -454,7 +511,7 @@ async function openMakesPicker(anchor) {
     designs.forEach((design, seq) => mine.push({ sessionId: origin, url: `/designs/${design.id}`, name: design.title || 'Design', badge: 'Design',
       hint: `${typeof design.boards === 'number' ? design.boards : Object.keys(design.boards || {}).length} boards`, time: design.updated || design.created || 0, seq }));
     makes.forEach((make, seq) => mine.push({ sessionId: origin, url: `/makes/${make.id}`, name: make.title || 'Make', badge: MAKE_BADGES[make.type] || 'Make',
-      hint: `v${make.latest}`, time: make.updated || make.created || 0, seq: 500 + seq }));
+      hint: revisionName(deliverableKind(make.type), make.latest), time: make.updated || make.created || 0, seq: 500 + seq }));
     local.filter(file => file.exists).forEach((file, seq) => mine.push({ sessionId: origin, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', time: linkedAt.get(file.url) ?? file.created_at ?? 0, seq: 1000 + seq }));
     for (const tab of current.tabs) if (tab.sessionId === origin && !mine.some(entry => entry.url === tab.url)) {
       mine.push({ sessionId: origin, url: tab.url, name: tab.name, badge: tab.badge.textContent, hint: '', time: tab.openedAt, seq: 5000 });
@@ -491,8 +548,25 @@ export function closeArtifact() {
   savePane(); changedMakes();
 }
 
+// A hidden app lets go of its running frame and shows its picture; it comes back when it is shown again (host feature
+// makes_evict_hidden, makesEvictModel.js). Documents, code and designs are cheap and stay.
+function evictHidden(current) {
+  if (!evictOn()) return;
+  const rows = current.tabs.map(tab => ({ id: tab, expensive: isMake(tab) && tab.make?.meta?.type === 'app', active: tab === current.active, evicted: !!tab.evicted, shownAt: tab.shownAt || 0 }));
+  for (const tab of evictions(rows, Date.now())) {
+    const meta = tab.make?.meta;
+    if (!meta) continue;
+    const version = tab.make.shown || meta.latest;
+    tab.make.dispose?.(); tab.make = null; tab.ready = null; tab.evicted = true;
+    const picture = el('img', { class: 'makes-evicted', alt: `${tab.name} (paused)`, src: thumbFor(meta.id, version) });
+    picture.onerror = () => picture.remove();
+    tab.content.replaceChildren(picture);
+  }
+}
 function activateTab(current, active, focus = false) {
-  current.active = active;
+  current.active = active; active.shownAt = Date.now();
+  if (active.evicted) { active.evicted = false; active.ready = null; }
+  setTimeout(() => evictHidden(current), 31_000);
   for (const tab of current.tabs) {
     const selected = tab === active;
     tab.container.hidden = !selected;
@@ -507,6 +581,58 @@ function activateTab(current, active, focus = false) {
   savePane();
 }
 
+let sideOn = false;
+const askSideCard = () => sideCardOn().then(on => { if (on && !sideOn) { sideOn = true; if (viewer) syncControls(viewer); } }).catch(() => {});
+askSideCard();
+function sideCard(current, tab, version, design) {
+  if (!sideOn) askSideCard();   // the first check may have failed
+  // A design keeps its own header; with one layer selected on its canvas, the box says that only that layer changes.
+  const layer = design && !tab.code && context.sessionId === tab.sessionId ? tab.design?.layer() : null;
+  const meta = !tab || design ? null : isMake(tab) && tab.make?.shown ? tab.make.meta : null;
+  current.panel.classList.toggle('is-sided', sideOn && !!meta);
+  if (!sideOn || !(meta || layer)) { tab?.partPick?.read(false); current.side?.update(null); current.controls.setSided(null); return null; }
+  current.side ||= mountSideCard({ foot: current.panel,
+    sendChange: async ({ words, scope, make }) => {
+      const tab = make.tab;
+      const composer = reviewComposer();
+      if (!composer || composer.sessionId() !== tab.sessionId) { toast('Open its chat to ask for a change.'); return false; }
+      const own = make.item || { kind: 'make_change', make_id: make.id, version: make.n, ...(scope ? { scope } : {}), label: make.name || 'This make' };
+      const nothingWritten = isEmptyBut(composer, own);   // read before this change's own chip joins
+      if (!composer.add(own)) return false;
+      const box = document.getElementById('chat-input');
+      if (!box) return false;
+      // A message being written is the person's: the change joins it and they press Send. With none, this Send is the send.
+      const draft = box.value.trimEnd();
+      box.value = draft ? `${draft}\n\n${words}` : words;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      if (nothingWritten) composer.send();
+      else { box.focus(); toast('The change is in your message. Press Send when it is ready.'); }
+      return true;
+    } });
+  if (!meta) {
+    current.controls.setSided(null);
+    current.side.update({ tab, item: layer, boxOnly: true, kind: 'design', type: 'design', name: tab.name }, { layer: layer.element_ids[0], board: layer.board });
+    return null;
+  }
+  const kind = deliverableKind(meta.type), shown = tab.make.shown;
+  kindOver(tab, meta.type);
+  current.controls.setSided({ app: meta.type === 'app' ? revisionName(kind, shown) : null, width: tab.width || 'desktop' });
+  // One part of a document: only of the version a change would start from, as a page (not its source), beside its own chat.
+  if (kind === 'document') tab.partPick ||= mountPartPick(tab.content, () => { if (viewer?.active === tab) syncControls(viewer); });
+  const pick = kind === 'code' ? { version: shown, latest: meta.latest } : kind === 'document' ? tab.partPick.read(shown === meta.latest
+    && tab.content.views?.mode === 'preview' && context.sessionId === tab.sessionId && !makesPhoneOn()) : {};
+  const label = current.side.update({ tab, id: meta.id, type: meta.type, kind, name: meta.title, n: shown, latest: meta.latest,
+    text: tab.content.copyText?.(), download: tab.download, onSource: kind === 'document' && tab.content.views?.mode === 'preview' && tab.content.views.can.code ? () => setView(current, tab, 'code') : null, sent: () => tab.partPick?.clear() }, pick);
+  return version && { ...version, label };   // one version: no step control, but it can be asked for a change
+}
+/** The message that made the make on show: brought into view, in its own chat. */
+function goToMakesMessage(current) {
+  const tab = current.active, id = tab?.make?.meta?.id;
+  const found = id && document.querySelector(`[data-make="${id}"]`)?.closest('.msg');
+  if (found) { found.scrollIntoView({ block: 'center' }); return; }
+  toast(tab?.sessionId === context.sessionId ? 'That message is further up. Scroll up to load it.' : 'It was made in another chat.');
+}
+
 // The shared header shows what the make that is showing can do: Preview/Code, a version stepper, Copy, Download or Export.
 function syncControls(current) {
   const tab = current.active;
@@ -515,12 +641,15 @@ function syncControls(current) {
   current.panel.dataset.count = String(current.tabs.length);
   controls.setTabs(current.tabs.map(each => ({ id: each.container.id.replace(/-panel$/, ''), panelId: each.container.id, name: each.name,
     badge: each.badge.textContent, active: each === current.active })));
-  if (!tab) { current.phone.set({ share: false }); return; }
+  if (!tab) { sideCard(current, null); current.phone.set({ share: false }); return; }
   const design = isDesign(tab);
   const view = design ? (tab.design ? (tab.code ? 'code' : 'preview') : null) : tab.content.views?.mode || null;
   const version = design ? designVersion(tab) : isMake(tab) ? tab.make?.version() || null : fileVersion(tab);
   controls.setView(view);
-  controls.setVersion(version);
+  // The Makes side card as drawn (host feature makes_side_card): "r3 of 3", the kind and name, Go to the message, a scoped change box.
+  const sided = sideCard(current, tab, version, design);
+  if (sideOn && isMake(tab) && tab.make?.meta?.type === 'document' && view === 'preview') controls.setView(null);   // its board has no second row
+  controls.setVersion(sided || version);
   controls.setCopy(design ? !!tab.design : !!tab.content.copyText);
   controls.setDownload(design ? (tab.design ? 'export' : null) : tab.download || null);
   // A phone's floating pills (makesPane.js createMakesPhoneBar) show the same make.
@@ -628,6 +757,9 @@ function renderMakeTab(tab) {
   return make.ready;
 }
 
+/** Whether the chat's prompt holds nothing of the person's: no words, no picture or file, and no chip but the change's own. */
+const isEmptyBut = (composer, own) => composer.empty() && onlyOwnChip(composer.getSelected(), own);
+
 // "Try fixing": the app's error goes to its chat as a make_error reference. The server re-reads the make and fences the
 // error text (it came from the app's page) before the model sees it (core/chat_makes.py resolve_reference). Beside its own
 // chat it goes through the composer, so it shows like any message; a draft the person was typing is never sent with it.
@@ -635,14 +767,15 @@ async function fixMakeError(tab, { make, version, error }) {
   const reference = { kind: 'make_error', make_id: make.id, version, error: error.slice(0, 4000), label: `${make.title} v${version}` };
   const composer = reviewComposer();
   if (composer && composer.sessionId() === tab.sessionId && context.sessionId === tab.sessionId) {
+    const nothingWritten = isEmptyBut(composer, reference);
     if (!composer.add(reference)) return false;
     const input = document.getElementById('chat-input');
-    if (input && input.value.trim()) {
+    if (!nothingWritten) {
       toast('The error is in your message. Press Send when it is ready.');
       return true;
     }
     if (input) { input.value = 'This app hit an error. Please fix it.'; input.dispatchEvent(new Event('input', { bubbles: true })); }
-    document.getElementById('chat-send')?.click();
+    composer.send();
     return true;
   }
   const { startTurn, getInFlight } = await import('./chatStream.js');
@@ -697,6 +830,7 @@ async function renderDesignTab(tab) {
   let local = null;
   const ownChat = () => { const c = reviewComposer(); return c && c.sessionId() === tab.sessionId ? c : null; };
   const toComposer = (item, previous) => {
+    if (viewer?.active === tab) syncControls(viewer);   // the change box names the layer (sideCard)
     const main = ownChat();
     if (main) { if (item) main.add(item, previous); return; }
     local.setSelection(item, previous);
@@ -984,6 +1118,9 @@ function createViewer(host, sessionId, opener, { parked = false, design = false 
     onMaximize: () => current.layout?.setMaximized(!current.layout.isMaximized()),
     onFullscreen: () => current.fullscreen.toggle(),
     onClose: () => hideArtifact(),
+    onMessage: () => goToMakesMessage(current),
+    onRun: () => { const tab = current.active; if (!tab?.make) return; if (tab.content.views?.mode === 'code') setView(current, tab, 'preview'); tab.make.run?.(); },
+    onWidth: width => { const tab = current.active; if (!tab) return; tab.width = width; tab.content.classList.toggle('is-phone-width', width === 'phone'); },
     onTab: index => { const tab = current.tabs[index]; if (tab && tab !== current.active) activateTab(current, tab); else if (tab) syncControls(current); },
     onTabClose: index => { const tab = current.tabs[index]; if (tab) closeTab(current, tab); },
   });

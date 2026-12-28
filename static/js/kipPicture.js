@@ -115,7 +115,7 @@ export function mountKipPicture(host, { make, kip, write, request, onSaved, name
     if (disposed) return;
     const framing = art ? framingNow() : null;
     const hadFocus = root.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : '';
-    const input = make('input', { type: 'file', class: 'kp-pic-file', accept: PICTURE_TYPES.join(','), 'aria-label': 'Choose a picture for Kip', hidden: true, tabindex: '-1', 'data-control': 'file' });
+    const input = make('input', { type: 'file', class: 'kp-pic-file', accept: PICTURE_TYPES.join(','), 'aria-label': `Choose a picture for ${name()}`, hidden: true, tabindex: '-1', 'data-control': 'file' });
     input.addEventListener('change', () => { const file = input.files?.[0]; input.value = ''; if (file) upload(file); });
     const parts = [];
     if (!art) parts.push(panelNote('Loading'));

@@ -13,6 +13,7 @@ Nothing here blocks a change; a board that cannot be rendered (no desktop app co
 """
 from __future__ import annotations
 
+import asyncio
 import io
 from typing import Optional
 
@@ -39,10 +40,14 @@ AGAIN = ("LOOK at the picture: did that fix it, and what is the weakest part of 
 UNSEEN = ("No picture: {why} You have not seen this board, so read design_outline closely for overlaps and "
           "overflow, and say in your reply that you could not check it as an image.")
 
+BLIND = UNSEEN.format(why="this model does not read images.")
+BLIND_AGAIN = ("No picture: this model does not read images, so go by what was measured and design_outline, and do not judge "
+               "how it looks. Write no text between tool calls; your only reply is the link and one line.")
+
 
 def _png(image) -> bytes:
     out = io.BytesIO()
-    image.save(out, "PNG", optimize=True)
+    image.save(out, "PNG")  # the same pixels as optimize=True, 8% larger and four times faster: a model waits for it
     return out.getvalue()
 
 
@@ -162,28 +167,33 @@ async def see(design_id: str, slug: str, info: dict) -> tuple[list[bytes], str, 
     """(pictures, what they are, measured notes) for one board; ([], why not, []) when it cannot be rendered."""
     from core import design_render_bridge as bridge
     try:
-        png = await bridge.render(design_id, slug, "png")
+        png, layout = await bridge.look(design_id, slug)
     except bridge.Unavailable as error:
         return [], UNSEEN.format(why=str(error)), []
     except Exception as error:
         return [], UNSEEN.format(why=f"the board could not be rendered ({error})."), []
     try:
-        notes = measured(await bridge.layout(design_id, slug), info)
+        notes = measured(layout, info) if layout else []
     except Exception:
         notes = []
-    images, what = cut(png, info)
+    images, what = await asyncio.to_thread(cut, png, info)  # up to a second for a tall page: every chat waited for it
     return images, what, notes
 
 
 async def zoom(design_id: str, slug: str, element_id: str) -> Optional[bytes]:
     """One element and a little of what surrounds it, at twice the size."""
-    from PIL import Image
     from core import design_render_bridge as bridge
     layout = await bridge.layout(design_id, slug)
     entry = next((e for e in layout.get("elements") or [] if e.get("id") == element_id), None)
     if not entry or entry.get("w", 0) < 1 or entry.get("h", 0) < 1:
         return None
-    image = Image.open(io.BytesIO(await bridge.render(design_id, slug, "png", scale=2))).convert("RGB")
+    raw = await bridge.render(design_id, slug, "png", scale=2)
+    return await asyncio.to_thread(_close, raw, entry)
+
+
+def _close(raw: bytes, entry: dict) -> Optional[bytes]:
+    from PIL import Image
+    image = Image.open(io.BytesIO(raw)).convert("RGB")
     pad = 48
     box = (max(0, int((entry["x"] - pad) * 2)), max(0, int((entry["y"] - pad) * 2)),
            min(image.width, int((entry["x"] + entry["w"] + pad) * 2)),

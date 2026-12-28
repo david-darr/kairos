@@ -61,6 +61,19 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     assert.match(M.memoryState({ memory_enabled: false }).text, /Memory is off/);
     assert.equal(M.memoryState({ memory_enabled: true, upkeep: false }).kind, 'manual');
     assert.equal(M.memoryState({ memory_enabled: true, upkeep: true, model_available: false }).kind, 'no-model');
+    const waits = M.memoryState({ memory_enabled: true, upkeep: true, model_available: false, waits_for_key: 'Work key' });
+    assert.match(waits.text, /only Work key, an API key.*costs money.*Until then the newest are kept/);
+    const kept = name => Number(new RegExp(`${name}\\b[^=\\n]*= (?:[^\\n]*, )??(\\d+)`).exec(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'services', 'bot_memory_capture.py'), 'utf8'))[1]);
+    assert.ok(waits.text.includes(`${kept('KEPT_TURNS')} turns in each of ${kept('MAX_THREADS')} chats, and ${kept('MAX_RUN_THREADS')} runs`), 'the numbers are the ones the server keeps');
+    assert.match(waits.text, /notes from work that ran by itself wait/, 'what the person typed on that key does not wait');
+    assert.match(waits.text, /Pick a model for this bot/);
+    assert.doesNotMatch(waits.text, /allow/i, 'a key is allowed on a waiting routine or card, never here: name only what is there');
+    // The line on the Memory page itself (botsSectionMemory.js), from its overview: only while something waits.
+    assert.equal(M.waitingLine({ settings: { enabled: true, upkeep: true }, maintenance: { waits_for_key: 'Work key' } }), waits.text);
+    for (const [settings, key] of [[{ enabled: true, upkeep: true }, null], [{ enabled: true, upkeep: false }, 'Work key'], [{ enabled: false, upkeep: true }, 'Work key']]) {
+      assert.equal(M.waitingLine({ settings, maintenance: { waits_for_key: key } }), '');
+    }
+    assert.equal(M.waitingLine(null), '');
     assert.equal(M.memoryState({ memory_enabled: true, upkeep: true, model_available: true }).text, '');
     assert.equal(M.memoryState(null).kind, 'unknown');
     assert.equal(M.pendingLine({ pending_threads: 2, pending_turns: 5 }), '2 chats waiting to be noticed (5 exchanges).');

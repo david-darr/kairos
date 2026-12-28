@@ -11,7 +11,7 @@
 // Create succeeds; Escape on a typed draft asks before throwing it away, and on a phone the
 // Advanced dialog fills the screen (same rules as the older creation dialog).
 import { api, el, toast, confirmDialog, openPanelDialog, customSelect, clearSharedReads } from './api.js';
-import { lookPicker } from './botsLookPicker.js';
+import { previewButton } from './botsLookDialog.js';
 import { agentModelPicker } from './agentModelPicker.js';
 import { Card, SwitchRow, Segmented, Button, IconButton, loadBotsCss, isAdvanced } from './botsUi.js';
 import { icon } from './botsIcons.js';
@@ -26,8 +26,10 @@ const go = detail => announce('jarvis:navigate', detail);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 async function send(path, method, body) {
-  const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-  clearSharedReads();
+  let res;
+  try { res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  catch { return { ok: false, status: 0, data: null }; }   // no connection: each caller says its own words, and its button works again
+  finally { clearSharedReads(); }
   let data = null;
   try { data = await res.json(); } catch { /* an empty body */ }
   return { ok: res.ok, status: res.status, data };
@@ -95,15 +97,17 @@ function colorSwatches(ctx) {
 async function loadBundle({ advanced, defaultsMode }) {
   const read = (path, fallback) => api(path).catch(() => fallback);
   const [defaults, agents, presets, models, channels, integrations] = await Promise.all([
-    read('/api/agents/defaults', { defaults: {}, model_selection: null, suggested_name: '' }),
+    read('/api/agents/defaults', defaultsMode ? null : { defaults: {}, model_selection: null, suggested_name: '' }),
     read('/api/agents', []), defaultsMode ? [] : read('/api/agents/presets', []),
-    advanced && !defaultsMode ? read('/api/models', []) : [], advanced && !defaultsMode ? read('/api/channels', []) : [],
+    !defaultsMode ? read('/api/models', []) : [], advanced && !defaultsMode ? read('/api/channels', []) : [],
     advanced ? read('/api/integrations', []) : [],
   ]);
   return { defaults, taken: agents.map(a => a.name), presets, models, channels, integrations: integrations.filter(i => i.kind === 'mcp_server') };
 }
 
 export async function openNewBot({ gallery = false, ready = null, preset = null } = {}) {
+  // 2.4.0 as drawn (bots_redesign): making a bot is a page, "New bot", in its own window tab.
+  if (document.documentElement?.classList?.contains('bots-v24')) return openMakePage({ gallery, ready, preset });
   if (gallery) {
     const { openReadyGallery } = await import('./botsGallery.js');
     return openReadyGallery({ onAdd: persona => openNewBot({ ready: persona }) });
@@ -111,11 +115,18 @@ export async function openNewBot({ gallery = false, ready = null, preset = null 
   const advanced = isAdvanced() || !!ready || !!preset;
   return openBotDialog({ advanced, ready, preset, mode: 'create' });
 }
-export const openBotDefaults = () => openBotDialog({ advanced: true, mode: 'defaults' });
+export const openBotDefaults = () => (document.documentElement?.classList?.contains('bots-v24') ? openMakePage({}, 'botsMakeDefaults') : openBotDialog({ advanced: true, mode: 'defaults' }));
+async function openMakePage(start, tab = 'botsMake') {
+  const { startMakePage } = await import('./botsMakePage.js');
+  startMakePage(start);
+  go({ tab });
+}
 
 async function openBotDialog({ advanced, ready = null, preset = null, mode = 'create', carry = null }) {
   const defaultsMode = mode === 'defaults';
   const [bundle] = await Promise.all([loadBundle({ advanced, defaultsMode }), loadBotsCss(CSS)]);
+  // A save replaces every saved default, so the dialog never opens on empty fields.
+  if (!bundle.defaults) throw new Error('New bot defaults could not load. Try again in a moment.');
   const suggested = M.freeName(bundle.defaults.suggested_name || 'Juniper', bundle.taken);
   let draft = M.draftFromDefaults(bundle.defaults.defaults || {}, { suggestedName: defaultsMode ? '' : suggested });
   if (ready) draft = M.applyReady(draft, ready);
@@ -140,7 +151,7 @@ async function openBotDialog({ advanced, ready = null, preset = null, mode = 'cr
   const sections = advancedNow ? buildAdvanced(ctx, { defaultsMode, openGallery }) : buildSimple(ctx);
   const body = advancedNow ? advancedBody(sections, defaultsMode) : sections.root;
   if (!advancedNow) {
-    extra.push(Button({ label: 'More options', onClick: () => { dialogSwitch(); } }));
+    extra.push(Button({ label: 'Advanced settings', onClick: () => { dialogSwitch(); } }));
   }
   if (defaultsMode) {
     extra.push(Button({ label: 'Clear defaults', variant: 'danger', onClick: async () => {
@@ -151,14 +162,14 @@ async function openBotDialog({ advanced, ready = null, preset = null, mode = 'cr
     } }));
   }
   const footer = el('div', { class: 'bots-dialog-footer' }, [message, ...extra, cancel, submit]);
-  const title = defaultsMode ? 'New-bot defaults' : 'New bot';
+  const title = defaultsMode ? 'New-bot defaults' : 'Create bot';
   const dialog = openPanelDialog({ title, body, footer, className: `bots-dialog bots-create-dialog${advancedNow ? ' advanced' : ' simple'}`,
     initialFocus: ctx.initialFocus, onClose: () => { document.removeEventListener('keydown', escapeDraft, true); sections.dispose?.(); } });
 
   // The shared panel closes on Escape; intercept first so a typed draft is not lost, and so a
   // focused text field (whose own Escape handler stops the event) still lets a clean dialog close.
   function escapeDraft(event) {
-    if (event.key !== 'Escape' || !dialog.panel.isConnected || busy || document.querySelector('.confirm-panel')) return;
+    if (event.target.closest?.('.kb-look') || event.key !== 'Escape' || !dialog.panel.isConnected || busy || document.querySelector('.confirm-panel')) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (!dirty) { dialog.close(); return; }
     confirmDialog({ title: 'Discard this draft?', message: defaultsMode ? 'Nothing has been saved yet.' : 'Nothing has been created yet.', confirmLabel: 'Discard draft' })
@@ -214,24 +225,22 @@ async function openBotDialog({ advanced, ready = null, preset = null, mode = 'cr
 
 // -- Simple -----------------------------------------------------------------------------------
 
-// The Simple dialog is the mock's "Make a bot" board: the live preview with the name and job under
-// it on the left; the name and job fields and the look controls on the right. Every look pick lands
-// in the draft as the spec the backend validates (M.look keeps colour, shape and accessory to its lists).
+// Stage appearance edits separately. Only Save look updates the creation draft.
 function buildSimple(ctx) {
-  const picker = lookPicker(ctx.draft.avatar, spec => { ctx.draft.avatar = M.lookOf(spec); ctx.touch(); }, { caption: true });
-  const caption = () => picker.setCaption(squashText(ctx.draft.name), String(ctx.draft.role || '').trim());
-  ctx.syncs.push(() => { picker.set(ctx.draft.avatar); caption(); });
-  const fields = Card({ children: [textField(ctx, { title: 'Name', key: 'name', maxLength: M.LIMITS.name, placeholder: 'e.g. Juniper', autofocus: true }),
-    textField(ctx, { title: 'Job', hint: 'What is this bot for?', key: 'role', maxLength: M.LIMITS.role })] });
-  const root = el('div', { class: 'bots-create-simple' }, [
-    picker.preview,
-    el('div', { class: 'bots-create-simple-form' }, [fields, picker.controls,
-      el('p', { class: 'bots-hint', text: 'It starts with your saved defaults, and you can change anything later in its settings.' })]),
-  ]);
-  root.addEventListener('input', caption);
-  return { root };
+  const picker=previewButton(ctx.draft.avatar,spec=>{ctx.draft.avatar=M.lookOf(spec);ctx.touch();});
+  ctx.syncs.push(()=>picker.set(ctx.draft.avatar));
+  const model=agentModelPicker(ctx.bundle.models,ctx.draft.model,()=>{
+    ctx.draft.model=model.get();ctx.draft.modelTouched=true;ctx.touch();
+  });
+  const fields=Card({children:[
+    textField(ctx,{title:'Name',key:'name',maxLength:M.LIMITS.name,placeholder:'e.g. Juniper',autofocus:true}),
+    longField(ctx,{title:'What should this bot do?',key:'role',limit:M.LIMITS.role,rows:3}),
+  ]});
+  const root=el('div',{class:'bots-create-simple'},[picker.root,
+    el('div',{class:'bots-create-simple-form'},[fields, Card({label:'Model',children:[model.root]})])]);
+  return {root};
 }
-const squashText = text => String(text ?? '').split(/\s+/).filter(Boolean).join(' ');
+
 
 // -- Advanced ---------------------------------------------------------------------------------
 
@@ -280,7 +289,7 @@ function buildAdvanced(ctx, { defaultsMode, openGallery }) {
   if (defaultsMode) identity.push(Card({ label: 'Colour', children: [el('div', { class: 'bots-row' }, [colorSwatches(ctx)])] }));
   else {
     // Built once, so a pick keeps its focus; a starting role or carried draft is laid in with set().
-    const picker = lookPicker(draft.avatar, spec => { draft.avatar = M.lookOf(spec); ctx.touch(); }, { size: 168 });
+    const picker = previewButton(draft.avatar, spec => { draft.avatar = M.lookOf(spec); ctx.touch(); }, { size: 168 });
     const holder = el('div', { class: 'bots-picker-host' }, [picker.root]);
     ctx.syncs.push(() => picker.set(draft.avatar));
     identity.push(Card({ label: 'Look', children: [holder] }));
@@ -295,7 +304,7 @@ function buildAdvanced(ctx, { defaultsMode, openGallery }) {
   // Model -------------------------------------------------------------------------------------
   if (!defaultsMode) {
     const picker = agentModelPicker(bundle.models, draft.model, () => { draft.model = picker.get(); draft.modelTouched = true; ctx.touch(); });
-    built.sections.model = section('model', 'Model', 'Left alone, the bot uses your first Claude connection.', [picker.root]);
+    built.sections.model = section('model', 'Model', 'Left alone, the bot uses your default model.', [picker.root]);
   }
 
   // Routines ----------------------------------------------------------------------------------

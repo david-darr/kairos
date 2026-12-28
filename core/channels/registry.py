@@ -48,7 +48,8 @@ def list_channels() -> list[dict]:
 async def send_to_channel(channel_id: str, text: str) -> bool:
     """Best-effort proactive delivery (task output, David's ask 2026-08-31).
     Returns False rather than raising on any failure/unknown channel — a
-    delivery miss shouldn't fail whatever produced the text."""
+    delivery miss shouldn't fail whatever produced the text. The one exception: email_send.Unconfirmed, a send that got no
+    answer and may have arrived, so that nobody sends it again."""
     if channel_id == "discord":
         return await discord_channel.send_direct_message(text)
     if channel_id.startswith("reach:"):

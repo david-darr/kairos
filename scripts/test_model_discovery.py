@@ -65,6 +65,15 @@ class DiscoveryTests(unittest.TestCase):
                     first = await model_discovery.list_for_endpoint({"id": "cli-1", "kind": "claude_cli"})
                     second = await model_discovery.list_for_endpoint({"id": "cli-1", "kind": "claude_cli"})
                 self.assertIn("claude-opus-5-5", [m["id"] for m in first])
+                # The provider's rows carry no effort levels; each keeps Kairos's own, so the effort control shows
+                # (David 2026-12-16). A known row also keeps its alias; an unlisted one ("claude-opus-5") gets the SDK's levels.
+                levels = [e["effort"] for e in model_catalog.list_models("claude_cli")[0]["supported_efforts"]]
+                rows = {m["id"]: m for m in first}
+                self.assertTrue(levels)
+                self.assertEqual([e["effort"] for e in rows["claude-opus-5-5"]["supported_efforts"]], levels)
+                self.assertEqual(rows["claude-opus-5-5"]["alias"], "opus")
+                self.assertEqual(rows["claude-opus-5-5"]["display_name"], "Opus 5.5")
+                self.assertEqual([e["effort"] for e in rows["claude-opus-5"]["supported_efforts"]], levels)
                 self.assertEqual(first, second)
                 self.assertEqual(len(seen), 2)  # pagination, then cache hit
                 self.assertNotIn("borrowed-token", json.dumps(first))

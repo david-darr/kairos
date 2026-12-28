@@ -54,7 +54,31 @@ def devices(user):
     return rows
 
 
-def activity():
+def _undo_states(rows, user):
+    """What became of each change with a receipt (host feature kip_activity_undo): can, undone or expired. A receipt
+    that is not this person's, or is gone, offers nothing. The line then says what changed, in the receipt's own words."""
+    from core import host_features
+    if not host_features.enabled("kip_activity_undo"):
+        return
+    from core import full_autonomy
+    from services import bot_automation_changes as changes
+    for row in rows:
+        if not row.get("undo"):
+            continue
+        try:
+            receipt = changes.store().get(row["undo"], user)
+        except changes.ChangeRefused:
+            row.pop("undo")
+            continue
+        state = "undone" if receipt["state"] == "undone" else "can" if receipt["undoable"] else "expired" if receipt["undo_expired"] else ""
+        if state:
+            because = full_autonomy.WHY.get(row.get("why") or "")
+            row.update(undo_state=state, text=(receipt.get("summary") or row["text"]) + (f" ({because})" if because else ""))
+        else:
+            row.pop("undo")
+
+
+def activity(user=None):
     """The last things Kip did, newest first: the ledger's counts (sorted, drafted, prepped, routines) and its last check."""
     from services import front_desk_watch as store
     rows = []
@@ -68,8 +92,17 @@ def activity():
     if isinstance(at, (int, float)) and at > 0:
         result = checks.get("last_result")
         rows.append({"at": at, "text": "Checked your day" + (f". {result}" if isinstance(result, str) and result and result != "NOTHING NEW" else ". Nothing new.")})
+    from services import kip_full_access
+    if kip_full_access.enabled():
+        # What Kip did with full access: chats read and prompted, settings and bots changed, connectors used.
+        rows.extend({"at": row["at"], "text": row.get("text") or "", "kind": "action", "outcome": row.get("outcome"),
+                     **{key: row[key] for key in ("why", "undo") if row.get(key)}}
+                    for row in kip_full_access.activity())
     rows.sort(key=lambda row: row["at"], reverse=True)
-    return rows[:ACTIVITY_LIMIT]
+    rows = rows[:ACTIVITY_LIMIT]
+    if user:
+        _undo_states(rows, user)
+    return rows
 
 
 def view(user):
@@ -82,4 +115,4 @@ def view(user):
             "quiet": _safely("quiet hours", lambda: quiet_hours(user), {"enabled": False, "start": "22:00", "end": "07:00"}),
             "devices": _safely("devices", lambda: devices(user), []),
             "daily": _safely("daily settings", proactive.settings, {}),
-            "activity": _safely("activity", activity, [])}
+            "activity": _safely("activity", lambda: activity(user), [])}

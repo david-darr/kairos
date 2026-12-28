@@ -315,7 +315,7 @@ class FrontDeskCase(unittest.TestCase):
         self.assertEqual(got.status_code, 200)
         self.assertEqual(got.json()["display_name"], "Your Kip")
         look = {"version": 4, "character": "ajar", "shape": "dome", "color": "#A9C9C2", "eyes": "wide", "glasses": "half",
-                "extra": "wings", "texture": "grain"}
+                "extra": "wings", "texture": "paper"}
         saved = web.post("/api/front-desk/companion", json={"look": look, "name": "  Pip  "})
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()

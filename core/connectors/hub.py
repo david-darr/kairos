@@ -20,7 +20,7 @@ from typing import Optional
 from core import attachments, events
 from core.channels import agent_routing, guest_chat
 from core.connectors import store
-from core.connectors.base import Connector, ConnectorError, Inbound
+from core.connectors.base import Connector, ConnectorError, Inbound, may_have_arrived
 
 logger = logging.getLogger(__name__)
 
@@ -204,12 +204,17 @@ class Hub:
         addressed = agent_routing.match_agent(text) if trusted else None
         if addressed:
             agent, rest = addressed
-            return await agent_routing.direct(agent, rest, f"conn:{record['id']}", adapter.label, ids)
+            # The owner's own words: alone with Kairos, and the one person let in, or the one it writes to.
+            owner = {sender for sender in record.get("allowed_senders") or [] if sender} == {inbound.sender} \
+                or inbound.sender == adapter.default_target
+            return await agent_routing.direct(agent, rest, f"conn:{record['id']}", adapter.label, ids,
+                                              theirs=bool(inbound.sender) and inbound.private and owner)
         from services import chat_service
         # A conversation named after its sender is a direct one: nobody else ever wrote there.
         shared = bool(record.get("was_open")) and inbound.conversation != inbound.sender
         session_id = guest_chat.person_chat(f"conn:{record['id']}:{inbound.conversation}", f"{record['name']} ({adapter.label})",
                                             record.get("model_endpoint_id"), others_could_write=shared)
+        from core import chat_archive; chat_archive.person_wrote(session_id)   # an archived chat comes back, as when they write in Kairos
         return await chat_service.send_message(session_id, text, ids)
 
     @staticmethod
@@ -224,23 +229,33 @@ class Hub:
 
     async def send_reply(self, adapter: Connector, conversation: str, reply: str) -> None:
         """Text in the platform's size limit; files Kairos generated are
-        uploaded where the platform allows it, else named."""
+        uploaded where the platform allows it, else named. An error on the way carries `part_gone` and `rest`, the pieces after it."""
+        gone = False
         from core.channels.discord_channel import _extract_generated_attachments
         text, paths = _extract_generated_attachments(reply)
         for path in paths:
             try:
                 if await adapter.send_file(conversation, path):
+                    gone = True
                     continue
             except Exception:
                 logger.exception("connector %s could not upload %s", adapter.record["name"], path)
             import os
             text += f"\n(Saved in Kairos: {os.path.basename(path)})"
-        for piece in chunk(text, adapter.message_limit):
-            await adapter.send(conversation, piece)
+        pieces = chunk(text, adapter.message_limit)
+        for at, piece in enumerate(pieces):
+            try:
+                await adapter.send(conversation, piece)
+            except Exception as e:
+                e.part_gone, e.rest = gone, "\n".join(pieces[at if not may_have_arrived(e) else at + 1:])
+                raise
+            gone = True
 
     async def deliver(self, connector_id: str, text: str) -> bool:
         """Task output and agent notifications to the connector's default
-        destination. False, never an exception, on any failure."""
+        destination. False, never an exception, on any failure. Only a send that got no answer raises (email_send.Unconfirmed):
+        it may have arrived, so whoever asked must not send it again. PartSent, a kind of it, says which pieces surely did not."""
+        from core.email_send import PartSent, Unconfirmed
         adapter = self.adapters.get(connector_id)
         from core.connectors import store as connector_store
         # Only this account's own connectors (Multi-Account group 6): the outbox sends as the row's account.
@@ -250,6 +265,16 @@ class Hub:
             await self.send_reply(adapter, adapter.default_target, text)
             return True
         except Exception as e:
+            gone, rest, unsure = getattr(e, "part_gone", False), getattr(e, "rest", ""), may_have_arrived(e)
+            if gone or unsure:
+                name = adapter.record["name"]
+                logger.warning("connector %s: a message, or a part of it, may have arrived: %s", name, type(e).__name__)
+                why = f"{name} gave no answer after it was given {'a part of ' if gone or rest else ''}the message, so it may have arrived."
+                if rest:
+                    raise PartSent(why if unsure else f"{name} took only the first part of the message: {e}", rest, unsure) from e
+                if isinstance(e, Unconfirmed):
+                    raise
+                raise Unconfirmed(why) from e
             logger.warning("connector %s: delivery failed: %s", adapter.record["name"], e)
             events.emit("connector.delivery_failed", f"{adapter.record['name']}: delivery failed: {e}", level="error")
             return False

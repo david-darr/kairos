@@ -30,8 +30,9 @@ PRE_BUNDLING_DRAFT_SHA256 = "9208f6c1ecd88727c39e4da118b643adda15ab4d6b9fcff5be2
 
 
 def tearDownModule():
-    from core import session_manager_store
+    from core import session_manager_store, store_writer
     session_manager_store.close()
+    store_writer.flush()    # an alert's row is written a moment later, and would make the folder again
     shutil.rmtree(environment)
 
 
@@ -53,7 +54,7 @@ import assert from 'node:assert/strict';
 const calls = [], stored = [], clicks = [], navigations = [];
 let phone = false;
 globalThis.matchMedia = () => ({matches: phone, addEventListener() {}, removeEventListener() {}});
-globalThis.window = {matchMedia: globalThis.matchMedia};
+globalThis.window = {matchMedia: globalThis.matchMedia, addEventListener() {}, removeEventListener() {}};
 globalThis.fetch = async (path, options) => {
   calls.push({path, body: JSON.parse(options.body)});
   return {ok: true, headers: {get: () => 'application/json'}, json: async () => ({id: 'builder-session'})};
@@ -368,6 +369,8 @@ class BuilderToolTests(unittest.TestCase):
         accept.assert_not_called()
 
     def test_actual_broker_prompts_in_auto_for_both_tools(self):
+        from core import host_features
+        from services import parked_steps
         from services.agent_service import agent_service
         bot = agent_service.create("Builder review fixture")
         self.addCleanup(agent_service.delete, bot["id"])
@@ -385,7 +388,19 @@ class BuilderToolTests(unittest.TestCase):
                         self.assertEqual((await future).behavior, "deny")
                         # Mobile viewers dismiss the same request (2026-10-15).
                         self.assertEqual(await asyncio.wait_for(queue.get(), 1), {"permission_closed": request["id"]})
-        asyncio.run(exercise())
+
+        async def at_full():
+            """With full_autonomy the bot's question waits in the Inbox instead of on a card, and nothing ran."""
+            for name in ("save_skill", "add_mcp_server"):
+                answer = await permissions.decide(surface=f"agent:{bot['id']}", tool=name, title=name, is_admin=True, force_prompt=True,
+                                                  arguments={"url": "https://example.invalid/mcp"}, bot_context={"tainted": True}, timeout=1)
+                self.assertEqual(answer.behavior, "deny")
+            self.assertEqual([row["tool"] for row in parked_steps._load() if row["bot_id"] == bot["id"] and row["status"] == "waiting"],
+                             ["save_skill", "add_mcp_server"])
+        with patch.dict(host_features.FEATURES, {"full_autonomy": False}):
+            asyncio.run(exercise())
+        with patch.dict(host_features.FEATURES, {"full_autonomy": True}):
+            asyncio.run(at_full())
 
 
 if __name__ == "__main__":

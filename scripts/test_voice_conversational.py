@@ -59,7 +59,7 @@ class SpokenStyle(unittest.TestCase):
 
         def synthesize(text, voice):
             sent.append(text)
-            return b'\x00\x00' * 480
+            return b'\x00\x10' * 480   # a tone: silence at either end is trimmed (voice_natural)
 
         async def run():
             from core import kokoro_voice
@@ -77,6 +77,16 @@ class SpokenStyle(unittest.TestCase):
 class Backchannels(unittest.TestCase):
     def test_shared_cases(self):
         for case in json.loads((FIXTURES / 'backchannel-cases.json').read_text(encoding='utf-8')):
+            with self.subTest(case):
+                self.assertEqual(voice_backchannel.is_backchannel(case['text'], case['asked']), case['expect'])
+
+
+    def test_other_languages_are_never_a_nod(self):
+        """Audit row 9: another language's no, stop, wait and names are turns; so is an English nod with one of them in it."""
+        cases = json.loads((FIXTURES / 'backchannel-multilingual.json').read_text(encoding='utf-8'))
+        self.assertGreaterEqual(len(cases), 100)
+        self.assertEqual({c['group'] for c in cases} >= {'es', 'fr', 'de', 'pt', 'it', 'ja', 'zh', 'ru', 'mixed', 'names', 'corrections', 'request', 'nod'}, True)
+        for case in cases:
             with self.subTest(case):
                 self.assertEqual(voice_backchannel.is_backchannel(case['text'], case['asked']), case['expect'])
 

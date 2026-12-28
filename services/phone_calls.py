@@ -172,12 +172,23 @@ def realtime_choice(account: str, bot: dict) -> Optional[dict]:
     return chosen if chosen["endpoint_id"] in {c["id"] for c in offered} else None
 
 
+OFF_LIST = "The model chosen for phone calls is not on this bot's list. Its owner can add it in Access."
+
+
 async def live_problem(account: str, record: dict, bot: dict) -> str:
     """Why a live conversation cannot start (spoken to the caller), or ''. Tests replace this."""
     from core import speech
     from services import bot_voice
-    if not (record.get("conversation_endpoint_id") and record.get("conversation_model")):
-        return "Phone calls need a conversation model chosen in Kairos settings. Goodbye."
+    from services import bot_model_choice, bot_model_turn
+    named = record.get("conversation_endpoint_id") and record.get("conversation_model")
+    with accounts.as_account(account):
+        if bot_model_choice.on(bot):   # it keeps to its own list, and picks from it when no model is chosen here
+            if named and not bot_model_turn.may_use(bot["id"], record["conversation_endpoint_id"], record["conversation_model"]):
+                return OFF_LIST + " Goodbye."
+            if not named and not await asyncio.to_thread(bot_model_turn.can_start, bot["id"]):
+                return "None of this bot's models can be used right now. Goodbye."
+        elif not named:
+            return "Phone calls need a conversation model chosen in Kairos settings. Goodbye."
     if realtime_choice(account, bot):
         return ""         # the provider hears and speaks; no local speech engine or voice is needed
     if not speech.engine_available() or not speech.installed_model():
@@ -339,6 +350,16 @@ def _stop_or_start(account: str, record: dict, sender, text) -> None:
         if command:
             reach_me.handle_reply(text, "sms", sms=True)
             logger.info("phone: the person texted %s", command.upper())
+            return
+        from core import host_features
+        if host_features.enabled("kip_contact_intents"):
+            # 2.4.0 Kip §3: a reply from the verified mobile goes to the one contact Kip last made on this way, never
+            # to a chat; an unclear answer keeps the draft private (services/kip_contact.py answer()).
+            try:
+                from services import kip_contact
+                kip_contact.answer_for_reply(str(text or ""), "sms")
+            except Exception:
+                logger.warning("phone: a reply could not be routed to Kip's contact", exc_info=True)
 
 
 async def twilio_sms(headers: dict, body: bytes):
@@ -488,8 +509,11 @@ class LivePipeline(phone_bridge.Pipeline):
         from services import agent_calls
         owner = owner_of(account)
         parent = _thread_for(bot, owner)
-        started = agent_calls.start(parent, bot["id"], record["conversation_endpoint_id"], record["conversation_model"], owner)
+        named = record["conversation_endpoint_id"] and record["conversation_model"]   # neither: a bot with its own list picks
+        started = agent_calls.start(parent, bot["id"], *((record["conversation_endpoint_id"], record["conversation_model"])
+                                                         if named else ("", None)), owner)
         call = agent_calls.require(started["id"], owner)
+        call["surface"] = "phone"   # voice timing groups by surface (services/voice_trace.py)
         if session.get("ask"):
             from services import call_ask
             call_ask.attach(call, session["ask"])      # a call placed by ask_me_by_call: its first reply is the answer
@@ -512,7 +536,7 @@ class LivePipeline(phone_bridge.Pipeline):
         """What an app call loads when it starts (POST /api/agent-calls/{id}/prepare and /api/speech/prepare): the
         conversation model, the speech-to-text model on the engine calls use, and Smart Turn plus the call voice
         (routes/speech_routes._warm_optional). All at once, each timed; a part that fails says so and the call goes on."""
-        from core import speech
+        from core import pocket_voice, speech
         from routes import speech_routes
         from services import agent_calls
 
@@ -533,6 +557,7 @@ class LivePipeline(phone_bridge.Pipeline):
         await asyncio.gather(timed("conversation", agent_calls._conversation(self.call).prepare()),
                              timed("speech_recognition", asyncio.to_thread(recognition)),
                              timed("smart_turn_and_voice", asyncio.to_thread(speech_routes._warm_optional)))
+        speech_routes._in_background(asyncio.to_thread(pocket_voice.check_speed))   # after the loads, not beside them
         return timings
 
     async def end_of_turn(self, pcm16: bytes):
@@ -558,11 +583,17 @@ class LivePipeline(phone_bridge.Pipeline):
     async def speak(self, text: str):
         from services import bot_voice
         rate = None
-        async for item in bot_voice.audio_events(text, self.bot.get("voice_id")):
+        from services import agent_calls
+        pace = agent_calls.speech_pace(self.call)
+        async for item in bot_voice.audio_events(text, self.bot.get("voice_id"), **({"pace": pace} if pace else {})):
             if "sample_rate" in item:
                 rate = item["sample_rate"]
             elif "audio" in item and rate:
                 yield rate, item["audio"]
+
+    def note_offered(self, unsaid: str) -> None:
+        """The voice said the point of a long reply and offered the rest (voice_natural): the next turn is told."""
+        self.call["offered_rest"] = unsaid
 
     def note_heard(self, sentences: list) -> None:
         self._heard = list(sentences)
@@ -704,7 +735,7 @@ async def text_user(account: str, bot_id: str, message, invocation_id: str) -> s
     """A bot texts the account's own mobile number: through the account's Twilio SMS connector when it has one,
     else through the Phone connection."""
     from core import reach_me
-    from core.connectors.base import ConnectorError
+    from core.connectors.base import ConnectorError, may_have_arrived
     reach_me.refuse_if_paused(account, PhoneRefused)
     text = _clean_message(message)
     if not text_target(account)[0]:
@@ -714,6 +745,9 @@ async def text_user(account: str, bot_id: str, message, invocation_id: str) -> s
     try:
         await send_text(account, text)
     except (ProviderError, ConnectorError) as error:
+        if may_have_arrived(error):
+            _settle(owner, taken, invocation_id, bot_outbound.UNCERTAIN)
+            raise PhoneRefused("The text may have been sent: the provider gave no answer. Do not send it again.") from None
         _settle(owner, taken, invocation_id, bot_outbound.RELEASED)    # the provider refused it: nothing left
         raise PhoneRefused(f"The text was not sent. {error}") from None
     except Exception as error:

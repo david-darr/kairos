@@ -76,7 +76,7 @@ async function bottom(label) {
 }
 async function openPlain(id) {
   await js(`import('/static/js/app.js').then(m => m.switchTab('chat', { sessionId: ${JSON.stringify(id)} }))`);
-  await waitFor("document.querySelectorAll('#chat-messages .artifact-card').length >= 2");
+  await waitFor("document.querySelectorAll('#chat-messages :is(.artifact-card, .mr-doc-preview, .mr-link)').length >= 2");
 }
 async function send(input, button, text, replySelector) {
   const before = await js(`document.querySelectorAll(${JSON.stringify(replySelector)}).length`);
@@ -135,11 +135,32 @@ async function checkViewport(label, a, b, plain, other) {
   note(label + ': Forge transcript has no mascot; mascot is in the Kairos activity row.');
   await capture(label + '-forge-bottom');
 
+  if (label === 'desktop') {
+    // Gone to the chat's top in the last moment before a tab has brought it in: until then the older messages have guessed heights
+    // (chat.css .is-arriving). When they get their real ones the chat is still at its top; it was thrown 1,656 px down (2026-12-25).
+    const landing = await js(`(async () => {
+      const list = () => document.querySelector('#chat-messages'), seen = {};
+      const landed = new Promise(r => document.addEventListener('kairos:tab-fade-end', () => {
+        const n = list(); seen.arriving = !!n?.classList.contains('is-arriving'); seen.from = n?.scrollTop;
+        if (n) { n.scrollTop = 0; seen.height = n.scrollHeight; }
+        r();
+      }, { once: true }));   // asked for before the chat is there, so it comes before the chat's own
+      await import('/static/js/app.js').then(m => m.switchTab('chat', { sessionId: ${JSON.stringify(plain)}, tabChange: true }));
+      await landed; await new Promise(r => setTimeout(r, 600));
+      return { ...seen, grew: list().scrollHeight - seen.height, top: list().scrollTop };
+    })()`);
+    assert.ok(landing.arriving && landing.from > 0 && landing.grew > 0, label + ': gone to the top before the chat had landed ' + JSON.stringify(landing));
+    assert.ok(landing.top <= 4, label + ': whoever goes to the top while a tab brings the chat in stays there ' + JSON.stringify(landing));
+    checks.push(label + ': whoever scrolls up while a tab brings a chat in is not thrown down it');
+    await openForge(a);
+  }
   await openPlain(plain);
-  await js(`(() => { const n=document.querySelector('#chat-messages'), card=n.querySelector('.artifact-card'); n.scrollTop+=card.getBoundingClientRect().top-n.getBoundingClientRect().top-n.clientHeight/2; })()`);
+  await waitFor("!document.querySelector('#chat-messages.is-arriving') && !document.documentElement.classList.contains('tab-fade')");
+  await js(`(() => { const n=document.querySelector('#chat-messages'), card=n.querySelector(':is(.artifact-card, .mr-doc-preview, .mr-link)'); n.scrollTop+=card.getBoundingClientRect().top-n.getBoundingClientRect().top-n.clientHeight/2; })()`);
   await delay(300);
-  const offset = () => js("(() => { const n=document.querySelector('#chat-messages'); return n.querySelector('.artifact-card').getBoundingClientRect().top-n.getBoundingClientRect().top; })()");
+  const offset = () => js("(() => { const n=document.querySelector('#chat-messages'); return n.querySelector(':is(.artifact-card, .mr-doc-preview, .mr-link)').getBoundingClientRect().top-n.getBoundingClientRect().top; })()");
   const before = await offset();
+  assert.ok(Math.abs(before - await js("document.querySelector('#chat-messages').clientHeight / 2")) <= 4, label + ': the document is in the middle of the chat, at ' + before);
   // Keep the actual text position, so paragraph reflow cannot hide line drift.
   const lineBefore = await js(`(() => {
     const n=document.querySelector('#chat-messages'), rect=n.getBoundingClientRect();
@@ -159,7 +180,7 @@ async function checkViewport(label, a, b, plain, other) {
     assert.notEqual(top, null, label + ': text line remains measurable');
     assert.ok(Math.abs(top-lineBefore)<=4, label + ': document ' + action + ' preserves text line');
   };
-  await js("(async () => { const card = document.querySelector('#chat-messages .artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+  await js("(async () => { const card = document.querySelector('#chat-messages :is(.artifact-card, .mr-doc-preview, .mr-link)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
   await waitFor("!!document.querySelector('[aria-label=\"Close Makes\"]')");
   await delay(900);
   assert.ok(Math.abs(await offset()-before)<=4, label + ': document opening preserves anchor');
@@ -169,11 +190,35 @@ async function checkViewport(label, a, b, plain, other) {
   await delay(900);
   assert.ok(Math.abs(await offset()-before)<=4, label + ': document closing preserves anchor');
   await checkLine('closing');
+  if (label === 'desktop') {
+    // The same on a busy computer (the page's processor eight times slower): the change then takes longer than the second a hold lasted,
+    // and the text jumped by up to 49 px (2026-12-25). The page gets its speed back once the pane is there, so 900 ms is time to settle.
+    const slow = rate => win.webContents.debugger.sendCommand('Emulation.setCPUThrottlingRate', { rate });
+    const settled = async (action, there) => {
+      await waitFor(there, 60000); await slow(1); await delay(900);
+      const moved = await offset() - before;
+      assert.ok(Math.abs(moved) <= 4, label + ': document ' + action + ' on a busy computer preserves anchor, moved ' + moved);
+      await checkLine(action + ' on a busy computer');
+    };
+    win.webContents.debugger.attach('1.3');
+    try {
+      await delay(1500);   // nothing is held from the closing above
+      await slow(8);
+      await js("document.querySelector('#chat-messages :is(.artifact-card, .mr-doc-preview, .mr-link)').click(); true");
+      await waitFor("!!document.querySelector('.media-viewer-pane:not([hidden])')", 60000);
+      await js("document.querySelector('.media-viewer-pane:not([hidden])').click(); true");
+      await settled('opening', "!!document.querySelector('[aria-label=\"Close Makes\"]')?.getClientRects().length");
+      await slow(8);
+      await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true");
+      await settled('closing', "!document.querySelector('[aria-label=\"Close Makes\"]')?.getClientRects().length");
+    } finally { await slow(1).catch(() => {}); win.webContents.debugger.detach(); }
+    checks.push(label + ': document open/close preserves card and text line on a busy computer too');
+  }
   await js('delete window.__chatScrollLineTop');
   // Programmatic clicks let the reader stay at the bottom while opening a card above it.
   await js("{ const n=document.querySelector('#chat-messages'); n.scrollTop=n.scrollHeight; }");
   await delay(300);
-  await js("(async () => { const card = [...document.querySelectorAll('#chat-messages .artifact-card')].at(-1); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+  await js("(async () => { const card = [...document.querySelectorAll('#chat-messages :is(.artifact-card, .mr-doc-preview, .mr-link)')].at(-1); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
   await delay(900);
   assert.ok(await js("(() => { const n=document.querySelector('#chat-messages'); return n.scrollHeight-n.scrollTop-n.clientHeight<=2; })()"), label + ': bottom stays pinned');
   await js("document.querySelector('[aria-label=\"Close Makes\"]').click()");

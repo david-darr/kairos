@@ -429,6 +429,25 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.client.get('/api/tab-roblox/oauth/callback?state=unknown&code=secret').status_code, 400)
         self.assertNotIn('secret', self.client.get('/api/tab-roblox/oauth/callback?state=unknown&code=secret').text)
 
+    def test_a_sign_in_returns_to_the_account_that_started_it(self):
+        from core import account_migration, accounts as kairos_accounts, middleware
+        self.app.add_middleware(middleware.AccountContextMiddleware)
+        async def respond(method, url, **kwargs):
+            return {"sub": "123"} if url.endswith("userinfo") else {
+                "access_token": "ACCESS-TEST", "refresh_token": "REFRESH-TEST", "expires_in": 900}
+        mine = kairos_accounts.local_account()
+        # The browser that comes back from Roblox carries no Kairos sign-in, and each account keeps its own folder.
+        with patch.object(account_migration, "is_moved", return_value=True), \
+                patch.object(middleware, "get_current_user", return_value=None), \
+                patch.object(accounts, "request", side_effect=respond):
+            with kairos_accounts.as_account(mine):
+                accounts.configure("client", "http://localhost:8431/api/tab-roblox/oauth/callback")
+                state = parse_qs(urlsplit(accounts.start("alice")).query)["state"][0]
+            answer = self.client.get(f"/api/tab-roblox/oauth/callback?state={state}&code=CODE-TEST")
+            self.assertEqual(answer.status_code, 200, answer.text)
+            with kairos_accounts.as_account(mine):
+                self.assertTrue(accounts.status("alice")["connected"])
+
     def test_native_routes_require_authentication(self):
         self.app.dependency_overrides.clear()
         from core import auth

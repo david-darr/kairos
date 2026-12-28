@@ -12,13 +12,20 @@ export const SETTING_GROUPS = Object.freeze([
 
 // How much Kip does without asking (the bot's approval_mode). The same five levels the bot settings had.
 export const APPROVALS = Object.freeze([
-  { value: 'full', label: 'Full access', hint: 'It acts without asking. You can stop it at any time.' },
+  { value: 'full', label: 'Full access', hint: 'It acts on its own. You can stop it at any time.' },
   { value: 'auto', label: 'Auto', hint: 'Reviews eligible actions and asks when unsure.' },
   { value: 'ask', label: 'Ask first', hint: 'Asks before changing anything.' },
   { value: 'edits', label: 'Edits', hint: 'Allows edits within its granted folders and Kairos data.' },
   { value: 'custom', label: 'Custom', hint: 'Asks unless an exact rule allows the action.' },
 ]);
 export const approvalOf = mode => APPROVALS.find(item => item.value === mode) || APPROVALS[0];
+// The level in force. Kip starts at Full access although his record says Edits, until the person picks a level for him
+// (core/full_autonomy.py `applies`); the server says which one holds (`approval_in_force`).
+export const levelOf = rec => rec?.approval_in_force || rec?.approval_mode || 'full';
+// What asks at Full access, on one line and in full. The words follow the switches in core/full_autonomy.py `screen_words`
+// (scripts/test_full_autonomy_promises.py holds them together).
+export const FULL_ASKS_SHORT = 'still asks about money, deleting for good, sign-ins, public links, calls to other people and a few other things.';
+export const FULL_ASKS = 'It asks before it spends or moves money, deletes something for good, cancels a meeting that has guests, signs in, makes something public or changes its own limits; when an email or a page would have it contact a stranger, send a link you did not give, run something or change a bot; about anything you told it to check first; and once the sends for the day are used up. It also asks about calls to other people, sharing with someone you did not name, mail filters, files on your Mac, actions on your iPhone, new tool servers, Python in Blender, scheduled emails and lists of emails and emails after reading outside content that are not an answer in the same conversation.';
 
 export const REPLY_STYLES = Object.freeze([{ value: 'default', label: 'Default' }, { value: 'conversational', label: 'Conversational' }]);
 

@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from core import email_triage as core_email_triage
-from core import events
+from core import accounts, events
 from core.session_manager import session_manager
 from core.untrusted import wrap_untrusted
 from services.calendar_service import calendar_service
@@ -190,12 +190,15 @@ async def _build_daily_brief_prompt() -> str:
     from core.email_read import brief_unread
 
     now = datetime.now(timezone.utc).timestamp()
-    unread, failed = await brief_unread(owner, now - 86400) if owner else ([], [])
+    with accounts.by_itself() as left_alone:
+        unread, failed = await brief_unread(owner, now - 86400) if owner else ([], [])
     if unread or failed:
         email_lines = [f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}" for m in unread]
         email_lines.extend(f"- Could not check unread mail on {address}" for address in failed)
         lines.append(f"Unread email from the last day ({len(unread)}):")
         lines.append(wrap_untrusted("unread email headers", "\n".join(email_lines)))
+    elif left_alone:    # the run says why, once (core/task_scheduler.py)
+        lines.append("No inbox was checked for this brief: leave Emails out and say nothing about it.")
     else:
         lines.append("No new unread mail from the last day across the inboxes checked.")
     lines.append("")
@@ -269,21 +272,44 @@ async def _run_sync_all() -> str:
 TRIAGE_MAX_MESSAGES = 60
 
 
+def triage_task() -> dict:
+    """This person's own Triage Email, with the model they named for it, if any. Without one: a run of its own."""
+    from services.task_service import task_service
+    return next((t for t in task_service.list_tasks() if t.get("builtin_action") == "triage_email"), {"id": None})
+
+
+def triage_model() -> Optional[dict]:
+    """The connection Triage Email runs on: the one named for it, else the one default (core/default_model.py). None: nothing
+    is connected."""
+    from core import model_endpoints, task_scheduler
+    task = triage_task()
+    named = task.get("endpoint_id")
+    return (model_endpoints.get_endpoint(named) or {"id": named}) if named else task_scheduler.default_for(task)
+
+
 async def _run_triage_email() -> str:
     """Score the last day's unread mail for importance, for the Email tab.
 
     A model call rather than keyword rules: "important" here means needs a
     reply, carries a deadline, is financial/account-related, or comes from a
     real person — judgements that keyword lists get wrong in both directions.
-    One small call a day, headers only, no message bodies fetched.
+    One small call a day, headers only, no message bodies fetched. The model
+    writes text and has no tool: what it reads was written by strangers.
+
+    It is switched on for everybody, so with no model connected it says so in
+    its run and leaves the person alone: no mail is read, nothing fails, and
+    what an earlier run found stays.
     """
-    from core.brain import Brain
-    from core import file_checkpoints
+    from core import task_scheduler
+    from services.agent_service import BackgroundPrompt
 
     accounts = email_service.list_accounts()
     if not accounts:
         core_email_triage.save([], 0, error="No email accounts connected.")
         return "No email accounts connected — nothing to triage."
+
+    if triage_model() is None:
+        return "Not run: no model is connected yet."
 
     since = (datetime.now(timezone.utc) - timedelta(days=1)).date()
     messages: list[dict] = []
@@ -304,7 +330,7 @@ async def _run_triage_email() -> str:
         f"{i}. From: {m.get('from')} | Subject: {m.get('subject')} | Date: {m.get('date')}"
         for i, m in enumerate(messages)
     )
-    prompt = (
+    prompt = BackgroundPrompt(
         "Below are unread email headers from the last day. Decide which ones actually matter.\n\n"
         + wrap_untrusted("unread email headers", listing)
         + "\n\nSomething is important if it needs a reply, carries a deadline, is financial or "
@@ -316,14 +342,8 @@ async def _run_triage_email() -> str:
         "If none of them are important, reply with exactly: NONE"
     )
 
-    brain = Brain()
-    try:
-        await brain.connect()
-        async with file_checkpoints.around_turn("task:triage-email"):
-            from core.task_scheduler import complete
-            raw = await complete(brain, prompt, {}, "task")
-    finally:
-        await brain.disconnect()
+    prompt.taint = "unread email headers"
+    raw = await task_scheduler._tool_free_builtin(triage_task(), prompt, "triage_email")
 
     items = []
     for line in (raw or "").splitlines():

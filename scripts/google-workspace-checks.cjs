@@ -70,6 +70,19 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
   // The line reads "Email: can read, write, send" since the Read/Write/Send switches (2026-11-16).
   const emailLine = await js("document.querySelector('.google-account-line .meta').textContent");
   assert.match(emailLine, /^Email: can .*\bsend\b/, label + ' sending account says it can send: ' + emailLine);
+  // The fourth email switch: Gmail filters. It asks Kairos for Google's page for this account, by its own kind.
+  if (!phone) {
+    const filterSwitch = "[...document.querySelectorAll('.google-account-line button')].find(b => b.textContent === 'Let Kairos manage filters in this inbox')";
+    assert.ok(await js(`!!(${filterSwitch})`), label + ' Library offers the Gmail filter switch beside read, write and send');
+    assert.match(await js(`(${filterSwitch}).title`), /asks you first.*writing must be on too.*Google asks you once/, label + ' the switch says what it does');
+    const sent = writes.length;
+    await js(`(() => { window.__open = window.open; window.open = () => null; window.__sign = window.jarvis?.openGoogleSignIn; (${filterSwitch}).click(); })()`);
+    await requestAfter(writes, sent, r => r.path === '/api/google/accounts/acct_demo/email-switch');
+    const asked = writes.slice(sent).find(r => r.path === '/api/google/accounts/acct_demo/email-switch');
+    assert.deepEqual(JSON.parse(asked.body), { kind: 'filter', enabled: true }, label + ' the filter switch asks for the filter permission');
+    await waitFor("[...document.querySelectorAll('.google-account-line button')].some(b => b.textContent === 'Waiting for Google…' && b.disabled)");
+    await js("window.open = window.__open; true");
+  }
   const chooseAccount = async (id, email) => {
     if (phone) {
       if (!await js("!!document.querySelector('.drive-account-sheet')")) await js("document.querySelector('.drive-account-copy').click()");

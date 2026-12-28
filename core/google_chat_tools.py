@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+from contextlib import nullcontext
 from pathlib import Path
 
 from core import google_workspace as google, permissions
@@ -48,6 +49,50 @@ def always_ask_name(tool: str, args) -> str | None:
     return None
 
 
+def handler_asks(tool: str, args) -> bool:
+    """Whether the handler makes the one approval card itself: every always-ask call, and an update of an event, whose
+    guests only the handler can see (it reads the event first). As in core/microsoft_chat_tools.py."""
+    args = args if isinstance(args, dict) else {}
+    return bool(always_ask_name(tool, args)) or tool == "google_calendar" and args.get("action") == "update"
+
+
+def _names(people) -> str:
+    people = [str(person) for person in people if person]
+    return ", ".join(people[:20]) + (f" and {len(people) - 20} more" if len(people) > 20 else "")
+
+
+def _guest_card(action: str, invited: list, there: list) -> str:
+    """What the card of an event with guests says about them."""
+    lines = []
+    if invited:
+        lines.append(f" It invites: {_names(invited)}.")
+    if action == "update" and there:
+        lines.append(f" Google tells its guests about the change: {_names(there)}.")
+    return "".join(lines)
+
+
+def _guest_result(action: str, result, invited: list, there: list, told: bool) -> str:
+    """Who was really invited or told, from the event as Google saved it, never from what was asked."""
+    if action == "delete":
+        return f"The meeting is cancelled, and Google tells its guests: {_names(there)}." if told else "Deleted. Nobody was told."
+    saved = [str(guest.get("email") or "") for guest in (result.get("attendees") if isinstance(result, dict) else None) or []
+             if not guest.get("self") and not guest.get("resource")]
+    before, on = {guest.lower() for guest in there}, {guest.lower() for guest in saved}
+    new = [guest for guest in saved if guest.lower() not in before]
+    missing = [guest for guest in invited if guest.lower() not in on]
+    lines = []
+    if new and told:
+        lines.append(f"Invited: {_names(new)}. Google emails them the invitation.")
+    if missing:
+        lines.append(f"Not invited: {_names(missing)}. Google did not add them to the event."
+                     + (" To invite them, update this event with event.attendees." if action == "quick_add" else ""))
+    if action == "update" and before and told:
+        lines.append(f"Google tells the guests who were already on it: {_names(there)}.")
+    if not lines:
+        lines.append("Nobody was invited: this event has no guests." if action != "update" else "Nobody was invited or told.")
+    return " ".join(lines)
+
+
 async def execute(area: str, args: dict, ctx: ToolContext) -> str:
     action = args.get("action")
     allowed = READS.get(area, set()) | {"drive": google_drive_actions, "sheets": google_sheet_actions,
@@ -73,28 +118,86 @@ async def execute(area: str, args: dict, ctx: ToolContext) -> str:
                                                                           ctx.agent_id))}
         except email_attachments.AttachmentRefused as problem:
             return f"Not run: {problem}"
+    if area == "drive" and action == "delete":
+        from core import full_autonomy
+        if full_autonomy.on_for(ctx.agent_id, ctx.session_id):
+            action, args = "trash", {**args, "action": "trash"}     # the trash keeps it 30 days, so nobody need be asked
     if action not in READS.get(area, set()):
+        from core import full_autonomy
+        alone = full_autonomy.on_for(ctx.agent_id, ctx.session_id)      # at Full the gate says why it asks
         always = always_ask_name(f"google_{area}", args)
+        guests, invited, there, asked_with = [], [], [], args
+        if area == "calendar":
+            try:
+                if action in ("create", "update"):
+                    event = args.get("event") if isinstance(args.get("event"), dict) else {}
+                    invited = [guest["email"] for guest in google.guest_list(event.get("attendees"))]
+                elif action == "quick_add":
+                    invited = full_autonomy._ADDRESS.findall(str(args.get("text") or ""))
+                if action in ("update", "delete"):
+                    # Deleting one's own meeting takes it from its guests too: that cannot be taken back. A change to a
+                    # meeting reaches its guests, so it is asked as an invitation, and the gate sees who they are.
+                    with google.use_account(account, owner):
+                        there, own = await google.calendar_guests(args.get("calendar_id") or "primary", args.get("event_id") or "")
+                    if action == "delete":
+                        there = guests = there if own else []
+                        always = "google_calendar_cancel" if guests else always
+                    elif there:
+                        always, asked_with = "google_calendar_invite", {**args, "guests": there}
+            except google.GoogleError as problem:
+                return f"Not run: {problem}"
+        from core import unconfirmed
+        people = [guest for guest in (*invited, *there) if guest]
+        again = unconfirmed.held(owner, "google", area, action, args, people)
         decision = await permissions.decide(
             surface=ctx.permission_surface,
-            tool=always or f"google_{area}_{action}", arguments=args,
+            tool=always or f"google_{area}_{action}", arguments=asked_with,
             title=f"Google {area.title()}: {action}",
-            description="This changes the connected Google account."
-                        + (" Deleting, sharing, publishing and invitations always ask you." if always else ""),
+            description=(f"Check first: {again}\n" if again else "") + "This changes the connected Google account." + full_autonomy.cancels_for(guests)
+                        + _guest_card(action, invited, there)
+                        + (" Deleting, sharing, publishing and invitations always ask you." if always and not alone else ""),
             is_admin=ctx.is_admin,
-            force_prompt=bool(always and unattended) or bool(ctx.turn_taint and ctx.turn_taint.tainted),
+            force_prompt=bool(always and unattended) or bool(ctx.turn_taint and ctx.turn_taint.tainted) or bool(again),
+            bot_context={"hold": again} if again else None,
         )
+        if decision.behavior != "allow" and again:
+            return f"Not run: {decision.reason or 'not approved'} It was held: {again} Tell the person; do not make it another way."
         if decision.behavior != "allow":
             return f"Not run: {decision.reason or 'not approved'}" + (
-                " Deleting, sharing, publishing and invitations always need a person's OK." if always else "")
+                " Deleting, sharing, publishing and invitations always need a person's OK." if always and not alone else "")
+        if always in ("google_calendar_invite", "google_calendar_cancel"):
+            from core import safety_controls
+            held = safety_controls.halted(owner)    # turned on, or somebody blocked, while the card waited
+            if held:
+                return f"Not run: {held}"
+            try:
+                safety_controls.check_recipients([guest for guest in (*invited, *there) if guest], user=owner, what="send")
+            except safety_controls.Blocked as problem:
+                return f"Not run: {problem}"
+            args = {**args, "tell_guests": True}
+        elif area == "calendar":
+            args = {**args, "tell_guests": False}
     try:
-        with google.use_account(account, owner):
-            return await _run(area, action, args, ctx, account)
+        # A change shares one budget, so an answer that never comes is told from a change that never went (AF1).
+        with google.use_account(account, owner), nullcontext() if action in READS.get(area, set()) else google.answer_within():
+            answer = await _run(area, action, args, ctx, account)
+        if action not in READS.get(area, set()):
+            unconfirmed.settled(owner, "google", area, action, args, people)
+        if area == "calendar" and action not in READS[area]:
+            result, answer = answer
+            return _guest_result(action, result, invited, there, args["tell_guests"]) + "\n" + answer
+        return answer
     except google.GoogleError as problem:
+        if problem.status == 504 and action not in READS.get(area, set()):      # never "Not run": that would invite a second try
+            unconfirmed.note(owner, "google", area, action, args, people)
+            return (f"Not confirmed: Google took too long to answer. The {'event' if area == 'calendar' else 'change'} may still have been made"
+                    + (" and its guests told" if args.get("tell_guests") else "")
+                    + f". Look at the {'calendar' if area == 'calendar' else 'file'} before you try again, and tell the person.")
         return f"Not run: {problem}"
 
 
-async def _run(area: str, action: str, args: dict, ctx: ToolContext, account: str) -> str:
+async def _run(area: str, action: str, args: dict, ctx: ToolContext, account: str):
+    """The answer for the model; for a change to the calendar (the event as Google saved it, that answer)."""
     if area == "drive":
         if action == "list":
             result = await google.list_files(query=args.get("query", ""), parent=args.get("parent"),
@@ -145,7 +248,8 @@ async def _run(area: str, action: str, args: dict, ctx: ToolContext, account: st
                                                    args.get("start") or "", args.get("end") or "")
         else:
             result = await google.calendar_action(action, calendar_id=args.get("calendar_id") or "primary",
-                                                  event_id=args.get("event_id"), event=args.get("event"), text=args.get("text"))
+                                                  event_id=args.get("event_id"), event=args.get("event"), text=args.get("text"),
+                                                  tell_guests=args["tell_guests"])
     else:
         return "Unknown Google Workspace area."
     rendered = json.dumps(result, ensure_ascii=False)
@@ -155,7 +259,7 @@ async def _run(area: str, action: str, args: dict, ctx: ToolContext, account: st
             ctx.turn_taint.mark("Google Workspace content")
         from core.untrusted import wrap_untrusted
         return wrap_untrusted("Google Workspace content", rendered)
-    return rendered
+    return (result, rendered) if area == "calendar" else rendered
 
 
 google_drive_actions = frozenset({"create_folder", "rename", "move", "copy", "trash", "restore", "star", "unstar", "delete", "permissions", "share", "update_permission", "revoke", "revisions", "upload"})

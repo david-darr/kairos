@@ -13,7 +13,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 fixture_path = Path(__file__).resolve().parents[1] / "data" / f"test-bots-streaming-{os.getpid()}"
-fixture_path.mkdir(mode=0o777)
+shutil.rmtree(fixture_path, ignore_errors=True)   # of an ended run whose process number came round again
+fixture_path.mkdir(mode=0o777, parents=True)
 os.environ["JARVIS_DATA_DIR"] = str(fixture_path)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 

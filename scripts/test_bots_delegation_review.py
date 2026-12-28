@@ -19,6 +19,9 @@ from core.session_manager import session_manager
 from services import agent_handoff, bot_spend
 from services.agent_service import AdmissionDenied, agent_service
 from services.task_service import task_service
+from scripts.feature_isolation import start_off
+
+start_off("review_verdict_checks")     # the reviewers here answer with the decision alone; the checked form: test_bots_team_stage4.py
 
 
 @asynccontextmanager
@@ -166,6 +169,71 @@ class ReviewTests(Base):
         handoff = [m for m in session_manager.get_session(self.thread)["messages"] if m.get("type") == "handoff"][0]
         self.assertEqual(handoff["handoff_status"], "done")
 
+    def reviewed_evidence(self, on):
+        from core import file_checkpoints, host_features, session_manager_store
+        timeline = [{"kind": "tool_started", "name": "run_shell", "detail": "python -m pytest tests/test_topics.py"},
+                    {"kind": "tool_finished", "name": "run_shell", "ok": False, "detail": "1 failed"},
+                    {"kind": "tool_started", "name": "run_shell", "detail": "ls -la"},
+                    {"kind": "tool_finished", "name": "run_shell", "ok": True, "detail": ""}]
+        old = {"id": "cp-old", "created": 1.0, "source": "x", "roots": [{"path": "C:/work", "changes": [
+            {"path": "earlier.md", "before": None, "after": "a" * 40}]}]}
+
+        def checkpoints(limit=100, source=None):
+            now = {"id": "cp-now", "created": time.time(), "source": source, "roots": [{"path": "C:/work", "changes": [
+                {"path": "topics.md", "before": "b" * 40, "after": "c" * 40}]}]}
+            return [now, old]
+        with patch.object(host_features, "enabled", side_effect=lambda name: on and name == "review_evidence_v2"), \
+                patch.object(session_manager_store, "run_events", return_value=timeline), \
+                patch.object(file_checkpoints, "list_events", side_effect=checkpoints):
+            card = self.delegate()
+            self.run_card(card)
+            self.review_with("REVIEW: ACCEPT\nfine")
+        return self.node(card)["evidence"], self.prompts[0][0]
+
+    def test_review_turn_runs_are_counted_with_the_job_when_on(self):
+        from core import host_features
+        from services import bot_team_work
+        for on in (True, False):
+            with self.subTest(on=on), patch.object(host_features, "enabled",
+                                                   side_effect=lambda name, on=on: on and name == "review_turn_usage"):
+                card = self.delegate(work=f"Find three sourced topics ({on})", run=f"turn-usage-{on}")
+                self.run_card(card)
+
+                async def resume(req, prompt, review=False):
+                    session_manager.append_message(req["session_id"], "assistant", "REVIEW: ACCEPT\nok",
+                                                   extra={"agent_id": req["agent_id"], "run_id": f"review-run-{on}"})
+                    return "REVIEW: ACCEPT\nok"
+                with patch.object(agent_handoff, "_resume", side_effect=resume):
+                    asyncio.run(agent_handoff.review_pending())
+                node = self.node(card)
+                view = bot_team_work.work(node["id"])
+                if on:
+                    self.assertEqual(node["review"]["runs"], ["review-run-True"])
+                    self.assertIn("review turns included", view["usage_note"])
+                    self.assertIn("review_usage", view)
+                else:
+                    self.assertNotIn("runs", node["review"])
+                    self.assertIn("Not counted yet", view["usage_note"])
+                    self.assertNotIn("review_usage", view)
+
+    def test_review_evidence_names_the_runs_files_with_blob_ids_and_its_checks(self):
+        proof, prompt = self.reviewed_evidence(on=True)
+        self.assertEqual(proof["version"], 2)
+        self.assertEqual(proof["tools"], ["run_shell", "run_shell"], "the run's own steps reach the reviewer")
+        self.assertEqual(proof["checks"], [{"tool": "run_shell", "command": "python -m pytest tests/test_topics.py", "ok": False}],
+                         "a test command with its outcome; ls is not a check")
+        self.assertEqual(proof["artifacts"], [{"root": "work", "path": "topics.md", "before": "b" * 40,
+                                                "after": "c" * 40, "checkpoint": "cp-now"}],
+                         "only this run's own checkpoint")
+        self.assertIn("pytest tests/test_topics.py", prompt)
+        self.assertIn("c" * 40, prompt)
+
+    def test_off_review_evidence_is_as_before(self):
+        proof, prompt = self.reviewed_evidence(on=False)
+        self.assertEqual(set(proof), {"tools", "files_changed", "errors", "outward_actions"})
+        self.assertEqual(proof["tools"], [], "off, the run id is already cleared when the handoff syncs (as before)")
+        self.assertNotIn("c" * 40, prompt)
+
     def test_a_result_is_sent_back_with_notes_and_revised(self):
         card = self.delegate()
         self.run_card(card)
@@ -217,6 +285,152 @@ class ReviewTests(Base):
             self.assertEqual(self.node(card)["status"], "reviewing")
             self.review_with("Looks fine to me.")
         self.assertEqual(self.node(card)["status"], "escalated")
+
+    # F176: a turn that stops after it may have posted, sent or handed something on is not started again by itself.
+
+    def stops(self, passes, step, cut=False, then="Answered.", error="provider down", fails=1, times=(0, 61, 700)):
+        """The delegator's turn takes this step and stops, `fails` times (`cut`: Kairos closes in the middle of it, and starts again);
+        `passes` runs at these seconds from now. The prompts it was given."""
+        from core import session_manager_store as store
+        prompts, now = [], time.time()
+
+        async def resume(req, prompt, review=False):
+            prompts.append(prompt)
+            if len(prompts) <= fails:
+                raise asyncio.CancelledError if cut else RuntimeError(error)
+            return then
+        with patch.object(agent_handoff, "_resume", side_effect=resume), \
+                patch.object(store, "find_runs", lambda session_id=None, **_: [{"id": "it", "started_at": time.time() + 60}]
+                             if step and session_id == self.thread else []), \
+                patch.object(store, "live_runs", lambda **_: []), patch.object(store, "live_steps", lambda run_id: []), \
+                patch.object(store, "run_events", lambda run: [{"kind": "tool_started", "name": step, "ok": None, "detail": "{}"}]):
+            for seconds in times:
+                try:
+                    asyncio.run(passes(now + seconds))
+                except asyncio.CancelledError:
+                    pass
+                if cut:
+                    agent_handoff.forget_waits()
+                    agent_handoff.STARTED = time.time() + 120
+        return prompts
+
+    async def checks(self, now=None):
+        await agent_handoff.review_pending()
+
+    def a_check_that_may_have_acted_outside_is_not_started_again(self, cut):
+        card = self.run_card(self.delegate())
+        self.assertEqual(len(self.stops(self.checks, "mcp__linkedin__create_post", cut, "REVIEW: ACCEPT")), 1)
+        self.assertEqual(self.node(card)["status"], "escalated")
+        item = next(i for i in agent_service.inbox(self.boss["id"]) if i["title"].startswith("Review needed"))
+        self.assertIn("It had already used: create post.", item["body"])
+        self.assertEqual(task_service.get_task(card["id"])["status"], "review", "the person decides on the result")
+
+    def test_a_check_that_may_have_acted_outside_is_not_started_again(self):
+        self.a_check_that_may_have_acted_outside_is_not_started_again(cut=False)
+
+    def test_nor_one_cut_off_by_a_restart(self):
+        self.restarts()
+        self.a_check_that_may_have_acted_outside_is_not_started_again(cut=True)
+
+    def test_nor_one_cut_off_without_its_steps(self):
+        from core import host_features
+        self.restarts()
+        with patch.dict(host_features.FEATURES, {"rerun_guard": False}):
+            card = self.run_card(self.delegate())
+            self.assertEqual(len(self.stops(self.checks, None, cut=True)), 1)
+        self.assertEqual(self.node(card)["status"], "escalated")
+
+    def a_check_that_only_read_comes_again_and_is_told(self, cut):
+        card = self.run_card(self.delegate())
+        prompts = self.stops(self.checks, "Read", cut, "REVIEW: ACCEPT")
+        self.assertEqual([agent_handoff.CHECK_AGAIN in p for p in prompts], [False, True])
+        self.assertEqual(self.node(card)["status"], "completed")
+
+    def test_a_check_that_only_read_comes_again_and_is_told(self):
+        self.a_check_that_only_read_comes_again_and_is_told(cut=False)
+
+    def test_so_does_a_check_cut_off_by_a_restart(self):
+        self.restarts()
+        self.a_check_that_only_read_comes_again_and_is_told(cut=True)
+
+    def test_a_check_that_ended_without_a_decision_is_told_not_to_do_anything_twice(self):
+        card = self.run_card(self.delegate())
+        self.review_with("Looks fine to me.")
+        self.assertNotIn("turn_at", self.node(card)["review"], "it ended: nothing to look for after a restart")
+        self.review_with("REVIEW: ACCEPT")
+        self.assertIn(agent_handoff.CHECK_AGAIN, self.prompts[0][0])
+        self.assertEqual(self.node(card)["status"], "completed")
+
+    def restarts(self):
+        started = patch.object(agent_handoff, "STARTED", agent_handoff.STARTED)
+        started.start()
+        self.addCleanup(started.stop)
+
+    def question(self):
+        card = self.delegate()
+        item = agent_service.add_item(self.peer["id"], "question", "Which town?", "North or south.")
+        item["card_id"] = card["id"]
+        agent_service._save_inbox()
+        return card, item
+
+    def asked_the_person(self, item):
+        return [i for i in agent_service.inbox(self.boss["id"]) if i.get("escalates_item_id") == item["id"]]
+
+    def a_turn_for_a_question_that_may_have_acted_outside_is_not_started_again(self, cut):
+        """It came again with every pass, without an end."""
+        card, item = self.question()
+        self.assertEqual(len(self.stops(agent_handoff.wake_questions, "mcp__linkedin__create_post", cut)), 1)
+        (asked,) = self.asked_the_person(item)
+        self.assertIn("It had already used: create post.\n\nNorth or south.", asked["body"], "the person gets the question, and hears why")
+        (note,) = [c["text"] for c in task_service.get_task(card["id"])["comments"] if "not started again" in c["text"]]
+        self.assertIn(agent_handoff.ASKED_YOU, note)
+
+    def test_a_turn_for_a_question_that_may_have_acted_outside_is_not_started_again(self):
+        self.a_turn_for_a_question_that_may_have_acted_outside_is_not_started_again(cut=False)
+
+    def test_nor_a_turn_for_a_question_cut_off_by_a_restart(self):
+        self.restarts()
+        self.a_turn_for_a_question_that_may_have_acted_outside_is_not_started_again(cut=True)
+
+    def test_nor_a_turn_for_a_question_cut_off_without_its_steps(self):
+        from core import host_features
+        self.restarts()
+        with patch.dict(host_features.FEATURES, {"rerun_guard": False}):
+            _, item = self.question()
+            self.assertEqual(len(self.stops(agent_handoff.wake_questions, None, cut=True)), 1)
+        self.assertEqual(len(self.asked_the_person(item)), 1)
+
+    def test_a_turn_for_a_question_that_only_read_comes_again_after_a_pause_and_is_told(self):
+        _, item = self.question()
+        prompts = self.stops(agent_handoff.wake_questions, "Read", times=(0, 15, 30, 61))
+        self.assertEqual([agent_handoff.AGAIN in p for p in prompts], [False, True], "not with every pass")
+        self.assertTrue(item.get("bot_delivered_at"))
+        self.assertNotIn("turn_tries", item)
+        self.assertEqual(self.asked_the_person(item), [])
+
+    def test_after_three_failed_turns_the_person_gets_the_question(self):
+        card, item = self.question()
+        self.assertEqual(len(self.stops(agent_handoff.wake_questions, "Read", fails=9, times=(0, 61, 62, 700, 9000, 90000))), 3)
+        (asked,) = self.asked_the_person(item)
+        self.assertIn(agent_handoff.NOT_ANSWERED, asked["body"])
+        self.assertEqual(item["status"], "open", "the teammate still gets its answer")
+
+    def test_at_its_models_limit_a_turn_for_a_question_waits_for_the_reset(self):
+        card, item = self.question()
+        reset = time.time() + 7200
+        with patch("services.limit_watch.blocked_until", return_value=reset):
+            prompts = self.stops(agent_handoff.wake_questions, None, error="You've hit your usage limit", fails=1, times=(0, 61, 700, 7000, 7500))
+        self.assertEqual(len(prompts), 2, "once, and once after the reset")
+        self.assertEqual(len([c for c in task_service.get_task(card["id"])["comments"] if agent_handoff.AT_LIMIT in c["text"]]), 1)
+        self.assertEqual(self.asked_the_person(item), [])
+
+    def test_a_refusal_before_the_turn_for_a_question_is_no_earlier_try(self):
+        _, item = self.question()
+        with patch.object(agent_handoff, "_resume", side_effect=AdmissionDenied("The kill switch is on.")):
+            asyncio.run(agent_handoff.wake_questions())
+        self.assertEqual(item["turn_tries"], {"begun": 0})
+        self.assertFalse(item.get("bot_delivered_at"))
+        self.assertEqual([agent_handoff.AGAIN in p for p in self.stops(agent_handoff.wake_questions, None, fails=0, times=(0,))], [False])
 
     def test_the_batch_resume_waits_for_the_review(self):
         card = self.delegate()
@@ -417,6 +631,69 @@ class StaleReviewTests(Base):
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.node(card)["status"], "completed")
 
+    def test_two_passes_at_once_do_not_open_the_delegators_chat_to_a_second_review(self):
+        """Live, 2026-12-23: the pass that found nothing cleared the mark of the one still reviewing."""
+        first = self.delegate()
+        self.run_card(first)
+        self.delegate("Write the closing line", run="turn-2")
+        second = next(c for c in task_service.list_tasks() if c.get("agent_id") == self.peer["id"] and c["id"] != first["id"])
+        going, most = [], []
+
+        async def resume(req, prompt, review=False):
+            going.append(1)
+            most.append(len(going))
+            await asyncio.sleep(0.1)
+            going.pop()
+            return "REVIEW: ACCEPT"
+
+        async def go():
+            passes = [asyncio.create_task(agent_handoff.review_pending()) for _ in range(2)]
+            await asyncio.sleep(0.03)
+            claimed = task_service.claim_next_card(card_id=second["id"])
+            await task_scheduler.start_run(claimed, wait=True)      # its end starts a pass of its own
+            await asyncio.gather(*passes, agent_handoff.review_pending())
+            for _ in range(100):
+                if self.node(second)["status"] == "completed":
+                    break
+                await asyncio.sleep(0.02)
+        with patch.object(agent_handoff, "_resume", side_effect=resume):
+            asyncio.run(go())
+        self.assertEqual(most, [1, 1], "one review at a time in the delegator's chat")
+        self.assertEqual([self.node(c)["status"] for c in (first, second)], ["completed", "completed"])
+
+    def test_a_busy_conversation_makes_the_review_wait_and_is_no_failure(self):
+        from services import chat_service
+        card = self.delegate()
+        self.run_card(card)
+        chat_service.claim_session(self.thread)     # the person is talking to the delegator there
+        try:
+            for _ in range(agent_handoff.MAX_REVIEW_FAILURES + 2):
+                bot_assignments.update(self.node(card)["id"], review={**self.node(card)["review"], "retry_at": 0})
+                self.review_with("REVIEW: ACCEPT")
+                self.assertEqual(self.prompts, [])
+        finally:
+            chat_service.release_session(self.thread)
+        self.assertEqual((self.node(card)["status"], self.node(card)["review"].get("failures", 0)), ("reviewing", 0))
+        bot_assignments.update(self.node(card)["id"], review={**self.node(card)["review"], "retry_at": 0})
+        self.review_with("REVIEW: ACCEPT")
+        self.assertEqual(self.node(card)["status"], "completed")
+
+    def test_the_time_kairos_was_closed_does_not_count(self):
+        """Refused just before closing: at the next start it is tried again, not handed to the person as nobody's work."""
+        closed = time.time() - 12 * 3600
+        card = self.delegate()
+        self.run_card(card)
+        aid, waited = card["assignment_id"], dict(self.node(card)["review"] or {})
+        for held in ({"first_refused_at": closed, "retry_at": closed + 60}, {"started_at": closed}, {}):
+            bot_assignments.update(aid, review={**waited, "queued_at": closed, **held})
+            agent_handoff.forget_waits()
+            agent_handoff._stuck_reviews(time.time())
+            self.assertEqual(self.node(card)["status"], "reviewing", held)
+        agent_handoff._stuck_reviews(time.time() + agent_handoff.REVIEW_QUEUE_SECONDS + 5)
+        self.assertEqual(self.node(card)["status"], "escalated", "from the start on the limit holds as before")
+        source = (Path(__file__).resolve().parent.parent / "app.py").read_text(encoding="utf-8")
+        self.assertLess(source.index("agent_handoff.forget_waits()"), source.index("task_scheduler.start()"), "before the first pass")
+
     def test_a_result_that_is_no_longer_waiting_gets_no_review_turn(self):
         card = self.delegate()
         self.run_card(card)
@@ -518,6 +795,29 @@ class EscalationTests(Base):
             asyncio.run(agent_handoff._resume_claimed(req, "WAKE PROMPT"))
         self.assertNotIn("Continue your original work", prompts[0])
         self.assertIn("Continue your original work", prompts[1])
+
+
+    def test_a_turn_with_results_starts_and_leaves_no_provider_thread_of_the_other_words(self):
+        """The bot's words differ for this turn, so whatever a sign-in resumes must not carry the ones before or after."""
+        from core import session_manager_store as store
+        from services.chat_context_queue import THREADS
+        req = {"agent_id": self.boss["id"], "session_id": self.thread}
+        session_manager.set_model_endpoint(self.thread, "ep-test")
+        ids = lambda: {k: session_manager.get_session(self.thread).get(k) for k in THREADS.values()}
+        fill = lambda value: store.update_document(self.thread, lambda doc: doc.update(dict.fromkeys(THREADS.values(), value)))
+        seen = []
+
+        async def claimed(session_id, prompt, **kwargs):
+            seen.append(ids())
+            fill("from this turn")
+            return "ok"
+        fill("from before")
+        session_manager.set_agent(self.thread, self.boss["id"], "Other words.")
+        fill("from before")
+        with patch("services.chat_service.send_message", side_effect=claimed):
+            asyncio.run(agent_handoff._resume_claimed(req, "REVIEW PROMPT", review=True))
+        self.assertEqual(seen, [dict.fromkeys(THREADS.values())])
+        self.assertEqual(ids(), dict.fromkeys(THREADS.values()))
 
 
 class RunCapTests(Base):
@@ -723,6 +1023,74 @@ class ConcurrencyTests(Base):
         self.assertTrue(all(task_service.get_task(c["id"])["status"] == "review" for c in ready), "the others ran")
         self.assertEqual(task_service.get_task(blocked["id"])["status"], "ready", "the capped bot's card waits")
 
+
+
+class TeamWorkViewTests(Base):
+    """2.4.0 stage 4: one job's assignments as one read model with its usage (host feature team_work_view)."""
+
+    def client(self, user):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from core.middleware import require_user
+        from routes import bot_peer_routes
+        app = FastAPI()
+        app.include_router(bot_peer_routes.router)
+        app.dependency_overrides[require_user] = lambda: user
+        return TestClient(app)
+
+    def on(self, on=True):
+        from core import host_features
+        return patch.object(host_features, "enabled", side_effect=lambda name: on and name == "team_work_view")
+
+    def test_the_job_is_one_read_model_and_each_run_counts_once(self):
+        from core import session_manager_store
+        card = self.delegate()
+        self.run_card(card)
+        aid = card["assignment_id"]
+        run_id = task_service.list_runs(card["id"])[0]["run_id"]
+        self.assertTrue(run_id)
+        fake = {"id": run_id, "usage_complete": 1, "input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200,
+                "cache_read_tokens": 0, "cost_usd": 0.01}
+        with self.on(), patch.object(session_manager_store, "get_run", side_effect=lambda rid: fake if rid == run_id else None), \
+                patch.object(session_manager_store, "run_attempts", return_value=[{"seq": 1}, {"seq": 2}]):
+            body = self.client(session_manager.get_session(self.thread).get("owner_user") or "david").get(
+                f"/api/bot-assignments/{aid}/work").json()
+        row = body["rows"][0]
+        self.assertEqual((row["id"], row["assignee_bot_id"], row["reviewer_bot_id"], row["state"]),
+                         (aid, self.peer["id"], self.boss["id"], "reviewing"))
+        self.assertEqual(row["expected_output"], "Three topics, each with a source link")
+        self.assertEqual(body["usage"]["runs"], 1)
+        self.assertEqual((body["usage"]["provider_calls"], body["usage"]["total_tokens"], body["usage"]["unknown_token_runs"]),
+                         (2, 1200, 0))
+        self.assertIn("review turns", body["usage_note"])
+        self.assertNotIn("brief", row, "the view carries no brief or result text")
+        self.assertNotIn("result", row)
+
+    def test_off_and_for_someone_else_it_is_not_found(self):
+        card = self.delegate()
+        aid = card["assignment_id"]
+        with self.on(False):
+            self.assertEqual(self.client("david").get(f"/api/bot-assignments/{aid}/work").status_code, 404)
+        session = session_manager.get_session(self.thread)
+        from core import session_manager_store as store
+        session["owner_user"] = "amy"
+        store.save_session(session)
+        with self.on():
+            self.assertEqual(self.client("bea").get(f"/api/bot-assignments/{aid}/work").status_code, 404)
+            self.assertEqual(self.client("amy").get(f"/api/bot-assignments/{aid}/work").status_code, 200)
+
+    def test_a_run_without_reported_tokens_is_unknown_not_zero(self):
+        from core import session_manager_store
+        card = self.delegate()
+        self.run_card(card)
+        run_id = task_service.list_runs(card["id"])[0]["run_id"]
+        fake = {"id": run_id, "usage_complete": 0, "total_tokens": None, "cost_usd": None}
+        from services import bot_team_work
+        with patch.object(session_manager_store, "get_run", return_value=fake), \
+                patch.object(session_manager_store, "run_attempts", return_value=[]):
+            usage = bot_team_work.work(card["assignment_id"])["usage"]
+        self.assertEqual((usage["runs"], usage["unknown_token_runs"], usage["unpriced_runs"], usage["total_tokens"]),
+                         (1, 1, 1, 0))
 
 if __name__ == "__main__":
     unittest.main()

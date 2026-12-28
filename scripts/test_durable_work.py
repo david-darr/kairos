@@ -42,6 +42,9 @@ from routes import task_routes  # noqa: E402
 from services import task_service as task_module  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
 from services.task_service import task_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("task_run_recovery")
 
 app = FastAPI()
 app.include_router(task_routes.router)
@@ -609,6 +612,76 @@ class LaneTests(Base):
                          "no false 'lost' run in its history")
 
 
+class LeaseFencingTests(Base):
+    """2.4.0 stage 4 (host feature card_lease_fencing, off by default): a run whose card was taken as lost and
+    claimed again cannot finish or fail the newer claim."""
+
+    def overtaken(self, fencing):
+        card = self.card("overtaken card")
+        flag = patch("core.host_features.enabled", side_effect=lambda name: fencing and name == "card_lease_fencing")
+        flag.start()
+        self.addCleanup(flag.stop)
+
+        async def go():
+            SlowBrain.gate = asyncio.Event()
+            claimed = task_service.claim_next_card()
+            run = asyncio.create_task(task_scheduler.start_run(claimed, "schedule"))
+            await started()
+            task_service.get_task(card["id"])["claimed_until"] = time.time() - 1
+            task_service.reclaim_stale_cards()            # as a restarted process would: this run is taken as lost
+            again = task_service.claim_next_card(card_id=card["id"])
+            self.assertEqual(again["status"], "running")
+            SlowBrain.gate.set()                          # the first run comes back late
+            await run
+
+        asyncio.run(go())
+        return task_service.get_task(card["id"])
+
+    def test_a_late_finish_from_an_older_claim_changes_nothing(self):
+        stored = self.overtaken(fencing=True)
+        self.assertEqual((stored["status"], stored["lease_epoch"], stored["attempts"]), ("running", 2, 2))
+        self.assertFalse(any(c["kind"] == "result" for c in stored["comments"]), "no result from the old claim")
+        self.assertTrue(task_service.holds_lease(stored["id"], 2))
+        self.assertFalse(task_service.holds_lease(stored["id"], 1))
+
+    def test_off_the_late_finish_lands_as_before(self):
+        stored = self.overtaken(fencing=False)
+        self.assertEqual(stored["status"], "review")
+        self.assertNotIn("lease_epoch", stored)
+
+    def test_a_late_failure_from_an_older_claim_changes_nothing(self):
+        card = self.card("failing card")
+        flag = patch("core.host_features.enabled", side_effect=lambda name: name == "card_lease_fencing")
+        flag.start()
+        self.addCleanup(flag.stop)
+        task_service.claim_next_card(card_id=card["id"])
+        task_service.fail_card(card["id"], "lost", lost=True)
+        task_service.claim_next_card(card_id=card["id"])
+        self.assertIsNone(task_service.fail_card(card["id"], "late failure", epoch=1))
+        self.assertIsNone(task_service.finish_card(card["id"], "late result", epoch=1))
+        self.assertEqual(task_service.get_task(card["id"])["status"], "running")
+        self.assertEqual(task_service.finish_card(card["id"], "current result", epoch=2)["status"], "review")
+
+
+class OneWinningDecisionTests(Base):
+    def test_two_devices_deciding_one_review_cannot_both_win(self):
+        card = self.card("reviewed card")
+        task_service.claim_next_card(card_id=card["id"])
+        task_service.finish_card(card["id"], "the result")
+        client = TestClient(app)
+        url = f"/api/tasks/{card['id']}/status"
+        first = client.post(url, json={"status": "done", "expect_status": "review"})
+        self.assertEqual((first.status_code, first.json()["status"]), (200, "done"))
+        second = client.post(url, json={"status": "ready", "note": "redo it", "expect_status": "review"})
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(second.json()["detail"]["status"], "done")
+        stored = task_service.get_task(card["id"])
+        self.assertEqual(stored["status"], "done")
+        self.assertFalse(any(c["text"] == "redo it" for c in stored["comments"]), "the losing note is not kept")
+        old = client.post(url, json={"status": "review"})
+        self.assertEqual((old.status_code, old.json()["status"]), (200, "review"), "a client that sends nothing moves it as before")
+
+
 class StopTests(Base):
     def test_stopping_a_card_blocks_it_and_counts_what_it_used(self):
         card = self.card("stop me")
@@ -697,6 +770,57 @@ class OutboxTests(Base):
         self.assertEqual(outbox.recover(), 1)
         asyncio.run(outbox.send_due(time.time() + 10 * 86400))
         self.assertEqual((self.row(delivery)["status"], self.sent), ("unknown", []))
+
+    def test_a_message_that_got_no_answer_is_unknown_and_never_resent(self):
+        """AJ1: the mail server took it and the line dropped. Trying again for a day would mail the person many times."""
+        from core.email_send import Unconfirmed
+
+        def silent():
+            raise Unconfirmed("no answer")
+        self.send_ok = silent
+        told = []
+        p = patch("services.field_alerts.tell_owner_soon", lambda key, text, level="warning": told.append((key, text)))
+        p.start()
+        self.addCleanup(p.stop)
+        delivery = outbox.enqueue("t:quiet", "discord", "hello", label="Morning brief")
+        asyncio.run(outbox.send_due())
+        asyncio.run(outbox.send_due(time.time() + 3600))
+        self.assertEqual([key for key, _ in told], [f"delivery-unknown:{delivery}"], "the owner hears of it once")
+        self.assertIn("Morning brief: it may or may not have arrived", told[0][1])
+        asyncio.run(outbox.send_due(time.time() + 7200))
+        own = outbox.enqueue("t:own", "reach:kip", "hello")
+        sent = len(self.sent)
+        asyncio.run(outbox.send_due())
+        self.assertEqual((self.row(own)["status"], len(self.sent) - sent, len(told)), ("unknown", 1, 1), "an alert about an alert has no end")
+        self.sent.pop()
+        row = self.row(delivery)
+        self.assertEqual((row["status"], row["attempts"], row["last_error"], len(self.sent)), ("unknown", 1, "no answer", 1))
+        self.send_ok = lambda: True
+        outbox.retry(delivery)
+        asyncio.run(outbox.send_due(time.time() + 1))
+        self.assertEqual(self.row(delivery)["status"], "delivered", "the person may send it again")
+
+    def test_only_the_pieces_that_surely_did_not_go_out_are_tried_again(self):
+        """AK4: a long notice used to be sent again whole for a day when a later piece failed."""
+        from core.email_send import PartSent
+        told, answers = [], iter([PartSent("busy", "two\nthree"), PartSent("no answer", "three", True), False, True])
+
+        def answer():
+            out = next(answers)
+            if isinstance(out, Exception):
+                raise out
+            return out
+        self.send_ok = answer
+        p = patch("services.field_alerts.tell_owner_soon", lambda key, text, level="warning": told.append(text))
+        p.start()
+        self.addCleanup(p.stop)
+        delivery, now = outbox.enqueue("t:long", "discord", "one\ntwo\nthree", label="Morning brief"), time.time()
+        for later in (0, 90, 1000, 3000):
+            asyncio.run(outbox.send_due(now + later))
+        self.assertEqual([text for _, text in self.sent], ["one\ntwo\nthree", "two\nthree", "three", "three"])
+        self.assertEqual(self.row(delivery)["status"], "delivered")
+        self.assertEqual(len(told), 1, "only for the piece nobody knows about")
+        self.assertIn("a part of it may or may not have arrived", told[0])
 
     def test_the_same_message_queued_twice_is_sent_once(self):
         first = outbox.enqueue("t:4", "discord", "hello")

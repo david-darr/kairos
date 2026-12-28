@@ -237,7 +237,9 @@ def delete(owner: str, sub_id: str) -> dict:
         sub["enabled"] = False
         _store().put_subscription(sub)
         _store().trim_deleted_subscriptions()
-        return sub
+    from services import bot_routines
+    bot_routines.drop_events(f"app:{sub_id}")
+    return sub
 
 
 def restore(owner: str, sub_id: str) -> dict:

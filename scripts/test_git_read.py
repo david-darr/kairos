@@ -27,7 +27,7 @@ for part in ("data", "vault"):
 
 from cli.kairos_cli import model as cli_model
 from core import accounts, file_checkpoints, git_read, sandbox
-from services import forge_git
+from services import forge_git, workspace_repo
 from services.forge_sessions import ForgeSessions
 
 HAS_LFS = shutil.which("git-lfs") is not None
@@ -40,6 +40,10 @@ def git(folder, *args, check=True, env=None):
     if check and done.returncode:
         raise AssertionError(f"git {' '.join(args)}: {done.stderr}")
     return done.stdout.strip()
+
+
+def chat(folder):
+    return {"id": "x", "workspace_dir": str(folder)}
 
 
 class Base(unittest.TestCase):
@@ -111,6 +115,8 @@ class Base(unittest.TestCase):
             "diff all": lambda: forge_git.diff_all(folder, head),
             "summary": lambda: forge_git.summary({"id": folder, "path": folder}),
             "tracked": lambda: forge_git.require_tracked(folder, head, "a.txt"),
+            "workspace repository": lambda: workspace_repo.status(chat(folder)),
+            "workspace diff": lambda: workspace_repo.diff(chat(folder), None, "a.txt"),
             "snapshot list": lambda: file_checkpoints._git_paths(Path(folder)),
             "sandbox list": lambda: sandbox._git_listing(Path(folder)),
             "terminal client": lambda: cli_model.git_branch(folder),
@@ -169,7 +175,7 @@ class Reading(Base):
         for folder in (tree, moved):
             with self.subTest(folder=folder.name):
                 self.assertEqual(self.look(folder), {})
-        forge_git.run_git(str(inside), "status")
+        forge_git.run_git(str(inside), "status"); workspace_repo.status(chat(str(inside)))
         self.assertEqual(self.ran(), [])
         # A .git here that is no repository: git goes by the one above, so its settings are the ones that count.
         (inside / "b.txt").write_text("c\n", encoding="utf-8")
@@ -182,7 +188,7 @@ class Reading(Base):
             elif not head:
                 (inside / ".git" / "HEAD").unlink()
             self.assertFalse(git_read._plain(str(inside)))
-            forge_git.run_git(str(inside), "status")
+            forge_git.run_git(str(inside), "status"); workspace_repo.status(chat(str(inside)))
             self.writable(); shutil.rmtree(inside / ".git")
         self.assertEqual(self.ran(), [])
 
@@ -199,7 +205,7 @@ class Reading(Base):
     def refused(self, inside):
         """Every read of a folder whose .git git does not accept: an error is fine, the project above is not used."""
         for read in (lambda: forge_git.run_git(str(inside), "status"), lambda: forge_git.session_status(str(inside)),
-                     lambda: forge_git.diff(str(inside), "HEAD")):
+                     lambda: forge_git.diff(str(inside), "HEAD"), lambda: workspace_repo.status(chat(str(inside)))):
             try:
                 read()
             except ValueError:
@@ -304,7 +310,8 @@ print("app", any(key.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH" for key in 
             git(self.project, "config", "remote.origin." + key, value)
         git(self.project, "config", "protocol.allow", "always"); git(self.project, "config", "protocol.file.allow", "always")
         head, folder = git(self.project, "rev-parse", "HEAD"), str(self.project)
-        for read in (lambda: forge_git.diff(folder, head), lambda: forge_git.run_git(folder, "log")):
+        for read in (lambda: forge_git.diff(folder, head), lambda: forge_git.run_git(folder, "log"),
+                     lambda: workspace_repo.diff(chat(folder), None, "a.txt")):
             with self.assertRaisesRegex(ValueError, "only on its server"):
                 read()
         summary = forge_git.summary({"id": "partial", "path": folder})
@@ -397,6 +404,23 @@ class Right(Base):
         sessions.revert_file("s", "real.txt", confirmed=True)
         self.assertEqual((folder / "real.txt").read_text(encoding="utf-8"), "cell\n")
 
+    def test_the_workspaces_discard_and_commit_keep_what_the_filter_hides(self):
+        folder, kept = self.filtered(), self.project / "kept.txt"
+        out = folder / "out.txt"   # taken out of git, still on disk and edited
+        out.write_text("cell\n", encoding="utf-8", newline="\n")
+        git(folder, "add", "out.txt"); git(folder, "commit", "-m", "Second", "--", "out.txt")
+        git(folder, "rm", "--cached", "out.txt"); out.write_text("other\n", encoding="utf-8", newline="\n")
+        with self.assertRaisesRegex(ValueError, "no uncommitted changes"):
+            workspace_repo.discard(chat(folder), None, "kept.txt", folder=str(folder))
+        found = workspace_repo.discard_all(chat(folder), None, folder=str(folder))
+        self.assertEqual([row["path"] for row in found["files"]], ["out.txt", "real.txt"])
+        self.assertEqual(out.read_text(encoding="utf-8"), "cell\n")
+        self.assertEqual(git(folder, "diff", "HEAD", "--name-only"), "")
+        self.assertEqual((folder / "real.txt").read_text(encoding="utf-8"), "cell\n")
+        self.assertIn("OUTPUT", kept.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(ValueError, "no changes to commit"):
+            workspace_repo.commit(chat(folder), None, "Nothing")
+
     @unittest.skipUnless(HAS_LFS, "git-lfs is not installed here")
     def test_a_git_lfs_project_shows_its_files_right(self):
         git(self.project, "init", "-b", "main")
@@ -411,6 +435,8 @@ class Right(Base):
         folder = str(self.project)
         self.assertEqual([row["path"] for row in forge_git.session_status(folder)["files"]], ["other.bin"])
         self.assertEqual(forge_git.diff_names(folder, "HEAD"), ["other.bin"])
+        self.assertEqual(list(workspace_repo.status(chat(folder))["files"]) and
+                         [row["path"] for row in workspace_repo.status(chat(folder))["files"]], ["other.bin"])
         self.assertIn("oid sha256", forge_git.diff(folder, "HEAD", "other.bin"), "compared as pointers")
         # git-lfs can be told to run a program for each file: with that in the project's settings it is off too.
         git(self.project, "config", "lfs.extension.x.clean", self.program("extension"))
@@ -422,7 +448,7 @@ class Right(Base):
 
     def look_lfs(self, folder):
         os.utime(self.project / "same.bin", (2, 2))
-        forge_git.session_status(folder); forge_git.diff(folder, "HEAD")
+        forge_git.session_status(folder); forge_git.diff(folder, "HEAD"); workspace_repo.status(chat(folder))
         return self.ran()
 
 

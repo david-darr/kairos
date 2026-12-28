@@ -30,7 +30,7 @@ def iso(offset_seconds: float = 0) -> str:
 
 class FakeBrain:
     """A stand-in model. `script` is the replies in order (a string, or an
-    exception to raise); `gate`, when set, holds a reply until released.
+    exception to raise, or a tool's name with one of them); `gate`, when set, holds a reply until released.
     `contexts` records the routine context each turn ran inside."""
     script: list = []
     prompts: list = []
@@ -49,6 +49,9 @@ class FakeBrain:
         step = cls.script.pop(0) if cls.script else "All done."
         if cls.gate is not None:
             await cls.gate.wait()
+        if isinstance(step, tuple):     # a tool it uses first, then how it ends
+            yield runs.tool_started("1", step[0], {})
+            step = step[1]
         if isinstance(step, BaseException):
             raise step
         yield runs.text(step)

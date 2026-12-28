@@ -19,7 +19,7 @@ class Matrix(Connector):
     docs_url = "https://spec.matrix.org/latest/client-server-api/"
     message_limit = 16000
     target_field = "default_room"
-    sender_help = "Matrix user IDs like @david:matrix.org, one per line."
+    sender_help = "Matrix user IDs like @alex:matrix.org, one per line."
     fields = (
         Field("homeserver", "Homeserver URL", placeholder="https://matrix.org"),
         Field("user_id", "Bot user ID", placeholder="@jarvis:matrix.org"),

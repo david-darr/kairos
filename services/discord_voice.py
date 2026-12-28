@@ -285,9 +285,10 @@ class VoiceBridge(phone_bridge.TurnBridge):
             return
         self.played = []
         self.phase = "speaking"
+        generation = self.generation
         for sentence, frames in rendered:
             self.played.append((sentence, max(self.play_end, self.clock())))
-            await self._send_frames(frames)
+            await self._send_frames(frames, generation)
         logger.info("discord voice: greeting sent (%d frames)", sum(len(frames) for _, frames in rendered))
         if self.pace:
             await self.sleep(max(0.0, self.play_end - self.clock()))
@@ -565,16 +566,17 @@ def _settle(account: str, taken: list, invocation_id: str, outcome: str) -> None
 async def _live_pipeline(account: str, agent: dict, bot: dict):
     from fastapi import HTTPException
     from core import phone_connection
-    from services import agent_calls
+    from services import agent_calls, bot_model_choice
     record = phone_connection.get(account) or {}
     endpoint = record.get("conversation_endpoint_id") or bot.get("model_endpoint_id")
-    if not endpoint:
+    if not endpoint and not bot_model_choice.on(agent):   # a bot with its own list of models picks from it
         raise VoiceRefused("Pick a conversation model first (the Discord bot's default model, or the Phone connection's).")
     model = record.get("conversation_model") if record.get("conversation_endpoint_id") == endpoint else None
     owner = phone_calls.owner_of(account)
     try:
-        started = agent_calls.start(phone_calls._thread_for(agent, owner), agent["id"], endpoint, model, owner)
+        started = agent_calls.start(phone_calls._thread_for(agent, owner), agent["id"], endpoint or "", model, owner)
         call = agent_calls.require(started["id"], owner)
+        call["surface"] = "discord"   # voice timing groups by surface (services/voice_trace.py)
     except HTTPException as error:
         raise VoiceRefused(str(error.detail)) from None
     except ValueError as error:

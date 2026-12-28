@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import os
 import re
 import threading
@@ -116,6 +117,22 @@ def redact(value, limit: int = MAX_DETAIL_VALUE) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+def _money(raw) -> dict | None:
+    """What a connected app's paid call shows (core/permissions.py Request.shown): the app's face, what it makes, its own price,
+    the files it carries, and what each line of the question is about. Only these fields, as short text and plain numbers."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("price"), dict):
+        return None
+    app, makes, price = (raw.get(key) if isinstance(raw.get(key), dict) else {} for key in ("app", "makes", "price"))
+    number = lambda value: value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+    files, says = (raw.get(key) if isinstance(raw.get(key), list) else [] for key in ("files", "says"))
+    return {"app": {key: redact(app[key], 80) for key in ("name", "mark", "color", "icon") if isinstance(app.get(key), str)},
+            "makes": {"what": redact(makes.get("what") or "", 200), "words": redact(makes.get("words") or "", 2000)},
+            "price": {"amount": number(price.get("amount")), "unit": redact(price.get("unit") or "", 40), "left": number(price.get("left")),
+                      **({"url": price["url"]} if isinstance(price.get("url"), str) and re.fullmatch(r"https://\S{1,2000}", price["url"]) else {})},
+            "files": [redact(name, 120) for name in files[:10]],
+            **({"says": [{"about": redact(one.get("about") or "", 20), "text": redact(one.get("text") or "", MAX_SUMMARY)} for one in says[:12] if isinstance(one, dict)]} if says else {})}
+
+
 def redact_details(raw) -> dict:
     """`{summary, lines:[{label,value}], target, tool}` from whatever a request
     carried. Keys that name secrets are hidden outright."""
@@ -138,8 +155,9 @@ def redact_details(raw) -> dict:
             shown = "[hidden]" if _SECRET_KEY.search(str(key)) else redact(
                 value if isinstance(value, str) else repr(value))
             lines.append({"label": redact(key, 60), "value": shown})
+    paid = _money(raw.get("paid"))
     return {"summary": redact(raw.get("summary", ""), MAX_SUMMARY), "lines": lines,
-            "target": redact(raw.get("target") or "", 300), "tool": redact(raw.get("tool") or "", 80)}
+            "target": redact(raw.get("target") or "", 300), "tool": redact(raw.get("tool") or "", 80), **({"paid": paid} if paid else {})}
 
 
 # -- questions -------------------------------------------------------------------
@@ -253,10 +271,9 @@ def _owner(owner: Optional[str]) -> str:
 
 
 def _mine(card_owner: str, who: str) -> bool:
-    """A card is yours when it names you; a card saved for the single local user (before accounts were turned
-    on) is also the only account's."""
-    from core.auth import SINGLE_USER, owner_or_default
-    return card_owner == who or (card_owner == SINGLE_USER and who == owner_or_default(None))
+    """A card is yours when it names you, also as you were named before accounts were turned on."""
+    from core.accounts import same_person
+    return same_person(card_owner, who)
 
 
 class CardStore:
@@ -344,7 +361,8 @@ class CardStore:
                   details=None, choices: list[dict] | None = None, questions: list[dict] | None = None,
                   request_id: str | None = None, run_id: str | None = None, generation: int = 0,
                   expires_at: float | None = None, persistent: bool = False, source_key: str | None = None,
-                  resume: dict | None = None) -> dict:
+                  resume: dict | None = None, whole: list[dict] | None = None) -> dict:
+        """`whole`: what the details shorten, in full, for Show all while the card waits."""
         if kind not in KINDS:
             raise CardError(f"Unknown card type {kind!r}.")
         if not isinstance(bot_id, str) or not bot_id:
@@ -367,7 +385,7 @@ class CardStore:
         owner = _owner(owner)
         with self._lock:
             for card in self._cards.values():
-                if card["status"] in OPEN_STATUSES and card["owner_user"] == owner and (
+                if card["status"] in OPEN_STATUSES and _mine(card["owner_user"], owner) and (
                         (request_id and self._handles.get(card["id"]) == request_id)
                         or (source_key and card.get("source_key") == source_key)):
                     return self.public(card)
@@ -382,6 +400,9 @@ class CardStore:
                 "created_at": now, "expires_at": float(expires_at) if expires_at else now + ttl,
                 "settled_at": None, "outcome": None,
             }
+            if whole:
+                card["details"]["whole"] = [{"label": redact(entry.get("label") or "", 1000),
+                                             "value": redact(entry.get("value") or "", 250_000)} for entry in whole]
             if request_id:
                 # Memory only: a restart drops every handle (see the module docstring).
                 self._handles[card["id"]] = request_id
@@ -407,8 +428,10 @@ class CardStore:
         if isinstance(arguments, str):
             arguments = {"request": arguments}
         details = {"summary": payload.get("description") or "", "target": payload.get("target") or "",
-                   "tool": payload.get("tool") or "", "arguments": arguments if isinstance(arguments, dict) else {}}
-        return self.open_card(owner=owner, bot_id=bot_id, thread_id=thread_id, kind="approval",
+                   "tool": payload.get("tool") or "", "arguments": arguments if isinstance(arguments, dict) else {}, "paid": payload}
+        description = str(payload.get("description") or "")
+        whole = ([{"label": "The whole question", "value": description}] if len(description) > MAX_SUMMARY else []) + (payload.get("whole") or [])
+        return self.open_card(owner=owner, bot_id=bot_id, thread_id=thread_id, kind="approval", whole=whole,
                               title=payload.get("title") or payload.get("tool") or "Needs your OK", details=details,
                               choices=payload.get("choices") or [], request_id=payload["id"], run_id=run_id,
                               generation=generation, expires_at=expires)
@@ -495,6 +518,7 @@ class CardStore:
     def _settle_locked(self, card: dict, status: str, *, reason: str = "", outcome: dict | None = None,
                        notify: bool = True, close_broker: bool = False) -> None:
         card["status"] = status
+        (card.get("details") or {}).pop("whole", None)
         card["settled_at"] = _now()
         card["outcome"] = {"reason": reason, **(outcome or {})}
         request_id = self._handles.pop(card["id"], None)
@@ -571,13 +595,14 @@ class CardStore:
         return settled
 
     def close_thread(self, thread_id: str, *, reason: str = "The turn ended, so the action did not run.",
-                     kinds: tuple = ("approval",)) -> list[dict]:
+                     kinds: tuple = ("approval",), keep=()) -> list[dict]:
         """Execution permissions expire when a turn is stopped or ends, or a
-        downgrade closes execution cards."""
+        downgrade closes execution cards. `keep`: requests that are not the turn's."""
         settled = []
         with self._lock:
             for card in self._cards.values():
-                if card["thread_id"] == thread_id and card["status"] in OPEN_STATUSES and card["kind"] in kinds:
+                if card["thread_id"] == thread_id and card["status"] in OPEN_STATUSES and card["kind"] in kinds \
+                        and self._handles.get(card["id"]) not in keep:
                     self._settle_locked(card, "cancelled", reason=reason, close_broker=True)
                     settled.append(self.public(card))
             if settled:

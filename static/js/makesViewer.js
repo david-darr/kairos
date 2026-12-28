@@ -18,6 +18,8 @@
 // owner-only storage route; an app's Download is its self-contained export (one offline HTML file, decision D3); and
 // tab.startVersion (Library > Makes) opens the make at that version instead of the latest.
 import { api, el } from './api.js';
+import { deliverableKind, revisionName } from './chatDeliverableModel.js';
+import { stepWords } from './makesSideCardModel.js';
 import { renderMarkdown, renderSource, loadingSkeleton } from './artifactViewer.js';
 import { resolveTheme, watchTheme } from './botsAppBridge.js';
 import { SANDBOX, frameUrl, newChannel, newNonce, createMakesBridge } from './makesBridge.js';
@@ -76,7 +78,7 @@ export function mountMake(tab, hooks = {}) {
       const versions = list();
       if (versions.length < 2 || !state.n) return null;
       const at = versions.indexOf(state.n);
-      return { label: `v${state.n} of ${state.meta.latest}`, canPrev: at > 0, canNext: at >= 0 && at < versions.length - 1 };
+      return { label: stepWords(state.n, state.meta.latest, deliverableKind(state.meta.type)), canPrev: at > 0, canNext: at >= 0 && at < versions.length - 1 };
     },
     async step(delta) {
       const versions = list();
@@ -91,6 +93,11 @@ export function mountMake(tab, hooks = {}) {
     },
     get frame() { return state.frame || null; },
     get running() { return state.ready; },
+    /** Run the version on show, again if it runs already (the side card's Run). A press lets that version run, and only that one. */
+    run() {
+      if (state.disposed || state.meta?.type !== 'app' || !state.n) return;
+      state.allowRun = state.n; clearError(); mountFrame(state.n);
+    },
     async refresh(packet) {
       if (state.disposed) return;
       const followed = !state.meta || state.n === state.meta.latest;
@@ -150,7 +157,7 @@ export function mountMake(tab, hooks = {}) {
     state.n = n;
     const meta = state.meta;
     const version = meta.versions.find(v => v.n === n);
-    tab.detail.textContent = `${{ app: 'App', document: 'Document', diagram: 'Diagram', code: meta.language ? `Code · ${meta.language}` : 'Code' }[meta.type]} · v${n}${version?.by ? ` · by ${version.by}` : ''}`;
+    tab.detail.textContent = `${{ app: 'App', document: 'Document', diagram: 'Diagram', code: meta.language ? `Code · ${meta.language}` : 'Code' }[meta.type]} · ${revisionName(deliverableKind(meta.type), n)}${version?.by ? ` · by ${version.by}` : ''}`;
     const ext = { app: 'html', document: 'md', diagram: 'svg' }[meta.type] || 'txt';
     // An app downloads as its export: one HTML file that runs offline on its own (its libraries inlined, unit D).
     const route = meta.type === 'app' ? 'export' : 'download';

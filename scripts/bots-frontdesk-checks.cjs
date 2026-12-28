@@ -143,8 +143,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, base }) =
       await debug.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {});
       await debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
       await debug.sendCommand('Emulation.setEmulatedMedia', { features: [] }).catch(() => {});
-      await debug.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
-      if (attached) debug.detach();
+      // ui-smoke.cjs has the page focused for its whole run; switched off here, no later check saw a focus frame.
+      if (attached) { await debug.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {}); debug.detach(); }
     }
     win.setBounds(bounds); await restore();
   }

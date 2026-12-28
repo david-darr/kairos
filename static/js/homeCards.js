@@ -154,6 +154,25 @@ function customCard(raw) {
   return card;
 }
 
+// What the cards on the board read: asked for before a tab shows Home (app.js warmPage), so they come with their data.
+const wanted = () => {
+  const { order, hidden } = homeLayout();
+  return new Set(order.filter(id => !hidden.includes(id)));
+};
+function eventsPath() {
+  const now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), 1), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 45);
+  return `/api/calendar/events?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`;
+}
+export function homeReads() {
+  const on = wanted();
+  return ['/api/home/tab-cards', on.has('usage') && '/api/models/quotas', on.has('calendar') && eventsPath(), on.has('vault') && '/api/vault/graph',
+    ['notes', 'library', 'mail', 'tasks'].some(id => on.has(id)) && '/api/home/overview'].filter(Boolean);
+}
+// The board's height the last time it was complete: kept free while its cards wait for their data (the app's start), so the
+// greeting and the prompt stand where they will stay.
+const ROOM = 'kairos.homeBoard';
+const boardRoom = () => { try { const [wide, high] = JSON.parse(localStorage.getItem(ROOM)) || []; return wide === innerWidth ? high : 0; } catch { return 0; } };
+
 // ---- The board and its drawer --------------------------------------------------
 // mountHomeCards({ host }) fills `host` with the "At a glance" row and the board. Returns
 // { leave(), refresh(), dispose() }. `leave()` plays the leave animation (a copy of the board drops away
@@ -172,6 +191,8 @@ export function mountHomeCards({ host }) {
   const board = el('div', { class: 'nc-board' });
   const grid = el('div', { class: 'nc-grid' });
   board.append(grid);
+  const room = boardRoom();
+  if (room) board.style.minHeight = `${room}px`;
   // The kill switch, when it is on (safetyBanner.js): above everything, with one button to turn it off.
   const safety = mountSafetyBanner();
   host.append(safety.node, bar, board);
@@ -184,16 +205,11 @@ export function mountHomeCards({ host }) {
       .finally(() => { if (loading.get(key) === run) loading.delete(key); });
     loading.set(key, run); return run;
   };
-  const wanted = () => {
-    const { order, hidden } = homeLayout();
-    return new Set(order.filter(id => !hidden.includes(id)));
-  };
   function fetchAll() {
     const on = wanted();
-    const first = new Date(), start = new Date(first.getFullYear(), first.getMonth(), 1), end = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 45);
     safety.refresh();
     if (on.has('usage') || drawer) load('quotas', () => loadQuotas());
-    if (on.has('calendar')) load('events', () => api(`/api/calendar/events?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`, { toast: false }));
+    if (on.has('calendar')) load('events', () => api(eventsPath(), { toast: false }));
     if (on.has('vault')) load('graph', () => api('/api/vault/graph', { toast: false }));
     if (['notes', 'library', 'mail', 'tasks'].some(id => on.has(id)) || drawer) load('overview', () => api('/api/home/overview', { toast: false }));
     load('tabCards', async () => {
@@ -289,7 +305,16 @@ export function mountHomeCards({ host }) {
     host.dataset.count = String(nodes.filter(n => !n.classList.contains('nc-slot')).length);
     host.classList.toggle('is-empty', !nodes.length);
     if (drawer && withDrawer) drawer.draw();
+    if ('tabCards' in data && !loading.size && !editing && !drawer) settle();
     host.dispatchEvent(new CustomEvent('nc:drawn', { bubbles: true, detail: { count: nodes.length, pending: loading.size } }));
+  }
+
+  // Every card has its data: the board is as high as they are, and that is noted for the next time (once it was laid out).
+  let settling = 0;
+  function settle() {
+    board.style.minHeight = '';
+    cancelAnimationFrame(settling);
+    settling = requestAnimationFrame(() => { const high = Math.round(board.getBoundingClientRect().height); if (!disposed && high) try { localStorage.setItem(ROOM, JSON.stringify([innerWidth, high])); } catch { /* no storage: the room is not kept */ } });
   }
 
   // Edit mode: a remove button on each card, and cards can be dragged to a new place.

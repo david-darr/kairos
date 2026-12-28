@@ -15,7 +15,8 @@ and DNS guard). Records live in the profile's own integrations file, so an accou
 - Names. The first account keeps its server name, so its tools keep their plain names (mcp__Atlassian__search...).
   An added account's server is "<name>-<label>" (mcp__Atlassian-Northwind__search...), so the model always knows which
   account a tool acts on, and a saved "always allow" rule for one account never covers another. For the same reason
-  there is no "make default": swapping names would hand one account's rules to the other.
+  there is no "make default": swapping names would hand one account's rules to the other. "Use first"
+  (core/connector_use.py) is a mark on the record and moves no name.
 - Labels. `account_label` is the name a person gives an account ("Northwind"); it can be renamed. The server name,
   and so the tool names, never change once added.
 """
@@ -23,7 +24,6 @@ import re
 from typing import Optional
 
 from core import integrations
-from core.atomic_io import write_json_atomic
 
 LABEL_RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,59}")   # a name or an email address; nothing else
 FIRST_LABEL = "Account 1"
@@ -74,6 +74,7 @@ def describe(item: dict, items=None) -> dict:
 
 def groups(items=None) -> list[dict]:
     """Every connector with its accounts, the first account first, for the + popup and the Connectors page."""
+    from core import app_spend
     items = _items(items)
     out: dict[str, dict] = {}
     for item in items:
@@ -90,9 +91,65 @@ def groups(items=None) -> list[dict]:
                                   "auth": item.get("auth") or ("key" if item.get("api_key_encrypted") else "none"),
                                   "state": state or "unchecked", "rea": is_rea(item), "opt_in": bool(item.get("chat_opt_in")),
                                   "icon": item.get("server_icon") or None})
+        left = credits_left(item)
+        if left:
+            group["accounts"][-1]["credits"] = left
     for group in out.values():
         group["accounts"].sort(key=lambda a: (not a["default"], a["label"].lower()))
+    _mark_first(out, items)
     return sorted(out.values(), key=lambda g: g["product"].lower())
+
+
+_TAKES_CREDITS = re.compile(r"(?i)\b(?:costs?|spends?|uses?|charges?|consumes?|deducts?)\b[^.;]{0,40}\bcredits?\b(?!\s*(?:cards?|lines?|limits?|scores?|notes?))")
+_CREDIT_UNITS = frozenset(("credit", "credits", "point", "points"))
+
+
+def takes_credits(item: dict) -> bool:
+    """An app that sells what it does for credits of its own: one Kairos knows, or one with a paid tool that makes a picture,
+    a film or a sound, or that says it costs credits. A bank, a shop or a payment app is none, though it speaks of balances, prices
+    and credit cards."""
+    from core import app_spend
+
+    def sells(name: str, words: str) -> bool:
+        return bool(app_spend.makes(name) and set(app_spend.words_of(name)) & app_spend._MADE or _TAKES_CREDITS.search(words))
+    return bool(app_spend._own(item)) or any(
+        sells(name, str((tool or {}).get("description") or "")) and app_spend.spends(item, name) for name, tool in (item.get("discovered_tools") or {}).items())
+
+
+def credits_left(item: dict) -> Optional[dict]:
+    """What the app's own balance tool said when it was last asked, when that is credits; money is never shown."""
+    from core import app_spend
+    left = app_spend.credits_of(item["id"])
+    return left if left and str(left.get("unit") or "credits").strip().lower() in _CREDIT_UNITS and takes_credits(item) else None
+
+
+def signed_out(item: dict) -> bool:
+    return item.get("auth") == "oauth" and not (item.get("oauth") or {}).get("tokens")
+
+
+def used_first(items: list[dict]) -> dict:
+    """The record of one connector's accounts that a model takes when nobody names one: the person's choice ("Use first" on the
+    page) while it is switched on and signed in, else the first account, or one that is signed in when that one is not. While the
+    page's feature is off, always the first account, as before."""
+    from core import turn_apps
+    default = next((i for i in items if not i.get("added_account")), None) or items[0]
+    if not turn_apps.on():
+        return default
+    usable = [i for i in items if i.get("enabled", True) and not signed_out(i)]
+    return next((i for i in usable if i.get("use_first")), None) or (default if default in usable or not usable else usable[0])
+
+
+def _mark_first(out: dict, items: list[dict]) -> None:
+    """Each account's `used_first`, and the one a person chose at the head of its list."""
+    from core import turn_apps
+    for group in out.values():
+        ids = {a["id"] for a in group["accounts"]}
+        records = [i for i in items if i["id"] in ids]
+        first = used_first(records)
+        for account in group["accounts"]:
+            account["used_first"] = account["id"] == first["id"]
+        group["chosen_first"] = turn_apps.on() and bool(first.get("use_first"))
+        group["accounts"].sort(key=lambda a: not a["used_first"])
 
 
 def clean_label(label, group: list[dict], self_id: Optional[str] = None) -> str:
@@ -170,13 +227,19 @@ def add_account(item_id: str, label, token: Optional[str] = None, header_name: O
     key = connector_key(base)
     record.update({"connector": key, "connector_name": product, "account_label": label, "added_account": True,
                    "chat_opt_in": True, "tool_modes": dict((first or base).get("tool_modes") or {})})
+    if any(i.get("marked_credits") for i in group):     # the person said that this app costs credits: every account of it asks
+        record["marked_credits"] = True
+    from core import app_spend
+    told = [name for i in group if app_spend.told_place(i) == app_spend.told_place(record) for name in i.get("told_costly") or ()]
+    if told:        # what the app said costs is true for every account of it (core/app_spend.py `heard_of`)
+        record["told_costly"] = app_spend.told_both(told, ())
     if first is not None and "connector" not in data.get(first["id"], {}):
         # Kept on the first account too, so a later catalog change cannot split the group (review N4). Its name, tools and
         # sign-in are untouched.
         data[first["id"]]["connector"] = key
     if oauth and base.get("oauth_client"):
         record["oauth_client"] = dict(base["oauth_client"])
-    write_json_atomic(integrations.integrations_file(), data)
+    integrations._save(data)
     return integrations.get_integration_masked(saved["id"])
 
 
@@ -188,7 +251,7 @@ def rename_account(item_id: str, label) -> dict:
         raise KeyError(item_id)
     group = [i for i in _items(data.values()) if connector_key(i) == connector_key(item)]
     item["account_label"] = clean_label(label, group, item_id)
-    write_json_atomic(integrations.integrations_file(), data)
+    integrations._save(data)
     return integrations.get_integration_masked(item_id)
 
 
@@ -199,7 +262,7 @@ def use_everywhere(item_id: str) -> dict:
     if not item or item.get("kind") != "mcp_server":
         raise KeyError(item_id)
     item.pop("chat_opt_in", None)
-    write_json_atomic(integrations.integrations_file(), data)
+    integrations._save(data)
     return integrations.get_integration_masked(item_id)
 
 
@@ -217,14 +280,14 @@ def prompt_note(integration_ids=None) -> str:
     for group in groups(items):
         if len(group["accounts"]) < 2:
             continue
-        parts = [f'{integrations.claude_tool_name(a["name"], "")}* = "{a["label"]}"{" (default)" if a["default"] else ""}'
+        parts = [f'{integrations.claude_tool_name(a["name"], "")}* = "{a["label"]}"{" (default)" if a["default"] and not group["chosen_first"] else " (used first)" if a["used_first"] and group["chosen_first"] else ""}'
                  for a in group["accounts"]]
         lines.append(f'- {group["product"]}: ' + "; ".join(parts))
     if not lines:
         return ""
     return ("\n\nSome connectors are signed in with more than one account. Each account has its own tools, named by "
             "this prefix:\n" + "\n".join(lines) + "\nUse the account the person names. If it is unclear which account "
-            "they mean, ask before acting.")
+            "they mean, ask before acting" + ("; where one is marked (used first), take that one instead of asking" if any("(used first)" in line for line in lines) else "") + ".")
 
 
 def account_tag(server_name: str) -> str:

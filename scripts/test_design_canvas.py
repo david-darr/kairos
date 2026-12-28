@@ -281,7 +281,8 @@ def _first(design_id, slug, tag):
 class SystemTests(unittest.TestCase):
     def test_the_kairos_system_is_the_apps_theme(self):
         theme = (REPO / "static" / "css" / "kairos-theme.css").read_text(encoding="utf-8")
-        values = dict(re.findall(r"(--k-[a-z0-9-]+)\s*:\s*([^;]+);", theme))
+        # The kit is Parchment: the first value of a name is the theme's own; Night gives some names another one further down.
+        values = dict(reversed(re.findall(r"(--k-[a-z0-9-]+)\s*:\s*([^;]+);", theme)))
         variables = design_systems.variables(design_systems.kairos_tokens())
         for role, var in design_systems.KAIROS_MAP.items():
             self.assertEqual(variables[f"--ds-{role}"], values[var].strip(), role)

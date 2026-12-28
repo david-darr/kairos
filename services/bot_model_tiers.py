@@ -2,8 +2,7 @@
 
 A package bot may carry `model_tier`: light (routine record keeping, watching, hand-offs), standard, or strong
 (judgment and writing). At import each tier becomes a concrete model from the connections this account really has
-(core/model_endpoints.py), preferring the connection new bots use by default (services/bot_record.py defaults_view:
-the first Claude connection). A provider the account has not connected is never picked: every choice names one of
+(core/model_endpoints.py), preferring the connection new bots use by default (core/default_model.py). A provider the account has not connected is never picked: every choice names one of
 the account's own endpoint ids, and an import refuses one that is not.
 
 How a tier maps, per kind of connection:
@@ -41,8 +40,9 @@ def connected() -> list[dict]:
 
 
 def preferred(endpoints: list[dict]) -> Optional[dict]:
-    """The connection new bots use by default: the first Claude connection, else the first one there is."""
-    return next((e for e in endpoints if e["kind"] == "claude_cli"), None) or (endpoints[0] if endpoints else None)
+    """The connection new bots use by default, of these."""
+    from core import default_model
+    return next(iter(default_model.candidates(rows=endpoints)), None)
 
 
 def _catalog(kind: str) -> list[dict]:

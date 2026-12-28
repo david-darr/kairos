@@ -80,13 +80,15 @@ export function playKipBeat(node, beat) {
 
 // A live Kip for a bot: a .bots-kip wrapper around <kairos-mascot>.
 // node.setState(state) changes the pose, node.beat(name) plays a beat.
-export function botKip(bot, { size = 24, state = 'idle', beat = '' } = {}) {
+// `later`: it holds its size and is drawn by node.drawNow() (an old reply's face, botsTranscript.js).
+export function botKip(bot, { size = 24, state = 'idle', beat = '', later = false } = {}) {
   loadBotsCss(KIP_CSS);
   const node = document.createElement('span');
   node.className = 'bots-kip';
   node.style.setProperty('--kip-size', `${size}px`);
-  const mascot = createMascot({ agent: bot, state, size, decorative: true });
+  const mascot = createMascot({ agent: bot, state, size, decorative: true, later });
   node.append(mascot);
+  node.drawNow = () => mascot.drawNow?.();
   node.setState = next => mascot.setAttribute('state', next);
   node.beat = name => playKipBeat(node, name);
   if (beat) node.beat(beat);

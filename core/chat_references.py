@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from core import attachments, artifact_comments, chat_artifacts, chat_files, chat_makes, design_comments, memory_tools, office_preview
+from core import attachments, artifact_comments, chat_artifacts, chat_files, chat_makes, chat_scope, design_comments, memory_tools, office_preview, turn_apps
 from core.session_manager import session_manager
 from core.untrusted import wrap_untrusted
 from services import documents_service, skills_service
@@ -26,6 +26,7 @@ def metadata(references: list[dict]) -> list[dict]:
              chat_makes.validate_reference(ref) if ref.get("kind") == "make_error" else
              chat_makes.validate_message(ref) if ref.get("kind") == "make_message" else
              chat_makes.validate_change(ref) if ref.get("kind") == "make_change" else
+             turn_apps.saved(ref) if ref.get("kind") == turn_apps.KIND else
              {"kind": ref["kind"], "id": ref["id"], "session_id": ref.get("session_id"),
              "label": (ref.get("label") if isinstance(ref.get("label"), str) else "Reference")[:500]}
             for ref in references]
@@ -44,6 +45,8 @@ def search(query: str, current_session_id: str | None = None, is_admin: bool = F
     query = query.strip()[:100]
     needle = query.casefold()
     results: list[dict] = []
+    # The connected apps come first and all of them (host feature chat_app_results; core/turn_apps.py): the list scrolls.
+    apps = turn_apps.search(query, user, is_admin) if turn_apps.on() and kind in (None, turn_apps.KIND) else []
     # Members see only their own chats and chat files; admins and the single local user see all.
     owner_scope = None if is_admin else (user or "")
     if is_admin:
@@ -82,7 +85,8 @@ def search(query: str, current_session_id: str | None = None, is_admin: bool = F
             path = hit["path"]
             results.append({"kind": "note", "id": path, "label": Path(path).stem, "detail": path})
 
-    headers = session_manager.list_sessions(owner_user=owner_scope)
+    # Archived chats can still be referenced by name; they come after the others.
+    headers = sorted(session_manager.list_sessions(owner_user=owner_scope, archived=None), key=lambda h: bool(h.get("archived_at")))
     matched = [h for h in headers if h["id"] != current_session_id and
                (not needle or needle in (h.get("title") or "").casefold())]
     if needle and len(matched) < 4:
@@ -109,7 +113,7 @@ def search(query: str, current_session_id: str | None = None, is_admin: bool = F
         if (kind is None or item_kind == kind) and counts.get(item_kind, 0) < 4:
             capped.append(item)
             counts[item_kind] = counts.get(item_kind, 0) + 1
-    return capped
+    return apps + capped
 
 
 def _safe_tool_text(text: str) -> str:
@@ -301,7 +305,7 @@ def resolve(session_id: str, references: list[dict] | None, is_admin: bool = Fal
                 raise ValueError("An artifact comment is no longer available") from error
             continue
         if kind == "design_comment":
-            parts.append(design_comments.resolve(session_id, reference))
+            parts.append(design_comments.resolve(session_id, reference, limited=chat_scope.limits(reference, references)))
             continue
         if kind == "make_error":
             parts.append(chat_makes.resolve_reference(session_id, reference))
@@ -310,7 +314,13 @@ def resolve(session_id: str, references: list[dict] | None, is_admin: bool = Fal
             parts.append(chat_makes.resolve_message(session_id, reference))
             continue
         if kind == "make_change":
-            parts.append(chat_makes.resolve_change(session_id, reference))
+            parts.append(chat_makes.resolve_change(session_id, reference, limited=chat_scope.limits(reference, references)))
+            continue
+        if kind == turn_apps.KIND:
+            # Only checked here. What the choice does is for the turn (core/turn_apps.py): this context is outside text, and
+            # an app's name is not.
+            reference.update({k: v for k, v in turn_apps.resolve(reference.get("id"), user, is_admin).items()
+                              if k in ("label", "account", "mark", "color")})
             continue
         if kind not in ("file", "note", "chat", "agent", "skill", "tool", "automation", "document", "folder"):
             raise ValueError("Invalid reference type")

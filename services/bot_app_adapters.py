@@ -133,8 +133,9 @@ class EmailAdapter:
         return self._service
 
     def accounts(self, owner: str) -> list[dict]:
+        from core.accounts import own_accounts
         rows = [{"id": a["id"], "label": a.get("email") or a["id"], "status": "connected", "error": None, "default": False}
-                for a in self.service.list_accounts() if a.get("owner") in (None, owner)]
+                for a in own_accounts(self.service.list_accounts(), owner, shared=True)]
         try:   # Outlook mailboxes connected in Library (Microsoft 365, 2026-12-03), so a bot can be given one by name
             from core import microsoft_graph
             for item in microsoft_graph._mine(microsoft_graph._load(), owner):

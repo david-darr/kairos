@@ -47,3 +47,39 @@ result to hold a refactor to numbers.
 python evals/codebase_navigability/static_metrics.py . head --out out/
 python evals/codebase_navigability/static_metrics.py . after --baseline out/head.json
 ```
+
+## `direct_answers/` - replies that answer instead of narrating (2.4.0, Chat section 1)
+
+`prompts.json` holds 30 paired prompts in five kinds (short answers, coding, creative, detailed reports, failures),
+each with what the model knows when it replies and two written replies: one narrating the work, one direct.
+`score.py` scores replies offline, with no model: narration sentences (counted apart from length, so a long
+requested report is not penalised), whether the first sentence carries the answer, at most three sentences for
+a simple task, success claimed while a check failed (or a failed check left unsaid), requested detail lost,
+and the links and caveats a case needs. The targets: at least 90% of simple tasks within three sentences, no
+unsupported success claim, no requested detail lost. `scripts/test_direct_answers_eval.py` runs it with the
+normal tests: every direct reply meets the targets and every narrating one fails.
+
+```bash
+python evals/direct_answers/score.py
+python evals/direct_answers/run.py            # dry run: the requests it would send, nothing called
+python evals/direct_answers/run.py --send --provider claude --model claude-sonnet-5-5 --out evals/direct_answers/results/run1
+python evals/direct_answers/run.py --send --provider openai --base-url http://127.0.0.1:11434/v1 --model qwen2.5-coder:32b --out ...
+```
+
+`run.py` sends the same 30 prompts twice with Kairos's own system prompt and direct reply style: once as it
+ships, once with host feature `direct_answers` on (`core/system_prompt.py` `DIRECT_ANSWER_RULES`), and scores
+both. It has not been run yet: a run makes paid calls (60 per model), or uses a local model.
+
+## `side_by_side/run.py` - do replies look alike from every model
+
+Eight made-up prompts (`prompts.json`), each one real turn of a new chat on empty data, through Kairos's own system
+prompt: Claude and Codex on the signed-in CLIs, never an API key, and a local model that is already installed. The
+replies are saved in `scripts/fixtures/side-by-side-replies.json`; `ui-smoke --side-by-side-only` draws them beside
+each other in Night and Parchment and checks that every model's reply has the same shapes and shows no raw markup.
+`--before` runs them without the `reply_shapes` rule. Real model calls, so only with `--send`.
+
+## `tool_results/run.py` - does a shortened tool result cost an answer
+
+Asks the same questions about made-up long logs, files and connector results twice: with the plain excerpt and with the
+digest (host features `tool_result_digest`, `tool_result_digest_more` (off), `tool_result_range_merge`). Prints how many answers
+were right, how many pages the model read and how many characters it was sent. Real turns, on a subscription sign-in.

@@ -58,14 +58,14 @@ export function safeHttps(value) {
   try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : null; } catch { return null; }
 }
 // What the front desk says it watches (routes/front_desk_watch_routes.py /watch, plus the custom tabs with Home cards).
-export function watchLine(watch, tabNames = []) {
+export function watchLine(watch, tabNames = [], name = 'Kip') {
   if (!watch || typeof watch !== 'object') return '';
   const sources = [watch.connected?.calendar ? 'Calendar' : '', watch.connected?.mail ? 'Mail' : '', ...tabNames].filter(Boolean);
   const list = items => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
   if (watch.state === 'working' && sources.length) return `Watching ${list([...new Set(sources)])}`;
   if (watch.state === 'paused') return 'Not watching your day. It is paused.';
   if (watch.state === 'off') return 'Not watching your day yet.';
-  if (watch.state === 'not_connected') return 'Connect mail or calendar so Kip can watch your day.';
+  if (watch.state === 'not_connected') return `Connect mail or calendar so ${name} can watch your day.`;
   return '';
 }
 // The desktop Today panel: the brief's Needs you, Your day and Important emails, then each custom tab's Home cards.

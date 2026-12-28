@@ -8,7 +8,9 @@ const { isolateBotsCheck } = require('./bots-check-support.cjs');
 module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, delay }) => {
   const q = JSON.stringify;
   const saved = await js("import('/static/js/appearance.js').then(m => { const a=m.getAppearance(); return {mode:a.mode,color:a.color}; })");
-  const restore = await isolateBotsCheck({ js, demoState });
+  // The pages before 2.4.0 (bots_redesign, on by default since 2026-12-23); bots-looks-checks.cjs reads the 2.4.0 pages in every look, and
+  // with reduced motion.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   const check = async (surface, text, dark) => {
     // Measure settled colours (2026-12-02): right after the look changes, the text and surface are still on their colour
     // transition, and a read mid-way gave the rail's names 1.20:1 once in a test_changed run.
@@ -61,9 +63,10 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
       await check('.bots-home', '.bots-bot-card .bots-bot-card-name', dark);
       await capture(`bots-${name}-roster`);
       await navigate('botsShell', { agentId: bot.id });
-      await waitFor(`document.documentElement.dataset.botsAgent === ${q(bot.id)} && !!document.querySelector('.bots-composer-input')`);
+      await waitFor(`document.documentElement.dataset.botsAgent === ${q(bot.id)} && !!document.querySelector('#chat-input')`);
       await check('.bots-shell', '.bots-head-name', dark);
-      await check('.bots-composer', '.bots-composer-input', dark);
+      // 2026-12-16: a desktop bot chat has the Chats prompt bar; its text sits on the bar's own surface.
+      await check('.bots-composer .chat-input-bar', '#chat-input', dark);
       await capture(`bots-${name}-bot`);
       await navigate('botsShell', { agentId: bot.id, panel: true });
       await waitFor("!!document.querySelector('#bots-panel .bots-acc-item')");

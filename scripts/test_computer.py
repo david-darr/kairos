@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 environment = Path(__file__).resolve().parents[1] / (".computer-test-" + uuid.uuid4().hex[:12])
 environment.mkdir()
 os.environ["JARVIS_DATA_DIR"] = str(environment)
@@ -259,7 +260,9 @@ class DriverDesktopTests(unittest.IsolatedAsyncioTestCase):
         calls = [call.args for call in driver["xdo"].await_args_list]
         self.assertIn(('type', '--clearmodifiers', '--delay', '0', '--', '--private'), calls)
         self.assertIn(('key', '--clearmodifiers', 'ctrl+Return'), calls)
-        for key in ("exec", "exec sh", "--window 123", "a\nexec"):
+        for key in ("5", "F5", "U", "Up", "ctrl+1"):
+            await driver["desktop_input"]({"kind": "key", "person": True, "key": key})
+        for key in ("36", "65", "0xff0d", "ctrl+36", "U20", "U0020", "exec", "exec sh", "--window 123", "a\nexec"):
             with self.assertRaises(ValueError):
                 await driver["desktop_input"]({"kind": "key", "person": True, "key": key})
 
@@ -384,6 +387,9 @@ class LocalPreviewPermissionTests(unittest.IsolatedAsyncioTestCase):
         from services.agent_service import agent_service
         bot = agent_service.create("Computer review fixture")
         self.addCleanup(agent_service.delete, bot["id"])
+        # A bot at Full with full_autonomy does not stop here: the same question waits in the Inbox (the next test).
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         for surface in ("chat:preview-auto", f"agent:{bot['id']}"):
             queue = permissions.open_channel(surface)
             try:
@@ -398,6 +404,17 @@ class LocalPreviewPermissionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await task).behavior, "deny")
             finally:
                 permissions.close_channel(surface)
+
+    async def test_a_bot_at_full_leaves_the_question_in_the_inbox(self):
+        from core import host_features
+        from services.agent_service import agent_service
+        bot = agent_service.create("Computer review fixture two")
+        self.addCleanup(agent_service.delete, bot["id"])
+        with patch.dict(host_features.FEATURES, {"full_autonomy": True}):
+            answer = await asyncio.wait_for(permissions.decide(surface=f"agent:{bot['id']}", tool="computer_local_app",
+                arguments={"url": "http://localhost:8082"}, target="localhost:8082", is_admin=True, force_prompt=True,
+                choices=computer.LOCAL_CHOICES), 5)
+        self.assertTrue(answer.behavior == "deny" and answer.parked, answer.reason)
 
 
 class EngineTests(unittest.IsolatedAsyncioTestCase):
@@ -747,6 +764,70 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.procs[0].element["form_submits"] = [{"label": "Go", "signals": ["Go"]}]
         await self.manager.act("chat:s1", "key", {"key": "Enter"}, self.ctx)
         self.assertEqual(self.procs[0].calls[-1]["action"], "key")
+        self.ask.assert_not_called()
+
+    async def test_enter_and_space_are_checked_however_the_key_is_written(self):
+        await self.open()
+        self.ask.reset_mock()
+        self.procs[0].element = {"tag": "button", "label": "Place order", "signals": ["Place order"]}
+        for key in ("Space", " ", "Shift+ ", "Enter", "\n", "\r"):
+            stopped = await self.manager.act("chat:s1", "key", {"key": key}, self.ctx)
+            self.assertIn("pressing 'Place order'", stopped["text"], repr(key))
+        self.assertNotIn("key", [c["action"] for c in self.procs[0].calls])
+        self.procs[0].element = {"tag": "button", "label": "Next page", "signals": ["Next page"]}
+        for key in (" ", "\n", "a"):
+            result = await self.manager.act("chat:s1", "key", {"key": key}, self.ctx)
+            self.assertNotIn("code", result, repr(key))
+        self.ask.assert_not_called()
+
+    async def test_enter_in_a_message_box_is_held_to_the_rule_of_its_send_button(self):
+        await self.open()
+        self.ask.reset_mock()
+        proc = self.procs[0]
+        original = proc.reply
+        box, form = {}, []
+
+        def reply(cmd):
+            answer = original(cmd)
+            return {**answer, "box": box} if cmd["action"] == "focused" and cmd.get("box") else answer
+        proc.reply = reply
+
+        async def press(key="Enter"):
+            proc.element = {"tag": "div", "role": "textbox", "label": "hello", "signals": ["hello"], "form_submits": form}
+            proc.calls.clear()
+            result = await self.manager.act("chat:s1", "key", {"key": key}, self.ctx)
+            self.assertEqual("key" in [c["action"] for c in proc.calls], "code" not in result, "stopped means not pressed")
+            return result
+        send = {"label": "Send now", "signals": ["Send now"]}
+        for name in ("Message #general", "Message Ada", "Type a message", "Type your message here…", "Reply", "Reply to Ada",
+                     "Write a comment…", "Add a comment", "Send a message", "Join the conversation"):
+            for several in (True, False):
+                box = {"names": [name], "several": several, "beside": []}
+                for key in ("Enter", "Control+Enter", "\n"):
+                    result = await press(key)
+                    self.assertEqual(result.get("code"), "person_only", (name, several, key))
+                    self.assertIn("pressing 'Send'", result["text"])
+        box = {"names": [], "several": True, "beside": [{"label": "Bold", "signals": ["Bold"]}, send]}
+        result = await press()
+        self.assertIn("pressing 'Send now'", result["text"], "the button beside it, by its own name")
+        self.assertIn("press Shift+Enter", result["text"])
+        self.assertNotIn("code", await press("Shift+Enter"), "a new line sends nothing")
+        self.assertNotIn("code", await press("a"))
+        for box in ({"names": ["Search messages"], "several": False, "beside": []}, {"names": ["Subject"], "several": False, "beside": []},
+                    {"names": ["Document"], "several": True, "beside": [{"label": "Share", "signals": ["Share"]}, {"label": "Save", "signals": ["Save"]}]},
+                    {"names": ["Notes"], "several": True, "beside": []}, {"names": ["Search"], "several": True, "beside": [send]}, {}, None):
+            self.assertNotIn("code", await press(), box)
+        for label in ("Send feedback", "Comment history", "Resend code"):
+            box = {"names": [], "several": True, "beside": [{"label": label, "signals": [label]}]}
+            self.assertNotIn("code", await press(), label)
+        box = {"names": ["Message Body"], "several": True, "beside": [send]}
+        self.assertNotIn("code", await press(), "a new line in an email")
+        self.assertEqual((await press("Control+Enter")).get("code"), "person_only")
+        form = [{"label": "Next", "signals": ["Next"]}]
+        box = {"names": ["Message"], "several": True, "beside": []}
+        self.assertNotIn("code", await press(), "a form whose own button is not one of these")
+        form = [{"label": "", "signals": []}]
+        self.assertEqual((await press()).get("code"), "person_only", "a form whose button has no name says nothing")
         self.ask.assert_not_called()
 
     async def test_search_and_whole_word_nonmatches_proceed(self):
@@ -1319,6 +1400,13 @@ class RenderingTests(unittest.IsolatedAsyncioTestCase):
         path = Path(response.json()["result"].split("Screenshot saved: ")[1].split(". Look at it")[0])
         self.assertEqual(path.parent.parent.resolve(), tool_access.screen_root().resolve())
         self.assertEqual(path.read_bytes(), PNG)
+        self.assertIn("Look at it with view_image.", response.json()["result"])
+        other = tool_access.issue("s1", True, opens_pictures_with="read_file")
+        with patch("core.tool_registry.dispatch", new=AsyncMock(return_value=tool_registry.ToolResult("seen", [PNG]))):
+            said = TestClient(app, client=("127.0.0.1", 50000)).post("/api/tools/computer",
+                json={"arguments": {"action": "screenshot"}}, headers={"X-JARVIS-Tool-Token": other}).json()["result"]
+        self.assertIn("Look at it with read_file.", said)
+        tool_access.revoke(other)
         grant = tool_access.resolve(token)
         outside = environment / "outside" / path.parent.name
         self.assertIsNone(tool_access.safe_screenshot_dir(replace(grant, screenshot_dir=str(outside))))
@@ -1642,6 +1730,48 @@ class DesktopContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.ran("desktop_ref_input"), "no guarded control was pressed")
         self.ask.return_value = permissions.Decision("allow")
 
+    async def test_a_line_break_in_desktop_text_is_checked_as_enter(self):
+        typed = lambda: [cmd["action"] for cmd in self.proc.calls if cmd["action"] in ("desktop_input", "desktop_ref_input")]
+        self.control = {"tag": "entry", "role": "entry", "label": "To", "app": "soffice", "signals": ["To"]}
+        self.focused = {"element": {"tag": "entry", "label": "To"}, "defaults": [{"tag": "push button", "label": "Send now"}]}
+        for args in ({"desktop": True}, {"ref": "d1:1"}):
+            for text in ("Ada\n", "Ada\rBo", "\r\n"):
+                stopped = await self.manager.act("chat:s1", "type", {**args, "text": text}, self.ctx)
+                self.assertEqual(stopped.get("code"), "person_only", (args, text))
+                self.assertIn("'Send now'", stopped["text"])
+            self.assertEqual(typed(), [], "nothing was typed")
+            plain = await self.manager.act("chat:s1", "type", {**args, "text": "Ada"}, self.ctx)
+            self.assertNotIn("code", plain, "text without a line break goes on as before")
+            self.assertEqual(len(typed()), 1)
+            self.proc.calls.clear()
+        # Lines written into a document, whatever it already says, and a harmless marked button go on without a question.
+        self.focused = {"element": {"tag": "paragraph", "label": "", "value": "Please send the plan"}, "defaults": []}
+        self.assertNotIn("code", await self.manager.act("chat:s1", "type", {"desktop": True, "text": "One\nTwo"}, self.ctx))
+        self.focused = {"element": {"tag": "entry", "label": "Name"}, "defaults": [{"tag": "push button", "label": "OK"}]}
+        self.assertNotIn("code", await self.manager.act("chat:s1", "type", {"desktop": True, "text": "One\n"}, self.ctx))
+        # A typed space presses a button that has the focus, and only that one.
+        self.focused = {"element": {"tag": "push button", "label": "Send now"}, "defaults": []}
+        self.proc.calls.clear()
+        self.assertEqual((await self.manager.act("chat:s1", "type", {"desktop": True, "text": "a b"}, self.ctx)).get("code"), "person_only")
+        self.assertEqual(typed(), [])
+        self.focused = {"element": {"tag": "entry", "label": "To"}, "defaults": [{"tag": "push button", "label": "Send now"}]}
+        self.assertNotIn("code", await self.manager.act("chat:s1", "type", {"desktop": True, "text": "a b"}, self.ctx))
+        # A Tab leaves a field, so what follows would land on a control nobody looked at; in a sheet, a document or the
+        # editor it only moves on or indents.
+        self.proc.calls.clear()
+        for args in ({"desktop": True}, {"ref": "d1:1"}):
+            for text in ("Ada\t ", "Ada\t\t\n"):
+                moved = await self.manager.act("chat:s1", "type", {**args, "text": text}, self.ctx)
+                self.assertEqual(moved.get("code"), "bad_arguments", (args, text))
+        self.assertEqual(typed(), [])
+        self.assertNotIn("code", await self.manager.act("chat:s1", "type", {"desktop": True, "text": "Ada\tBo"}, self.ctx))
+        for element in ({"tag": "table cell", "label": "A1", "app": "soffice"}, {"tag": "text", "label": "", "app": "mousepad"}):
+            self.focused = {"element": element, "defaults": []}
+            self.assertNotIn("code", await self.manager.act("chat:s1", "type", {"desktop": True, "text": "a\tb c\n"}, self.ctx), element)
+        # On a button itself the line break presses that button.
+        self.focused = {"element": {"tag": "push button", "label": "Send now"}, "defaults": []}
+        self.assertEqual((await self.manager.act("chat:s1", "type", {"desktop": True, "text": "\n"}, self.ctx)).get("code"), "person_only")
+
     async def test_desktop_password_fields_and_enter_on_a_default_button(self):
         self.control = {"tag": "password text", "role": "password text", "label": "Password", "app": "soffice", "private": True, "signals": []}
         refused = await self.manager.act("chat:s1", "type", {"ref": "d1:1", "text": "secret"}, self.ctx)
@@ -1656,6 +1786,11 @@ class DesktopContractTests(unittest.IsolatedAsyncioTestCase):
         stopped = await self.manager.act("chat:s1", "key", {"desktop": True, "key": "Return"}, self.ctx)
         self.assertEqual(stopped["code"], "person_only")
         self.assertIn("'Send now'", stopped["text"])
+        self.focused = {"element": {"tag": "push button", "label": "Send now"}, "defaults": []}
+        spaced = await self.manager.act("chat:s1", "key", {"desktop": True, "key": " "}, self.ctx)
+        self.assertEqual(spaced.get("code"), "person_only", "Space written as the character")
+        lined = await self.manager.act("chat:s1", "key", {"desktop": True, "key": "Linefeed"}, self.ctx)
+        self.assertEqual(lined.get("code"), "person_only")
         self.assertNotIn("secret", json.dumps([c for c in self.proc.calls if c["action"] == "desktop_input"]))
 
 
@@ -1899,6 +2034,34 @@ def tearDownModule():
     session_manager_store.close()
     assert Path(__file__).resolve().parents[1] in environment.resolve().parents
     shutil.rmtree(environment)
+
+
+class ExactScreenshotTests(unittest.TestCase):
+    """Audit row 17 (Token §3, skip_exact_screenshots): no picture when the exact text read answers."""
+
+    def on(self, value=True):
+        from core import host_features
+        return patch.object(host_features, "enabled", lambda name: value and name == "skip_exact_screenshots")
+
+    def test_off_every_batch_keeps_its_picture(self):
+        from core import computer
+        with self.on(False):
+            self.assertFalse(computer._exact_without_picture([{"action": "click", "ref": "r1:2"}]))
+
+    def test_ref_only_batches_skip_the_picture(self):
+        from core import computer
+        with self.on():
+            self.assertTrue(computer._exact_without_picture([{"action": "click", "ref": "r1:2"},
+                                                             {"action": "type", "ref": "r1:3", "text": "Ada"},
+                                                             {"action": "key", "key": "Enter"}]))
+
+    def test_coordinates_scrolling_or_no_pointing_keep_the_picture(self):
+        from core import computer
+        with self.on():
+            self.assertFalse(computer._exact_without_picture([{"action": "click", "x": 4, "y": 9}]))
+            self.assertFalse(computer._exact_without_picture([{"action": "click", "ref": "r1:2", "x": 4}]))
+            self.assertFalse(computer._exact_without_picture([{"action": "click", "ref": "r1:2"}, {"action": "scroll"}]))
+            self.assertFalse(computer._exact_without_picture([{"action": "wait"}]))
 
 
 if __name__ == "__main__":

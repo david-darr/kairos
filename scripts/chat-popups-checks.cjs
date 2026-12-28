@@ -63,7 +63,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
   // `opener: null` means the popup keeps focus where it was (the composer's own box).
   const POPUPS = [
     { id: 'plus-menu', keys: 'menu', reach: 'plus', sizes: ['desktop', 'phone'], open: () => plus(), surface: '#overflow-menu', opener: '#overflow-plus-btn' },
-    { id: 'model-menu', keys: 'menu', reach: 'model', sizes: ['desktop', 'phone'], open: () => click('#model-picker-btn'), surface: '#model-picker-menu, .ms-model-sheet', opener: '#model-picker-btn, .chat-header-model button, .chat-phone-tools > button' },
+    // On a desktop (2.4.0 prompt bar) the full menu opens from the model button's card: All models, then More options.
+    { id: 'model-menu', keys: 'menu', reach: 'model', sizes: ['desktop', 'phone'], open: async () => {
+      if (!(await js("!!document.querySelector('#chat-model-btn')?.getClientRects().length"))) return click('#model-picker-btn');
+      await click('#chat-model-btn'); await waitFor("!!document.querySelector('.mep-pop:not([hidden]) .mep-model')");
+      await click('.mep-pop .mep-model'); await waitFor("[...document.querySelectorAll('.mep-pop .mep-opt')].at(-1)?.textContent === 'All models'");
+      await click('.mep-pop .mep-more'); await waitFor("document.querySelector('.mep-pop')?.dataset.face === 'all' && !!document.querySelector('.mep-pop .mep-full-menu')");
+      await click('.mep-pop .mep-full-menu');
+    }, surface: '#model-picker-menu, .ms-model-sheet', opener: '#chat-model-btn, #model-picker-btn, .chat-header-model button, .chat-phone-tools > button' },
     { id: 'permission-menu', keys: 'menu', sizes: ['desktop'], open: () => click('#chat-permission-pill'), surface: '#chat-permission-menu', opener: '#chat-permission-pill' },
     { id: 'documents-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Documents'); }, surface: '.documents-popover', opener: '#overflow-plus-btn' },
     { id: 'chat-tools-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: () => click('.chat-phone-tools > button'), surface: '.chat-phone-tools .overflow-menu', opener: '.chat-phone-tools > button' },
@@ -71,7 +78,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     { id: 'mention-menu', sizes: ['desktop', 'phone'], open: () => typeInto('@'), surface: '.chat-reference-picker:not(.slash-command-picker)', opener: '#chat-input' },
     { id: 'workspace-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Workspace'); }, surface: '.modal-backdrop:not(.hidden) .modal-panel', opener: '#overflow-plus-btn' },
     // + > Connectors is a popover over the composer since feat/connector-accounts (2026-12-03), no longer a dialog.
-    { id: 'connectors-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Connectors'); }, surface: '.connectors-popover', opener: '#overflow-plus-btn' },
+    { id: 'connectors-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', (await js("matchMedia('(max-width: 768px)').matches")) ? 'Connectors' : 'Manage connectors'); }, surface: '.connectors-popover', opener: '#overflow-plus-btn' },
     { id: 'chat-summary-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await js("(() => { if (!window.__summaryStub) { window.__summaryStub = true; const real = window.fetch.bind(window); window.fetch = (input, init) => String(typeof input === 'string' ? input : input.url).indexOf('/api/chat/summary') >= 0 ? Promise.resolve(new Response(JSON.stringify({ summary: 'A short summary of this chat.', summarized_count: 4, stale: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })): real(input, init); } const t = document.querySelector('.chat-summary-trigger'); t.hidden = false; t.style.display = 'inline-flex'; t.focus(); t.click(); return true; })()"); }, surface: '.modal-backdrop .chat-summary-dialog', opener: '.chat-summary-trigger' },
     { id: 'recording-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/recordingReview.js').then(m => { m.openRecordingReview({ steps: [{ kind: 'click', label: 'Open the page' }] }); return true; })"); }, surface: '.modal-backdrop .recording-review', opener: '#chat-input' },
     // The list is the first Makes request of a part 1 run, which starts the real Makes server (makes-app-checks.cjs, allowed
@@ -202,9 +209,19 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         return { amount: main.style.getPropertyValue('--top-blur'), on: main.classList.contains('has-top-blur'), shown: s.visibility === 'visible', pointer: s.pointerEvents,
           blur: /blur/.test(s.backdropFilter), fromTop: Math.abs(r.top - mr.top) <= 1 && r.bottom > hr.bottom, transcriptTop: Math.round(mr.top - cr.top), headTop: Math.round(hr.top - cr.top),
           headBottom: Math.round(hr.bottom), firstTop: first ? Math.round(first.top) : null, room: getComputedStyle(m).scrollPaddingTop, headH: Math.round(hr.height), band: alpha,
-          mask: /gradient/.test(getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage), hit, buttons: buttons.length }; })()`);
+          mask: /gradient/.test(getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage), hit, buttons: buttons.length,
+          // Jump to latest's own bottom fade is a mask on the messages while the control shows (c81e8bd9, David 2026-12-18), so a
+          // long chat read from its top has a mask: what matters here is that its top edge is whole (its first stop opaque).
+          jl: m.classList.contains('jl-fading'), topStop: (() => { const v = getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage || '';
+            const at = v.indexOf('linear-gradient('); if (at < 0) return null; let depth = 0, part = '', parts = [];
+            for (const ch of v.slice(at + 16)) { if (ch === '(') depth++; if (ch === ')' && depth-- === 0) break; if (ch === ',' && depth === 0) { parts.push(part.trim()); part = ''; } else part += ch; }
+            parts.push(part.trim()); return parts.find(x => !/^to\\s|deg$/.test(x)) || null; })() }; })()`);
+      const opaque = stop => !!stop && (/^(black|rgb\(0, 0, 0\)|rgba\(0, 0, 0, 1\))(\s|$)/.test(stop));
       const top = await fade();
-      check(top && (top.amount === '0' || top.amount === '') && !top.on && !top.shown && !top.mask, `${label}: nothing fades at the top of a chat ${JSON.stringify(top)}`);
+      // 2026-12-18: "!mask" became "no mask, or only Jump to latest's bottom fade with the top edge whole" (c81e8bd9 made that
+      // fade a mask on the messages; at the top of a long chat the control shows).
+      check(top && (top.amount === '0' || top.amount === '') && !top.on && !top.shown && (!top.mask || (top.jl && opaque(top.topStop))),
+        `${label}: nothing fades at the top of a chat ${JSON.stringify(top)}`);
       check(top && top.transcriptTop <= 1 && top.headTop <= 1 && Math.abs(parseFloat(top.room) - top.headH) <= 1 && top.band < 0.05,
         `${label}: the transcript starts at the top of the chat, under a header with no band ${JSON.stringify(top)}`);
       check(top && top.firstTop !== null && top.firstTop >= top.headBottom, `${label}: at the top of a chat its first message starts below the header ${JSON.stringify(top)}`);

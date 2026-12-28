@@ -52,6 +52,7 @@ import secrets
 import tempfile
 import time
 from pathlib import Path
+from typing import Callable, NamedTuple, Optional
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -87,32 +88,117 @@ KEPT_WHY = "The version Look and fix started from: kept in History for good."
 def can_see(endpoint) -> bool:
     """A connection this loop can send pictures to: Claude Code (its SDK takes image blocks), or a local or API model
     the person marked as accepting images. Codex and Antigravity read pictures only through their file tools."""
-    if not endpoint:
+    from core import task_models
+    return task_models.can_see(endpoint)
+
+
+class ImageAdapter(NamedTuple):
+    """How pictures reach one kind of connection. `proven(endpoint)` is true only when image input is shown to work on
+    this install (a local fixture probe, or a kept probe result); `run` sends a look through `transport` (None: no
+    sender is built, so a look through it is "unsupported" and says why)."""
+    kind: str
+    name: str
+    transport: str            # sdk_blocks | chat_parts | file_bridge
+    proven: Callable
+    run: Optional[Callable] = None
+
+
+IMAGE_ADAPTERS: dict[str, ImageAdapter] = {}
+
+
+def declare_image_adapter(kind: str, name: str, transport: str, proven: Callable, run: Optional[Callable] = None) -> ImageAdapter:
+    """Declare how a connection kind takes pictures. A kind with no declared adapter is never sent pictures."""
+    if transport not in ("sdk_blocks", "chat_parts", "file_bridge"):
+        raise ValueError("transport: sdk_blocks, chat_parts or file_bridge")
+    IMAGE_ADAPTERS[kind] = ImageAdapter(kind, name, transport, proven, run)
+    return IMAGE_ADAPTERS[kind]
+
+
+def image_adapter(kind) -> Optional[ImageAdapter]:
+    return IMAGE_ADAPTERS.get(kind)
+
+
+def image_input_proven(endpoint) -> bool:
+    """Whether the declared adapter for this connection's kind is proven for it right now. A probe that raises is not a proof."""
+    adapter = IMAGE_ADAPTERS.get((endpoint or {}).get("kind"))
+    if adapter is None:
         return False
-    return endpoint.get("kind") == "claude_cli" or (endpoint.get("kind") in ("local", "api") and bool(endpoint.get("supports_images")))
+    try:
+        return bool(adapter.proven(endpoint))
+    except Exception:
+        return False
 
 
-def route(endpoint_id=None) -> dict:
+def _kept_probe(endpoint) -> bool:
+    """A file-tool CLI's frame review is proven only by a kept probe result of supported for that connection and model."""
+    from core import model_capabilities
+    found = model_capabilities.recorded(endpoint["id"], str(endpoint.get("model") or ""), "frame_review")
+    return bool(found and found["status"] == "supported")
+
+
+# Built in. Claude Code and the person-marked local or API connections are what task_models.can_see already says. Codex
+# and Antigravity take pictures only as files: their adapter is the per-run read-only bridge (core/frame_bridge.py), proven
+# by a kept probe (core/studio_look_test.py). Their senders: core/codex_frames.py and core/antigravity_frames.py.
+declare_image_adapter("claude_cli", "Claude Code's picture blocks", "sdk_blocks", lambda e: True)
+declare_image_adapter("local", "picture parts in the request", "chat_parts", lambda e: bool(e.get("supports_images")))
+declare_image_adapter("api", "picture parts in the request", "chat_parts", lambda e: bool(e.get("supports_images")))
+
+
+async def _codex_look(endpoint, system, text, grant, bridge) -> str:
+    from core import codex_frames
+    return await codex_frames.look(endpoint, system, text, grant, bridge)
+
+
+declare_image_adapter("codex_cli", "Codex, with this run's pictures from the per-run picture bridge", "file_bridge", _kept_probe, _codex_look)
+
+async def _antigravity_look(endpoint, system, text, grant, bridge) -> str:
+    from core import antigravity_frames
+    return await antigravity_frames.look(endpoint, system, text, grant, bridge)
+
+
+declare_image_adapter("antigravity_cli", "Antigravity's file tools through the per-run picture bridge", "file_bridge", _kept_probe, _antigravity_look)
+
+
+def _bridged(endpoint_id, model_id=None):
+    """With host feature studio_model_probes: the connection's file-bridge adapter when it is declared and proven."""
+    from core import host_features, model_endpoints
+    if not host_features.enabled("studio_model_probes") or not endpoint_id:
+        return None
+    endpoint = model_endpoints.get_endpoint(endpoint_id)
+    if endpoint and model_id:
+        endpoint = {**endpoint, "model": model_id}      # proven per model, and the model that is asked
+    adapter = IMAGE_ADAPTERS.get((endpoint or {}).get("kind"))
+    if adapter is None or adapter.transport != "file_bridge":
+        return None
+    return (endpoint, adapter, image_input_proven(endpoint))
+
+
+def route(endpoint_id=None, model_id=None) -> dict:
     """Which connection looks: {ok, id, name, kind, model} or {ok: False, why, others}. With `endpoint_id` (the chat's
     own connection, or one the person picked) only that one; without, the first of the person's own connections that
-    can see pictures, in their Settings order."""
-    from core import model_endpoints
-    listed = [e for e in model_endpoints.list_endpoints()]
-    seeing = [e for e in listed if can_see(e)]
-    if endpoint_id:
-        endpoint = model_endpoints.get_endpoint(endpoint_id)
-        if endpoint is None:
-            return {"ok": False, "why": "That model connection is gone.", "others": [e["name"] for e in seeing]}
-        if not can_see(endpoint):
-            return {"ok": False, "why": f"{endpoint.get('name') or 'This connection'} cannot be sent pictures by this loop.",
-                    "others": [e["name"] for e in seeing if e["id"] != endpoint_id]}
-        return {"ok": True, "id": endpoint["id"], "name": endpoint.get("name") or "your model connection", "kind": endpoint["kind"],
-                "model": endpoint.get("model") or None}
-    if not seeing:
-        return {"ok": False, "why": "None of your model connections can see pictures." if listed else "No model connection is set up.",
-                "others": []}
-    first = seeing[0]
-    return {"ok": True, "id": first["id"], "name": first["name"], "kind": first["kind"], "model": first.get("model") or None}
+    can see pictures, in their Settings order. The rule is core/task_models.py's, shared with Ask and styles (R4).
+    With host feature studio_model_probes a connection that reads pictures only through file tools is accepted when its
+    declared adapter is proven by a local fixture probe (`transport` then says "file_bridge"); unproven, it is refused
+    with the reason, exactly as before. With no connection named and none that takes pictures in a message, the first
+    proven one of these is used."""
+    from core import model_endpoints, task_models
+    picked = task_models.choose("see", endpoint_id)
+    if not picked["ok"]:
+        bridged = _bridged(endpoint_id, model_id)
+        if endpoint_id is None:
+            bridged = next((b for b in (_bridged(e["id"]) for e in model_endpoints.list_endpoints()) if b and b[2]), None)
+        if bridged and bridged[2]:
+            endpoint = bridged[0]
+            return {"ok": True, "id": endpoint["id"], "name": endpoint.get("name") or "your model connection", "kind": endpoint["kind"],
+                    "model": endpoint.get("model") or None, "transport": bridged[1].transport}
+        if bridged:
+            return {"ok": False, "why": f"{bridged[0].get('name') or 'This connection'} reads pictures only through {bridged[1].name}, "
+                                        "and that is not proven on this install, so frame review is unsupported here.",
+                    "others": picked["others"], "unverified": True}
+        return {"ok": False, "why": picked["why"], "others": picked["others"]}
+    endpoint = picked["endpoint"]
+    return {"ok": True, "id": endpoint["id"], "name": endpoint.get("name") or "your model connection", "kind": endpoint["kind"],
+            "model": endpoint.get("model") or None}
 
 
 def _jpeg(raw, edge=PICTURE_EDGE) -> bytes:
@@ -124,26 +210,34 @@ def _jpeg(raw, edge=PICTURE_EDGE) -> bytes:
         return out.getvalue()
 
 
-async def ask(endpoint_id, system, text, pictures, timeout=600) -> str:
+async def ask(endpoint_id, system, text, pictures, timeout=600, model_id=None, effort=None) -> str:
     """One look: the text and the pictures ([{label, jpeg}]) to a connection that can see, recorded as a side run with
     its usage. Raises when the connection fails; the caller says so."""
     from core import model_endpoints, runs
     endpoint = model_endpoints.get_endpoint(endpoint_id)
+    if endpoint and model_id:
+        endpoint = {**endpoint, "model": model_id}      # the binding's model within the connection
     if not can_see(endpoint):
+        bridged = _bridged(endpoint_id, model_id)
+        if bridged and bridged[2]:
+            return await _bridged_look(bridged[0], bridged[1], system, text, pictures, timeout)
         raise ValueError("This connection cannot see pictures.")
 
     async def go():
         with runs.SideRun("studio_look_and_fix", endpoint=endpoint, model=endpoint.get("model") or None) as side:
             if endpoint["kind"] == "claude_cli":
-                reply = await _claude(endpoint, system, text, pictures, side)
+                reply = await _claude(endpoint, system, text, pictures, side, effort)
             else:
+                from core.providers import picture_parts
                 from core.providers.openai_compatible import run_turn
                 base, model, key, num_ctx = model_endpoints.resolve_runtime(endpoint["id"])
+                model = model_id or model
+                # Chat Completions shape; a native Anthropic or Responses connection converts it as it sends (R5).
                 content = [{"type": "text", "text": text}]
                 for picture in pictures:
                     content.append({"type": "text", "text": picture["label"]})
-                    content.append({"type": "image_url", "image_url": {
-                        "url": "data:image/jpeg;base64," + base64.b64encode(picture["jpeg"]).decode("ascii"), "detail": "high"}})
+                    content.append(picture_parts.image_part("image/jpeg", base64.b64encode(picture["jpeg"]).decode("ascii"),
+                                                            None, "high"))
                 reply = await run_turn(base, model, key, [{"role": "system", "content": system}, {"role": "user", "content": content}],
                                        tools=None, tool_executor=None, num_ctx=num_ctx, on_usage=side.usage, supports_images=True)
             side.text(reply or "")
@@ -151,7 +245,21 @@ async def ask(endpoint_id, system, text, pictures, timeout=600) -> str:
     return await asyncio.wait_for(go(), timeout)
 
 
-async def _claude(endpoint, system, text, pictures, side) -> str:
+async def _bridged_look(endpoint, adapter, system, text, pictures, timeout) -> str:
+    """One look through the per-run read-only picture bridge (core/frame_bridge.py): the frames go into a folder of
+    this run's own, the reader gets that grant and nothing wider, and the grant is revoked when the look ends, whatever
+    happens. An adapter with no sender built answers "unsupported" and says why; nothing is sent."""
+    from core import frame_bridge
+    if adapter.run is None:
+        raise ValueError(f"unsupported: {endpoint.get('name') or 'this connection'} would read the pictures through "
+                         f"{adapter.name}, but no sender for that is built into this Kairos yet.")
+    with frame_bridge.FrameBridge("look-" + secrets.token_hex(5)) as bridge:
+        for picture in pictures:
+            bridge.add(picture["label"], picture["jpeg"])
+        return await asyncio.wait_for(adapter.run(endpoint, system, text, bridge.grant(), bridge), timeout) or ""
+
+
+async def _claude(endpoint, system, text, pictures, side, effort=None) -> str:
     """Claude Code through its SDK, no tools, one turn: the pictures go as image blocks in the one message."""
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
     from core import claude_cli, cli_env
@@ -168,7 +276,8 @@ async def _claude(endpoint, system, text, pictures, side) -> str:
         options = ClaudeAgentOptions(tools=[], mcp_servers={}, strict_mcp_config=True, setting_sources=[], skills=[], plugins=[],
                                      cwd=directory.name, max_turns=1, cli_path=claude_cli.preferred_cli_path(),
                                      env=cli_env.homes(cli_env.account_for_endpoint(endpoint)), model=endpoint.get("model") or None,
-                                     system_prompt=system, extra_args={"no-session-persistence": None, "disable-slash-commands": None})
+                                     system_prompt=system, extra_args={"no-session-persistence": None, "disable-slash-commands": None},
+                                     verbatim_prompts=True, **({"effort": effort} if effort else {}))
         result = None
         async for item in query(prompt=message(), options=options):
             if isinstance(item, ResultMessage):
@@ -262,7 +371,7 @@ def _beats(project) -> list[dict]:
     beats = view["tracks"][0]["clips"]
     by_id = {b["id"]: b for b in project["beats"]}
     for item in beats:     # the timeline leaves out the film and story parameters: a look needs them
-        for key in ("shot", "story", "speaker", "hold", "gap", "flashback", "sound"):
+        for key in ("shot", "story", "speaker", "hold", "gap", "flashback", "sound", "screen"):
             if key in by_id[item["id"]]:
                 item[key] = by_id[item["id"]][key]
     return view
@@ -271,8 +380,16 @@ def _beats(project) -> list[dict]:
 def pack_rules(project) -> str:
     """The rules a look holds the film to: the pack's (built-in by its beats, or the person's own pinned pack), the
     standing rules, and where films break."""
-    from core import style_packs
+    from core import style_packs, video_direction
+    if project.get("direction"):
+        return ("- " + video_direction.told(project) + "\n- Judge its craft only: text readable at a glance and inside the frame, contrast, nothing cut off, nothing stuck or "
+                "empty that was meant to move, picture and line together. Whether you would have directed it otherwise is not a finding.\n"
+                "- Look hardest at the first and the last frame, both sides of every join, the fastest motion and small text.")
     kinds = {b["kind"] for b in project["beats"]}
+    if "drawn" in kinds and project.get("style_preset"):
+        return ("- " + video_direction.told(project) + "\n- Judge a drawn shot by whether it is in that style, and by its craft: text readable at a glance and inside the frame, contrast, "
+                "nothing cut off or covered, nothing stuck, picture and line together, only true claims.\n"
+                "- Look hardest at the first and the last frame, both sides of every join, the fastest motion and small text.")
     lines = ["Standing rules: people on screen are role figures or the pack's own characters; flat-people characters (rounded "
              "hoodie figures) are never used. Original characters and sets only. Text must be readable at a glance and inside the frame.",
              "Where films break, look hardest: the first and the last frame, both sides of every join, the fastest motion at full "
@@ -465,6 +582,9 @@ def prompt(project, report, notes, skipped, earlier, person=None) -> str:
              "The pack's rules and the standing rules (the person's choices above come first where they disagree):\n" + pack_rules(project),
              "Measured checks on this workprint:\n" + "\n".join(video_delivery.summary_lines(report) + [f"Note: {n}" for n in notes]
                                                                or ["none"])]
+    if any(b["kind"] == "drawn" for b in project["beats"]):
+        from core import video_drawn
+        parts.append(video_drawn.told(project, [b["id"] for b in project["beats"] if b["kind"] == "drawn"]))
     if skipped:
         parts.append("Not shown to you: " + " ".join(skipped))
     if earlier:
@@ -523,7 +643,7 @@ def _guard(ops):
     for n, op in enumerate(ops):
         if not isinstance(op, dict):
             raise ValueError(f"ops[{n}]: give an operation object.")
-        if op.get("op") not in ("set", "insert", "remove", "move", "project"):
+        if op.get("op") not in ("set", "draw", "insert", "remove", "move", "project"):
             raise ValueError(f"ops[{n}].op: a look-and-fix pass edits beats and the project's music, narration, palette and tempo only.")
         if op.get("op") == "project" and op.get("field") not in PROJECT_FIELDS:
             raise ValueError(f"ops[{n}].field: a look-and-fix pass changes only " + ", ".join(PROJECT_FIELDS)
@@ -538,7 +658,7 @@ def apply(project, findings, protected=None):
     edit = applied | refused: <why> | none. An edit that changes one of the person's choices (`protected`, from
     facts()) is refused and the finding becomes a conflict, left open for the person. Returns the draft (None when
     nothing applied)."""
-    from core import video_agent, video_tools
+    from core import video_agent, video_filmed, video_tools
     draft, used, applied = copy.deepcopy(project), 0, False
     for finding in findings:
         if finding.get("conflict"):
@@ -554,6 +674,7 @@ def apply(project, findings, protected=None):
             _guard(finding["ops"])
             trial = video_tools.edit(draft, finding["ops"], agent=True)
             video_agent._check_assets(project["id"], draft, trial)
+            video_filmed.leave(draft, trial)
         except (ValueError, LookupError) as error:
             finding["edit"] = "refused: " + str(error).strip("'\"")[:300]
             continue
@@ -614,12 +735,31 @@ def version_notes(video_id) -> dict:
 
 # -- the loop ----------------------------------------------------------------------------------------------------------
 
-def estimate(video_id, aspect, endpoint_id=None) -> dict:
-    """What a run would cost before it starts: the looks (pictures and tokens each), their price where the app knows one,
-    and the render time of the first workprint."""
+def estimate(video_id, aspect, endpoint_id=None, model_id=None, effort=None) -> dict:
+    """What a run would cost before it starts (`_estimate`). With host feature studio_binding it also names the binding it
+    was made for and an `estimate_id`: a start that quotes it is refused as stale when the binding, the video's
+    revision or the price terms are no longer the same (core/studio_binding.py)."""
+    out = _estimate(video_id, aspect, endpoint_id, model_id)
+    from core import studio_binding
+    if studio_binding.enabled():
+        seeing = out["connection"]
+        binding = studio_binding.normalize(None, endpoint_id=(seeing.get("id") if seeing.get("ok") else endpoint_id),
+                                           model_id=model_id, effort=effort)
+        project = video_store.get(video_id)
+        terms = {"cost": out.get("cost"), "looks": out.get("looks"), "tokens": out.get("tokens_per_look"),
+                 "pictures": out.get("pictures_per_look")}
+        out["binding"] = binding
+        out["estimate_id"] = studio_binding.estimate_id("lookfix", project_id=video_id, revision=project["version"], aspect=aspect,
+                                                         binding=binding, terms=terms)
+    return out
+
+
+def _estimate(video_id, aspect, endpoint_id=None, model_id=None) -> dict:
     from core import model_endpoints, run_cost, style_packs
     project = video_store.get(video_id)
-    seeing = route(endpoint_id)
+    seeing = route(endpoint_id, model_id)
+    if seeing["ok"] and model_id:
+        seeing = {**seeing, "model": model_id}
     seconds = video_store.duration(project)
     sheets = min(MAX_SHEETS, max(1, math.ceil(max(1, round(seconds * video_delivery.SHEET_FPS)) / (video_delivery.SHEET_COLS * video_delivery.SHEET_ROWS))))
     joins = len(video_delivery.joins_of(project))
@@ -748,6 +888,7 @@ async def run(video_id, aspect, state, look=None, max_passes=MAX_PASSES, endpoin
     state["run"] = record["id"]
     _store(video_id, record)
     earlier = []
+    seen = {}       # the last workprint and its delivery report, for the evidence record
     try:
         person = brief(video_id, project, project["version"])
         video_store.keep(video_id, project["version"], KEPT_WHY)
@@ -759,6 +900,7 @@ async def run(video_id, aspect, state, look=None, max_passes=MAX_PASSES, endpoin
             n += 1
             closing = n > max_passes
             report = video_delivery.load(Path(made["path"])) or {}
+            seen.update(report=report, made=made)
             notes = made.get("notes") or []
             entry = {"n": n, "closing": closing, "reviewed_version": project["version"], "workprint": made["file"],
                      "rendered": made.get("rendered"), "reused": made.get("reused"), "delivered": made.get("delivered"), "looked": False}
@@ -833,16 +975,42 @@ async def run(video_id, aspect, state, look=None, max_passes=MAX_PASSES, endpoin
             record["end_version"] = None
         record["summary"] = summary(record)
         _store(video_id, record)
+        _keep_evidence(video_id, record, seen)
     return record
 
 
-def start(video_id, aspect, endpoint_id=None, look=None, max_passes=MAX_PASSES) -> dict:
+def _keep_evidence(video_id, record, seen) -> None:
+    """Host feature studio_evidence: one evidence record for this run (core/video_evidence.py). Never breaks the run."""
+    from core import video_evidence
+    if not video_evidence.enabled() or not seen.get("made"):
+        return
+    try:
+        made, report = seen["made"], seen.get("report") or {}
+        looked = any(p.get("looked") for p in record["passes"])
+        route_ = record.get("route") or {}
+        video_evidence.record(
+            video_id, record["id"], revision=record["start_version"], aspect=record["aspect"],
+            render={"file": made.get("file"), **video_delivery.fingerprint(Path(made["path"]))},
+            intervals=[(s_["from"], s_["to"]) for s_ in report.get("sheets") or [] if looked],
+            checks=video_evidence.measured_checks(report), checks_source="measured",
+            findings=[f for p in record["passes"] for f in p.get("findings") or [] if f.get("source") == "looked"],
+            reviewer=({"kind": route_.get("kind"), "name": route_.get("name"), "model": route_.get("model")} if route_ and record.get("vision") else None),
+            listening="not_heard")
+    except Exception:
+        pass
+
+
+def start(video_id, aspect, endpoint_id=None, look=None, max_passes=MAX_PASSES, model_id=None, effort=None, estimate_id=None) -> dict:
     """Queue a run as a job in Studio's render queue (core/video_render's job table, kind "lookfix"): Cancel stops it.
     `look` replaces the model connection (tests); without it the connection comes from route(endpoint_id)."""
     from core import content_lock, design_render_bridge, ffmpeg_tools
     with content_lock.held():
         project = video_store.get(video_id)
         video_render._aspect(project, aspect)
+        if estimate_id is not None and look is None:
+            from core import studio_binding
+            if studio_binding.enabled():       # a start must still match the estimate the person read
+                studio_binding.check_estimate(estimate_id, estimate(video_id, aspect, endpoint_id, model_id, effort)["estimate_id"])
         if video_store.chaptered(project):
             raise ValueError("Look and fix works on videos without chapters: its edits would change a long video's approved plan. "
                              "Review a long video's workprint yourself, chapter by chapter.")
@@ -857,15 +1025,18 @@ def start(video_id, aspect, endpoint_id=None, look=None, max_passes=MAX_PASSES) 
         if not design_render_bridge.available():
             raise design_render_bridge.Unavailable("Look and fix renders workprints, which needs the Kairos desktop app. Open it and try again.")
         given = look is not None
-        seeing = {"ok": True, "name": "the given reviewer", "kind": "given", "model": None} if given else route(endpoint_id)
+        seeing = {"ok": True, "name": "the given reviewer", "kind": "given", "model": None} if given else route(endpoint_id, model_id)
         if not given and seeing["ok"]:
-            async def look(system, text, shown, _id=seeing["id"]):
-                return await ask(_id, system, text, shown)
+            if model_id:
+                seeing = {**seeing, "model": model_id}
+
+            async def look(system, text, shown, _id=seeing["id"], _model=model_id, _effort=effort):
+                return await ask(_id, system, text, shown, model_id=_model, effort=_effort)
         job_id = secrets.token_hex(8)
         state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued", "kind": "lookfix",
                  "mode": "workprint", "uses": video_render.dependencies(project),
                  "route": {k: seeing.get(k) for k in ("name", "kind", "model")} if seeing["ok"] else None,
-                 "estimate": None if given else estimate(video_id, aspect, endpoint_id)}
+                 "estimate": None if given else _estimate(video_id, aspect, endpoint_id, model_id)}
         return video_render._register(job_id, state, _job(video_id, aspect, state, look, max_passes))
 
 

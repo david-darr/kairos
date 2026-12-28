@@ -1,0 +1,16 @@
+[
+  {"id": "greeting", "kind": "greeting", "locale": "en", "text": "Good morning. I'm Kip, and I'm here whenever you need me."},
+  {"id": "question", "kind": "question", "locale": "en", "text": "Which room would you like me to book for the review on Friday, the east hall or the library?"},
+  {"id": "venue-correction", "kind": "venue correction", "locale": "en", "text": "Sorry, I meant the library, not the east hall. The library seats forty, and the east hall seats eighty."},
+  {"id": "file-name", "kind": "file name", "locale": "en", "text": "I saved it as Q4_board_summary_v2.docx in your Documents folder."},
+  {"id": "number", "kind": "number", "locale": "en", "text": "The total comes to $1,248.50, which is 12.5 percent over last month."},
+  {"id": "date", "kind": "date", "locale": "en", "text": "The review is on Friday, Dec. 19 at 3:30 p.m., and the follow-up is on January 6."},
+  {"id": "acronym", "kind": "acronym", "locale": "en", "text": "The CRM export finished, and the PDF is attached to the SOP ticket."},
+  {"id": "short-refusal", "kind": "short refusal", "locale": "en", "text": "I can't send that without your approval."},
+  {"id": "long-thought", "kind": "long thought", "locale": "en", "text": "There are two ways to handle this. The first is to move the review to Monday, which keeps everyone's calendar clear but delays the launch by three days. The second is to hold the date and ask the library to open early, which costs nothing but depends on one person saying yes."},
+  {"id": "self-correction", "kind": "self-correction", "locale": "en", "text": "The deadline is Thursday, no, Wednesday. Wednesday at noon."},
+  {"id": "silence", "kind": "silence", "locale": "en", "text": ""},
+  {"id": "interruption", "kind": "interruption", "locale": "en", "text": "Okay, so first I'll open the folder, then I'll read the three newest files, and then I'll", "interrupt_after_words": 9},
+  {"id": "es-refusal", "kind": "short refusal", "locale": "es", "text": "No puedo enviarlo sin su aprobación."},
+  {"id": "de-date", "kind": "date", "locale": "de", "text": "Die Besprechung ist am 19. Dezember um 15:30 Uhr, nicht am Montag."}
+]

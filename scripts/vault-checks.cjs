@@ -87,6 +87,9 @@ async function run(ctx) {
   eq(await js("document.querySelector('.vault-note-body .vault-note-link')?.textContent"), 'the next note', 'an aliased path link has a readable label');
   ok(await js("document.querySelector('.vault-link-missing')?.title === 'Not in vault' && document.querySelector('.vault-link-missing').textContent === 'Not written yet'"), 'an unresolved link is dimmed and says Not in vault');
   ok(await js("document.querySelector('.vault-callout-note .vault-callout-title')?.textContent === 'How this folder works'"), 'a callout renders as a block');
+  // The chat's reply features can arrive after a note is open: painted again, the note keeps its callout and its links.
+  await js("document.querySelector('.vault-note-body').dataset.before = document.querySelector('.vault-note-body').innerHTML; document.dispatchEvent(new CustomEvent('kairos:reply-media-changed', { detail: {} })); true");
+  ok(await js("(() => { const b = document.querySelector('.vault-note-body'); return b.innerHTML === b.dataset.before && !!b.querySelector('.vault-callout-note') && !b.querySelector('.chat-note'); })()"), 'painted again, the note is the same');
   ok(await js("document.querySelectorAll('.vault-note-body img').length === 0 && document.querySelector('.vault-remote-image')?.textContent.includes('images.example.com')"), 'a remote image is not loaded; it is offered');
   ok(await js("/^Edited 2h ago by Kairos · \\d+ words$/.test(document.querySelector('.vault-note-meta').textContent)"), 'the meta line says when and that Kairos edited it');
   eq(await js("[...document.querySelectorAll('.vault-crumb')].map(c => c.textContent)"), ['Vault', 'Projects'], 'the breadcrumb shows the folder');
@@ -171,7 +174,9 @@ async function run(ctx) {
   // [[ completion offers vault notes.
   await cm("view.focus(); view.dispatch({ selection: { anchor: view.state.doc.length } });");
   // Typed as the keyboard would, so completion opens as it does for a person.
-  for (const ch of '[[Projects note 1') await cm(`const pos = view.state.selection.main.head; view.dispatch({ changes: { from: pos, insert: ${JSON.stringify(ch)} }, selection: { anchor: pos + 1 }, userEvent: 'input.type' });`);
+  // F107: a pause after the brackets, then the rest at once: the list follows what is typed. The demo vault has more than 60
+  // notes, and this one is not among the first 60 by name.
+  for (const ch of '[[Projects note 1') { if (ch === 'P') await delay(500); await cm(`const pos = view.state.selection.main.head; view.dispatch({ changes: { from: pos, insert: ${JSON.stringify(ch)} }, selection: { anchor: pos + 1 }, userEvent: 'input.type' });`); }
   await delay(600);
   const completion = await js("[...document.querySelectorAll('.cm-tooltip-autocomplete li')].map(li => li.textContent).slice(0, 3)");
   ok(completion.some(text => text.startsWith('Projects note 1')), '[[ offers notes from the vault: ' + JSON.stringify(completion));
@@ -404,6 +409,21 @@ async function run(ctx) {
     await capture(label + '-vault-narrow-map');
     win.setContentSize(w0, h0); await delay(500);
   }
+
+  // -- F101: a search that is answered while the vault is still loading --------------------------------------------------
+  // It draws nothing then, throws nothing (ui-smoke fails on any renderer error), and shows once the vault is there.
+  // Home's Vault card reads the vault too, and api.js shares that answer for a second: past it, the page asks for itself.
+  await navigate('home'); await delay(1500);
+  await js("(() => { const real = window.fetch; window.__vaultGate = {}; window.fetch = (...a) => { const url = String(a[0]?.url || a[0]); if (url.includes('/api/vault/graph')) return new Promise(done => { window.__vaultGate.open = () => { window.fetch = real; done(real(...a)); }; }); const answer = real(...a); if (url.includes('/api/vault/search')) answer.then(() => { window.__vaultGate.searched = true; }); return answer; }; return true; })()");
+  await navigate('library', { section: 'vault' });
+  await waitFor("!!document.querySelector('.library-vault-search') && !!window.__vaultGate.open");
+  await js("(() => { const i = document.querySelector('.library-vault-search'); i.value = 'Projects note 4'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+  await waitFor('window.__vaultGate.searched === true'); await delay(200);
+  ok(await js("!document.querySelector('.library-vault-sidebar .library-vault-note')"), 'nothing is listed before the vault is there');
+  await js('(window.__vaultGate.open(), true)');
+  await waitFor("[...document.querySelectorAll('.library-vault-sidebar .library-vault-note .vault-row-name')].some(n => n.textContent === 'Projects note 4')");
+  ok(await js("!document.querySelector('.vault-searching')"), 'the answer that came first is used, not asked again');
+  await js("(() => { const i = document.querySelector('.library-vault-search'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); delete window.__vaultGate; return true; })()");
 
   // -- Read-only users: no Edit, no Today's note ----------------------------------------------
   demoState.vaultReadOnly = true;

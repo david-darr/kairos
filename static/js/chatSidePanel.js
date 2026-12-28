@@ -8,6 +8,7 @@
 //   const view = side.register('session', { title, label, node, priority, wide, sheet, wanted, dismiss, onShow, onHide });
 //   side.request('session');     // the person asked for this view: other side panes close, focus goes into the panel
 //   side.sync();                 // a view's own `wanted()` changed (a chat opened, a file was written): show what is due
+//   (a view above it is dismissed with { aside: true }: it was not closed, and may come back as it was)
 //   view.update({ title, actions });   view.remove();
 //
 // Which view shows: the wanted view with the highest priority. The chat's other side panes (Makes, Browser, Computer, Files,
@@ -19,7 +20,9 @@
 //
 // Width: a `wide` view (the workspace: a tree and a code viewer) shares the row with the chat, at the width the other
 // side panes use and remember (the divider drags it); any other view is the shell's 360 px. The top, right and bottom
-// edges, the header and the close button never move. Under 1101 px the panel floats over the chat; on a phone a wide view
+// edges, the header and the close button never move. Beside a second chat (sideChat.js) nothing here may squeeze the two:
+// without room for it a view that opens by itself (`yields`: Session) steps aside until the second chat closes, and one the
+// person asks for floats over the chats. Under 1101 px the panel floats over the chat; on a phone a wide view
 // is a full sheet and a `sheet` view rises from the bottom.
 import { el } from './api.js';
 import { createSidePanel } from './sidePanel.js';
@@ -50,7 +53,8 @@ export function mountChatSidePanel({ host, main }) {
 
   // -- the wide split: the chat keeps a remembered width, the panel takes the rest ------------------------------------------------
   const clamp = width => Math.max(MIN_CHAT, Math.min(maximumChatWidth(host.clientWidth), width));
-  const width = () => clamp(preferred ?? Math.round(host.clientWidth * DEFAULT_SHARE));
+  // A view may name its own width at first (the Workspace card: 720 px, Chats spec); the chat takes the rest, less the 12 px handle.
+  const width = () => clamp(preferred ?? (shown?.panelWidth ? host.clientWidth - shown.panelWidth - 12 : Math.round(host.clientWidth * DEFAULT_SHARE)));
   function size() {
     const value = Math.round(width());
     host.style.setProperty('--chat-side-main', `${value}px`);
@@ -82,7 +86,8 @@ export function mountChatSidePanel({ host, main }) {
   function place() {
     if (phone()) { if (panel.root.parentNode !== document.body) document.body.append(backdrop, panel.root); }
     else {
-      backdrop.remove();
+      // Beside the chat the backdrop waits in the chat's own box: a wide view that floats over a narrower window dims the chat (below).
+      if (backdrop.parentNode !== host) host.append(backdrop);
       // Always to the right of the chat: a panel shown before the chat column was put in the page (a new chat opens
       // with the Session view) would otherwise end up on its left.
       const before = main.parentNode === host && !(main.compareDocumentPosition(panel.root) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -92,11 +97,21 @@ export function mountChatSidePanel({ host, main }) {
   const paneOpen = () => host.classList.contains('has-pane');
   let hosted = null;   // the side pane shown inside this panel: { node, close, size }
   const paneHolder = el('div', { class: 'csp-pane-holder' });
+  // Two chats side by side: `tight` when this view between them would leave the chat under MIN_CHAT (372: the 360 px card and its gap; a
+  // wide view or a pane shares the row by halves, so it never fits). `asked`: what the person asked for meanwhile. `aside`: a view waits.
+  let asked = null, aside = false;
+  const twoChats = () => host.classList.contains('has-side-chat') && !phone();
+  const tight = view => {
+    const second = twoChats() ? host.querySelector(':scope > .side-chat')?.offsetWidth : 0;
+    return !!second && (view.wide || view.id === 'pane' || host.clientWidth - second - 372 < MIN_CHAT);
+  };
+  const waits = view => view.yields && asked !== view.id && tight(view);
+  const float = () => { const on = !!shown && tight(shown); if (host.classList.contains('side-panel-floats') !== on) host.classList.toggle('side-panel-floats', on); };
   const due = () => {
     if (disposed) return null;
     if (hosted) return views.get('pane') || null;
     if (paneOpen()) return null;
-    return [...views.values()].filter(view => view.wanted()).sort((a, b) => b.priority - a.priority)[0] || null;
+    return [...views.values()].filter(view => view.wanted() && !waits(view)).sort((a, b) => b.priority - a.priority)[0] || null;
   };
 
   // The box: which view, how wide, and how it sits at this window width. Nothing in the header is touched here.
@@ -113,23 +128,29 @@ export function mountChatSidePanel({ host, main }) {
     else { delete panel.root.dataset.ownEscape; delete panel.root.dataset.paneSize; }
     if (narrow && view) { panel.root.setAttribute('role', 'dialog'); panel.root.setAttribute('aria-modal', 'true'); }
     else { panel.root.setAttribute('role', 'complementary'); panel.root.removeAttribute('aria-modal'); }
-    backdrop.hidden = !sheet;
+    // A wide view (the Workspace card) under 1100 px of window slides over the chat with a dimmed backdrop (Chats spec, The card);
+    // the style sheet shows the backdrop only at those widths (chat-workspace.css). A click on it closes the card, as on a phone.
+    // A `dim` view (the call transcript) is a small card that dims the page wherever it slides over it (under 1101 px).
+    backdrop.hidden = !(sheet || (!narrow && !!view?.wide) || !!view?.dim);
     host.classList.toggle('has-side-panel', !!view);
     host.classList.toggle('side-panel-wide', !!view?.wide);
+    host.classList.toggle('side-panel-dim', !!view?.dim);
     handle.hidden = !view?.wide || narrow;
     for (const item of views.values()) item.node.hidden = item !== view;
     if (view) size();
   }
-  const head = view => { panel.setTitle(view.title); panel.setLabel(view.label || view.title); panel.setActions(view.actions || []); };
+  const head = view => { panel.setTitle(view.title); panel.setLabel(view.label || view.title); panel.setActions(view.actions || []); panel.setBack(view.back); };
 
   /** Show what is due. `focus` moves focus into the panel (only when the person asked for it). */
   function sync({ focus = false } = {}) {
     if (disposed) return;
+    if (!twoChats()) asked = null;
+    if (!asked) aside = [...views.values()].some(view => view.wanted() && waits(view));
     const next = due();
-    if (next === shown) { if (focus && next) enter(next); return; }
+    if (next === shown) { float(); if (focus && next) enter(next); return; }
     holdReadingPositions();
     const before = shown;
-    shown = next;
+    shown = next; float();
     if (next) { place(); layout(next); head(next); panel.open(); } else { layout(null); panel.close(); }
     before?.onHide?.();
     next?.onShow?.({ focus });
@@ -144,9 +165,10 @@ export function mountChatSidePanel({ host, main }) {
     if (!view) return;
     const active = document.activeElement;
     if (active && active !== document.body && !panel.root.contains(active)) opener = active;
+    asked = twoChats() ? id : null;
     hosted?.close();
     if (paneOpen()) disposeChatPanes(host);
-    for (const other of views.values()) if (other !== view && other.priority > view.priority && other.wanted()) other.dismiss();
+    for (const other of views.values()) if (other !== view && other.priority > view.priority && other.wanted()) other.dismiss({ aside: true });
     sync({ focus: true });
   }
 
@@ -155,7 +177,8 @@ export function mountChatSidePanel({ host, main }) {
     const view = views.get(id);
     if (!view) return;
     const inside = panel.root.contains(document.activeElement);
-    view.dismiss();
+    asked = null;
+    if (!(view.yields && aside && tight(view))) view.dismiss();   // floating over two chats, it only steps aside again: what is remembered stays
     sync();
     if (inside || !document.activeElement || document.activeElement === document.body) {
       // The view's own trigger when it is on screen (a header button can be folded into a menu), else what had focus when it was asked for.
@@ -164,7 +187,7 @@ export function mountChatSidePanel({ host, main }) {
   }
 
   function register(id, options) {
-    const view = { id, priority: 0, wide: false, sheet: false, title: '', label: '', actions: [], wanted: () => false, dismiss() {}, ...options };
+    const view = { id, priority: 0, wide: false, sheet: false, dim: false, yields: false, title: '', label: '', actions: [], back: null, wanted: () => false, dismiss() {}, ...options };
     view.node.hidden = true;
     views.set(id, view);
     panel.body.append(view.node);
@@ -177,6 +200,7 @@ export function mountChatSidePanel({ host, main }) {
         if ('title' in patch) panel.setTitle(view.title);
         if ('title' in patch || 'label' in patch) panel.setLabel(view.label || view.title);
         if ('actions' in patch) panel.setActions(view.actions || []);
+        if ('back' in patch) panel.setBack(view.back);   // a second level inside the view: what Back and Escape do, or null
       },
       remove() { if (views.get(id) !== view) return; views.delete(id); sync(); view.node.remove(); },
     };
@@ -208,7 +232,8 @@ export function mountChatSidePanel({ host, main }) {
   // Tab stays inside a phone sheet, like the app's other sheets.
   const onKey = event => {
     if (event.key !== 'Tab' || !shown || !phone() || !panel.root.contains(document.activeElement)) return;
-    const stops = [...panel.root.querySelectorAll('button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(node => node.getClientRects().length);
+    // An editor's text (contenteditable) is a stop too: the Workspace's code is the last one in its sheet.
+    const stops = [...panel.root.querySelectorAll('button:not([disabled]), [href], input, select, textarea, [contenteditable="true"], [tabindex]:not([tabindex="-1"])')].filter(node => node.getClientRects().length);
     if (!stops.length) return;
     const first = stops[0], last = stops[stops.length - 1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -217,7 +242,7 @@ export function mountChatSidePanel({ host, main }) {
   document.addEventListener('keydown', onKey, true);
   // A side pane opening or closing, and the window changing width, decide what is due and where it sits.
   const classes = new MutationObserver(() => sync());
-  classes.observe(host, { attributes: true, attributeFilter: ['class'] });
+  classes.observe(host, { attributes: true, attributeFilter: ['class', 'style'] });   // style: the line between two chats was moved
   const onResize = () => { if (shown) { place(); layout(shown); } sync(); };
   window.addEventListener('resize', onResize);
   // Sized in the next frame, never inside the observer's own delivery: the width it writes resizes the panes other
@@ -225,7 +250,7 @@ export function mountChatSidePanel({ host, main }) {
   let sizeFrame = 0;
   const observer = new ResizeObserver(() => {
     if (sizeFrame) return;
-    sizeFrame = requestAnimationFrame(() => { sizeFrame = 0; if (shown?.wide) size(); });
+    sizeFrame = requestAnimationFrame(() => { sizeFrame = 0; if (shown?.wide) size(); sync(); });
   });
   observer.observe(host);
 
@@ -240,7 +265,7 @@ export function mountChatSidePanel({ host, main }) {
       if (disposed) return;
       disposed = true; classes.disconnect(); observer.disconnect(); cancelAnimationFrame(sizeFrame);
       window.removeEventListener('resize', onResize); document.removeEventListener('keydown', onKey, true);
-      host.classList.remove('has-side-panel', 'side-panel-wide', 'side-dragging'); host.style.removeProperty('--chat-side-main');
+      host.classList.remove('has-side-panel', 'side-panel-floats', 'side-panel-wide', 'side-panel-dim', 'side-dragging'); host.style.removeProperty('--chat-side-main');
       handle.remove(); backdrop.remove(); panel.dispose();
       if (current === api) current = null;
     },

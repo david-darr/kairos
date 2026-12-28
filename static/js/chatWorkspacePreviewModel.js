@@ -12,6 +12,15 @@ export function reasonOf(error) {
   return found ? { status: Number(found[1]), text: found[2].trim() } : { status: 0, text: String(error?.message || '').trim() };
 }
 
+// A launch that failed (host feature workspace_launch_recovery): the plain failure and the one next step, e.g. a port clash
+// says "Something else is using the app's port..." Never one generic "failed". Without a kind the server's own words stand.
+export function launchFailure(error) {
+  const found = error?.launch;
+  if (!found || !found.recovery) return null;
+  const title = { port_clash: 'The port was already taken', network: 'The app could not reach the network', timeout: 'The app did not answer in time', exited: 'The app stopped by itself' }[found.kind] || 'The app did not start';
+  return { kind: found.kind, title, recovery: String(found.recovery), text: `${title}. ${found.recovery}`, again: found.kind !== 'exited' };
+}
+
 // What the view says when the server refuses: no folder pinned, a member (disabled, with the server's own reason), or anything else.
 export function refusal(error) {
   const { status, text } = reasonOf(error);
@@ -51,3 +60,67 @@ export function commandChoices(suggest) {
 
 export const readPref = storage => { try { return storage?.getItem(PREF_KEY) !== 'off'; } catch { return true; } };
 export const writePref = (storage, on) => { try { storage?.setItem(PREF_KEY, on ? 'on' : 'off'); } catch { /* kept for this window only */ } };
+
+// -- The Website section as drawn on the Workspace card (2.4.0, Designs/Chats "Website"; chatWorkspaceSite.js draws it) ------
+export const PHONE_WIDTH = 390;   // the Phone size, as the desktop app's viewer cuts it (electron/forgePreview.js WIDTHS)
+export const OUTPUT_LINES = 6;    // the last lines of output under a site that stopped by itself
+
+// The command as the card names it: a package script without the host and port Kairos adds ("npm run dev").
+export function shownCommand(command) {
+  const text = String(command ?? '').trim();
+  const script = /^((?:npm|pnpm|yarn|bun) run \S+)(?:\s|$)/.exec(text);
+  return script ? script[1] : text;
+}
+
+// Where the command came from, for the foot line of a site that is not running ("Found in package.json"); '' when unknown.
+export function foundIn(command) {
+  const text = String(command ?? '').trim();
+  if (/^(?:npm|pnpm|yarn|bun) run \S/.test(text) || /^node node_modules\//.test(text)) return 'package.json';
+  if (/^python manage\.py /.test(text)) return 'manage.py';
+  const module = /^python -m (?:flask --app|uvicorn) (\w+)/.exec(text);
+  if (module) return `${module[1]}.py`;
+  return /^ruby bin\/rails /.test(text) ? 'bin/rails' : '';
+}
+export const foundLine = command => { const file = foundIn(command); return file ? `Found in ${file}` : ''; };
+
+// "started 4 min ago". The server sends seconds.
+export function startedLine(startedAt, now = Date.now()) {
+  const value = Number(startedAt);
+  if (!value) return '';
+  const minutes = Math.max(0, Math.floor((now - (value < 1e12 ? value * 1000 : value)) / 60000));
+  if (minutes < 1) return 'started just now';
+  if (minutes < 60) return `started ${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `started ${hours} h ago` : `started ${Math.floor(hours / 24)} d ago`;
+}
+
+// The foot line of a running site: the command and how long it has run.
+export const footLine = (status, now = Date.now()) => [shownCommand(status?.command), startedLine(status?.started_at, now)].filter(Boolean).join(' · ');
+
+// The address line: the site's own address as the person would type it ("localhost:5173", then the page's path when it is not the first page).
+export function addressLine(status, path = '/') {
+  if (!status?.running) return 'Not running';
+  if (!status.ready) return 'Starting…';
+  let host = '';
+  try { const url = new URL(status.url); host = `localhost${url.port ? `:${url.port}` : ''}`; } catch { host = status.port ? `localhost:${status.port}` : 'localhost'; }
+  const page = String(path || '/');
+  return page === '/' || !page.startsWith('/') ? host : host + page;
+}
+
+// A desktop app's address line: its name and "desktop app" ("Orbit · desktop app"); starting, the same as a site.
+export function desktopAddress(status) {
+  if (!status?.running) return 'Not running';
+  if (!status.ready) return 'Starting…';
+  const name = String(status.app_name ?? '').trim();
+  return name ? `${name} · desktop app` : 'Desktop app';
+}
+
+// The view's size, as the foot line reads it: "1280 × 800".
+export const viewSize = (width, height) => (width > 0 && height > 0 ? `${Math.round(width)} × ${Math.round(height)}` : '');
+
+// The last lines a stopped site printed, without the empty ones at the end.
+export function lastLines(lines, count = OUTPUT_LINES) {
+  const kept = (Array.isArray(lines) ? lines : []).map(line => String(line ?? '').replace(/\s+$/, ''));
+  while (kept.length && !kept[kept.length - 1]) kept.pop();
+  return kept.slice(-count);
+}

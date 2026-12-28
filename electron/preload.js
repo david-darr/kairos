@@ -120,9 +120,40 @@ const appBridge = {
     },
   },
 
+  // The floating call outside the app (electron/call-float.js): this window publishes its call's state and the talk,
+  // and carries out what the floating window asks (mute, type, end, the device menus, back to the chat).
+  callFloat: {
+    publish: state => ipcRenderer.send("call-float:state", { active: !!state?.active, state: String(state?.state || ""),
+      micMuted: !!state?.micMuted, voiceMuted: !!state?.voiceMuted, appearance: String(state?.appearance || "") }),
+    // `turn` keys a line so a growing one is rewritten in place (main checks it: cleanBubble).
+    bubble: line => ipcRenderer.send("call-float:bubble", { who: String(line?.who || ""), text: String(line?.text || ""), turn: String(line?.turn || "") }),
+    // "Show calls in the notch" (Call settings and Settings > Models and voice): kept by main (electron/call-float.js).
+    notchSetting: () => ipcRenderer.invoke("call-notch:get"),
+    setNotchSetting: on => ipcRenderer.invoke("call-notch:set", { inNotch: !!on }),
+    // Whether the floating window outside the app is showing: the page then draws no floating call of its own.
+    onOutside: handler => { const wrapped = (_event, value) => handler(value === true); ipcRenderer.on("call-float:outside", wrapped); return () => ipcRenderer.removeListener("call-float:outside", wrapped); },
+    onAsk: handler => {
+      const wrapped = async (_event, id, name, value) => {
+        // Only the part of the page that has the call answers: a handler that returns undefined leaves the ask alone.
+        let answer;
+        try { answer = await handler(String(name), value); } catch { /* the floating window gets no answer */ }
+        if (answer !== undefined) ipcRenderer.send("call-float:answer", id, answer);
+      };
+      ipcRenderer.on("call-float:ask", wrapped);
+      return () => ipcRenderer.removeListener("call-float:ask", wrapped);
+    },
+  },
+
+  // The call setup card (static/js/chatCallSetup.js): the system's microphone privacy page, and the updater.
+  callSetup: {
+    platform: process.platform,
+    openMicSettings: () => ipcRenderer.invoke("call-setup:mic-settings"),
+    update: () => ipcRenderer.invoke("call-setup:update"),
+  },
+
   usageOverlay: {
     onNavigate: handler => {
-      const wrapped = (_event, target, detail) => { if (["home", "chat", "settings", "notes", "talk", "attach"].includes(target)) handler(target, detail || {}); };
+      const wrapped = (_event, target, detail) => { if (["home", "chat", "settings", "notes", "talk", "attach", "kip", "inbox"].includes(target)) handler(target, detail || {}); };
       ipcRenderer.on("usage-overlay:navigate", wrapped);
       return () => ipcRenderer.removeListener("usage-overlay:navigate", wrapped);
     },
@@ -201,6 +232,11 @@ const appBridge = {
     },
   },
 };
+
+// A picture of a part of this window (app-picture.js), for the still of a connected app's screen in an old chat.
+appBridge.appPicture = (rect) => ipcRenderer.invoke("app:picture", { x: Number(rect?.x), y: Number(rect?.y), width: Number(rect?.width), height: Number(rect?.height) });
+// What the connected apps' pages in this window cost (app-pages.js).
+appBridge.appPages = { read: () => ipcRenderer.invoke("app:pages"), ended: () => ipcRenderer.invoke("app:pages-ended") };
 
 // Remote accounts (remote-windows.js): accounts on other computers' Kairos, beside this computer's own in the account
 // switcher. The main process answers only this app's main window (and its remote windows), from their top frame.

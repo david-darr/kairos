@@ -10,6 +10,14 @@
 //   - Escape in the reading view goes back; Open in chat hands over the exact target
 //   - the feed: unread count, filters, pinning, mark-all-read, open target
 // The real drawer is clicked in scripts/bots-attention-checks.cjs.
+// Noon today: the day groups are checked with rows a few minutes and 25 hours old, which near midnight fall on other days.
+const RealDate = Date;
+const toNoon = new RealDate().setHours(12, 0, 0, 0) - RealDate.now();
+globalThis.Date = class extends RealDate {
+  constructor(...args) { if (args.length) super(...args); else super(RealDate.now() + toNoon); }
+  static now() { return RealDate.now() + toNoon; }
+};
+
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -506,6 +514,20 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     root.find(n => n.has('bots-attn-row')).click(); await tick();
     assert.deepEqual(ctx.panels, [['inbox', { agentId: 'a1', sourceId: 'item:r8' }]]);
     assert.deepEqual(ctx.opened, [], 'no conversation is opened');
+  });
+
+  await named('a report that says something failed opens too, a real problem opens its conversation', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([]);
+    ctx.state.feed = [note('n9', { kind: 'incident', inbox_id: 'item:r9' }), note('n10', { kind: 'incident', inbox_id: 'incident:i1' })];
+    await Feed.mount(root, ctx);
+    const rows = root.filter(n => n.has('bots-attn-row'));
+    rows.find(n => n.attrs['data-id'] === 'n9').click(); await tick();
+    assert.deepEqual(ctx.panels, [['inbox', { agentId: 'a1', sourceId: 'item:r9' }]]);
+    assert.deepEqual(ctx.opened, [], 'the report opens, not a conversation');
+    rows.find(n => n.attrs['data-id'] === 'n10').click(); await tick();
+    assert.equal(ctx.panels.length, 1);
+    assert.deepEqual(ctx.opened.map(t => t.messageId), ['mn10']);
   });
 
   await named('pinning moves an alert to the top and a failed pin rolls back', async () => {

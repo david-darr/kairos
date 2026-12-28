@@ -135,18 +135,22 @@ def unsettled(post_id):
     return None
 
 
-def _posted_today(store, channel_id, now, exclude=None) -> int:
-    """Posts that went out on the channel in the last day, and publishes still being settled (they may have gone out)."""
+def _posted_today(store, channel_id, now, exclude=None, days=1, long_form=None) -> int:
+    """Posts that went out on the channel in the last day (or `days`), and publishes still being settled (they may have
+    gone out). `long_form`: only long videos (True) or only the others (False)."""
     # Every trace of a post going out counts, once per post (fourth review): a posted row, an Instagram record that is
     # publishing or published, a YouTube upload still pending. A crash between two writes can never free a slot.
-    ids = {p["id"] for p in store.list_posts(state="posted", channel_id=channel_id) if (p.get("posted_at") or 0) > now - DAY}
+    ids = {p["id"] for p in store.list_posts(state="posted", channel_id=channel_id) if (p.get("posted_at") or 0) > now - days * DAY}
     from . import social_auth, youtube_publish
     records = [(key, r) for key, r in social_auth.published().items() if r.get("state") in ("publishing", "published")
                or (r.get("platform") == "instagram" and r.get("media_id"))]
     records += list(youtube_publish.pending().items())
     for key, record in records:
-        if key != str(exclude) and record.get("channel_id") == channel_id and (record.get("at") or 0) > now - DAY:
+        if key != str(exclude) and record.get("channel_id") == channel_id and (record.get("at") or 0) > now - days * DAY:
             ids.add(int(key))
+    if long_form is not None:
+        kinds = {p["id"]: bool(p.get("long_form")) for p in store.list_posts(channel_id=channel_id)}
+        ids = {i for i in ids if kinds.get(i, False) == long_form}
     return len(ids)
 
 
@@ -181,13 +185,21 @@ def gate(store, post_id, now=None, spend=None, require_hands_off=True, publishin
     check = prepare.render_check(post)
     if check and check["state"] != "ok":
         return check["text"]
+    prep = store.preparation_for(post_id)
+    apart = prepare.other_cut(post, (prep or {}).get("package"))    # prepared or scheduled earlier with another cut's file
+    if apart:
+        return apart
     problem = spend_problem(spend)
     if problem:
         return problem
-    prep = store.preparation_for(post_id)
     if prep and prep.get("scheduled_at") and prep["scheduled_at"] > now:
         return "Its scheduled time has not come yet."
     slots = max(1, int((store.get_niche(channel["niche_id"]) or {}).get("slots") or 1))
+    week = store.post_cap(channel)      # the person's own Posts a week; more than one a day needs more than one slot
+    if week is not None and not post.get("long_form"):
+        slots = max(slots, -(-week // 7))
+        if _posted_today(store, channel["id"], now, exclude=post_id if publishing else None, days=7, long_form=False) >= week:
+            return f"{channel['handle']} takes {week} post{'' if week == 1 else 's'} a week, and that many already went out."
     if _posted_today(store, channel["id"], now, exclude=post_id if publishing else None) >= slots:
         return f"{channel['handle']} already posted its {slots} for today."
     return None
@@ -309,6 +321,12 @@ def collect(store, now=None, spend=None) -> list:
         found.append({"key": f"tiktok_taps:{ids}", "kind": "taps",
                       "text": f"{len(taps)} TikTok post{'s' if len(taps) != 1 else ''} need{'' if len(taps) != 1 else 's'} your tap "
                               "(TikTok asks you to choose who can see each one): Studio > Content > Publishing."})
+    from . import prepare
+    for prep in store.list_preparations():
+        post = store.get_post(prep["post_id"])
+        apart = prepare.other_cut(post, prep["package"]) if post["state"] == "approved" else None
+        if apart:
+            found.append({"key": f"other_cut:{post['id']}", "kind": "failing", "text": f"\"{post['title']}\" is held. {apart}"})
     for key, row in store.settings()["hands_off_alerts"].items():
         found.append({"key": key, "kind": row["kind"], "text": row["text"]})
     return found

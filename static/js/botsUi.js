@@ -59,6 +59,9 @@ export function loadBotsCss(url) {
 export const INTERFACE_KEY = 'kairos:bots-interface';
 let interfaceMode = null;
 function readInterface() {
+  // 2.4.0 as drawn (bots_redesign): the Simple / Advanced switch is dropped (David, 2026-12-16); the drawn app is one
+  // interface with everything in it, which is today's Advanced.
+  if (hasDom && document.documentElement?.classList?.contains('bots-v24')) return 'advanced';
   if (interfaceMode) return interfaceMode;
   let stored = '';
   try { stored = localStorage.getItem(INTERFACE_KEY) || ''; } catch { /* memory only */ }
@@ -101,6 +104,11 @@ export function withBotColor(node, color) {
   const key = botColorKey(color);
   if (key) node.dataset.botColor = key; else delete node.dataset.botColor;
   return node;
+}
+
+// The small box of a choice: checked, a dash for some, or empty. The control around it carries the state for a screen reader.
+export function pickBox(state) {
+  return h('span', { class: 'bv-pick', 'data-state': state, 'aria-hidden': 'true' }, [state === 'true' ? icon('check', { size: 13, stroke: 2.6 }) : state === 'mixed' ? h('i') : null]);
 }
 
 // -- Row kit (OMB rows.tsx: Card, NavRow, SwitchRow, RadioRow, TextRow, Segmented, PageHeader, BotSwitch) --
@@ -275,7 +283,9 @@ export function IconButton({ iconName, label, onClick, disabled = false } = {}) 
 export function MenuLabel(text) { return h('div', { class: 'bots-caps bots-menu-label', text }); }
 export function MenuSeparator() { return h('div', { class: 'bots-menu-sep', role: 'separator' }); }
 export function MenuNote(text) { return h('div', { class: 'bots-menu-note', text }); }
-export function MenuRow({ label, iconName = '', meta = '', danger = false, checked, disabled = false, onSelect } = {}) {
+// `onContext(at)`: a right-click on the row (or the keyboard's menu key) opens what can be done to the thing it names; `at` is the
+// pointer, or null from the keyboard.
+export function MenuRow({ label, iconName = '', endIcon = '', meta = '', danger = false, checked, disabled = false, onSelect, onContext } = {}) {
   const role = checked === undefined ? 'menuitem' : 'menuitemradio';
   const node = h('button', {
     type: 'button', role, class: `bots-menu-row${danger ? ' danger' : ''}`, disabled: disabled || undefined,
@@ -284,11 +294,13 @@ export function MenuRow({ label, iconName = '', meta = '', danger = false, check
     iconName ? icon(iconName, { size: 16 }) : null,
     h('span', { class: 'bots-menu-row-label', text: label }),
     meta ? h('span', { class: 'bots-menu-meta', text: meta }) : null,
+    endIcon ? icon(endIcon, { size: 14 }) : null,
   ]);
   node.addEventListener('click', () => onSelect?.());
+  if (onContext) node.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); onContext(event.button === 2 && event.clientX ? { x: event.clientX, y: event.clientY } : null); });
   return node;
 }
-// items: [{label, iconName, meta, danger, checked, disabled, onSelect}] plus
+// items: [{label, iconName, meta, danger, checked, disabled, onSelect, onContext}] plus
 // {separator:true}, {heading:'text'}, {note:'text'}. onSelect gets no arguments.
 export function Menu(items = []) {
   const menu = h('div', { class: 'bots-menu', role: 'menu' });

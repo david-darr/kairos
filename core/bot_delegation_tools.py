@@ -13,6 +13,12 @@ COORDINATE_SCHEMA = _object({
     "reply": {"type": "string", "enum": ["resume", "none"]},
     "title": {"type": "string", "maxLength": 80}, "reason": {"type": "string", "maxLength": 200},
     "done_when": {"type": "string", "maxLength": 1000}, "rework": {"type": "boolean"},
+    # 2.4.0 Bots §2: optional. Checked only where this Kairos has dispatch checks or card input scope on.
+    "needs_tools": {"type": "array", "items": _str(), "maxItems": 20, "uniqueItems": True},
+    "input_folders": {"type": "array", "items": _str(), "maxItems": 8, "uniqueItems": True},
+    # Full paths of the files or folders the work writes: cards that write the same ones run one at a time
+    # (card_write_serialize). Ignored where that is off.
+    "writes": {"type": "array", "items": _str(), "maxItems": 20, "uniqueItems": True},
 }, ("bot_ids", "message"))
 
 
@@ -72,7 +78,8 @@ async def coordinate(args, ctx):
             agent_service.mutate_bot(ctx.agent_id, remember)
         lines.append(agent_handoff.assign(ctx.agent_id, target["id"], args["message"], ctx.session_id,
             ctx.assignment_run_id, ctx.source_card_id, approved=True,
-            **{key: args[key] for key in ("mode", "thread", "reply", "title", "reason", "done_when", "rework") if key in args}))
+            **{key: args[key] for key in ("mode", "thread", "reply", "title", "reason", "done_when", "rework",
+                                          "needs_tools", "input_folders", "writes") if key in args}))
     if ctx.turn_taint:
         ctx.turn_taint.mark("delegation receipt from another bot")
     return "\n".join(lines)

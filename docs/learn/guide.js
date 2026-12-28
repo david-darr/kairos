@@ -84,7 +84,7 @@ function draw(local=t){
  case'phone':{
  A.rect(80,25,295,530,42,C.night);A.rect(92,38,271,502,32,C.light);A.rect(165,50,124,13,8,C.night);A.text('Kairos',120,111,32,C.ink,500);A.line(115,145,340,145,C.line);
  A.bot(227,220,43,local,1);A.wrap(k===2?'Your host, on your phone.':'Private remote workspace',120,310,210,29,C.ink,1.3);A.pill('Chat',120,440,215,C.paper,C.ink,25);
- ['Tailscale','HTTPS + sign-in','Phone browser'].forEach((a,i)=>{row(a,425,130+i*110,435,k>=i,['plug','shield','phone'][i])});break;}
+ ['Address or Tailscale','HTTPS + sign-in','Phone browser'].forEach((a,i)=>{row(a,425,130+i*110,435,k>=i,['plug','shield','phone'][i])});break;}
  case'home':{
  A.text('Your workspace',x,y+27,40,C.ink,500);items.forEach((a,i)=>{const bx=x+(i%2)*450,by=y+85+Math.floor(i/2)*195;A.card(bx,by,425,165,20,k===i?C.paper:C.light);A.icon(['chat','folder','check'][i],bx+25,by+25,38,k===i?C.gold:C.dim);A.wrap(a,bx+25,by+100,375,30,C.ink,1.2)});A.pill('Start small. Inspect the result.',250,545,570,C.light,C.dim,25);break;}
  case'form':{

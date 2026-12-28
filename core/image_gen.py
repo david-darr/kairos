@@ -51,6 +51,22 @@ def generated_files_dir() -> str:
     return GENERATED_FILES_DIR or accounts.path("generated_files")
 
 
+def served_file(folder: str, name: str) -> str | None:
+    """The file /generated-files or /generated-images serves for this name (app.py), or None: a strict name (no ..,
+    drive, absolute path, backslash, colon or NUL), and the real path must stay inside the folder."""
+    parts = name.split("/")
+    if (not name or any(c in name for c in ("\\", ":", "\x00")) or name.startswith("/")
+            or any(part in ("", ".", "..") for part in parts)):
+        return None
+    root = os.path.realpath(folder)
+    target = os.path.realpath(os.path.join(root, *parts))
+    try:
+        inside = os.path.commonpath([root, target]) == root
+    except ValueError:      # a link to another drive
+        return None
+    return target if inside and os.path.isfile(target) else None
+
+
 # Working files a model makes on the way to a deliverable: tool argument JSON, review screenshots, drafts.
 # Codex wrote these beside the deliverables (2026-11-05 pass); they live here and are swept after two days.
 SCRATCH_DIR = None  # override (tests); else scratch inside the generated files folder

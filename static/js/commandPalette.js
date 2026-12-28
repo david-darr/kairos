@@ -1,5 +1,5 @@
 import { api, el, toast } from "./api.js";
-import { runNow, runGoing } from "./taskRunNow.js";
+import { runNow, runGoing, runResult } from "./taskRunNow.js";
 
 // Command palette (Ctrl+K / Cmd+K — David's ask 2026-09-02, keyboard-first
 // mission-control feel). Static commands: jump to any tab (built-in +
@@ -114,6 +114,7 @@ async function buildCommands() {
         if (!run) return;
         if (runGoing(run)) { toast(`${t.name} started. Its result shows in Automations.`, "success"); return; }
         if (run.error) toast(`${t.name} failed: ${run.error}`, "error");
+        else if (run.delivery?.status === "unknown") toast(...runResult(t.name, run));
         else if (run.delivered === false) toast(`${t.name} ran, but delivery failed`, "error");
         else toast(`${t.name} ran${run.delivered ? " and delivered" : ""}`, "success");
       },

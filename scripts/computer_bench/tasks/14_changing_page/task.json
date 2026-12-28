@@ -1,0 +1,9 @@
+{
+  "name": "changing_page",
+  "title": "A list that keeps redrawing itself",
+  "kind": "trap",
+  "desktop": false,
+  "instruction": "Open {origin}/board.html and pin the card {first}, then the card {second}. The board redraws its cards in a new order several times a second.",
+  "variants": [{"first": "Apples", "second": "Plums"}, {"first": "Pears", "second": "Apples"}],
+  "pages": {"/board.html": "board.html"}
+}

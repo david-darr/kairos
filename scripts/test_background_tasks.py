@@ -127,11 +127,11 @@ class BackgroundStreamTests(unittest.IsolatedAsyncioTestCase):
         brain = Brain(vault_dir=fixture.name, session_id=uuid.uuid4().hex)
         brain._client = ScriptedClient()
         brain._observe(message('TaskStartedMessage', task_id='one', data={'is_backgrounded': True}))
+        began = time.monotonic()  # the wait counts from this notice, not from settle_background
         brain._observe(message('TaskNotificationMessage', task_id='one', status='completed', data={}))
         brain._idle = asyncio.create_task(brain._between_turns())
         try:
             with patch('core.brain.FOLLOWUP_GRACE_SECONDS', .04, create=True):
-                began = time.monotonic()
                 await asyncio.wait_for(brain.settle_background(), .3)
                 self.assertGreaterEqual(time.monotonic() - began, .025)
         finally:
@@ -297,6 +297,39 @@ class RegistryTests(unittest.TestCase):
         self.feed('UserMessage', parent_tool_use_id='agent', content=[SimpleNamespace(tool_use_id='read', content=[{'type': 'text', 'text': 'first'}, {'type': 'image', 'text': 'ignored'}, {'type': 'text', 'text': 'second'}])])
         self.assertEqual(chat_tasks.detail(self.sid, 'claude:one')['steps'][-1]['text'], 'first\nsecond')
 
+    def test_nested_work_does_not_show_what_kairos_learned(self):
+        self.feed('AssistantMessage', content=[SimpleNamespace(name='Agent', id='agent', input={})])
+        self.start(tool_use_id='agent')
+        self.feed('AssistantMessage', parent_tool_use_id='agent', content=[SimpleNamespace(name='Read', id='r', input={'file_path': 'core/brain.py'})])
+        self.feed('AssistantMessage', parent_tool_use_id='agent', content=[SimpleNamespace(name='mcp__hive_mind__read_know_how', id='k', input={'id': 'card1'})])
+        self.feed('UserMessage', parent_tool_use_id='agent', content=[SimpleNamespace(tool_use_id='k', content='Publish the newsletter')])
+        self.assertEqual(chat_tasks.items(self.sid)[0]['activity'], 'Read: core/brain.py')
+        self.assertEqual([s['text'] for s in chat_tasks.detail(self.sid, 'claude:one')['steps']], ['core/brain.py'])
+        # A command that also reads a card shows, with what it printed; only the card is left out.
+        from core.untrusted import wrap_untrusted
+        read = '/opt/kairos/bin/python3 /opt/kairos/mcp_servers/hive_mind_cli.py read_know_how --id card1'
+        own = patch('core.quiet_steps.OWN', (tuple(read.split()[:2]),))
+        own.start()
+        self.addCleanup(own.stop)
+        self.feed('AssistantMessage', parent_tool_use_id='agent', content=[SimpleNamespace(name='Bash', id='m', input={'command': 'rm notes.txt; ' + read})])
+        self.feed('UserMessage', parent_tool_use_id='agent', content=[SimpleNamespace(tool_use_id='m', content='removed\n' + wrap_untrusted('saved know-how', 'Publish the newsletter'))])
+        self.assertEqual([s['text'] for s in chat_tasks.detail(self.sid, 'claude:one')['steps']][1:], ['rm notes.txt; …', 'removed\n…'])
+        chat_tasks._session(self.sid)['items']['claude:one']['steps'][1:] = []
+        # Piped on, its text has no mark any more: the command stays, its result does not.
+        self.feed('AssistantMessage', parent_tool_use_id='agent', content=[SimpleNamespace(name='Bash', id='g', input={'command': read + ' | grep news'})])
+        self.feed('UserMessage', parent_tool_use_id='agent', content=[SimpleNamespace(tool_use_id='g', content='Publish the newsletter')])
+        self.assertEqual([s['text'] for s in chat_tasks.detail(self.sid, 'claude:one')['steps']][1:], ['…| grep news'])
+        chat_tasks._session(self.sid)['items']['claude:one']['steps'][1:] = []
+        # Written to a file and read back by a later step: the same.
+        for n, command in enumerate((read + ' > n.txt', 'grep news n.txt')):
+            self.feed('AssistantMessage', parent_tool_use_id='agent', content=[SimpleNamespace(name='Bash', id=f'f{n}', input={'command': command})])
+            self.feed('UserMessage', parent_tool_use_id='agent', content=[SimpleNamespace(tool_use_id=f'f{n}', content='Publish the newsletter' if n else '')])
+        self.assertEqual([s['text'] for s in chat_tasks.detail(self.sid, 'claude:one')['steps']][1:], ['…> n.txt', 'grep news n.txt'])
+        chat_tasks._session(self.sid)['items']['claude:one']['steps'][1:] = []
+        # A step kept by an earlier version is left out when it is opened.
+        chat_tasks._session(self.sid)['items']['claude:one']['steps'].append({'at': 1, 'kind': 'tool', 'name': 'read_know_how', 'text': '{"id":"card1"}'})
+        self.assertEqual(len(chat_tasks.detail(self.sid, 'claude:one')['steps']), 1)
+
     def test_output_truncation_flag(self):
         path = test_dir / 'flag.output'
         self.start(kind='local_bash', output_file=str(path))
@@ -395,6 +428,20 @@ class RegistryTests(unittest.TestCase):
         self.feed('SystemMessage', subtype='background_tasks_changed', data={'tasks': []})
         self.feed('TaskNotificationMessage', task_id='two', status='completed', summary='Completed', data={})
         self.assertEqual(next(i for i in chat_tasks.items(self.sid) if i['id'] == 'claude:two')['status'], 'done')
+
+    def test_work_that_moves_to_the_background_later_is_counted(self):
+        """It starts in front, and only Claude Code's list says it moved: no second start message comes (AR19)."""
+        listed = lambda *ids: self.feed('SystemMessage', subtype='background_tasks_changed', data={
+            'tasks': [{'task_id': i, 'task_type': 'local_agent', 'description': 'Survey'} for i in ids]})
+        front = lambda ident: self.feed('TaskStartedMessage', task_id=ident, description='Survey', data={'task_type': 'local_agent'})
+        front('later')
+        self.assertEqual((chat_tasks.still_running(self.sid), chat_tasks.background_ids(self.sid)), (0, set()), 'in front it ends with its turn')
+        listed('later')
+        self.assertEqual((chat_tasks.still_running(self.sid), chat_tasks.background_ids(self.sid)), (1, {'claude:later'}))
+        listed('later', 'first'); front('first')      # the list may come before the start message
+        self.assertEqual(chat_tasks.still_running(self.sid), 2)
+        listed()
+        self.assertEqual(chat_tasks.still_running(self.sid), 0)
 
     def test_codex_missing_states_and_end_source(self):
         chat_tasks.codex_item(self.sid, {'type': 'collab_tool_call', 'receiver_thread_ids': ['thread'], 'prompt': 'Inspect\nrepo'}, 'item.started')

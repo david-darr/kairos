@@ -1,0 +1,240 @@
+{
+ "claude": {
+  "replies": {
+   "short": {
+    "ok": true,
+    "seconds": 3.5,
+    "outcome": "finished",
+    "reply": "A litre of water is heavier: about 1 kg, against roughly 0.91–0.92 kg for a litre of olive oil. That lower density is also why oil floats on water.",
+    "tools": [],
+    "input_tokens": 50152,
+    "output_tokens": 58
+   },
+   "code": {
+    "ok": true,
+    "seconds": 4.1,
+    "outcome": "finished",
+    "reply": "```python\ndef group_by_first_letter(words):\n    groups = {}\n    for word in words:\n        if word:  # skip empty strings\n            groups.setdefault(word[0].lower(), []).append(word)\n    return groups\n\n\nwords = [\"apple\", \"Banana\", \"avocado\", \"cherry\", \"blueberry\"]\nprint(group_by_first_letter(words))\n# {'a': ['apple', 'avocado'], 'b': ['Banana', 'blueberry'], 'c': ['cherry']}\n```\n\nGrouping ignores case, but each word keeps its original spelling.",
+    "tools": [],
+    "input_tokens": 50167,
+    "output_tokens": 195
+   },
+   "steps": {
+    "ok": true,
+    "seconds": 4.9,
+    "outcome": "finished",
+    "reply": "1. Shift the rear onto the smallest cog (if it's the rear wheel), release the brake if needed, and remove the wheel.\n2. Let all the air out of the tube.\n3. Using tyre levers, unhook one side of the tyre from the rim.\n4. Pull out the old tube, removing the valve last.\n5. Check the inside of the tyre and rim for glass, thorns or damaged rim tape, and remove the cause of the puncture.\n6. Inflate the new tube slightly so it holds its shape.\n7. Insert the valve through the rim hole, then tuck the tube into the tyre all the way round.\n8. Push the tyre bead back onto the rim by hand, finishing at the valve. Avoid levers here, as they can pinch the tube.\n9. Check that no tube is trapped under the bead, then inflate to the pressure printed on the tyre sidewall.\n10. Refit the wheel, tighten the axle, reconnect the brake, and check that the wheel spins freely and the brakes work.",
+    "tools": [],
+    "input_tokens": 50151,
+    "output_tokens": 344
+   },
+   "table": {
+    "ok": true,
+    "seconds": 5.9,
+    "outcome": "finished",
+    "reply": "For a 4 km trip each way, 5 days a week (40 km in total). These are typical estimates, not local prices.\n\n| | Bicycle | Bus | Car |\n|---|---|---|---|\n| **Door to door, one way** | 15–20 min | 20–35 min, including walk and wait | 10–20 min, including parking |\n| **Cost per week** | About $2–5 (upkeep) | About $15–30 (fares or pass share) | About $10–15 fuel; $20–35 with wear; parking extra |\n| **Watch out for** | Ice, dark, rain, theft, busy junctions | Missed or late buses, holiday timetables | Parking fees, rush-hour queues, cold short trips wearing the engine and battery |\n\nThe bicycle is usually the best choice: cheapest and the most predictable for time. Take the bus on icy days. The car figures leave out insurance, tax and loss of value, which matter if you would own it only for this commute. In late December, use good lights and check that your route is gritted.",
+    "tools": [],
+    "input_tokens": 50178,
+    "output_tokens": 381
+   },
+   "maths": {
+    "ok": true,
+    "seconds": 3.9,
+    "outcome": "finished",
+    "reply": "$$A = P\\left(1 + \\frac{r}{n}\\right)^{nt}$$\n\nHere $P = 500$ is your deposit, $r = 0.04$ is the annual rate, $n = 12$ is the number of compoundings per year and $t = 3$ is the number of years.\n\n$$A = 500\\left(1 + \\frac{0.04}{12}\\right)^{12 \\times 3} = 500\\,(1.003333\\ldots)^{36} \\approx 500 \\times 1.127272 \\approx 563.64$$\n\nAfter 3 years you have **$563.64**, of which $63.64 is interest. This assumes the rate stays at 4% and you make no other deposits or withdrawals.",
+    "tools": [],
+    "input_tokens": 50178,
+    "output_tokens": 333
+   },
+   "diagram": {
+    "ok": true,
+    "seconds": 3.1,
+    "outcome": "finished",
+    "reply": "```mermaid\nstateDiagram-v2\n    [*] --> Borrowed\n    Borrowed --> Due: loan period ends\n    Due --> Returned: brought back on time\n    Due --> Overdue: not returned\n    Overdue --> FinePaid: pay fine\n    Returned --> [*]\n    FinePaid --> [*]\n\n    state \"Fine paid\" as FinePaid\n```",
+    "tools": [],
+    "input_tokens": 50173,
+    "output_tokens": 149
+   },
+   "note": {
+    "ok": true,
+    "seconds": 4.4,
+    "outcome": "finished",
+    "reply": "1. Fill the kettle halfway with equal parts white vinegar and water.\n2. Bring it to a boil, then switch it off (and unplug an electric one).\n3. Let it soak for 20–60 minutes, longer for heavy scale.\n4. Pour it out and wipe or gently scrub off any loose scale.\n5. Refill with fresh water, boil and discard. Repeat until the vinegar smell is gone.\n\n> [!WARNING]\n> Never mix vinegar with bleach or bleach-based cleaners, in the kettle or in the sink you pour it into. The combination releases toxic chlorine gas.",
+    "tools": [],
+    "input_tokens": 50168,
+    "output_tokens": 319
+   },
+   "report": {
+    "ok": true,
+    "seconds": 10.4,
+    "outcome": "finished",
+    "reply": "# Should the Village Library Open on Sundays?\n\n*All figures in this report are invented examples, not real data.*\n\n## Summary\nThe library should run a six-month trial, opening on Sundays from 11am to 3pm, and keep the service only if enough people use it.\n\n## Costs\nThe estimate assumes 48 Sundays a year, allowing for holiday closures.\n\n| Item | Per Sunday | Per year |\n|---|---|---|\n| Library assistant (5 hours at $18, plus 20% employment costs) | $108 | $5,184 |\n| Heating and lighting | $30 | $1,440 |\n| Cleaning and supplies | $12 | $576 |\n| **Total** | **$150** | **$7,200** |\n\nThere would also be a one-off $600 for publicity, volunteer training and a personal safety alarm.\n\n## Staff\nEach session needs one paid assistant and one volunteer, so nobody works alone. The paid hours include 30 minutes each for opening and closing.\n\nA rota of eight volunteers would ask each person to cover six Sundays a year. Sunday work should be agreed with staff rather than imposed, and existing contracts checked for premium pay. A higher Sunday rate would raise the cost.\n\n## Visitors\nWe expect about 35 visitors each Sunday, or 1,680 a year. Likely users include working adults, families and students who cannot easily come during the week.\n\nThe cost per visit depends heavily on turnout:\n\n- **20 visitors:** $7.50\n- **35 visitors:** about $4.29\n- **50 visitors:** $3.00\n\nSome Sunday visitors may simply be weekday users changing their day. The trial should therefore track new members and total weekly visits, not just Sunday attendance.\n\n## Recommendation\nApprove a trial of 24 Sundays, with a budget of $4,200 including the setup cost. Before it starts, confirm the funding and recruit the volunteers.\n\nMake Sunday opening permanent if the trial achieves all three of these:\n\n1. An average of at least 30 visitors per Sunday.\n2. A rise in total weekly visits of at least 10%, compared with the same period a year earlier.\n3. A volunteer rota that stays filled without relying on the same few people.\n\nIf attendance falls short, consider opening on alternate Sundays or moving the hours to one weekday evening. Ask residents which they would use before deciding.",
+    "tools": [],
+    "input_tokens": 50197,
+    "output_tokens": 1182
+   }
+  },
+  "model": "claude-sonnet-5-6"
+ },
+ "codex": {
+  "replies": {
+   "short": {
+    "ok": true,
+    "seconds": 5.1,
+    "outcome": "finished",
+    "reply": "A litre of water is heavier. It weighs about 1 kg, while a litre of olive oil weighs about 920 g.",
+    "tools": [],
+    "input_tokens": 14634,
+    "output_tokens": 30
+   },
+   "code": {
+    "ok": true,
+    "seconds": 7.2,
+    "outcome": "finished",
+    "reply": "```python\ndef group_words(words):\n    groups = {}\n    for word in words:\n        if word:\n            groups.setdefault(word[0].lower(), []).append(word)\n    return groups\n\n# Example call\nwords = [\"apple\", \"banana\", \"apricot\", \"blueberry\", \"cherry\"]\nprint(group_words(words))\n```\n\n**Output**\n```python\n{'a': ['apple', 'apricot'], 'b': ['banana', 'blueberry'], 'c': ['cherry']}\n```\n\nThis ignores empty strings and groups uppercase and lowercase letters together.",
+    "tools": [],
+    "input_tokens": 14651,
+    "output_tokens": 123
+   },
+   "table": {
+    "ok": true,
+    "seconds": 11.6,
+    "outcome": "finished",
+    "reply": "Assuming a **4 km trip each way, five days a week**, with typical town traffic and costs in USD.\n\n| Transport | Time each way | Cost per week | What to watch out for |\n|---|---:|---:|---|\n| 🚲 Bicycle | 12–20 min | $0–$3 | Weather, traffic, theft and safe cycling routes |\n| 🚌 Bus | 15–30 min | $15–$30 | Waiting times, delays and crowded buses |\n| 🚗 Car | 8–15 min | $5–$20 | Traffic, parking fees and fuel prices |\n\n*Costs are estimates. Car costs exclude insurance, depreciation and major repairs.*\n\n**Best overall for 4 km:** A bicycle is usually the cheapest and most practical option if you have a safe route. A bus is a good alternative in bad weather, while a car offers convenience and flexibility.",
+    "tools": [],
+    "input_tokens": 14659,
+    "output_tokens": 204
+   },
+   "maths": {
+    "ok": true,
+    "seconds": 9.8,
+    "outcome": "finished",
+    "reply": "After 3 years, you'll have **$563.64**.\n\n**1. Compound interest formula**\n\n$$A=P\\left(1+\\frac{r}{n}\\right)^{nt}$$\n\n- $P=500$ (initial savings)\n- $r=0.04$ (annual interest rate)\n- $n=12$ (monthly compounding)\n- $t=3$ (years)\n\n**2. Plug in the numbers**\n\n$$A=500\\left(1+\\frac{0.04}{12}\\right)^{12\\times3}$$\n\n$$A=500(1.003333\\ldots)^{36}$$\n\n$$A\\approx563.64$$\n\n**3. Final result**\n\n- Initial savings: $500.00\n- Interest earned: $63.64\n- **Total balance: $563.64**",
+    "tools": [],
+    "input_tokens": 14657,
+    "output_tokens": 222
+   },
+   "diagram": {
+    "ok": true,
+    "seconds": 4.2,
+    "outcome": "finished",
+    "reply": "```mermaid\nflowchart TD\n    A[Book borrowed] --> B[Due date]\n    B --> C[Returned on time]\n    B --> D[Overdue]\n    D --> E[Book returned]\n    E --> F[Fine paid]\n```",
+    "tools": [],
+    "input_tokens": 14649,
+    "output_tokens": 58
+   },
+   "steps": {
+    "ok": true,
+    "seconds": 19.3,
+    "outcome": "finished",
+    "reply": "**You'll need** a replacement inner tube of the correct size and valve type, tire levers, a bike pump, and a wrench if your wheel uses axle nuts.\n\n1. **Remove the wheel.** If it's the rear wheel, shift to the smallest rear cog first. Release the rim brake if necessary, loosen the axle, and remove the wheel.\n2. **Deflate the tire completely.** Remove the valve cap and release any remaining air.\n3. **Remove one side of the tire.** Use tire levers to lift one edge of the tire over the rim.\n4. **Remove the old inner tube.** Pull it out, including the valve stem.\n5. **Inspect the tire and rim.** Remove any glass, thorns, or debris that could puncture the new tube. Check the rim tape for damage.\n6. **Slightly inflate the new tube.** Add just enough air to give it shape.\n7. **Insert the new tube.** Push the valve through the rim hole and tuck the tube evenly inside the tire.\n8. **Refit the tire.** Use your thumbs to work the tire edge back onto the rim.\n9. **Check for pinches.** Make sure the tube isn't trapped between the tire and rim on either side.\n10. **Inflate the tire.** Pump gradually, checking that the tire sits evenly on the rim. Stay within the recommended pressure limits.\n11. **Reinstall the wheel.** Secure the axle and reconnect the brake if necessary.\n12. **Test before riding.** Spin the wheel, check that it's secure, and test the brakes.\n\n> [!WARNING]\n> If you have hydraulic disc brakes, avoid squeezing the brake lever while the wheel is removed.\n\n[REI's illustrated repair guide](https://www.rei.com/learn/expert-advice/flat-tire.html)",
+    "tools": [
+     "web_search",
+     "web_search"
+    ],
+    "input_tokens": 44912,
+    "output_tokens": 529
+   },
+   "note": {
+    "ok": true,
+    "seconds": 18.7,
+    "outcome": "finished",
+    "reply": "> [!WARNING]\n> **Never mix vinegar with bleach.** This can release toxic chlorine gas.\n\n### How to descale your kettle\n\n1. Empty the kettle and unplug it.\n2. Pour in 500 ml (about 2 cups) of white vinegar.\n3. Leave it to soak for **1 hour without heating**.\n4. Empty the kettle and rinse thoroughly several times.\n5. Boil fresh water and discard it.\n\nRepeat if stubborn limescale remains.\n\n[Source — Tefal kettle care instructions](https://www.tefal.com/instructions-for-use/Products-/Beverages/Kettle/KET-TEFAL1-7L-KI780/csp/7211003859)",
+    "tools": [
+     "web_search",
+     "web_search",
+     "web_search"
+    ],
+    "input_tokens": 61048,
+    "output_tokens": 371
+   },
+   "report": {
+    "ok": true,
+    "seconds": 23.6,
+    "outcome": "finished",
+    "reply": "# Report on Sunday Opening at a Village Library\n\n## 1. Introduction\n\nThe purpose of this report is to consider whether a small village library should open on Sundays. It examines the potential costs, staffing requirements, expected visitor numbers and benefits to the local community before making a recommendation.\n\n**All figures in this report are fictional examples provided for illustrative purposes.**\n\n## 2. Financial Costs\n\nOpening the library on Sundays would increase its running costs. Assuming the library opened from 10 a.m. to 2 p.m., the estimated additional expenses would be as follows.\n\n| Expense | Weekly cost | Annual cost |\n|---|---:|---:|\n| Staff wages | $220 | $11,440 |\n| Electricity and heating | $20 | $1,040 |\n| Cleaning and maintenance | $10 | $520 |\n| **Total** | **$250** | **$13,000** |\n\nFor a small library with an annual budget of $150,000, Sunday opening would increase expenditure by approximately 8.7%. This could put pressure on funding for new books, equipment and community activities.\n\nHowever, additional funding could potentially be obtained through local council grants, fundraising events or donations.\n\n## 3. Staffing Requirements\n\nAt least two members of staff would be required each Sunday to provide customer assistance, manage book loans and ensure visitor safety.\n\nEach employee would work five hours, including preparation and closing duties, at an estimated rate of $22 per hour.\n\nExisting employees could work on a rotating schedule, although some might be unwilling to sacrifice their weekends. Offering enhanced Sunday pay or recruiting part-time employees could help address this issue.\n\nVolunteers could also assist with activities such as shelving books and organising children's reading sessions, reducing the workload for paid employees.\n\n## 4. Expected Visitor Numbers\n\nThe library currently receives an estimated 300 visitors per week. Sunday opening could attract approximately 30 additional visits each week, particularly from:\n\n- Families with school-aged children.\n- Residents who work during the week.\n- Students requiring a quiet place to study.\n- Older residents seeking social interaction.\n\nAt this level of attendance, each Sunday visit would cost approximately $8.33. However, some visitors might simply change their usual visiting day, meaning the overall increase in weekly attendance could be smaller.\n\nSunday opening could also improve access to computers, educational resources and community activities.\n\n## 5. Conclusion and Recommendation\n\nOpening on Sundays could provide valuable benefits to the village, particularly for residents who find it difficult to visit during existing opening hours. However, the additional annual cost is significant.\n\n**It is recommended that the library introduce a three-month Sunday opening trial** at an estimated cost of $3,250 for 13 Sundays.\n\nDuring this period, management should monitor attendance, operating costs, staff satisfaction and visitor feedback. If average attendance reaches at least 30 visitors per Sunday, overall weekly usage increases and sufficient funding is available, permanent Sunday opening should be considered.",
+    "tools": [],
+    "input_tokens": 14665,
+    "output_tokens": 647
+   }
+  },
+  "model": "Codex's default"
+ },
+ "local": {
+  "replies": {
+   "short": {
+    "ok": true,
+    "seconds": 31.4,
+    "outcome": "finished",
+    "reply": "A litre of water is heavier — about 1 kg vs roughly 0.92 kg for olive oil. Water's density (~1,000 g/L) beats olive oil's (~916 g/L), which is why oil floats on water.",
+    "tools": [],
+    "input_tokens": 4783,
+    "output_tokens": 109
+   },
+   "table": {
+    "ok": true,
+    "seconds": 38.2,
+    "outcome": "finished",
+    "reply": "For a 4 km town commute, 5 days a week:\n\n| | Bicycle | Bus | Car |\n|---|---|---|---|\n| **Time (one way)** | ~15 min, door to door | ~25–35 min incl. walk to stop + wait | ~12–20 min, mostly parking |\n| **Reliability** | Best — no schedules, no traffic delays | Worst — timetables, congestion, sometimes transfers | Good, but parking and congestion add up |\n| **Cost / week** (40 km round trips) | ~€0–2 maintenance only | ~€12–20 (less with a monthly pass) | ~€20–40 fuel + parking, before wear and insurance |\n\n**Watch out for:**\n- **Bicycle** — weather, arriving sweaty, carrying gear, and theft (good lock matters more than the bike's price).\n- **Bus** — first-bus wait in the morning, crowds at peak, and how far the stops actually are.\n- **Car** — parking is usually the real cost, plus fuel, insurance and wear you already own.\n\nVerdict: at 4 km the bicycle wins on both time and cost; the car only makes sense if you regularly need to haul something heavy.",
+    "tools": [],
+    "input_tokens": 4806,
+    "output_tokens": 1232
+   },
+   "code": {
+    "ok": true,
+    "seconds": 5.0,
+    "outcome": "finished",
+    "reply": "```python\nfrom collections import defaultdict\n\ndef group_by_first_letter(words):\n    groups = defaultdict(list)\n    for word in words:\n        groups[word[0].lower()].append(word)\n    return dict(groups)\n\n# Example call\nwords = [\"apple\", \"avocado\", \"banana\", \"blueberry\", \"cherry\"]\nprint(group_by_first_letter(words))\n# {'a': ['apple', 'avocado'], 'b': ['banana', 'blueberry'], 'c': ['cherry']}\n```",
+    "tools": [],
+    "input_tokens": 4800,
+    "output_tokens": 148
+   },
+   "steps": {
+    "ok": true,
+    "seconds": 9.4,
+    "outcome": "finished",
+    "reply": "1. Shift to the easiest gear and flip the bike upside down (or remove the front wheel).\n2. Use a pump to let the rest of the air out of the tube.\n3. Unbolt the axle (or open the quick-release), remove the wheel, and take it off the frame.\n4. Run both tires around, then peel one bead off a rim hook with your hands (or a tire lever).\n5. Peel the other bead off fully and pull the tube out.\n6. Check the tire, rim tape, and rim for the cause — glass, thorns, sharp edges — so it doesn't happen again.\n7. Inspect the old tube; replace the tire too if it's worn, and confirm rim tape covers the spoke holes.\n8. Put the new tube in, inflate it just enough to take the wrinkles, and seat it in the tire.\n9. Check nothing is pinched inside, then work the beads back onto the rim, pushing the last section on by hand (levers last, if at all).\n10. Mount the wheel, bolt it down, and pump to the pressure printed on the tire sidewall.",
+    "tools": [],
+    "input_tokens": 4782,
+    "output_tokens": 287
+   },
+   "maths": {
+    "ok": true,
+    "seconds": 32.8,
+    "outcome": "finished",
+    "reply": "The compound interest formula:\n\n$$A = P\\left(1 + \\frac{r}{n}\\right)^{nt}$$\n\nPlugging in your numbers (P = 500, r = 0.04, n = 12, t = 3):\n\n$$A = 500\\left(1 + \\frac{0.04}{12}\\right)^{12 \\times 3} = 500(1.003333)^{36}$$\n\nAfter 3 years you'd have **about $563.64** — that's $63.64 in interest.",
+    "tools": [],
+    "input_tokens": 4806,
+    "output_tokens": 1061
+   },
+   "note": {
+    "ok": true,
+    "seconds": 15.6,
+    "outcome": "finished",
+    "reply": "To descale with white vinegar:\n\n1. Fill the kettle to the max line with a 50/50 mix of water and vinegar.\n2. Bring it to a boil, switch it off, and let it sit 30–60 minutes (2 hours if the scale is heavy).\n3. Pour out the solution, then refill with clean water and boil twice, discarding each time, to clear the vinegar taste.\n4. Wipe the inside dry with a soft cloth.\n\n[!WARNING]\nNever mix vinegar with bleach or any chlorine-based cleaner — the two react and release toxic chlorine gas.",
+    "tools": [],
+    "input_tokens": 4793,
+    "output_tokens": 495
+   },
+   "diagram": {
+    "ok": true,
+    "seconds": 10.7,
+    "outcome": "finished",
+    "reply": "```mermaid\nflowchart LR\n    A[Borrowed] --> B{Due date}\n    B -->|Returned on time| C[Returned]\n    B -->|Not returned| D[Overdue]\n    D --> E[Fine paid]\n    E --> C\n```",
+    "tools": [],
+    "input_tokens": 4797,
+    "output_tokens": 322
+   },
+   "report": {
+    "ok": true,
+    "seconds": 58.3,
+    "outcome": "finished",
+    "reply": "**Should the village library open on Sundays?**\n\n*All figures below are illustrative examples, not real data.*\n\n**Cost**\n\nOpening one extra day (10:00–14:00) would add roughly:\n\n- Staff: two part-timers × 4 hours × £11.50/hr = £92/week (≈£4,800/yr)\n- Utilities: ~£8/week (≈£400/yr)\n- Contingency (extra consumables, minor wear): ~£200/yr\n\nTotal: about **£5,400/year**. Against a typical small library budget of ~£40,000/yr, that's a 13–14% uplift — significant for an operation this size, but not unmanageable.\n\n**Staff**\n\nThe library currently runs on a part-time librarian (20 hrs/week) and one volunteer. Sundays could be covered by two part-timers on a rotating rota, with no new full-time hire. Fair scheduling matters: one consistent face per shift builds familiarity, and both staff need brief training in cash handling and self-service tills. A volunteer could cover the final two hours, trimming the weekly bill by roughly a third.\n\n**Visitors**\n\nWeekday traffic averages about 120 visits a day (≈600/week). Comparable small libraries that open on Sundays typically see 30–40 visits that day, skewed towards working families, older residents without transport, and visiting relatives. A realistic first-year figure is **25 average Sunday visitors**.\n\nRecoverable income on that day — late fees, photocopying, event fees for storytime and local talks, and modest café-style sales — would total around £60–100/week. So Sunday revenue covers only **10–15% of the cost**. The case for opening is not financial.\n\n**The real case**\n\nSundays reach the people weekday hours miss, support schoolwork and projects over the weekend, and give the library a visible community presence. The cost of *not* opening is quieter: families making the trip to the next town, and a gradual drift away from the habit of visiting at all.\n\n**Recommendation**\n\nRun a **12-week trial** with measurable targets: at least 25 average Sunday visitors, a staff rota with no repeated scheduling complaints, and a volunteer cover plan in place. Review at the end. If targets are met, make Sunday opening permanent with a ring-fenced budget of ~£5,400/yr — ideally with a small community grant or friends group covering 50–70%, which also builds local ownership. If targets are missed, close on Sundays and revisit at the next budget cycle.\n\nThe verdict: **yes, open on Sundays — but as a time-boxed trial with targets, not a permanent commitment from day one.**",
+    "tools": [],
+    "input_tokens": 4814,
+    "output_tokens": 2026
+   }
+  },
+  "model": "swift-qwen-gpu:latest"
+ }
+}

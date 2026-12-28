@@ -201,6 +201,8 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.data['text'] for e in events[2:] if e.kind == runs.EventKind.TEXT], ['Hello ', 'Gemini\n'])
         self.assertEqual(len([e for e in events if e.kind == runs.EventKind.TOOL_STARTED]), 1)
         self.assertEqual(len([e for e in events if e.kind == runs.EventKind.TOOL_FINISHED]), 1)
+        step = next(e for e in events if e.kind == runs.EventKind.TOOL_STARTED)
+        self.assertEqual((step.data['name'], step.data['write_paths']), ('write_to_file', ['example.txt']), 'the Workspace and the file cards read this')
         self.assertEqual(brain.last_usage['total_tokens'], 13)
         record = json.loads(self.record.read_text())
         self.assertEqual(record['args'][record['args'].index('-p') + 1], '')
@@ -234,6 +236,56 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         session_manager.set_antigravity_conversation_id(self.session['id'], 'private')
         session_manager.set_model_endpoint(self.session['id'], 'another')
         self.assertIsNone(self.brain().thread_id)
+
+    async def test_it_may_open_this_turns_screenshots_and_is_told_with_which_tool(self):
+        """The computer tool saves its picture and names the file (routes/tool_routes.py): Antigravity opens it with its own
+        read_file, and only inside the folders it was given."""
+        from core import tool_access
+        issued, real = [], tool_access.issue
+        def issue(*args, **kwargs):
+            issued.append(real(*args, **kwargs))
+            folders.append(tool_access.resolve(issued[-1]))
+            return issued[-1]
+        folders = []
+        with patch.object(tool_access, 'issue', issue):
+            await self.brain().run_turn('look')
+        args = json.loads(self.record.read_text())['args']
+        given = [args[i + 1] for i, word in enumerate(args) if word == '--add-dir']
+        self.assertIn(folders[0].screenshot_dir, given)
+        self.assertEqual(folders[0].opens_pictures_with, 'view_file or read_file')
+        self.assertFalse(Path(folders[0].screenshot_dir).exists(), 'gone with the turn')
+
+    async def test_no_room_for_its_picture_folder_does_not_stop_the_turn(self):
+        from core import tool_access
+        blocked = self.record.parent / 'a file'
+        blocked.write_text('in the way')
+        with patch.object(tool_access, 'safe_screenshot_dir', return_value=blocked / 'screens'):
+            await self.brain().run_turn('look')
+        self.assertNotIn(str(blocked / 'screens'), json.loads(self.record.read_text())['args'])
+
+    def test_its_own_steps_carry_the_fields_every_reader_knows(self):
+        """agy names its fields TargetFile, AbsolutePath, CommandLine...; the Workspace, the steps under a reply and the
+        Kairos terminal tab look for path, command, url, query."""
+        from core import work_steps
+        for name, given, field, value, kind in [
+                ('write_to_file', {'TargetFile': 'C:/x/a.py', 'CodeContent': 'print(1)'}, 'path', 'C:/x/a.py', 'edit'),
+                ('replace_file_content', {'TargetFile': 'C:/x/a.py'}, 'path', 'C:/x/a.py', 'edit'),
+                ('multi_replace_file_content', {'TargetFile': 'C:/x/a.py'}, 'path', 'C:/x/a.py', 'edit'),
+                ('write_file', {'Path': 'C:/x/a.py'}, 'path', 'C:/x/a.py', 'edit'),
+                ('view_file', {'AbsolutePath': 'C:/x/a.py'}, 'path', 'C:/x/a.py', 'read'),
+                ('list_dir', {'DirectoryPath': 'C:/x'}, 'path', 'C:/x', 'read'),
+                ('grep_search', {'SearchPath': 'C:/x', 'Query': 'TODO'}, 'query', 'TODO', 'read'),
+                ('find_by_name', {'Pattern': '*.py'}, 'pattern', '*.py', 'read'),
+                ('run_command', {'CommandLine': 'npm test', 'Cwd': 'C:/x'}, 'command', 'npm test', 'terminal'),
+                ('read_url_content', {'Url': 'https://example.com'}, 'url', 'https://example.com', 'web')]:
+            with self.subTest(name):
+                fields = adapter.known_fields(given)
+                self.assertEqual(fields[field], value)
+                self.assertEqual(len(fields), len(given), 'renamed, not said twice')
+                self.assertEqual(work_steps.kind_of(name), kind)
+                self.assertEqual(runs.tool_started('1', name, fields).data.get('write_paths'), [value] if kind == 'edit' else None)
+        self.assertEqual(adapter.known_fields({'path': 'a', 'Path': 'b'}), {'path': 'a', 'Path': 'b'}, 'a name it has already stays')
+        self.assertEqual(adapter.known_fields(None), {})
 
     async def test_error_and_denial_cleanup(self):
         for name, message in [('FAKE_AGY_ERROR', 'fixture error'), ('FAKE_AGY_DENIED', 'approval replies'), ('FAKE_AGY_APPROVAL', 'approval replies')]:

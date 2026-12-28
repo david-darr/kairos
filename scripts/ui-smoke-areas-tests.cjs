@@ -9,7 +9,9 @@ const smoke = fs.readFileSync(path.join(__dirname, 'ui-smoke.cjs'), 'utf8');
 const runner = fs.readFileSync(path.join(__dirname, 'run-electron-test.cjs'), 'utf8');
 for (const area of AREAS) for (const [suite, ...options] of area.runs) {
   assert.ok(runner.includes(`'${suite}'`), `${area.name}: the runner has no suite ${suite}`);
-  for (const option of options) assert.ok(smoke.includes(`'${option}'`), `${area.name}: ui-smoke.cjs has no ${option}`);
+  // A --bots-<name>-only flag is found by ui-smoke.cjs from scripts/bots-<name>-checks.cjs, not written out.
+  const discovered = option => /^--bots-([a-z0-9-]+)-only$/.test(option) && fs.existsSync(path.join(__dirname, `bots-${option.match(/^--bots-([a-z0-9-]+)-only$/)[1]}-checks.cjs`));
+  for (const option of options) assert.ok(smoke.includes(`'${option}'`) || discovered(option), `${area.name}: ui-smoke.cjs has no ${option}`);
 }
 
 const runsFor = files => plan(files).runs.map(r => r.join(' '));

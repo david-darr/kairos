@@ -8,6 +8,7 @@
 import { api, el } from './api.js';
 import { Card, Button, PageHeader, loadBotsCss } from './botsUi.js';
 import { CONNECTIONS_CSS, field, secretInput, statusBox, textInput } from './botsSectionConnections.js';
+import { ROOM_NOTES_HINT } from './botsMemoryModel.js';
 import { groupKeys, keyState, messageOf, testText, testTone } from './botsConnectionsModel.js';
 
 export function mount(host, ctx = {}) {
@@ -122,7 +123,7 @@ export function mount(host, ctx = {}) {
       field('Helper model', helper, 'Quiet jobs such as tidying memory use a bot\'s own model first, then this one when a bot allows it. Claude and Codex cannot be helpers.'),
       field('Daily tidy time', tidy, 'Your local time, as 24-hour hours and minutes.'),
       field('Wait before saving memories (minutes)', quiet, 'After a chat goes quiet for this long. From 1 to 60.'),
-      field('Remember what is said in rooms', room, 'Rooms arrive with teams. Your choice is kept for then.'),
+      field('Remember what is said in rooms', room, ROOM_NOTES_HINT),
       el('div', { class: 'bots-conn-buttons' }, [Button({ label: 'Save', variant: 'primary', disabled: !!busy, onClick: saveSettings })])]));
     children[0].querySelector('.bots-btn').setAttribute('data-act', 'save-settings');
     return Card({ label: 'Helpers and quiet-time work', children });

@@ -675,7 +675,7 @@ class RingRouting(unittest.IsolatedAsyncioTestCase):
                      patch.object(reach_service, "_bot", lambda account, bot_id, strict=True: dict(AGENT)),
                      patch.object(reach_service, "_phone_ready", lambda account: self.phone_ready),
                      patch.object(reach_settings, "order_for", lambda bot_id, kind, account=None: list(self.order)),
-                     patch.object(reach_settings, "quiet_until", lambda account=None, now=None: None),
+                     patch.object(reach_settings, "quiet_until", lambda account=None, now=None, kind=None: None),
                      patch.object(phone_tools.rings, "ring_user", ring_user),
                      patch.object(phone_tools.phone_calls, "call_user", phone_call),
                      patch.object(dv, "call_user", self.discord),

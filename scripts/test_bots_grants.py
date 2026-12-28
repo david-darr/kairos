@@ -21,6 +21,9 @@ from core.middleware import require_admin  # noqa: E402
 from routes import bot_access_routes  # noqa: E402
 from services import bot_grants, bot_record, bot_resource_fields as fields  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 app = FastAPI()
 app.include_router(bot_access_routes.router)

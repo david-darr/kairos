@@ -1,9 +1,13 @@
 import { api, el, toast } from '../api.js';
 import { group, row, note, pill, toggle } from '../settingsKit.js';
+import { fieldFeatureOn } from '../fieldFeatures.js';
+import { keepTyped } from '../typedKeep.js';
 
 // Settings > Personal > Reach me (Kairos 2.3.0, core/reach_me.py): where your bots message and call you, in your
 // order, quiet hours, a per-bot choice, and the one STOP. Saved for this account only.
 
+// A part that could not be read says so in place of its controls: an empty field or "none" would be saved, or believed.
+const unread = (what) => el('p', { class: 'set-note set-error', role: 'alert', text: `${what} could not load. Try again in a moment.` });
 const errorText = (error) => String((error && error.message) || 'That could not be saved.').replace(/^\d+: /, '');
 
 export const LOCKED_PHONE_NOTE = 'What reaches a locked phone: only a real phone call (Settings > Connections > Phone lines) rings like a call. '
@@ -68,6 +72,31 @@ export async function renderReachMePanel(content) {
   const status = el('p', { class: 'set-note', role: 'status', 'aria-live': 'polite' });
   let state;
   let bots = [];
+  // "Send a test alert" (2.4.0 field runs, host feature alert_self_test): which way reached the phone, and a plain line when none is.
+  let testOn = false;
+  let testStatus = null;
+  let testResult = null;
+  // The watchdog token (host feature watchdog_status): made here, shown once, revocable. A watchdog outside Kairos reads
+  // GET /api/system/watchdog with it.
+  let watchdogOn = false;
+  let tokens = [];
+  let freshToken = null;
+  // Who may read the automation status (watch_status_tool) and the backup contact (watch_backup_contact).
+  let rolesOn = false;
+  let roles = {};
+  let backupOn = false;
+  let backup = null;
+  const typed = keepTyped();
+  try {
+    testOn = await fieldFeatureOn('alert_self_test');
+    if (testOn) testStatus = await api('/api/reach-me/test', { toast: false }).catch(() => null);
+    watchdogOn = await fieldFeatureOn('watchdog_status');
+    rolesOn = await fieldFeatureOn('watch_status_tool');
+    if (rolesOn) roles = await api('/api/system/watch-roles', { toast: false }).then((read) => read.roles || {}, () => null);
+    backupOn = await fieldFeatureOn('watch_backup_contact');
+    if (backupOn) backup = await api('/api/system/watch-backup', { toast: false }).catch(() => null);
+    if (watchdogOn) tokens = await api('/api/system/watchdog-tokens', { toast: false }).then((read) => read.tokens || [], () => null);
+  } catch { testOn = false; }
   try {
     [state, bots] = await Promise.all([api('/api/reach-me'), api('/api/agents').catch(() => [])]);
   } catch (error) { root.append(note(errorText(error), 'set-error')); return; }
@@ -105,7 +134,7 @@ export async function renderReachMePanel(content) {
       title: `${item.bot_name || 'A bot'} ${item.kind === 'call' ? 'called' : 'messaged'} you${item.ok ? (item.channel ? `: ${(item.kind === 'call' ? state.call_channels : state.message_channels).find(c => c.id === item.channel)?.label || item.channel}` : '') : ': not delivered'}`,
       description: [when(item.at), item.note, ...(item.tried || []).map(t => `skipped ${t.channel}: ${t.reason}`)].filter(Boolean).join(' · '),
     }));
-    root.replaceChildren(
+    typed.around(root, () => root.replaceChildren(...[
       note('Where your bots reach you when they have something for you, in the order you choose. A bot tries the first way that is set up, then the next.'),
       group({ title: 'Messages and calls from bots' }, [pauseRow]),
       group({ title: 'Message me', description: 'For results and things to look at soon. The first way here that is set up and takes it wins.' },
@@ -119,10 +148,72 @@ export async function renderReachMePanel(content) {
       visible.length ? group({ title: 'Each bot', description: 'A bot can use your order, only one way, or never reach out.' },
         visible.map(bot => row({ title: bot.name, attrs: { 'data-reach-bot-row': bot.id },
           control: [botChoice('message', bot, state, state.message_channels, save), botChoice('call', bot, state, state.call_channels, save)] }))) : null,
+      testOn ? group({ title: 'Test an alert', description: 'Sends one real test through your order above and says which way reached your phone.' }, [
+        row({ title: testResult ? testResult.line : (testStatus ? testStatus.line : 'Checking for a phone...'),
+          attrs: { 'data-reach-test-line': testResult ? (testResult.reached_phone ? 'phone' : 'no-phone') : (testStatus?.ready ? 'ready' : 'none') },
+          control: el('button', { type: 'button', class: 'btn', text: 'Send a test alert', 'data-reach-test': '', onclick: async (event) => {
+            event.currentTarget.disabled = true;
+            try { testResult = await api('/api/reach-me/test', { method: 'POST', toast: false }); testStatus = testResult.status || testStatus; }
+            catch (error) { testResult = { line: errorText(error), reached_phone: false }; }
+            draw();
+          } }) })]) : null,
+      watchdogOn ? group({ title: 'Watchdog', description: 'A token for a watchdog outside Kairos. It reads one status page: when the scheduler last ran, the last run of each task and routine, and any failures or stalls. It cannot change anything.' }, [
+        freshToken ? row({ title: 'Copy this token now. It is not shown again.', description: freshToken,
+          attrs: { 'data-watchdog-fresh': '' },
+          control: el('button', { type: 'button', class: 'btn', text: 'Copy', onclick: () => { navigator.clipboard?.writeText(freshToken); toast('Copied', 'success'); } }) }) : null,
+        ...(tokens ? [] : [unread('Tokens')]),
+        ...(tokens || []).filter(t => !t.revoked_at).map(t => row({ title: t.label, attrs: { 'data-watchdog-token': t.id },
+          description: t.last_used_at ? `Last used ${when(t.last_used_at)}` : 'Not used yet',
+          control: el('button', { type: 'button', class: 'btn quiet', text: 'Revoke', onclick: async () => {
+            try { await api(`/api/system/watchdog-tokens/${t.id}`, { method: 'DELETE', toast: false }); tokens = tokens.filter(x => x.id !== t.id); status.textContent = ''; }
+            catch (error) { status.textContent = errorText(error); }
+            draw();
+          } }) })),
+        row({ title: 'Make a token', description: 'Address: /api/system/watchdog with the header Authorization: Bearer <token>.',
+          control: el('button', { type: 'button', class: 'btn', text: 'Make a token', 'data-watchdog-make': '', onclick: async () => {
+            try {
+              const made = await api('/api/system/watchdog-tokens', { method: 'POST', toast: false, body: JSON.stringify({}) });
+              freshToken = made.token; tokens = tokens && [...tokens, made]; status.textContent = '';
+            } catch (error) { status.textContent = errorText(error); }
+            draw();
+          } }) }),
+      ].filter(Boolean)) : null,
+      rolesOn ? group({ title: 'Bots that watch your automations', description: 'A manager or security bot may read the list of every routine and task with its last run and state. It cannot change anything, and a bot cannot mark itself.' },
+        !roles ? [unread('Watchers')] : (Array.isArray(bots) ? bots : []).filter(b => !b.hidden).map(bot => row({ title: bot.name, attrs: { 'data-watch-role': bot.id },
+          control: (() => {
+            const pick = el('select', { 'aria-label': `${bot.name}: watcher role` }, [
+              el('option', { value: '', text: 'Not a watcher' }), el('option', { value: 'manager', text: 'Manager' }), el('option', { value: 'security', text: 'Security' })]);
+            pick.value = roles[bot.id] || '';
+            pick.addEventListener('change', async () => {
+              try { roles = (await api(`/api/system/watch-roles/${bot.id}`, { method: 'PUT', toast: false, body: JSON.stringify({ role: pick.value || null }) })).roles; }
+              catch (error) { status.textContent = errorText(error); }
+              draw();
+            });
+            return pick;
+          })() }))) : null,
+      backupOn ? group({ title: 'Backup contact', description: 'If a scheduled task stops, is stuck or fails and you have not acknowledged the alert in time, Kairos emails this one address a short fixed message. No model writes it.' }, !backup ? [unread('The backup contact')] : [
+        (() => {
+          const email = el('input', { type: 'email', value: backup.email || '', placeholder: 'name@example.com', 'aria-label': 'Backup contact email', 'data-backup-email': '' });
+          const minutes = el('input', { type: 'number', min: '15', max: '1440', value: String(backup.after_minutes || 60), 'aria-label': 'Minutes before the backup contact is told', 'data-backup-minutes': '' });
+          const saveBackup = async () => {
+            const written = [email.value, minutes.value];
+            try { backup = { ...backup, ...(await api('/api/system/watch-backup', { method: 'PUT', toast: false, body: JSON.stringify({ email: email.value, after_minutes: Number(minutes.value) }) })) }; typed.sent(email, written[0]); typed.sent(minutes, written[1]); status.textContent = ''; }
+            catch (error) { status.textContent = errorText(error); }
+          };
+          email.addEventListener('change', saveBackup); minutes.addEventListener('change', saveBackup);
+          return row({ title: 'Email and wait time', description: 'Minutes you have to acknowledge before the contact is told (15 to 1440).', control: [email, minutes] });
+        })(),
+        ...(backup.alerts || []).map(alert => row({ title: alert.text, attrs: { 'data-watch-alert': alert.id }, description: when(alert.at),
+          control: el('button', { type: 'button', class: 'btn', text: 'Acknowledge', onclick: async () => {
+            try { await api(`/api/system/watch-alerts/${alert.id}/ack`, { method: 'POST', toast: false }); backup.alerts = backup.alerts.filter(a => a.id !== alert.id); status.textContent = ''; }
+            catch (error) { status.textContent = errorText(error); }
+            draw();
+          } }) })),
+      ]) : null,
       group({ title: 'What reaches you, honestly' }, [note(LOCKED_PHONE_NOTE)]),
       group({ title: 'Recent' }, recent.length ? recent : [row({ title: 'Nothing sent yet.' })]),
       status,
-    );
+    ].filter(Boolean)));
   }
   draw();
 }

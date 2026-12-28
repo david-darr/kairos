@@ -22,7 +22,7 @@
 // the host made the browser work out every style in the chat again, 340 to 450 elements, as a chat opened (2026-12-11). Nothing animates; with reduced transparency the blur goes and
 // the fade stays. No imports.
 export function mountTopBlur({ scroller, host = scroller?.parentElement, layerHost = host, edge = false, range = 64 } = {}) {
-  if (!scroller || !host || !layerHost) return { sync() {}, dispose() {} };
+  if (!scroller || !host || !layerHost) return { sync() {}, amount: () => 0, expect() {}, dispose() {} };
   const layer = document.createElement('div');
   layer.className = edge ? 'top-blur-layer is-edge' : 'top-blur-layer';
   layer.setAttribute('aria-hidden', 'true');
@@ -35,7 +35,9 @@ export function mountTopBlur({ scroller, host = scroller?.parentElement, layerHo
   const paint = () => {
     frame = 0;
     if (disposed) return;
-    const amount = Math.round(Math.min(1, Math.max(0, scroller.scrollTop / range)) * 20) / 20;
+    put(Math.round(Math.min(1, Math.max(0, scroller.scrollTop / range)) * 20) / 20);
+  };
+  const put = amount => {
     if (amount === shown) return;
     shown = amount;
     for (const node of readers) node.style.setProperty('--top-blur', String(amount));
@@ -48,6 +50,9 @@ export function mountTopBlur({ scroller, host = scroller?.parentElement, layerHo
   return {
     layer,
     sync: paint,
+    amount: () => Math.max(0, shown),
+    // What it will be once the page stands (as it was here before): said with the rest of the page, it costs no styling of its own. `sync` puts it right.
+    expect: put,
     dispose() {
       if (disposed) return;
       disposed = true;

@@ -55,8 +55,12 @@ class Capability:
     cancellable: bool = False
     reports_usage: bool = False
     reports_quota: bool = False
+    # Why a kind has no worker at all, in the owner's words.
+    no_worker: str | None = None
 
     def blocked_reason(self) -> str | None:
+        if self.no_worker:
+            return self.no_worker
         if not self.structured_tools:
             return "This endpoint does not support structured tool calls, so it cannot take actions."
         if not self.bounded_output:

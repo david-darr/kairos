@@ -34,6 +34,9 @@ from core import integrations, mcp_client, mcp_oauth, session_manager_store  # n
 from core.middleware import require_admin, require_user  # noqa: E402
 from routes import integrations_routes, skills_routes  # noqa: E402
 from services import skill_curator, skills_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 FIXTURE = str(Path(__file__).resolve().parent / "mcp_probe_fixture.py")
 SAFE = "## When to Use\nWhen the user asks for a greeting.\n\nSay hello warmly."

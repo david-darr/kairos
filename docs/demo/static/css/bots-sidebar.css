@@ -15,7 +15,7 @@
 [data-app-mode="bots"] .bots-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 [data-app-mode="bots"] .bots-rail-more, [data-app-mode="bots"] .bots-rail-toggle {
   flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--bots-ink-tertiary);
-  background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+  background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
 }
 [data-app-mode="bots"] .bots-rail-more:hover, [data-app-mode="bots"] .bots-rail-toggle:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
 [data-app-mode="bots"] :is(.bots-rail-more, .bots-rail-toggle, .bots-section-head, .bots-folder-head, .bots-thread-row, .bots-pin-circle, .bots-rail-newthread, .bots-rail-showall, .bots-search-thread):focus-visible {
@@ -23,7 +23,7 @@
 }
 [data-app-mode="bots"] .bots-rail-search {
   flex: none; width: calc(100% - 20px); height: 32px; margin: 4px 10px 6px; padding: 0 10px; box-sizing: border-box;
-  font: 400 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: 10px;
+  font: 400 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--k-r);
 }
 [data-app-mode="bots"] .bots-rail-search::placeholder { color: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-rail-search:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
@@ -57,19 +57,19 @@
 [data-app-mode="bots"] .bots-rail-section { display: flex; flex-direction: column; gap: 2px; padding-bottom: 6px; }
 [data-app-mode="bots"] .bots-section-head, [data-app-mode="bots"] .bots-folder-head {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 2px 10px; text-align: left; color: var(--bots-ink-secondary);
-  font: 500 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+  font: 500 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
 }
 [data-app-mode="bots"] .bots-section-head:hover, [data-app-mode="bots"] .bots-folder-head:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-folder-count { flex: none; color: var(--bots-ink-tertiary); font-size: var(--bots-text-hint); }
 [data-app-mode="bots"] .bots-rail-group { display: flex; flex-direction: column; gap: 2px; }
 [data-app-mode="bots"] .bots-rail-children { display: flex; flex-direction: column; gap: 1px; margin: 0 0 6px 18px; padding-left: 8px; border-left: 1px solid var(--bots-hairline-dense); }
-[data-app-mode="bots"] .bots-folder { display: flex; flex-direction: column; gap: 1px; border-radius: 8px; }
+[data-app-mode="bots"] .bots-folder { display: flex; flex-direction: column; gap: 1px; border-radius: var(--k-r); }
 [data-app-mode="bots"] .bots-folder.drop { background: var(--bots-menu-active); outline: 1px dashed var(--bots-accent-border); }
 
 [data-app-mode="bots"] .bots-thread-row {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; text-align: left; color: var(--bots-ink);
-  font: 400 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+  font: 400 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
 }
 [data-app-mode="bots"] .bots-thread-row:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-thread-row.active { background: var(--bots-menu-active); font-weight: 500; }
@@ -81,22 +81,22 @@
 
 [data-app-mode="bots"] :is(.bots-rail-newthread, .bots-rail-showall) {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 2px 8px; text-align: left; color: var(--bots-ink-tertiary);
-  font: 400 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+  font: 400 var(--bots-text-hint-lg)/1.2 var(--bots-font-sans); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
 }
 [data-app-mode="bots"] :is(.bots-rail-newthread, .bots-rail-showall):hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
 
 [data-app-mode="bots"] .bots-rail-name-input {
   flex: 1; min-width: 0; height: 28px; margin: 2px 8px; padding: 0 8px; box-sizing: border-box; color: var(--bots-ink);
-  font: 400 var(--bots-text-hint-lg)/1 var(--bots-font-sans); background: var(--bots-control); border: 1px solid var(--bots-focus); border-radius: 8px;
+  font: 400 var(--bots-text-hint-lg)/1 var(--bots-font-sans); background: var(--bots-control); border: 1px solid var(--bots-focus); border-radius: var(--k-r);
 }
 [data-app-mode="bots"] .bots-rail-ask { display: flex; padding: 0 2px 6px; }
 
-[data-app-mode="bots"] .bots-selection-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; margin-top: 4px; background: var(--bots-raised); border-radius: 10px; }
+[data-app-mode="bots"] .bots-selection-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; margin-top: 4px; background: var(--bots-raised); border-radius: var(--k-r); }
 [data-app-mode="bots"] .bots-selection-count { flex: 1 0 100%; font-size: var(--bots-text-hint); color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-selection-bar .bots-btn.small { min-height: 28px; padding: 0 10px; font-size: var(--bots-text-hint-lg); }
 
 [data-app-mode="bots"] .bots-rail-results { display: flex; flex-direction: column; gap: 6px; }
-[data-app-mode="bots"] .bots-search-thread { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 10px; text-align: left; color: var(--bots-ink); background: transparent; border: 0; border-radius: 10px; cursor: pointer; }
+[data-app-mode="bots"] .bots-search-thread { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 10px; text-align: left; color: var(--bots-ink); background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer; }
 [data-app-mode="bots"] .bots-search-thread:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-search-owner { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
 
@@ -113,7 +113,7 @@
 /* -- Kip, the front desk: one card above every section (2026-11-02 redesign) ------------------- */
 
 [data-app-mode="bots"] .bots-rail-desk-line { margin: 4px 0 10px; }
-[data-app-mode="bots"] .bots-rail-row.bots-rail-desk { gap: 10px; min-height: 56px; padding: 8px 10px; border: 1px solid var(--bots-accent-border); border-radius: 16px; background: var(--bots-card); }
+[data-app-mode="bots"] .bots-rail-row.bots-rail-desk { gap: 10px; min-height: 56px; padding: 8px 10px; border: 1px solid var(--bots-accent-border); border-radius: var(--k-r); background: var(--bots-card); }
 [data-app-mode="bots"] .bots-rail-row.bots-rail-desk:hover { background: var(--bots-raised); }
 [data-app-mode="bots"] .bots-rail-row.bots-rail-desk[aria-current="page"], [data-app-mode="bots"] .bots-rail-row.bots-rail-desk.active { border-color: var(--bots-accent); }
 [data-app-mode="bots"] .bots-rail-desk-text { display: flex; flex: 1; min-width: 0; flex-direction: column; text-align: left; }
@@ -131,7 +131,7 @@
 [data-app-mode="bots"] .bots-rail-attention[hidden] { display: none; }
 [data-app-mode="bots"] .bots-rail-attention-btn {
   flex: 1; display: inline-grid; place-items: center; height: 32px; padding: 0; color: var(--bots-ink-tertiary);
-  background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+  background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
 }
 [data-app-mode="bots"] .bots-rail-attention-btn:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-rail-attention-btn:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }

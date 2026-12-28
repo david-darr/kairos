@@ -28,7 +28,7 @@
 [data-app-mode="bots"] .bots-cal-day[aria-pressed="true"] { color: var(--bots-accent-ink); background: var(--bots-ink); box-shadow: none; }
 [data-app-mode="bots"] .bots-cal :is(.bots-cal-day, .bots-cal-event, .bots-cal-scroll):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
 [data-app-mode="bots"] .bots-cal-bots { display: grid; gap: 4px; }
-[data-app-mode="bots"] .bots-cal-bot { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; }
+[data-app-mode="bots"] .bots-cal-bot { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--k-r); }
 [data-app-mode="bots"] .bots-cal-bot-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--bots-text-row); }
 
 /* -- The grid -- */

@@ -93,6 +93,24 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       // No model yet: Home asks in a popup, never as a card on the page, and its button opens the guide. It asks once per
       // session; an earlier check in this run may have had its turn, so start each pass unasked.
       await js("sessionStorage.removeItem('kairos:model-setup-asked'); true");
+      // First the list only fails to load: that says nothing about what is connected, so nothing asks to set one up.
+      await js(`(() => { const real = window.__setupfetch = window.fetch; window.fetch = (input, init) => new URL(typeof input === 'string' ? input : input.url, location.href).pathname === '/api/models/choices'
+        ? Promise.resolve(new Response(JSON.stringify({ detail: 'busy' }), { status: 503, headers: { 'Content-Type': 'application/json' } })) : real(input, init); document.dispatchEvent(new CustomEvent('kairos:models-changed')); return true; })()`);
+      await navigate('chat');
+      await waitFor("document.getElementById('model-picker-label')?.textContent === 'Models could not be read'"); await delay(400);
+      assert.ok(await js("!document.querySelector('.model-setup-prompt') && sessionStorage.getItem('kairos:model-setup-asked') === null"), label + ' a list that failed to load does not ask to set up a model');
+      assert.match(await js("document.getElementById('model-picker-menu').textContent"), /The models could not be read\. Try again\./);
+      const under = width > 768 && await js("!!document.getElementById('chat-model-btn')?.getClientRects().length");
+      if (under) {
+        assert.equal(await js("document.querySelector('#chat-model-btn .mep-btn-name').textContent"), 'Models could not be read');
+        await js("document.getElementById('chat-model-btn').click()"); await waitFor("document.querySelector('.mep-pop:not([hidden]) .mep-note')?.textContent === 'The models could not be read.'");
+      }
+      for (const [look, mode] of [['parchment', 'default'], ['night', 'night']]) {
+        await js(`import('/static/js/appearance.js').then(m => { m.updateAppearance({ mode: '${mode}' }); return true; })`); await delay(300); await capture(`model-list-unread-${width}-${look}`);
+      }
+      await js("window.fetch = window.__setupfetch; delete window.__setupfetch; true");
+      if (under) { await js("[...document.querySelectorAll('.mep-pop:not([hidden]) .mep-action')].find(b => b.textContent === 'Try again').click()"); await waitFor("document.getElementById('model-picker-label').textContent === 'Set up a model'"); }
+      await js("sessionStorage.removeItem('kairos:model-setup-asked'); document.querySelector('.model-setup-prompt [aria-label=Close]')?.click(); true");
       await navigate('home');
       await waitFor("!!document.querySelector('.panel-dialog.model-setup-prompt')");
       await click('Set up a model', '.panel-dialog.model-setup-prompt');

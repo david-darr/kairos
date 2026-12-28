@@ -5,7 +5,11 @@ import { renderMessageBody } from './chatContent.js';
 import * as chatStream from './chatStream.js';
 import { agentAvatar as dotAvatar } from './agentAvatar.js';
 import { renderBotCreatedCard } from './botCreatedCard.js';
+import { renderBotChangesCard } from './botChangesCard.js';
+import { renderChatArchiveCard } from './chatArchiveCard.js';
+import { renderConnectorGrantCard } from './connectorGrantCard.js';
 import { renderBotTeamDraftCard } from './botTeamDraftCard.js';
+import { renderSettingChangeCard } from './settingChangeCard.js';
 
 const STATUS = { queued: 'Queued', working: 'Working', needs_you: 'Needs you', done: 'Done', failed: 'Failed' };
 
@@ -18,6 +22,14 @@ export function agentAvatar(name, color, id, spec, size = 28) {
 export function renderAgentHandoff(message, sessionId) {
   // A bot made from this conversation (core/bot_maker_tools.py) shares the handoff rows' history and refresh.
   if (message.type === 'bot_created') return renderBotCreatedCard(message);
+  // Proposed changes to the person's bots (core/bot_maker_tools.py manage_bots, host feature bot_manage_from_chat).
+  if (message.type === 'bot_changes') return renderBotChangesCard(message);
+  // Chats to archive, looked over and undone on one card (core/chat_archive_tools.py, host feature chat_archive_from_chat).
+  if (message.type === 'chat_archive') return renderChatArchiveCard(message);
+  // Connectors proposed for scheduled tasks (request_connector_grant): only the owner on the computer presses Allow.
+  if (message.type === 'connector_grant') return renderConnectorGrantCard(message);
+  // A setting changed by asking (core/settings_tools.py change_setting, host feature settings_from_chat).
+  if (message.type === 'setting_change') return renderSettingChangeCard(message);
   // A bot team drafted in this conversation (core/bot_team_maker.py, 2.3.1), installed from its card.
   if (message.type === 'bot_team_draft') return renderBotTeamDraftCard(message);
   if (message.type !== 'handoff' && !message.agent_id) return null;
@@ -73,7 +85,7 @@ export function watchAgentHandoffs(messages, getSessionId, onChange = () => {}) 
       if (disposed || id !== getSessionId() || !messages.isConnected) return;
       const saved = session.messages || [];
       for (const [index, message] of saved.entries()) {
-        const key = ['handoff', 'bot_created', 'bot_team_draft'].includes(message.type) ? message.id : message.handoff_message_id;
+        const key = ['setting_change', 'handoff', 'bot_created', 'bot_team_draft', 'bot_changes', 'chat_archive', 'connector_grant'].includes(message.type) ? message.id : message.handoff_message_id;
         if (!key) continue;
         const existing = [...messages.children].find(node => node.dataset.handoffKey === key);
         if (existing?.dataset.handoffSignature === JSON.stringify(message)) continue;

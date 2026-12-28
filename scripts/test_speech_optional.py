@@ -110,7 +110,7 @@ class Catalog(Base):
     def test_entries_are_well_formed(self):
         names = [item['name'] for item in speech_optional.CATALOG]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(set(names), {'smart-turn', 'kokoro'})
+        self.assertEqual(set(names), {'smart-turn', 'kokoro', 'pocket'})
         for item in speech_optional.CATALOG:
             self.assertTrue(item['label'] and item['description'] and item['needs'] and item['files'])
             files = [spec['file'] for spec in item['files']]
@@ -316,7 +316,10 @@ class SmartTurn(Base):
 
     def test_status_lists_optional_downloads_and_never_downloads(self):
         body = self.client.get('/api/speech/status').json()
-        self.assertEqual({o['name'] for o in body['optional']}, {'smart-turn', 'kokoro'})
+        self.assertEqual({o['name'] for o in body['optional']}, {'smart-turn', 'kokoro', 'pocket'})
+        with patch('core.host_features.enabled', lambda name: name != 'pocket_voice'):
+            off = self.client.get('/api/speech/status').json()
+        self.assertEqual({o['name'] for o in off['optional']}, {'smart-turn', 'kokoro'}, 'the Kairos voices are offered only with their feature')
         self.assertFalse(body['turn_detect']['ready'])
         self.assertFalse(any(Path(self.dir.name).iterdir()))
         # An unpinned entry is refused before any network call (Kokoro, pinned since 2026-11-07, stands in unpinned).

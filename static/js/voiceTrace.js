@@ -78,5 +78,22 @@ export function createVoiceTrace({ now = () => (typeof performance !== 'undefine
     emit(`[${label}-trace] turn=${trace.id} ${JSON.stringify(offsets(trace))}`);
   }
 
-  return { begin, mark, sentenceStart, offsets, spans, format, report, get turns() { return turns; }, get last() { return turns[turns.length - 1] || null; }, reset() { turns.length = 0; } };
+  // The marks the server keeps (services/voice_trace.py CLIENT_MARKS), in ms from the person's speech end, so
+  // speech_end_to_audible_ms (speech_end to first_audible) and interruption_to_silence_ms (interruption to drained) fill.
+  // `interruption` and `drained` are clock times recorded with markInterruption and markDrained (first write wins).
+  function clientMarks(trace) {
+    if (!trace) return {};
+    const base = trace.marks.speech_end ?? Math.min(...Object.values(trace.marks), ...trace.sentences);
+    const rel = at => Math.max(0, Math.round(at - base));
+    const out = { speech_end: 0 };
+    const pairs = { endpoint: 'endpoint', transcript: 'transcript_back', first_audible: 'first_audio' };
+    for (const [name, stage] of Object.entries(pairs)) if (trace.marks[stage] != null) out[name] = rel(trace.marks[stage]);
+    if (trace.interruptedAt != null) out.interruption = rel(trace.interruptedAt);
+    if (trace.drainedAt != null) out.drained = rel(trace.drainedAt);
+    return out;
+  }
+  function markInterruption(trace, at = now()) { if (trace && trace.interruptedAt == null) { trace.interruptedAt = at; return true; } return false; }
+  function markDrained(trace, at = now()) { if (trace && trace.interruptedAt != null && trace.drainedAt == null) { trace.drainedAt = at; return true; } return false; }
+
+  return { begin, mark, sentenceStart, offsets, clientMarks, markInterruption, markDrained, spans, format, report, get turns() { return turns; }, get last() { return turns[turns.length - 1] || null; }, reset() { turns.length = 0; } };
 }

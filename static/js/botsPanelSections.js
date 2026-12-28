@@ -71,6 +71,12 @@ export function routineSchedule(task) {
   return task.schedule_kind || 'Scheduled';
 }
 
+// What the two settings under a bot's model do (services/bot_keep_warm.py; services/chat_service.py _BotRecovery).
+export const KEEP_WARM_HINT = 'On works only with an API key whose model can keep a conversation ready. After a reply it sends up to three small paid requests, about five minutes apart, so your next message can start faster. Follow default is off.';
+export const fallbackHint = agent => agent?.model_choice === 'on'
+  ? 'Not used while this bot picks its own model: then only the models on its list in Access stand in for each other.'
+  : 'When its model cannot start an answer in a chat or a room, the next one here answers. Another sign-in of the same kind is skipped, as is a model that cannot see a picture you sent, and work that runs by itself does not use this list.';
+
 export function fallbackAfter(list, change) {
   const next = Array.isArray(list) ? list.map(item => ({ ...item })) : [];
   if (change.add && next.length < MAX_FALLBACKS && !next.some(f => f.endpoint_id === change.add.endpoint_id && (f.model_override || null) === (change.add.model_override || null))) next.push({ ...change.add });
@@ -566,7 +572,7 @@ function modelSection(ctx) {
       const warm = Segmented({ label: 'Keep warm', value: ctx.state.agent.cache_keep_warm || 'follow',
         options: [{ value: 'follow', label: 'Follow default' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }], onChange: v => ctx.update({ cache_keep_warm: v }) });
       parts.push(Card({ label: 'Keep warm', children: [h('div', { class: 'bots-row bots-stack-row' }, [warm,
-        h('span', { class: 'bots-row-hint', text: 'Saved. Keeping a conversation ready between turns starts to apply with a later update.' })])] }));
+        h('span', { class: 'bots-row-hint', text: KEEP_WARM_HINT })])] }));
       const list = ctx.state.agent.fallback || [];
       const nameOf = f => `${models.find(m => m.id === f.endpoint_id)?.name || f.endpoint_id}${f.model_override ? `, ${f.model_override}` : ''}`;
       const add = ctx.ui.customSelect({ 'aria-label': 'Add a fallback model' }, [h('option', { value: '', text: 'Add a fallback…' }), ...models.map(m => h('option', { value: m.id, text: m.name || m.id }))]);
@@ -576,7 +582,7 @@ function modelSection(ctx) {
           Button({ label: 'Remove', iconName: 'x', onClick: () => { ctx.update({ fallback: fallbackAfter(ctx.state.agent.fallback, { remove: i }) }); ctx.rerender(); } })]))
           : [note('No fallbacks are saved.')]),
         ...(list.length < MAX_FALLBACKS && models.length ? [h('div', { class: 'bots-row' }, [add])] : []),
-        note('Saved. Switching models automatically when one fails starts with a later update.')] }));
+        note(fallbackHint(ctx.state.agent))] }));
     }
     return h('div', {}, parts);
   }, 'The model list')]);
@@ -592,11 +598,11 @@ function permissionsBasics(ctx) {
     ctx.update({ daily_run_cap: n });
   } });
   const outbound = Segmented({ label: 'Messages outside the app', value: facts.outboundPolicy, options: [{ value: 'ask', label: 'Ask' }, { value: 'allow', label: 'Allow' }],
-    onChange: v => ctx.update({ outbound: { policy: v, daily_cap: ctx.state.agent.outbound?.daily_cap ?? 25 } }) });
+    onChange: v => ctx.update({ outbound: { policy: v, daily_cap: ctx.state.agent.outbound?.daily_cap ?? 25, ...(v === 'ask' ? { always_ask: true } : {}) } }) });
   const outCap = TextRow({ title: 'Outside messages per day', value: String(facts.outboundCap), onCommit: v => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < 1 || n > 1000) { ctx.ui.toast('Outside messages per day is a whole number from 1 to 1000.', 'error'); outCap.set(String(ctx.state.agent.outbound?.daily_cap ?? 25)); return; }
-    ctx.update({ outbound: { policy: ctx.state.agent.outbound?.policy || 'ask', daily_cap: n } });
+    ctx.update({ outbound: { daily_cap: n } });
   } });
   const allowed = facts.alwaysAllow.length ? facts.alwaysAllow.map((entry, i) => h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: shortValue(entry, 90) })]),
     Button({ label: 'Remove', iconName: 'x', onClick: () => { ctx.update({ always_allow: facts.alwaysAllow.filter((_, at) => at !== i) }); ctx.rerender(); } })])) : [note('Nothing is always allowed.')];

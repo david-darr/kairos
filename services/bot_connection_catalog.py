@@ -75,7 +75,19 @@ def effect_of(tool_name: str, read_only: Optional[bool] = None) -> str:
     return "read" if any(w in READ_WORDS for w in words) else "unknown"
 
 
+def _creative() -> bool:
+    from core import turn_apps
+    return turn_apps.on()
+
+
+def categories() -> list[str]:
+    """The page's order. Creative is there with connected apps in chats (host feature chat_app_results); without it the page is as before."""
+    return ["Creative", *CATEGORIES] if _creative() else CATEGORIES
+
+
 def category_for(catalog_id: str = "", name: str = "") -> str:
+    if "higgsfield" in (catalog_id, (name or "").lower()) and _creative():
+        return "Creative"
     return CATEGORY_OF.get(catalog_id) or CATEGORY_OF.get((name or "").lower().replace(" ", "-")) or "Other"
 
 

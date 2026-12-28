@@ -37,6 +37,15 @@ const check = (name, fn) => { fn(); passed.push(name); };
     const member = M.providerCards({ providers: { google: { configured: false, message: 'Google needs a one-time setup', setup: null, accounts: [] } } })[0];
     assert.deepEqual([member.adminLink, member.canAsk], ['', true], 'a member is told to ask an admin');
   });
+  check('Full access: on unless the companion says false, with the agreed words', () => {
+    assert.equal(M.fullAccessOn({}), true);
+    assert.equal(M.fullAccessOn(null), true);
+    assert.equal(M.fullAccessOn({ full_access: true }), true);
+    assert.equal(M.fullAccessOn({ full_access: false }), false);
+    assert.equal(M.FULL_ACCESS.title, 'Full access');
+    assert.equal(M.FULL_ACCESS.detail(), "Kip can read and prompt your chats, change your settings and your bots' settings, and use every inbox you allow. It still asks about money, deleting for good, sign-ins, public links, calls to other people and a few other things.");
+    assert.match(M.FULL_ACCESS.detail('Pip'), /^Pip can read and prompt your chats/, 'his own name, like the rest of the sheet');
+  });
   check('Connect sends only the ticked boxes, in order, once each', () => {
     assert.deepEqual(M.startBody(['files', 'mail', 'mail']), { reads: ['mail', 'files'] });
     assert.deepEqual(M.startBody(new Set(['contacts'])), { reads: ['contacts'] });

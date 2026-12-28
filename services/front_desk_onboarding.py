@@ -73,13 +73,16 @@ def _post(sid: str, step: str, **data):
     return post_card(sid, "onboarding", {"step": step, **data}, key=_key(step), status="done" if step == "closing" else "open")
 
 
-def _closing(ob) -> dict:
+def _closing(ob, sid=None) -> dict:
     skipped = bool(missing(ob))
     if skipped:
         return {"title": "That is enough for now.", "text": "You can finish setting me up any time from Details. I am here when you want me.", "skipped": True}
     morning = front_desk.read_state()["morning"]
     when = f" at {morning['time']}" if morning.get("on") and morning.get("time") else ""
-    return {"title": "All set.", "text": f"I will leave you a note about your day each morning{when}, and I will always ask before I send or change anything.",
+    from core import full_autonomy
+    asks = ("and I will get on with things and tell you what I did. I only ask about things like money, deleting for good or sign-ins."
+            if full_autonomy.on_for(front_desk.bot_id(), sid) else "and I will always ask before I send or change anything.")
+    return {"title": "All set.", "text": f"I will leave you a note about your day each morning{when}, {asks}",
             "skipped": False}
 
 
@@ -103,7 +106,7 @@ def _post_current(sid: str, ob: dict) -> None:
         _post(sid, "access", title=f"Let {who} look, not touch",
               text="I can read your mail, calendar and files to spot what needs you. I never send, change or delete anything without asking. Choose what I may see, or skip this for now.")
     elif step == "done":
-        _post(sid, "closing", **_closing(ob))
+        _post(sid, "closing", **_closing(ob, sid))
 
 
 def _answer_card(sid: str, step: str, outcome: str, line: str) -> None:

@@ -279,7 +279,9 @@ def _build_client(discord, bot: dict):
             attachment_ids = await _stage_attachments(message, bot)
             async with message.channel.typing():
                 try:
-                    reply = await agent_routing.direct(agent, rest, channel_key, "Discord", attachment_ids)
+                    # In a direct message nobody else reads or writes: there it is the owner's own word.
+                    reply = await agent_routing.direct(agent, rest, channel_key, "Discord", attachment_ids,
+                                                       theirs=str(getattr(message.channel, "type", "")) == "private")
                 except Exception:
                     logger.exception("discord_channel: %s failed to reach agent %s", bot["name"], agent["name"])
                     reply = f"Something went wrong reaching {agent['name']} — check the app logs."
@@ -292,6 +294,7 @@ def _build_client(discord, bot: dict):
         except Exception:
             shared = True   # not known: a new chat of their own, never one others may have written in
         session_id = guest_chat.person_chat(channel_key, bot["name"], model_endpoint_id, others_could_write=bool(shared))
+        from core import chat_archive; chat_archive.person_wrote(session_id)   # an archived chat comes back, as when they write in Kairos
         async with message.channel.typing():
             try:
                 reply = await chat_service.send_message(session_id, message.content, attachment_ids)
@@ -413,12 +416,37 @@ async def _send_reply(discord, message, reply: str, bot: dict) -> None:
         logger.exception("discord_channel: %s failed to send its reply", bot["name"])
 
 
+async def _send_all(target, text: str) -> None:
+    """Every piece of a message nobody asked for in Discord. When one of them may have arrived although it failed, or an
+    earlier one is there, email_send.Unconfirmed: sending it all again would repeat what they have. PartSent, a kind of it,
+    says which pieces surely did not go out."""
+    import aiohttp
+    from core.email_send import PartSent, Unconfirmed
+    chunks = _chunk_message(text)
+    for at, chunk in enumerate(chunks):
+        try:
+            await target.send(chunk)
+        except Exception as error:
+            status = getattr(error, "status", None)
+            silent = status in (502, 504, 524) if isinstance(status, int) else (
+                isinstance(error, (aiohttp.ClientError, asyncio.TimeoutError, OSError)) and not isinstance(error, aiohttp.ClientConnectorError))
+            rest = "\n".join(chunks[at + 1 if silent else at:])
+            why = f"Discord gave no answer after it was given {'a part of ' if len(chunks) > 1 else ''}the message, so it may have arrived."
+            if rest and (at or silent):
+                raise PartSent(why if silent else "Discord took only the first part of the message.", rest, silent) from error
+            if silent:
+                raise Unconfirmed(why) from error
+            raise
+
+
 async def send_direct_message(text: str) -> bool:
     """Proactive send (David's ask 2026-08-31: task output delivered to a
     comms channel) — DMs whichever configured bot has an allowed_user_id
     set (the one Discord identity that bot already trusts), first match.
     Returns False (not an exception) on any failure — a delivery miss
-    shouldn't take down whatever called it (e.g. the task scheduler)."""
+    shouldn't take down whatever called it (e.g. the task scheduler). Only a send that may have arrived raises
+    (email_send.Unconfirmed)."""
+    from core.email_send import Unconfirmed
     for bot in discord_bots_store.list_bots():
         client = _clients.get(bot["id"])
         allowed_user_id = bot.get("allowed_user_id")
@@ -427,9 +455,10 @@ async def send_direct_message(text: str) -> bool:
             continue
         try:
             user = await client.fetch_user(int(allowed_user_id))
-            for chunk in _chunk_message(text):
-                await user.send(chunk)
+            await _send_all(user, text)
             return True
+        except Unconfirmed:
+            raise
         except Exception:
             logger.exception("discord_channel: send_direct_message failed for %s", bot["name"])
     return False
@@ -441,6 +470,7 @@ async def send_to_named_channel(bot_id: str, entry_id: str, text: str) -> bool:
     just DM the allowed user). Returns False on any failure or unknown
     bot/channel/client, same "delivery miss shouldn't take the caller down"
     contract as send_direct_message."""
+    from core.email_send import Unconfirmed
     client = _clients.get(bot_id)
     if not client:
         return False
@@ -453,9 +483,10 @@ async def send_to_named_channel(bot_id: str, entry_id: str, text: str) -> bool:
     try:
         channel_id = int(entry["discord_channel_id"])
         channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
-        for chunk in _chunk_message(text):
-            await channel.send(chunk)
+        await _send_all(channel, text)
         return True
+    except Unconfirmed:
+        raise
     except Exception:
         logger.exception("discord_channel: send_to_named_channel failed for bot %s channel entry %s", bot_id, entry_id)
         return False

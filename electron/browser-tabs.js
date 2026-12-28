@@ -78,6 +78,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
   let visible = false;
   let nextId = 1;
   const newId = allocateId || (() => nextId++);
+  let ended = false;   // closeAll: nothing is saved after it
   const closed = [];
   const blockedCounts = new Map();
   let saveTimer = null;
@@ -112,9 +113,11 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     if (onChange) onChange(); else scheduleSave();
   }
 
+  // At most 500 ms after a change, however many follow it: a page that keeps changing never puts the save off for good.
   function scheduleSave() {
-    clearTimeout(saveTimer);
+    if (ended || saveTimer) return;
     saveTimer = setTimeout(() => {
+      saveTimer = null;
       try { store.saveSession(snapshot().tabs.filter((t) => t.url)); }
       catch (err) { console.error(`[browser] could not save the session: ${err.message}`); }
     }, 500);
@@ -518,7 +521,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
       return null;
     },
     snapshot, take, receive,
-    closeAll() { popups.closeAll(); for (const id of [...order]) destroyView(tabs.get(id)); tabs.clear(); order = []; activeId = null; clearTimeout(saveTimer); if (!favicons) icons.close(); },
+    closeAll() { ended = true; popups.closeAll(); for (const id of [...order]) destroyView(tabs.get(id)); tabs.clear(); order = []; activeId = null; clearTimeout(saveTimer); if (!favicons) icons.close(); },
     popups,
     _shortcutFor: shortcutFor, _nextZoom: nextZoom,
   };

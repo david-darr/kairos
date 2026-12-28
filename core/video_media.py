@@ -5,6 +5,9 @@ the demuxer forced from the file type and local files only, into numbered JPEG f
 seconds, at most 1280 px on the long side), named by the upload's hash. Its sound, when it has one, becomes a sound
 asset (core/video_store.add_audio), so the editor can lay it on an audio track beside the picture. Nothing is fetched.
 
+With host feature studio_smooth_film a file keeps its own rate up to 60 and its own size up to 1920 px
+(core/video_smooth.py); its entry then says `fps`. An entry without one is 30.
+
 The render never seeks a video: a clip shows frame n = floor((in + t - start) * 30) of its file at timeline time t
 (static/motion/overlay.js frameIndex), and the render page loads that exact frame before it draws (engine prepare).
 The same file always gives the same frames, so a render is the same every time.
@@ -54,6 +57,24 @@ def lookup(video_id):
     return seconds
 
 
+def _sizes(video_id) -> dict:
+    folder = _folder(video_id)
+    files = folder.iterdir() if folder.is_dir() else ()
+    return {"media/" + d.name: sum(p.stat().st_size for p in d.iterdir()) for d in files if d.is_dir() and re.fullmatch(r"[a-f0-9]{64}", d.name)}
+
+
+def used(video_id) -> int:
+    """What this video's decoded files and screen recordings take on the disk (video_smooth.ROOM is their limit)."""
+    from core import video_recordings
+    return video_recordings.used(video_id) + sum(_sizes(video_id).values())
+
+
+def _counted(video_id) -> int:
+    """What counts for MAX_BYTES: the files kept at 30 and 1280. A sharper one has a limit of its own (core/video_smooth.py)."""
+    known = info(video_id)
+    return sum(size for name, size in _sizes(video_id).items() if "fps" not in known.get(name, {}))
+
+
 def frame_path(video_id, sha, frame) -> Path:
     if not re.fullmatch(r"[a-f0-9]{64}", str(sha)) or not re.fullmatch(r"\d{1,6}", str(frame)):
         raise LookupError("No such video frame.")
@@ -63,9 +84,16 @@ def frame_path(video_id, sha, frame) -> Path:
     return path
 
 
-def _duration(exe, source, demuxer):
-    result = subprocess.run([exe, "-nostdin", "-hide_banner", "-protocol_whitelist", "file", "-f", demuxer, "-i", str(source)],
-                            capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+def _streams(exe, source, demuxer, max_pixels=None):
+    """FFmpeg's own words about the file, on stderr."""
+    cap = ["-max_pixels", str(max_pixels)] if max_pixels else []
+    return subprocess.run([exe, "-nostdin", "-hide_banner", "-protocol_whitelist", "file", *cap, "-f", demuxer, "-i", str(source)],
+                          capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _duration(exe, source, demuxer, max_pixels=None):
+    """(seconds, has video, has audio). Finding the streams decodes a few frames; `max_pixels` makes the decoder refuse larger ones."""
+    result = _streams(exe, source, demuxer, max_pixels)
     found = re.search(rb"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)", result.stderr)
     has_audio = re.search(rb"Stream #\d+:\d+(?:\[\w+\])?(?:\(\w+\))?: Audio:", result.stderr) is not None
     has_video = re.search(rb"Stream #\d+:\d+(?:\[\w+\])?(?:\(\w+\))?: Video:", result.stderr) is not None
@@ -73,9 +101,24 @@ def _duration(exe, source, demuxer):
     return seconds, has_video, has_audio
 
 
+def _decode(exe, source, demuxer, frames, rate, side, looks=None) -> list:
+    """The file's frames as numbered JPEGs in `frames`, in order; with looks=(count, seconds) only that many, spread over it."""
+    if looks:
+        rate = max(looks[0] / max(looks[1], .1), .01)
+    scale = (f"scale=w='if(gte(iw,ih),min({side},iw),-2)':h='if(gte(iw,ih),-2,min({side},ih))'")
+    result = subprocess.run([exe, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", demuxer, "-i", str(source),
+                             "-map", "0:v:0", "-an", "-sn", "-dn", "-t", f"{MAX_SECONDS:g}", "-vf", f"fps={rate:g},{scale},format=yuvj420p",
+                             *(["-frames:v", str(looks[0])] if looks else []), "-q:v", QUALITY, "-start_number", "0", "-f", "image2", str(frames / "%06d.jpg")],
+                            capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    made = sorted(frames.glob("*.jpg"))
+    if result.returncode or not made:
+        raise ValueError("video: this video file could not be read.")
+    return made
+
+
 def add_video(video_id, raw, ext, title=""):
     """Decode a person's own video file into frames (and its sound into a sound asset); returns its media entry."""
-    from core import ffmpeg_tools, video_store
+    from core import ffmpeg_tools, video_smooth, video_store
     ext = str(ext or "").lower().lstrip(".")
     if ext not in TYPES or not isinstance(raw, bytes) or not raw:
         raise ValueError("video: upload an MP4, MOV, M4V, WebM or MKV video file.")
@@ -103,17 +146,14 @@ def add_video(video_id, raw, ext, title=""):
         length, has_video, has_audio = _duration(exe, source, TYPES[ext])
         if not has_video:
             raise ValueError("video: this file has no picture FFmpeg can read.")
-        scale = (f"scale=w='if(gte(iw,ih),min({LONG_SIDE},iw),-2)':h='if(gte(iw,ih),-2,min({LONG_SIDE},ih))'")
-        result = subprocess.run([exe, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", TYPES[ext], "-i", str(source),
-                                 "-map", "0:v:0", "-an", "-sn", "-dn", "-t", f"{MAX_SECONDS:g}", "-vf", f"fps={FPS},{scale},format=yuvj420p",
-                                 "-q:v", QUALITY, "-start_number", "0", "-f", "image2", str(frames / "%06d.jpg")],
-                                capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        made = sorted(frames.glob("*.jpg"))
-        if result.returncode or not made:
-            raise ValueError("video: this video file could not be read.")
+        sharp = video_smooth.try_sharp(exe, source, TYPES[ext], Path(temp), folder, used(video_id), length) if video_smooth.on() else None
+        if sharp:
+            made, own = sharp
+            frames, rate = made[0].parent, own["fps"]
+        else:
+            made, own, rate = _decode(exe, source, TYPES[ext], frames, FPS, LONG_SIDE), {}, FPS
         size = sum(p.stat().st_size for p in made)
-        used = sum(p.stat().st_size for d in folder.iterdir() if d.is_dir() and re.fullmatch(r"[a-f0-9]{64}", d.name) for p in d.iterdir())
-        if used + size > MAX_BYTES:
+        if not own and _counted(video_id) + size > MAX_BYTES:
             raise ValueError("video: this video's video files would take more than 1 GB once decoded; use a shorter file.")
         from PIL import Image
         with Image.open(made[0]) as first:
@@ -130,9 +170,9 @@ def add_video(video_id, raw, ext, title=""):
         if target.exists():
             shutil.rmtree(target)
         os.replace(frames, target)
-    entry = {"seconds": round(len(made) / FPS, 4), "frames": len(made), "width": width, "height": height, "title": clean,
+    entry = {"seconds": round(len(made) / rate, 4), "frames": len(made), "width": width, "height": height, "title": clean,
              "bytes": size, "cut": bool(length and length > MAX_SECONDS + .05), "source_seconds": round(length, 2) if length else None,
-             "audio": None}
+             "audio": None, **own}
     if audio_wav:
         try:
             entry["audio"] = video_store.add_audio(video_id, audio_wav, "wav", clean)
@@ -145,9 +185,29 @@ def add_video(video_id, raw, ext, title=""):
     return {"media": name, **entry}
 
 
+def drop_unused(video_id, name, audio=None):
+    """Take back a file just added for a change that then failed, so it does not use one of the MAX_FILES places. Kept
+    when the video uses it by now. `audio` is its sound asset, when that was added with it."""
+    from core import video_store, video_tracks
+    if not NAME.fullmatch(str(name)) or (audio and not re.fullmatch(r"assets/[a-f0-9]{64}\.wav", audio)):
+        return
+    with video_store._lock("video:" + video_id):
+        clips = [c for t in video_tracks.tracks_of(video_store.get(video_id)) for c in t["clips"]]
+        if not any(c.get("video") == name for c in clips):
+            stored = info(video_id)
+            stored.pop(name, None)
+            write_json_atomic(str(_folder(video_id) / "media.json"), stored)
+            shutil.rmtree(_folder(video_id) / name[6:], ignore_errors=True)
+        if audio and not any(c.get("audio") == audio for c in clips):
+            folder, sounds = video_store._folder(video_id) / "assets", video_store.audio_info(video_id)
+            sounds.pop(audio, None)
+            write_json_atomic(str(folder / "audio.json"), sounds)
+            (folder / audio[7:]).unlink(missing_ok=True)
+
+
 def player_media(project) -> dict:
-    """{sha: {frames, width, height}} for the video files the project's clips use, for the player page."""
+    """{sha: {frames, width, height, and fps when it is not 30}} for the video files the project's clips use, for the player page."""
     from core import video_tracks
     used = {c["video"] for t in video_tracks.tracks_of(project) for c in t["clips"] if c.get("kind") == "video"}
     known = info(project["id"]) if used else {}
-    return {name[6:]: {k: known[name][k] for k in ("frames", "width", "height")} for name in used if name in known}
+    return {name[6:]: {k: known[name][k] for k in ("frames", "width", "height", "fps") if k in known[name]} for name in used if name in known}

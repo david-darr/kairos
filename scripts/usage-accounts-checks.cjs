@@ -86,6 +86,18 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
         await js("document.querySelector('.usage-ring').click()");
         await waitFor("document.querySelector('.usage-ring-pop').hidden");
         await capture(`usage-pill-${name}-${width}-prompt`);
+        // The prompt box is one line high until it is used, so its hint is one line too: at 320 px the tops of a second one showed.
+        if (width <= 768) {
+          const hint = await js("(() => { const n = document.querySelector('#chat-input'); return { value: n.value, wraps: getComputedStyle(n, '::placeholder').whiteSpace, end: getComputedStyle(n).textOverflow, inner: n.scrollHeight, box: n.clientHeight, free: document.querySelector('.chat-header-model').getClientRects().length ? 0 : Math.round(document.querySelector('#chat-send').getBoundingClientRect().left - n.getBoundingClientRect().right) }; })()");
+          assert.ok(hint.value === '' && hint.wraps === 'nowrap' && hint.end === 'ellipsis' && hint.inner <= hint.box + 1, `the prompt's hint is on one line at ${width} (${name}): ` + JSON.stringify(hint));
+          assert.ok(hint.free <= 16, `the box reaches the send button while no model button stands between them, at ${width} (${name}): ` + JSON.stringify(hint));
+          // In use, the model button is back between them, as wide as its name needs, up to the 72 px the bar gives it.
+          await js("(n => { n.focus(); n.value = 'Hello'; n.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('#chat-input'))"); await delay(500);
+          const used = await js("(() => { const b = q => { const n = document.querySelector(q), r = n.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), n.getClientRects().length]; }; return { open: document.querySelector('.ms-composer').classList.contains('ms-composer-expanded'), input: b('#chat-input'), model: b('.chat-header-model'), send: b('#chat-send'), cut: [...document.querySelectorAll('#model-picker-label .model-label-name, #model-picker-label .model-label-version')].some(n => n.scrollWidth > n.clientWidth) }; })()");
+          assert.ok(used.open && used.model[2] && used.model[1] - used.model[0] >= (used.cut ? 72 : 44) && used.input[1] <= used.model[0] && used.model[1] <= used.send[0], `the model button keeps its room at ${width} (${name}): ` + JSON.stringify(used));
+          await capture(`usage-pill-${name}-${width}-used`);
+          await js("(n => { n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); n.blur(); })(document.querySelector('#chat-input'))"); await delay(400);
+        }
       }
     }
     win.setContentSize(1440, 900); await delay(200);

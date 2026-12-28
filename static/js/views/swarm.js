@@ -1,7 +1,9 @@
 import { api, el, toast } from "../api.js";
+import { openModelSetup } from "../modelSetup.js";
 import { subscribe } from "../swarmEvents.js";
 import { createBoard } from "../swarmBoard.js";
 import { createGraph } from "../swarmGraph.js";
+import { pauseReasons, reasonWords } from "../swarmReasons.js";
 
 const drafts = new Map();
 const draftRecipients = new Map();
@@ -59,7 +61,7 @@ export function render(root, _tab, options = {}) {
     dialog.showModal();
   }
 
-  const KINDS = { claude_cli: "Claude CLI", codex_cli: "Codex CLI", local: "Local server", api: "API" };
+  const KINDS = { claude_cli: "Claude CLI", codex_cli: "Codex CLI", antigravity_cli: "Antigravity", local: "Local server", api: "API" };
 
   // The same two endpoints the chat composer uses: the connection list is
   // admin-gated and degrades to empty, and the catalog carries only public
@@ -235,7 +237,9 @@ export function render(root, _tab, options = {}) {
         el("p", { class: "muted", text: connections.length
           ? (jarvisAgents.length ? "Seat your agents, or add members for this team only. " : "")
             + "Give every teammate a connection. Workers have no shell or raw file access. Enabled Kairos memory is read-only and bounded."
-          : "No model connections are available to you. Add one in Settings (or ask an admin) before this company can run." }));
+          : "This company needs a model before it can run. Connect one, or ask an admin to." }));
+      if (!connections.length) form.append(el("button", { type: "button", class: "btn primary", text: "Connect a model",
+        onclick: () => openModelSetup({ onConnected: () => { connections = null; toast("Model connected. Open this form again to choose it."); } }) }));
       const members = [];
       const teamHost = el("div", { class: "swarm-form-team" });
 
@@ -581,7 +585,7 @@ export function render(root, _tab, options = {}) {
       for (const attempt of tries) host.append(el("article", { class: "swarm-record" }, [
         el("strong", { text: attempt.state }),
         el("p", { class: "muted", text: `${attempt.used.toLocaleString()} of ${attempt.max_units.toLocaleString()} tokens · ${attempt.stopped ? "Stopped" : "Not confirmed stopped"}` }),
-        attempt.error ? el("p", { text: attempt.error }) : null,
+        attempt.error ? el("p", { text: reasonWords(attempt.error) }) : null,
       ]));
       host.append(el("details", {}, [el("summary", { text: "Checkpoint and result" }), el("pre", { text: pretty({ checkpoint: task.checkpoint, result: task.result }) })]));
     });
@@ -591,8 +595,7 @@ export function render(root, _tab, options = {}) {
     const { system, agents, availability } = snapshot;
     ui.heading.textContent = system.name;
     ui.state.textContent = system.state;
-    let reasons = system.reason;
-    try { reasons = JSON.parse(reasons || "[]").join(", "); } catch (_) {}
+    const reasons = pauseReasons(system.reason, new Map((agents || []).map(agent => [agent.id, agent.name])));
     ui.notice.replaceChildren();
     if (reasons) ui.notice.append(el("p", { class: "swarm-pause-reason", text: `Pause reason: ${reasons}` }));
     // Why a company stopped, in its own words, instead of leaving the owner to
@@ -762,7 +765,7 @@ export function render(root, _tab, options = {}) {
       case "run.started": return `Run started: ${clip(data.objective)}`;
       case "run.completed": return "Cycle completed.";
       case "shift.opened": return `Scheduled shift opened for ${clip(data.starts_at)}.`;
-      case "shift.finished": return `Shift finished: ${clip(data.summary) || data.reason}.`;
+      case "shift.finished": return `Shift finished: ${clip(data.summary) || reasonWords(data.reason)}.`;
       case "memory.search": return `${who} searched enabled Kairos memory for ${clip(data.query)}.`;
       case "memory.read": return `${who} read ${clip(data.ref)} from enabled Kairos memory.`;
       case "task.unblocked": return `${who} can continue: ${clip(data.note)}`;
@@ -771,7 +774,7 @@ export function render(root, _tab, options = {}) {
       case "mission.concluded":
         if (data.reason === "mission_complete") return `The lead ended the mission: ${clip(data.summary) || "no summary given"}`;
         if (data.reason === "needs_owner") return `The team needs something from you: ${clip(data.summary)}`;
-        return `The company stopped: ${clip(data.summary) || data.reason || "no reason recorded"}`;
+        return `The company stopped: ${clip(data.summary) || reasonWords(data.reason) || "no reason recorded"}`;
       case "message.queued": return "You sent an idea to the lead.";
       case "message.message": case "message.finding": case "message.proposal": {
         const from = agents.get(data.sender_id) || "A teammate";
@@ -791,7 +794,7 @@ export function render(root, _tab, options = {}) {
       case "attempt.interrupted":
         return data.unknown ? `${who} was interrupted and did not confirm it stopped.` : `${who} was interrupted and stopped.`;
       case "attempt.recovered": return `${who}'s work was recovered after a restart.`;
-      case "system.pausing": return `Pausing: ${clip(data.reason)}`;
+      case "system.pausing": return `Pausing: ${clip(reasonWords(data.reason, agents))}`;
       case "system.paused": return "Company paused.";
       case "system.resumed": return "Company resumed.";
       case "usage.settled": return "Usage settled for a finished worker.";
@@ -812,7 +815,7 @@ export function render(root, _tab, options = {}) {
     for (const attempt of unknown) {
       block.append(el("article", { class: "swarm-record" }, [
         el("strong", { text: names.get(attempt.agent_id) || "A teammate" }),
-        el("p", { class: "muted", text: attempt.error || "No reason recorded" }),
+        el("p", { class: "muted", text: reasonWords(attempt.error) || "No reason recorded" }),
         button("Reconcile", () => reconcileDialog(attempt), { "data-focus-key": `reconcile-${attempt.id}` }),
       ]));
     }

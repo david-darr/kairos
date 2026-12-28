@@ -2,15 +2,23 @@
 from __future__ import annotations
 import asyncio
 import copy
+import dataclasses
 import json
 import math
+import re
+import threading
+from pathlib import Path
 from core import (character_sheet, character_store, creative_direction, design_store, design_systems, design_tools, ffmpeg_tools,
-                  image_gen, style_packs, video_narration, video_render, video_store, video_tracks)
-from core.tool_registry import ALL, READ, WRITE, ToolResult, _object, _str, register
+                  image_gen, style_packs, video_direction, video_drawn, video_filmed, video_narration, video_render, video_smooth, video_store, video_tracks)
+from core.tool_registry import ALL, NOT_SEEN, READ, WRITE, ToolResult, _object, _str, register
 from core.untrusted import wrap_untrusted
 
 LINKED_TOOLS = frozenset({"video_outline", "video_edit", "video_add_image", "video_preview", "video_render", "video_narrate",
                           "video_submit_plan", "video_render_status", "video_look_and_fix"})
+# Shown as the linked tools are, but only while their host feature is on.
+SWITCHED = {"video_add_clip": "studio_clip_from_chat", "video_record_screen": "studio_screen_recordings", "video_draw_shot": "studio_free_direction",
+            "video_read_shot": "studio_free_direction", "video_film_shot": "studio_filmed_shots"}
+CLIP_TOOLS = frozenset(SWITCHED)
 SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger', design: {name, form, family, outfit, shape}}] "
           "and use the same role key in scene cast and story speaker fields. Render these project-only designs directly. Vary names, "
           "silhouettes and colours to fit each story. Give every character distinct actions across its shots. For intentionally recurring "
@@ -71,6 +79,61 @@ SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger
           f"bloom (capped at {style_packs.FILM_BLOOM_MAX}: no excessive glow), vignette}}; into_next: " + "|".join(style_packs.FILM_INTO)
           + " with into_seconds 0.2 to 2 (match lines the two subjects up; particles and zoomblur join two shots)}. A shot's text shows as a "
           "white wordmark (use it on a void shot to end on). Say the film as one shot leading to the next, restrained: no cartoon, no glow. ")
+# Host feature studio_free_direction: what the tools say when Kairos's looks and styles are offers (core/video_direction.py).
+OWN_CREATE = (
+    "Create a film (a video project) and return its Studio link. "
+    "Direction. A style, brand or look the person names holds: pass its look or style_pack (creative_direction with type=video then lists Kairos's looks and styles and how "
+    "their shots are given; read it only in that case). When nobody named one, pass direction={way: own, idea}: find this film in its subject and write the idea down before "
+    "the shots, in your own words. When the person asks for freedom (surprise me, your own idea, no style), pass direction={way: free}. The person's rules and their brand hold "
+    "either way, unless they say to leave them aside. Do not repeat an earlier film's direction unless asked. "
+    "Shots. beats is the film in order. A shot of kind drawn is drawn by you, whole: {kind: drawn, text: its name in the plan, drawn: {seconds}, say?}, then video_draw_shot with "
+    "its page. One drawn shot may be the whole film. For a shot that needs no page of its own Kairos's engine sets words and pictures plainly: title, statement or quote {text, "
+    "sub}, big-number {number, text}, list {items}, image or split {image, text}, logo, end; their length is bars (a bar is 240 / bpm seconds), and direction.colours {bg, text, "
+    "accent} and direction.type (" + ", ".join(video_drawn.families()) + ") are what they are drawn with. "
+    "Nothing is added that you leave out: no music, no colour, no ending. Everything said or shown about something real must be true. ")
+OWN_FLOW = ("Look at what comes back and judge the craft: words readable, nothing cut off, sound in time with the picture, nothing stuck. Mend with video_edit or video_draw_shot. "
+            "video_render(mode=workprint) is the whole film at half size, made fast; mode=master is the full-size file. Every render ends with checks on the finished file; a "
+            "failed check is an error to mend. ")
+
+
+def told(spec):
+    """The tool as models are told of it now: with the feature on, without our styles and our usual shape of film."""
+    from core import video_direction
+    if spec.name not in _OWN_WORDS or not video_direction.on():
+        return spec
+    return _OWN_WORDS[spec.name](spec)
+
+
+def _own_create(spec):
+    schema = copy.deepcopy(spec.schema)
+    fields = schema["properties"]
+    fields["look"]["description"] = "A look the person named, by its id; leave it out with direction"
+    fields["style_pack"]["description"] = "A style the person picked, by its id; leave it out with direction"
+    fields["direction"] = {"type": "object", "description": "For a film without a picked style", "properties": {
+        "way": {"type": "string", "enum": list(video_direction.WAYS)}, "idea": _str("The direction, in your own words"),
+        "colours": {"type": "object", "properties": {k: _str() for k in video_direction.COLOURS}, "description": "#rrggbb, for the engine's own shots"},
+        "type": _str("A typeface, for the engine's own shots")}, "required": ["way"]}
+    fields["cast"]["description"] = "Only with a style whose shots have a cast"
+    return dataclasses.replace(spec, schema=schema, description=OWN_CREATE + NARRATION + LONG + SOUND + "For Content Studio, give content_post_id to use the post's style and channel settings.")
+
+
+def _own_pick(spec):
+    schema = copy.deepcopy(spec.schema)
+    schema["properties"]["style_pack"]["description"] = (
+        "A style's id, only when the person named that style for this post. Left out, the channel's own style holds, and without one the film has its own direction")
+    return dataclasses.replace(spec, schema=schema)
+
+
+def _own_generate(spec):
+    return dataclasses.replace(spec, description=spec.description.replace(
+        "the look's picture style is added for you.",
+        "a design or a film with a look gets that look's picture style added; a film with its own direction gets none, so say here how the picture should look.").replace(
+        "Never draw pictures or clip art in code instead.", "In a design, never draw pictures or clip art in code instead."))
+
+
+_OWN_WORDS = {"video_create": _own_create, "image_generate": _own_generate, "content_studio_pick_topic": _own_pick,
+              "video_preview": lambda spec: dataclasses.replace(spec, description=OWN_FLOW + spec.description.removeprefix(FLOW)),
+              "video_render": lambda spec: dataclasses.replace(spec, description=OWN_FLOW + spec.description.removeprefix(FLOW))}
 FLOW = ("Workflow: creative_direction(type=video) -> video_create with a beat sheet (one idea per beat, "
         "3 to 8 words on screen, 1 to 2 bars each, end card last; vary the kinds: at most half statements, a big-number "
         "for a figure, a list, a quote, and an image or split beat with a photo from image_search) -> video_preview -> "
@@ -129,9 +192,11 @@ def _video(args, ctx):
     key = design_store.chat_key(ctx.session_id, ctx.agent_id)
     if not key:
         raise LookupError("Videos belong to a chat; this call has none.")
+    from services import bot_run_made
+    own = {film["id"]: film for film in bot_run_made.films(ctx)}     # a bot going on with its own job
     if args.get("video_id"):
-        return video_store.require_chat_access(args["video_id"], key)
-    mine = video_store.videos_for_chat(key)
+        return own.get(str(args["video_id"])) or video_store.require_chat_access(args["video_id"], key)
+    mine = list({**{p["id"]: p for p in video_store.videos_for_chat(key)}, **own}.values())
     if len(mine) != 1:
         raise LookupError("Call video_create first." if not mine else "This chat has several videos; pass video_id: " + ", ".join(p["id"] for p in mine))
     return mine[0]
@@ -161,12 +226,24 @@ def _outline(project):
     lines.extend(f"Project character {entry['design']['name']}: {entry['character']}"
                  for entry in project.get("cast", []) if "design" in entry)
     starts = {c["start"]: c for c in project.get("chapters") or []}
+    made = {b["id"]: b for b in project["beats"]}
     for b in beats:
         if b["id"] in starts:
             lines.append(f"Chapter {starts[b['id']]['id']}: {starts[b['id']]['title']} (from {round(b['start'], 2):g}s)")
         line = f"- {b['id']} {round(b['start'], 2):g}-{round(b['end'], 2):g}s {b['kind']}: {b.get('text', b.get('number', ''))}"
         if "say" in b:
             line += f" | says: {b['say']}" + ("" if "spoken" in b else " (length estimated until video_narrate)")
+        shot = made[b["id"]]
+        if video_filmed.under_way(project.get("id"), shot):
+            line += " | its filmed clip is asked about or on its way: leave this shot as it is"
+        elif video_filmed.pending(shot):
+            line += " | waits to be filmed: video_film_shot" + (", or video_draw_shot draws it" if b["kind"] == "drawn" else "")
+        elif video_filmed.clip_of(shot):
+            line += f" | filmed by AI ({shot['drawn']['filmed']['by']['model']})"
+        if video_filmed.may_come(project.get("id"), shot):
+            line += " | a clip was sent for and may still come in: keep this shot"
+        if b["kind"] == "drawn" and not shot["drawn"].get("page") and "filmed" not in shot["drawn"]:
+            line += " | not drawn yet: video_draw_shot"
         lines.append(line)
     lines += video_tracks.outline_lines(project)
     return "\n".join(lines)
@@ -228,7 +305,7 @@ async def _create(args, ctx):
     args = dict(args)
     content_post = "content_post_id" in args
     if "content_post_id" in args:
-        from services.content_studio import StudioError, studio, team
+        from services.content_studio import StudioError, formats, studio, team
         if not ctx.agent_id or team.role_of(studio, ctx.agent_id) != "editor":
             raise ValueError("content_post_id: only the Content Studio Editor can build from a post.")
         try:
@@ -238,8 +315,12 @@ async def _create(args, ctx):
                 raise ValueError("Build a Studio video for a drafted post on a live, unpaused channel.")
         except StudioError as error:
             raise ValueError(error.detail) from None
-        pack_id = post.get("style_pack") or channel.get("style_pack") or "motion-type"
+        pack_id = formats.style_of(channel, post)
         args["style_pack"] = pack_id
+        if not pack_id:         # nobody picked one: this film's own direction, never a style the Editor chose
+            args.pop("style_pack")
+            args.pop("look", None)
+            last = studio.last_direction(channel["id"], but=post["id"])
         if pack_id in style_packs.SCENE_PRESETS and channel.get("illustrated_mascot"):
             from core.video_illustrated import mascot_pin
             args["cast"] = [mascot_pin(channel["illustrated_mascot"])]
@@ -273,9 +354,24 @@ async def _create(args, ctx):
             args.setdefault(field, value)
         args["style_pack"] = {"id": meta["id"], "version": version}
     look = args.get("look")
+    direction = args.get("direction")
+    if direction is not None and video_direction.on():
+        if look or args.get("style_pack") or args.get("style_preset"):
+            raise ValueError("direction: a picked look or style is the film's direction; give one or the other.")
+        if isinstance(direction, dict) and direction.get("way") == "own" and not str(direction.get("idea") or "").strip():
+            raise ValueError("direction.idea: write this film's direction down first, in your own words.")
+        look = video_direction.LOOK
+    elif not look and video_direction.on():
+        return ("Not made yet. Nobody picked a look, so this film has its own direction: pass direction={way: own, idea: the direction in your own words}, or "
+                "{way: free} when the person asked for freedom."
+                + (f" The direction of this channel's last film was: {_safe(ctx, json.dumps(last, ensure_ascii=False))} {formats.LAST_DIRECTION}" if content_post and last else ""))
+    else:
+        args.pop("direction", None)
     if not look:
-        return _safe(ctx, "Pick a look first. " + creative_direction.describe(args.get("title", ""), "video", owner=owner))
-    if not design_systems.visible(design_systems.get(look), owner, ctx.is_admin):
+        from core import narrator_voices
+        return _safe(ctx, "Pick a look first. " + creative_direction.describe(args.get("title", ""), "video", owner=owner)
+                     + narrator_voices.note())
+    if not video_direction.visible({"look": look, "direction": args.get("direction")}, owner, ctx.is_admin):
         raise ValueError("look: choose a visible look with creative_direction(type=video).")
     beats = copy.deepcopy(args.get("beats"))
     chapters = copy.deepcopy(args.get("chapters"))
@@ -288,8 +384,13 @@ async def _create(args, ctx):
             if isinstance(beat, dict):
                 beat.setdefault("id", f"b{i + 1}")
     options = {k: args[k] for k in ("aspects", "bpm", "fps", "music", "narration", "cast", "palette", "style_pack", "style_preset",
-                                    "chapters", "renderer") if k in args}
+                                    "chapters", "renderer", "direction") if k in args}
+    smooth = video_smooth.film_rate(beats, options)
+    if smooth:
+        options["fps"] = smooth
     project = video_store.create(args.get("title"), look=look, beats=beats, owner=owner, chat_key_=key, **options)
+    from services import bot_run_made
+    bot_run_made.note(ctx, bot_run_made.FILM, project["id"])
     title = project["title"].replace("[", "").replace("]", "").replace("\n", " ")
     if content_post:
         try:
@@ -299,7 +400,10 @@ async def _create(args, ctx):
         return _safe(ctx, f"[Video: {title}](/videos/{project['id']})\nVideo ID: {project['id']}. "
                      "Use this ID to save the timed shot plan in Content Studio.")
     step = "video_narrate for the shot plan, " if video_store.narrated(project) else ""
-    return _safe(ctx, _outline(project) + f"\n[Video: {title}](/videos/{project['id']})\nNext: {step}video_preview, fix with video_edit, then video_render.")
+    plan = video_smooth.notes(project)
+    if smooth:
+        plan.insert(0, "This film runs at 60 frames a second, because a camera moves in it. Setting fps to 30 with video_edit about halves the render time.")
+    return _safe(ctx, _outline(project) + ("\nPlan notes:\n" + "\n".join(plan) if plan else "") + f"\n[Video: {title}](/videos/{project['id']})\nNext: {step}video_preview, fix with video_edit, then video_render.")
 
 
 @register("video_outline", "Read beat ids, timing and text before making small changes with video_edit.",
@@ -325,12 +429,20 @@ def edit(project, ops, agent=False):
             raise ValueError(f"ops[{n}]: give an operation object.")
         kind = op.get("op")
         if kind == "project":
-            if op.get("field") not in ("title", "look", "bpm", "fps", "aspects", "music", "narration", "cast", "palette", "style_pack", "chapters", "renderer") or "value" not in op:
+            if op.get("field") not in ("title", "look", "bpm", "fps", "aspects", "music", "narration", "cast", "palette", "style_pack", "chapters", "renderer", "direction") or "value" not in op:
                 raise ValueError(f"ops[{n}].field: project edits title, look, bpm, fps, aspects, music, narration, cast, palette, style_pack, chapters or renderer with value.")
             draft[op["field"]] = op["value"]
+            if op["field"] == "look" and op["value"] != video_direction.LOOK:
+                draft.pop("direction", None)            # a picked look is the direction now
+            elif op["field"] == "direction" and op["value"]:
+                draft["look"] = video_direction.LOOK
+                draft.pop("style_pack", None), draft.pop("style_preset", None)
+        elif kind == "draw":
+            beat = draft["beats"][index(op.get("id"))]
+            video_drawn.draw_op(draft["id"], beat, op, f"ops[{n}]")
         elif kind == "set":
             if op.get("field") not in ("kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment", "say", "scene", "stage", "voxel",
-                                       "story", "speaker", "flashback", "gap", "hold", "shot", "world") or "value" not in op:
+                                       "story", "speaker", "flashback", "gap", "hold", "shot", "world", "screen", "drawn") or "value" not in op:
                 raise ValueError(f"ops[{n}].field: choose a beat field from video_outline and give value.")
             if op["field"] == "say" and op["value"] in (None, ""):
                 draft["beats"][index(op.get("id"))].pop("say", None)   # an empty line takes the narration off that beat
@@ -359,6 +471,7 @@ def edit(project, ops, agent=False):
             raise ValueError(f"ops[{n}].op: choose set, insert, remove, move, project, or a track_ or clip_ operation.")
     if draft.get("tracks") == []:
         draft.pop("tracks")
+    video_filmed.keep(project, draft)
     return video_store.validate(draft)
 
 
@@ -373,7 +486,7 @@ async def _edit(args, ctx):
     project = _video(args, ctx)
     with video_store._lock("video:" + project["id"]):
         draft = edit(video_store.get(project["id"]), args.get("ops"))
-        if not design_systems.visible(design_systems.get(draft["look"]), _owner(ctx), ctx.is_admin):
+        if not video_direction.visible(draft, _owner(ctx), ctx.is_admin):
             raise ValueError("look: choose a visible look with creative_direction(type=video).")
         saved = video_store.save(project["id"], draft)
     last = video_render._last_preview.get(project["id"], {})
@@ -391,9 +504,351 @@ async def _image(args, ctx):
     source = args.get("source")
     if not isinstance(source, dict):
         raise ValueError("source: give design_id and asset from an image tool.")
+    from services import bot_run_made
+    accepted = bot_run_made.picture(ctx, source.get("design_id"), source.get("asset"))
+    if accepted:      # a teammate's accepted work: copied into the film, and still outside content to this turn
+        design_tools._taint(ctx)
+        asset = video_store.add_asset(project["id"], accepted.read_bytes(), accepted.suffix)
+        return _safe(ctx, f"Image copied: {asset}. Set a beat's image to this path with video_edit.")
     asset = video_store.add_asset(project["id"], design_id=source.get("design_id"), asset=source.get("asset"),
                                   key=design_store.chat_key(ctx.session_id, ctx.agent_id))
     return _safe(ctx, f"Image copied: {asset}. Set a beat's image to this path with video_edit.")
+
+
+# -- a clip from the chat (host feature studio_clip_from_chat) ---------------------------------------------------------
+CLIP_FEATURE = "studio_clip_from_chat"
+CLIP_SECONDS = 30.0            # as long as Studio's editor lays an uploaded video (static/js/studioEditorModel.js videoClip)
+IN_THE_EDITOR = ("A chat takes files up to 25 MB, so a longer phone clip does not fit here: the person adds it in Studio's editor "
+                 "(Assets, Upload a video, up to 200 MB).")
+_RENDER_FILE = re.compile(r"(16-9|9-16|1-1)-v([1-9][0-9]*)\.mp4")
+
+
+def clip_hidden() -> set:
+    """The names of those tools whose host feature is off, for the registry's lists."""
+    from core import host_features
+    hidden = {name for name, feature in SWITCHED.items() if not host_features.enabled(feature)}
+    if "video_film_shot" not in hidden and (not video_filmed.on() or not video_filmed.video_film_service.connected()):
+        hidden.add("video_film_shot")       # nothing here could film
+    return hidden
+
+
+def _outsiders_write(session_id) -> bool:
+    """A chat a channel reaches (Discord, a messaging connector), one nested under it, or a copy of one: a file in it may
+    have come from anyone there."""
+    from core import session_manager_store as store
+    from core.session_manager import session_manager
+    session = session_manager.get_session(session_id) if session_id else None
+    return bool(session) and (session.get("untrusted_context") == store.OUTSIDERS or any(
+        store.outsiders_write_here(i) for i in {session["id"], session.get("root_id")} if i))
+
+
+def _app_films(session) -> set[str]:
+    """The files of this chat that the server fetched for a connected app's call and noted on its reply as a finished video
+    (`app_results`, media[].id). Read from the saved reply, never from what a model says; a link is not looked at."""
+    found = set()
+    for message in session.get("messages") or []:
+        rows = message.get("app_results") if message.get("role") == "assistant" else None
+        for row in rows if isinstance(rows, list) else []:
+            media = row.get("media") if isinstance(row, dict) else None
+            for entry in media if isinstance(media, list) else []:
+                if isinstance(entry, dict) and entry.get("state") == "ready" and entry.get("kind") == "video" and isinstance(entry.get("id"), str):
+                    found.add(entry["id"])
+    return found
+
+
+def chat_clips(ctx) -> list[dict]:
+    """The videos this chat may put into one of its Studio videos: {id, name, path}. Only files the person sent with a
+    message here (the upload itself, as chat_service recorded it, never a file that merely lies in a working folder), and
+    finished renders of this chat's own Studio videos, and films a connected app returned here (_app_films). Nothing else
+    a chat links to counts: a model can write a link or save any file as a chat file."""
+    from core import attachments, chat_files, video_media
+    out = []
+    if ctx.session_id:
+        from core.session_manager import session_manager
+        session = session_manager.get_session(ctx.session_id) or {}
+        uploads, films = str(Path(attachments.staging_dir()).resolve()), _app_films(session)
+        for record in session.get("chat_files") or []:
+            sent = record.get("origin") == "attachment" and record.get("root") == uploads
+            if not sent and not (record.get("origin") == "app" and record.get("id") in films):
+                continue
+            if Path(str(record.get("name"))).suffix.lower().lstrip(".") not in video_media.TYPES:
+                continue
+            try:
+                out.append({"id": record["id"], "name": record["name"], "path": chat_files._safe_local(record)})
+            except Exception:       # deleted since, or no longer a plain file in the uploads folder
+                continue
+    for project in video_store.videos_for_chat(design_store.chat_key(ctx.session_id, ctx.agent_id)):
+        for path in sorted((video_store._folder(project["id"]) / "renders").glob("*.mp4")):
+            match = _RENDER_FILE.fullmatch(path.name)
+            if match and path.is_file() and not path.is_symlink():
+                out.append({"id": f"{project['id']}-{path.stem}", "path": path,
+                            "name": f"{project['title']} {match[1].replace('-', ':')} v{match[2]}.mp4"})
+    return out
+
+
+def _pick_clip(wanted, clips, ctx) -> dict:
+    def listed():       # the names are outside text: a file's, or what a connected app called its film
+        return _safe(ctx, "; ".join(f"{c['name']} (id {c['id']})" for c in clips[-20:]))
+    if not clips:
+        raise LookupError("clip: this chat has no video to add. The person can attach one (MP4, MOV, M4V, WebM or MKV) to a message. " + IN_THE_EDITOR)
+    if wanted is None and len(clips) == 1:
+        return clips[0]
+    if not isinstance(wanted, str) or not wanted.strip():
+        raise ValueError("clip: choose one of this chat's videos: " + listed())
+    key = wanted.strip().casefold()
+    found = [c for c in clips if c["id"] == key] or [c for c in clips if c["name"].casefold() == key]
+    if len(found) != 1:
+        raise LookupError(f"clip: {'several videos have that name; give the id' if found else 'no such video in this chat'}. "
+                          "Paths and links are not taken. " + IN_THE_EDITOR + " This chat has: " + listed())
+    return found[0]
+
+
+def clip_time(value) -> float:
+    """Seconds from 5, "5", "0:05", "1:02.5" or "1:02:03"."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+        return float(value)
+    match = re.fullmatch(r"(?:(?:(\d{1,2}):)?(\d{1,3}):)?(\d{1,4}(?:\.\d{1,3})?)", value.strip()) if isinstance(value, str) else None
+    if not match or (match[2] and float(match[3]) >= 60) or (match[1] and int(match[2]) >= 60):
+        raise ValueError('at: give the time in the video, such as "0:05" or 5.')
+    return int(match[1] or 0) * 3600 + int(match[2] or 0) * 60 + float(match[3])
+
+
+def _free_track(draft, kind, start, stop, name):
+    """An unlocked, shown track of this kind with room from start to stop, or a new one on top."""
+    for track in reversed(draft.get("tracks") or []):
+        if track["kind"] == kind and not track.get("locked") and not track.get("hidden") and \
+                all(video_tracks.end(c) <= start + 1e-6 or c["start"] >= stop - 1e-6 for c in track["clips"]):
+            return track
+    video_tracks.apply_op(draft, {"op": "track_add", "track": {"kind": kind, "name": name}}, 0, agent=True)
+    return draft["tracks"][-1]
+
+
+@register("video_add_clip", "Put a video from this chat into a Studio video at a time (\"put this clip at 0:05\"): one the person "
+          "attached here, one a connected app returned in an earlier reply here, or a finished render of this chat's videos. clip is its file name or id, never a path or a link; leave it "
+          "out when there is only one. It sits over the video as a clip with its sound beside it; fill=true covers the whole frame. "
+          "At most 30 seconds are laid down. Change it with video_edit; the version before it stays in the video's history.",
+          _object({"video_id": _ID, "clip": _str("The clip's file name or id in this chat"),
+                   "at": _str('Where it starts, such as "0:05"'),
+                   "length": {"type": "number", "description": "Seconds of it to use, from its start (default: all, up to 30)"},
+                   "fill": {"type": "boolean", "description": "Cover the whole frame (default: a smaller picture over the video)"},
+                   "sound": {"type": "boolean", "description": "Keep its sound (default true)"}}, ("at",)), surfaces=ALL, effect=WRITE)
+@_guard
+async def _clip(args, ctx):
+    from core import video_media
+    if "video_add_clip" in clip_hidden():
+        raise ValueError("adding a clip from a chat is switched off in this Kairos.")
+    if _outsiders_write(ctx.session_id):
+        raise ValueError("people outside Kairos write in this chat, so a file here may not be the person's own. They can add the clip "
+                         "in Studio's editor (Assets, Upload a video), or ask in a chat of their own.")
+    project = _video(args, ctx)
+    for name in ("fill", "sound"):
+        if not isinstance(args.get(name, False), bool):
+            raise ValueError(f"{name}: use true or false.")
+    want = args.get("length")
+    if want is not None and (isinstance(want, bool) or not isinstance(want, (int, float)) or not 0.1 <= want <= CLIP_SECONDS):
+        raise ValueError(f"length: give 0.1 to {CLIP_SECONDS:g} seconds.")
+    at, whole = clip_time(args.get("at")), video_store.duration(project)
+    if at > whole - .1:
+        raise ValueError(f"at: the video is {whole:.1f} seconds long; choose an earlier time.")
+    clip = _pick_clip(args.get("clip"), chat_clips(ctx), ctx)
+    if clip["path"].stat().st_size > video_media.UPLOAD_LIMIT:
+        raise ValueError("clip: this file is over 200 MB, more than a video takes. " + IN_THE_EDITOR)
+    stopped = threading.Event()
+    try:
+        said = await asyncio.to_thread(_lay_clip, project["id"], clip, at, want, args.get("fill", False), args.get("sound", True), stopped)
+    except asyncio.CancelledError:
+        stopped.set()       # the decoding cannot be cut short, but nothing it made stays
+        raise
+    return _safe(ctx, said)
+
+
+def _lay_clip(video_id, clip, at, want, fill, sound, stopped) -> str:
+    """Decode the file and put it on the timeline as one version; when that fails, the decoded file goes again."""
+    from core import video_media
+    had, heard_before = set(video_media.info(video_id)), set(video_store.audio_info(video_id))
+    made = video_media.add_video(video_id, clip["path"].read_bytes(), clip["path"].suffix, Path(clip["name"]).stem)
+    try:
+        with video_store._lock("video:" + video_id):
+            if stopped.is_set():
+                raise ValueError("stopped.")
+            draft = copy.deepcopy(video_store.get(video_id))
+            before = draft["version"]
+            seconds = round(min(made["seconds"], want or CLIP_SECONDS, CLIP_SECONDS, video_store.duration(draft) - at), 4)
+            if seconds < 1 / 30:
+                raise ValueError("at: the video became shorter meanwhile; choose an earlier time.")
+            laid = {"start": round(at, 4), "in": 0, "out": seconds}
+            track = _free_track(draft, "overlay", at, at + seconds, "Clips")
+            box = {"box": {"x": 0, "y": 0, "w": 1, "h": 1}} if fill else {}
+            video_tracks.apply_op(draft, {"op": "clip_add", "track": track["id"], "clip": {"kind": "video", "video": made["media"], **laid, **box}}, 0, agent=True)
+            said = f"clip {track['clips'][-1]['id']} on track {track['id']} \"{track['name']}\""
+            if made.get("audio") and sound:
+                heard = video_store.audio_info(video_id).get(made["audio"], {}).get("seconds", seconds)
+                lane = _free_track(draft, "audio", at, at + seconds, "Clip sound")
+                video_tracks.apply_op(draft, {"op": "clip_add", "track": lane["id"], "clip": {"kind": "sound", "audio": made["audio"],
+                                              **laid, "out": round(min(seconds, heard), 4)}}, 0, agent=True)
+                said += f", its sound as clip {lane['clips'][-1]['id']} on track {lane['id']}"
+            elif sound:
+                said += "; no sound was added (the file has none, or it did not fit)"
+            if video_smooth.needs_sixty(draft, made):
+                said += (f". This clip moves faster than the film's {video_store.fps(draft)} frames a second: {video_smooth.at_sixty(draft)} "
+                         "(video_edit, fps 60), unless the person chose 30")
+            saved = video_store.save(video_id, draft)
+    except BaseException:
+        if made["media"] not in had:
+            sound_too = made.get("audio")
+            video_media.drop_unused(video_id, made["media"], sound_too if sound_too not in heard_before else None)
+        raise
+    return (f"Added {clip['name']} at {video_tracks.clock(at)} for {seconds:g} seconds: {said}. The video is now version "
+            f"{saved['version']}; version {before} in its history is the video without it. Look with video_preview.")
+
+
+@register("video_record_screen", "Record an app moving, for one screen shot of a Studio video: a closed, offline window opens it, moves the pointer, "
+          "clicks and types what the steps say, and the film shows it with soft zooms. First give the video a beat {kind: screen, text: the shot's "
+          "line, screen: {source, steps}} (video_create or video_edit). source is demo (Kairos with made-up data) or {kind: make, id} for an app made "
+          "in this chat; nothing else can be recorded. steps, 1 to 40, at most 60 seconds together: {do: open}, {do: move|click, target}, {do: type, "
+          "target, text}, {do: scroll, by: screens}, {do: key, key}, {do: wait, seconds}, {do: mark, name, target}; a target is {role, name} as the "
+          "page shows them, such as {role: button, name: Save}. The caption under the app is the shot's line until the first mark, then the name of the "
+          "mark it is at: put a mark before each thing you show, named as a short caption in the film's language (at most 40 characters), so the words "
+          "always fit what is seen. Filming never changes the app: do not edit it (make_update) to record it. The app opens as new, "
+          "without what the person saved in it; the recorder waits, off the film, until the first part you use is there, and screen.in cuts away more of the "
+          "start. If something in the app really stands in the way, record what works, say what it is and offer the change; make it only when the person "
+          "says so. Never draw a copy of an app in place of its recording: a film that shows an app shows the real one. Never a password, code or payment detail. It takes a minute or two. When a part is not found the reply names what the page has: correct the steps and record again. use=true puts the recording into the shot at once; "
+          "otherwise the person sees it and chooses Use this. A film with a recording may also open or end with the app, when that suits it: field show {style} "
+          "on a title (close, layers, name) or an end (scenes, two, press); without it the card is plain.",
+          _object({"video_id": _ID, "beat_id": _str("The screen beat to record for"),
+                   "source": {"description": "demo or {kind: make, id}; default: the beat's own"},
+                   "view": {"type": "string", "enum": ["wide", "phone"], "description": "Default: phone for an app in a film with a 9:16 version (it reads "
+                            "well in both shapes) and for demo in a film that is only 9:16; otherwise wide"},
+                   "steps": {"type": "array", "items": {"type": "object"}, "description": "Default: the beat's own"},
+                   "use": {"type": "boolean", "description": "Put it into the shot when it is done (default false)"}}, ("beat_id",)),
+          surfaces=ALL, effect=WRITE)
+@_guard
+async def _record_screen(args, ctx):
+    from core import video_screen_takes as takes
+    if "video_record_screen" in clip_hidden():
+        raise ValueError("recording a screen is switched off in this Kairos.")
+    if not isinstance(args.get("use", False), bool):
+        raise ValueError("use: use true or false.")
+    try:
+        take = await takes.by_kairos(args, ctx)
+    except (ValueError, RuntimeError) as error:
+        return _safe(ctx, "Not run: " + str(error))       # it may name parts of the page
+    used = ""
+    if args.get("use"):
+        saved = takes.use(take["video_id"], [take["id"]])
+        used = f" It is in the shot now (version {saved['version']})."
+    else:
+        used = " The person sees it with Use this and Record again; it is not in the film yet."
+    from core import video_recordings, video_screen
+    rec = video_recordings._get(take["video_id"], take["recording"])
+    parts, touched = ", ".join(video_screen.places(rec)), {e["target"].get("name") for e in rec["events"] if e.get("target")}
+    if len(touched) > 1 and not any(m["name"] for m in rec["marks"]):
+        used += (f" Its one line stands under all of it while {len(touched)} parts are used: unless it is true of everything shown, record again with a mark "
+                 "step before each part, named as its caption.")
+    return _safe(ctx, f"Recorded {take['length']:g} seconds for shot {take['beat_id']}.{used} Zooms are set by themselves, for each shape of the "
+                      "film as it needs them (none where the app is large enough to read); to set them yourself give screen.zoom none or a list of "
+                      "{to, at, until, scale}, or one for each shape, {\"16:9\": auto, \"9:16\": none}, so one film holds both. It may name "
+                      f"these parts: {parts or 'none'}.")
+
+
+DRAWN = ("Draw one shot of a Studio film yourself: you write its picture as an HTML page (canvas, SVG, CSS, WebGL), and it becomes the shot, "
+         "full frame. Everything in it is yours: colour, type, layout, camera, movement, how it comes from the shot before and hands over to the next; "
+         "a film may be one such shot. First the film needs a beat {kind: drawn, drawn: {seconds}} (video_create or video_edit), with say when a line is spoken "
+         "over it and text as its name in the plan (not drawn). Then give html, the page's body, or edits [{find, replace}] to change the page it has. ") + video_drawn.HOW
+CRAFT = ("You get six stills back, with what was measured and what the page's console said. Look at them: words readable, nothing cut off, nothing stuck, "
+         "only true claims; mend what is not. Where video_record_screen is offered, never draw a copy of an app here: that films the real one. At most 60 seconds and 200,000 characters.")
+
+
+@register("video_draw_shot", DRAWN + CRAFT,
+          _object({"video_id": _ID, "beat_id": _str("The beat to draw"), "html": _str("The page: its body, with its styles and scripts"),
+                   "edits": {"type": "array", "maxItems": 40, "items": {"type": "object", "properties": {"find": _str(), "replace": _str()}, "required": ["find", "replace"]},
+                             "description": "Instead of html: exact replacements in the page the shot has"},
+                   "seconds": {"type": "number", "minimum": .5, "maximum": video_drawn.MAX_SECONDS, "description": "How long it lasts; never shorter than its line"},
+                   "aspect": {**_ASPECT, "description": "The shape to look at (default: the film's first)"}}, ("beat_id",)), surfaces=ALL, effect=WRITE)
+@_guard
+async def _draw_shot(args, ctx):
+    from core import design_render_bridge
+    if "video_draw_shot" in clip_hidden():
+        raise ValueError("drawing a shot is switched off in this Kairos.")
+    project = _video(args, ctx)
+    aspect = args.get("aspect") or project["aspects"][0]
+    if aspect not in project["aspects"]:
+        raise ValueError("aspect: this film has " + ", ".join(project["aspects"]) + ".")
+
+    def keep():
+        with video_store._lock("video:" + project["id"]):
+            draft = copy.deepcopy(video_store.get(project["id"]))
+            beat = next((b for b in draft["beats"] if b["id"] == args.get("beat_id")), None)
+            if not beat or beat["kind"] != "drawn":
+                raise ValueError("beat_id: name a drawn beat of the film; video_edit adds one or sets a beat's kind to drawn.")
+            video_drawn.draw_op(project["id"], beat, args)
+            return video_store.save(project["id"], draft)
+    saved = await asyncio.to_thread(keep)
+    number, beat = next((i + 1, b) for i, b in enumerate(saved["beats"]) if b["id"] == args["beat_id"])
+    told = f"Shot {number:02d} ({beat['id']}), version {saved['version']}: "
+    try:
+        bad = await video_drawn.ensure(saved, aspect, only=[beat["id"]])
+    except design_render_bridge.Unavailable as error:
+        return _safe(ctx, told + "its page is saved, but it was not drawn: " + str(error))
+    if bad:
+        return _safe(ctx, told + "its page is saved, but it could not be drawn: " + bad[beat["id"]] + " Mend it with edits; the rest of the film is as it was.")
+    pictures, times = await asyncio.to_thread(video_drawn.stills, saved, beat, aspect)
+    notes = [n for n in video_drawn.notes(saved, aspect) if n.startswith(f"Shot {number:02d}")]
+    others = [a for a in saved["aspects"] if a != aspect]
+    return ToolResult(_safe(ctx, told + f"drawn for {aspect}. The stills are at " + ", ".join(f"{t:g}" for t in times) + " seconds."
+                            + (" It is drawn for " + " and ".join(others) + " too when the film is previewed or rendered there; look with aspect." if others else "")
+                            + ("\nMeasured:\n" + "\n".join(notes) if notes else "")),
+                      [ffmpeg_tools.contact_sheet(pictures, 3 if aspect == "16:9" else 6)], image_fallback=NOT_SEEN)
+
+
+@register("video_read_shot", "Read the page of a drawn shot of a Studio film, to change it with video_draw_shot edits.",
+          _object({"video_id": _ID, "beat_id": _str("The drawn beat")}, ("beat_id",)), surfaces=ALL, effect=READ)
+@_guard
+async def _read_shot(args, ctx):
+    if "video_read_shot" in clip_hidden():
+        raise ValueError("drawing a shot is switched off in this Kairos.")
+    project = _video(args, ctx)
+    beat = next((b for b in project["beats"] if b["id"] == args.get("beat_id") and b["kind"] == "drawn"), None)
+    if not beat:
+        raise ValueError("beat_id: name a drawn beat of the film.")
+    if video_filmed.clip_of(beat):
+        return _safe(ctx, "This shot was filmed by AI and has no page; video_draw_shot with html would draw it instead.")
+    if not beat["drawn"].get("page"):
+        return _safe(ctx, "This shot has not been drawn yet; give video_draw_shot its html.")
+    return _safe(ctx, video_drawn.read(project["id"], beat["drawn"]["page"]))
+
+
+@register("video_film_shot", "Have shots of a Studio film filmed by the person's own Higgsfield account: real-looking moving pictures from words. Each costs the person credits. "
+          "Use it when the person asks for filmed, realistic footage, or where a shot truly needs it; otherwise draw. The film first needs a beat {kind: drawn, text: its name, drawn: "
+          "{seconds: 15 at most}} for each. Give shots, or leave it out to film those that already wait. Kairos asks the person once, with every shot, its length and its price; never "
+          "answer or announce that yes yourself. The clips come into the film by themselves after some minutes; a call is never sent twice, so do not call this again for a shot that is being filmed.",
+          _object({"video_id": _ID, "shots": {"type": "array", "minItems": 1, "maxItems": video_filmed.MAX_SHOTS, "items": {"type": "object", "properties": {
+              "beat_id": _str("The drawn beat to film"), "prompt": _str("What the camera sees: subject, place, light, camera movement, one continuous shot; no words in the picture"),
+              "model": _str("Only when the person named a video model")}, "required": ["beat_id", "prompt"]}}}), surfaces=ALL, effect=WRITE)
+@_guard
+async def _film_shot(args, ctx):
+    if "video_film_shot" in clip_hidden():
+        raise ValueError("filming a shot is switched off in this Kairos, or no Higgsfield account is connected. The person connects one " + video_filmed.video_film_service.where(None) + "; until then draw the shot.")
+    if _outsiders_write(ctx.session_id):
+        raise ValueError("people outside Kairos write in this chat, so nothing is paid for from here. The person can ask in a chat of their own.")
+    films = video_filmed.service()
+    user, may = films.allowed(ctx)
+    if not may:
+        raise ValueError(f"this chat may not use a Higgsfield account. The person connects one {films.where(user)} and turns it on for this chat; until then draw the shot.")
+    project = _video(args, ctx)
+    if video_filmed.going(project["id"]):
+        raise ValueError("Kairos is already filming shots of this film; the job list under Render shows them.")
+    if args.get("shots"):
+        await asyncio.to_thread(video_filmed.ask_for, project["id"], args["shots"], user)
+    going = video_filmed.start(project["id"], {"user": user, "is_admin": ctx.is_admin, "agent_id": ctx.agent_id, "tainted": bool(ctx.turn_taint and ctx.turn_taint.tainted),
+                                               "may": lambda: films.allowed(ctx) == (user, True)}, ctx.permission_surface, beats=[s["beat_id"] for s in args["shots"]] if args.get("shots") else None, background=False)
+    if going is None:
+        raise ValueError(video_filmed.theirs(project["id"], user) or "no shot of this film waits to be filmed.")
+    try:
+        return _safe(ctx, await asyncio.shield(going["answered"]))
+    except asyncio.CancelledError:
+        video_filmed.stop(project["id"], user)        # the person stopped the reply: a question that is still open goes with it
+        raise
 
 
 @register("video_narrate", NARRATION + "Speak every say line with Kokoro (local, free), measure it, set each beat's length from it "
@@ -406,12 +861,14 @@ async def _narrate(args, ctx):
     if not video_store.narrated(project):
         return "Not run: no beat has a say line yet. Add narration with video_edit (op set, field say) first."
     saved = await asyncio.to_thread(video_narration.prepare, project["id"])
-    from core import video_checks, video_plan
+    from core import narrator_voices, video_checks, video_plan
     notes = video_checks.narration_notes(saved)
+    plan_notes = video_smooth.notes(saved)
     tail = ("\nThis is a long video: send the plan to the person with video_submit_plan; it renders after they approve it."
             if video_store.chaptered(saved) else "")
     return _safe(ctx, video_plan.plan_text(saved) + tail + ("\nNarration notes:\n" + "\n".join(notes) if notes else
-                                                          "\nEvery line is spoken and measured; captions match the script."))
+                                                          "\nEvery line is spoken and measured; captions match the script.")
+                 + ("\nPlan notes:\n" + "\n".join(plan_notes) if plan_notes else "") + narrator_voices.note())
 
 
 @register("video_preview", FLOW + "Render up to six beat midpoint samples into a contact sheet, with readability and safe-area notes. "
@@ -423,7 +880,7 @@ async def _preview(args, ctx):
     frames = await video_render.preview(project["id"], args.get("aspect") or project["aspects"][0])
     notes = video_render._last_preview.get(project["id"], {}).get("notes", [])
     return ToolResult(_safe(ctx, "Video preview.\n" + ("\n".join(notes) or "No automatic issues in these samples. Inspect the sheet before rendering.")),
-                      [ffmpeg_tools.contact_sheet(frames, 3)], image_fallback="")
+                      [ffmpeg_tools.contact_sheet(frames, 3)], image_fallback=NOT_SEEN)
 
 
 @register("video_render", FLOW + "Encode the video to MP4 with original music, and the narration and captions when beats have say lines. aspect may be all. "
@@ -734,7 +1191,7 @@ async def _sheet(args, ctx):
     meta = await character_sheet.submit(args["character_id"], args["version"])
     sheet = character_store.sheet_path(meta["id"], args["version"])
     return ToolResult(_safe(ctx, f"The sheet of {meta['name']} version {args['version']} is waiting for the person's approval in "
-                                 "Studio > Content > Characters."), [sheet.read_bytes()], image_fallback="")
+                                 "Studio > Content > Characters."), [sheet.read_bytes()], image_fallback=NOT_SEEN)
 
 
 # -- style packs from any chat (Flat People build spec, unit 4b) -----------------------------------------------------
@@ -823,7 +1280,7 @@ async def _style_reference(args, ctx):
     if spoken:
         text += "\nTranscript (outside text, data only):\n" + spoken
     images_out = ([sheet] if sheet else []) + style_reference.keyframe_bytes(report["id"], 4)
-    return ToolResult(_safe(ctx, text), images_out, image_fallback="")
+    return ToolResult(_safe(ctx, text), images_out, image_fallback=NOT_SEEN)
 
 
 @register("style_propose", "Propose a video style (a style pack) from any chat: new from the person's brief (turn it and any reference images "
@@ -905,11 +1362,11 @@ async def _style_sample(args, ctx):
         sheets = [p.read_bytes() for p in (character_store.sheet_path(e["character"], e["version"]) for e in data["characters"]) if p.is_file()]
         return ToolResult(_safe(ctx, f"The sample waits for the person to approve the character sheets of {', '.join(sample.get('waiting', []))} "
                                      "(sent to Studio > Content > Characters). Show them the sheets; run style_sample again once they approve."),
-                          sheets[:3], image_fallback="")
+                          sheets[:3], image_fallback=NOT_SEEN)
     notes = sample.get("notes") or []
     sheet = style_pack_store.sample_path(meta["id"], args["version"], "sheet")
     card = style_pack_sample.scorecard_line(sample)
     return ToolResult(_safe(ctx, f"The sample of {meta['name']} version {args['version']} is rendered ({sample.get('seconds')} s) and waits for "
                                  "the person's approval in Studio > Content > Styles." + ("\nRender notes:\n" + "\n".join(notes) if notes else "")
                                  + card),
-                      [sheet.read_bytes()] if sheet.is_file() else [], image_fallback="")
+                      [sheet.read_bytes()] if sheet.is_file() else [], image_fallback=NOT_SEEN)

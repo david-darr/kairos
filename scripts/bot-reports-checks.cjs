@@ -6,6 +6,7 @@
 //   node scripts/run-electron-test.cjs bot-reports-checks
 const { app, BrowserWindow } = require('electron');
 const { exitAfterFlush } = require('./electron-exit.cjs');
+const { botPageShows } = require('./bot-page-name.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -123,8 +124,10 @@ app.whenReady().then(async () => {
     // 3. Its link opens the conversation.
     await js("[...document.querySelectorAll('.bots-report-run button')].find(b => b.textContent.includes('Open conversation')).click(); true");
     await waitFor("!document.querySelector('.bots-report-dialog[open]')");
-    await waitFor(`document.querySelector('.bots-head-name')?.textContent === 'Researcher'`, 20000);
-    checks.push('Open conversation closes the report and opens the Researcher in the Bots tab');
+    await botPageShows({ js, waitFor, bot: { id: seed.bots.Researcher, name: 'Researcher' }, welcome: true });
+    await waitFor(`document.querySelector('.bots-shell .bots-chat')?.dataset.sessionId === ${JSON.stringify(seed.threads.Researcher)} && !!document.querySelector('.bots-shell #chat-input')?.getClientRects().length`, 20000);
+    await shot('opened-conversation');
+    checks.push('Open conversation closes the report and opens that conversation of the Researcher in the Bots tab, with the name in view');
 
     // 4. The team map's bot card has a Report button.
     await nav({ tab: 'botsTeamMap' });

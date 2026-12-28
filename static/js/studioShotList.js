@@ -6,6 +6,7 @@
 // drawn again and the others are not. The words and keys are in studioShotListModel.js.
 import { el } from './api.js';
 import * as S from './studioShotListModel.js';
+import { renderOver } from './studioEditorModel.js';
 
 const THUMBS = new Map();   // thumbnail key -> data URL, kept for this app session (a reopened video draws nothing twice)
 const LIMIT = 240;
@@ -61,7 +62,15 @@ export function createShotList(actions) {
     wanted = new Set();
     grid.style.setProperty('--ste-thumb-w', { '9:16': '78px', '1:1': '112px' }[aspect] || '144px');
     const cards = p.beats.map((beat, index) => card(beat, index, p.beats[index + 1], clips[index], index === selected, state));
+    // The cards are drawn again after each save: keep the keyboard on the same control of the same shot.
+    const active = grid.contains(document.activeElement) ? document.activeElement : null;
+    const heldId = active?.closest('.ste-shot')?.dataset.beatId;
+    const heldAt = active ? [...active.closest('.ste-shot')?.querySelectorAll('button') || []].indexOf(active) : -1;
     grid.replaceChildren(...cards);
+    if (heldId && heldAt >= 0) {
+      const again = cards.find(node => node.dataset.beatId === heldId)?.querySelectorAll('button')[heldAt];
+      (again && !again.disabled ? again : cards.find(node => node.dataset.beatId === heldId)?.querySelector('.ste-shot-pick'))?.focus({ preventScroll: true });
+    }
     queue = queue.filter(job => wanted.has(job.key));
     pump();
     setPlaying(playing, true);
@@ -85,7 +94,7 @@ export function createShotList(actions) {
     const buttons = el('div', { class: 'studio-actions ste-shot-actions' }, [
       el('button', { type: 'button', class: 'btn', text: 'Open', 'aria-label': `Open shot ${n} in the Beat form`, onclick: () => actions.open(index) }),
       el('button', { type: 'button', class: 'btn', text: 'Regenerate', 'aria-label': `Regenerate shot ${n}: its thumbnail and its own video`, 'data-regenerate': beat.id,
-        disabled: !!(state.jobs?.[beat.id] && !/^(ready|failed)/.test(state.jobs[beat.id].status)), onclick: () => actions.regenerate(index) }),
+        disabled: !!(state.jobs?.[beat.id] && !renderOver(state.jobs[beat.id])), onclick: () => actions.regenerate(index) }),
       el('button', { type: 'button', class: 'btn quiet', text: 'Earlier', 'aria-label': `Move shot ${n} earlier`, disabled: index === 0, onclick: () => actions.move(index, index - 1) }),
       el('button', { type: 'button', class: 'btn quiet', text: 'Later', 'aria-label': `Move shot ${n} later`, disabled: index === state.p.beats.length - 1, onclick: () => actions.move(index, index + 1) })]);
     const node = el('article', { class: 'ste-shot' + (on ? ' selected' : ''), role: 'listitem', draggable: 'true', 'data-index': index, 'data-beat-id': beat.id, 'data-kind': beat.kind,
@@ -106,7 +115,7 @@ export function createShotList(actions) {
   function segmentRow(beat, index, state) {
     const job = state.jobs?.[beat.id], made = state.segments?.[beat.id], row = el('div', { class: 'ste-shot-video', 'data-segment': '' });
     const n = index + 1;
-    if (job && !/^(ready|failed)/.test(job.status)) {
+    if (job && !renderOver(job)) {
       const frames = /^rendering (\d+)\/(\d+)/.exec(job.status);
       row.dataset.segment = 'making';
       row.append(el('span', { class: 'meta', role: 'status', text: frames ? `Making the shot's video: ${Math.round(frames[1] / frames[2] * 100)}%` : `Making the shot's video: ${job.status}` }));

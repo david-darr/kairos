@@ -77,6 +77,13 @@ function button(text, action, kind = "") {
   });
   return node;
 }
+// One of several choices. Without the app's .btn, whose ground would cover the one the chosen button has.
+function choice(text, action, kind, chosen) {
+  const node = button(text, action);
+  node.className = kind + (chosen ? " active" : "");
+  node.setAttribute("aria-pressed", String(chosen));
+  return node;
+}
 function pill(task) {
   const [text, kind] = statusOf(task);
   return el("span", { class: "crm-pill " + kind, text });
@@ -785,7 +792,10 @@ export async function render(container) {
   function drawSources() {
     content.append(el("p", { class: "meta", text: "Scan only the connections you select. Messaging sources capture new messages admitted by Kairos; they do not import private account history." }));
     if (data.can_connect) {
-      const model = select([["", "Choose an extraction model"], ...connections.models.map((m) => [m.id, m.name])], data.settings.endpoint_id, "Extraction model");
+      // One already chosen stays in the list, so what is set is never hidden; the line under it says why it cannot read.
+      const offered = connections.models.filter((m) => !m.left_out || m.id === data.settings.endpoint_id);
+      const leftOut = connections.models.find((m) => m.left_out)?.left_out;
+      const model = select([["", "Choose an extraction model"], ...offered.map((m) => [m.id, m.name])], data.settings.endpoint_id, "Extraction model");
       let specificModel = select([["", "Connection default"]], "", "Model");
       const modelField = el("div", {}, [field("Model", specificModel)]);
       const modelStatus = el("p", { class: "meta", role: "status" });
@@ -843,8 +853,7 @@ export async function render(container) {
         schedule.replaceChildren();
         const modes = el("div", { class: "segmented-tabs", role: "group", "aria-label": "Scan schedule" });
         for (const [value, label] of [["interval", "Every N minutes"], ["times", "At set times"]]) {
-          modes.append(button(label, () => { editing = true; scheduleMode = value; drawSchedule(); },
-            "segmented-tab" + (scheduleMode === value ? " active" : "")));
+          modes.append(choice(label, () => { editing = true; scheduleMode = value; drawSchedule(); }, "segmented-tab", scheduleMode === value));
         }
         schedule.append(modes);
         if (scheduleMode === "interval") schedule.append(field("Check every (minutes)", cadence));
@@ -862,13 +871,11 @@ export async function render(container) {
           schedule.append(times, add);
           const days = el("div", { class: "tab-build-chips", role: "group", "aria-label": "Scan days" });
           dayNames.forEach((label, index) => {
-            const chip = button(label, () => {
+            days.append(choice(label, () => {
               editing = true;
               if (scheduleDays.has(index)) scheduleDays.delete(index); else scheduleDays.add(index);
               drawSchedule();
-            }, "tab-build-chip" + (scheduleDays.has(index) ? " active" : ""));
-            chip.setAttribute("aria-pressed", String(scheduleDays.has(index)));
-            days.append(chip);
+            }, "tab-build-chip", scheduleDays.has(index)));
           });
           days.append(button("Every day", () => { editing = true; dayNames.forEach((_, i) => scheduleDays.add(i)); drawSchedule(); }, "quiet"));
           schedule.append(el("p", { class: "meta", text: "Days and times use the timezone above." }), days);
@@ -880,13 +887,14 @@ export async function render(container) {
       drawSchedule();
       content.append(el("div", { class: "glass card crm-settings" }, [el("h3", { text: "Scanning" }),
         el("div", { class: "crm-pair" }, [field("Extraction model", model), modelField, field("Timezone", timezone), field("Email lookback (days)", lookback)]),
+        leftOut && el("p", { class: "meta", text: leftOut }),
         el("label", { class: "crm-check" }, [auto, "Auto scan"]), schedule, scheduleSummary,
         el("label", { class: "crm-check" }, [review, "Review every extracted task before adding it to active work"]),
         el("label", { class: "crm-check" }, [dailyCompletion, "Check Sent mail daily for completed tasks"]),
         el("p", { class: "meta", text: "At 9:00 AM in the timezone above, reviews Sent mail from your selected email accounts within Email lookback. Catches up when Kairos next runs. Only clear matches close a task; uncertain work stays open. This runs independently of Auto scan." }),
         el("p", { class: "meta", role: "status", text: dailyStatus.running ? "Daily completion check is running." : dailyStatus.last_success ? `Last daily check: ${new Date(dailyStatus.last_success * 1000).toLocaleString()} · ${dailyStatus.completed || 0} tasks completed.` : "No successful daily completion check yet. Select an email source and extraction model to begin." }),
         dailyStatus.error && el("p", { class: "crm-review", role: "alert", text: dailyStatus.error + " Retries in an hour while enabled." }),
-        el("p", { class: "meta", text: "Your selected model scans sources and checks matching chat and assignment results for completed work without action tools. Other work completed outside connected sources needs a report in chat or a manual status change. Codex CLI is not offered for unattended extraction." }),
+        el("p", { class: "meta", text: "Your selected model scans sources and checks matching chat and assignment results for completed work without action tools. Other work completed outside connected sources needs a report in chat or a manual status change." }),
         settingsError, button("Save scanning settings", async () => {
           settingsError.textContent = "";
           if (scheduleMode === "times" && (!scheduleDays.size || scheduleTimes.length < 1 || scheduleTimes.length > 6 ||

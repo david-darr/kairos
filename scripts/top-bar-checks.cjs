@@ -267,7 +267,7 @@ const run = async ({ js, win, waitFor, delay, navigate }) => {
   t = await strip();
   assert.deepEqual([t?.names.length, t?.active], [many.length, 'project-brief.md'], 'The tabs come back when the pane opens again');
   // A restart reads the pane's saved state (chatContent.js savePane, restored at start): it holds every open tab and the showing one.
-  const saved = await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane') || 'null')");
+  const saved = await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex') || 'null')");
   assert.deepEqual([saved?.tabs.length, saved?.tabs[saved?.active]?.name, saved?.open], [many.length, 'project-brief.md', true], 'The open tabs and the showing one are saved for the next start');
   await hideMakes(); await delay(300);
 
@@ -298,7 +298,7 @@ const run = async ({ js, win, waitFor, delay, navigate }) => {
 module.exports = async context => {
   const { js, win, delay } = context;
   const before = await js(`(async () => ({ look: (({ mode, solidChrome }) => ({ mode, solidChrome }))((await import('/static/js/appearance.js')).getAppearance()), rail: localStorage.getItem('kairos:chat-rail'),
-    pane: localStorage.getItem('jarvis:artifact-pane'), collapsed: document.documentElement.classList.contains('sidebar-collapsed'),
+    pane: localStorage.getItem('jarvis:artifact-pane:Alex'), collapsed: document.documentElement.classList.contains('sidebar-collapsed'),
     shell: document.documentElement.classList.contains('electron-shell'), mac: document.documentElement.classList.contains('platform-mac'),
     tabs: (await import('/static/js/layout.js')).tabStyle() }))()`);
   const [w, h] = win.getContentSize();
@@ -313,7 +313,7 @@ module.exports = async context => {
       root.classList.toggle('electron-shell', ${before.shell}); root.classList.toggle('platform-mac', ${before.mac});
       if (root.classList.contains('sidebar-collapsed') !== ${before.collapsed}) document.getElementById('sidebar-toggle')?.click();
       const put = (k, v) => v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
-      put('kairos:chat-rail', ${JSON.stringify(before.rail)}); put('jarvis:artifact-pane', ${JSON.stringify(before.pane)});
+      put('kairos:chat-rail', ${JSON.stringify(before.rail)}); put('jarvis:artifact-pane:Alex', ${JSON.stringify(before.pane)});
       (await import('/static/js/layout.js')).setTabStyle(${JSON.stringify(before.tabs)});
       await (await import('/static/js/appearance.js')).updateAppearance(${JSON.stringify(before.look)});
       return true; })()`).catch(() => {});

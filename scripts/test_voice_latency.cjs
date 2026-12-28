@@ -476,6 +476,23 @@ const load = async (file, prefix = '') => import('data:text/javascript;base64,' 
       assert.deepEqual(h.sent.at(-1), 'yeah'); h.mic.stop();
     }
 
+    // 2d. "Open Mic cancels at once" (audit row 42): a sound while the reply is still being written (nothing playing yet) must
+    //     not cancel the turn just sent. Only words said then do, and a nod does not.
+    {
+      reset(); const h = harness({ slowStart: true }); let said = 'what is on my calendar'; deps.transcribe = async () => said;
+      await h.mic.start(); h.say(); await wait(5); assert.equal(h.mic.state, 'thinking');
+      h.cap.onBargeIn(); h.cap.onSpeechStart();
+      assert.equal(h.speaker.cancels, 0, 'noise while thinking leaves the voice alone'); assert.deepEqual(h.log, [], 'and does not stop the turn that was just sent');
+      said = ''; h.segment(400); await wait(5);
+      assert.equal(h.mic.state, 'thinking', 'nothing intelligible: still waiting for the reply'); assert.deepEqual(h.log, []);
+      h.cap.onBargeIn(); h.cap.onSpeechStart(); said = 'mm-hm'; h.segment(400); await wait(5);
+      assert.deepEqual(h.log, [], 'a nod while thinking is not an interruption either'); assert.equal(h.mic.state, 'thinking');
+      h.cap.onBargeIn(); h.cap.onSpeechStart(); said = 'actually, make it tomorrow'; h.segment(1200); await wait(5);
+      assert.deepEqual(h.log, ['stop:s1'], 'words while thinking make the earlier reply stale');
+      assert.deepEqual(h.sent, ['what is on my calendar', 'actually, make it tomorrow'], 'and go out as the next turn');
+      h.mic.stop();
+    }
+
     // 2c. No thinking filler (removed 2026-11-11): a slow answer is preceded by silence, and its first words are the first sound.
     {
       reset(); const h = harness({ slowStart: true }); deps.transcribe = async () => 'what is the capital of france';

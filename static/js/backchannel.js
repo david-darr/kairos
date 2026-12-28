@@ -12,21 +12,27 @@ const ACKS = new Set(['yeah', 'yep', 'yup', 'yes', 'right', 'okay', 'ok', 'sure'
 // Said as a unit: "got it" is a nod, "it" on its own is not.
 const PHRASES = ['uh huh', 'mm hm', 'mm hmm', 'got it', 'i see', 'go on', 'makes sense', 'fair enough', 'i get it', 'sounds good'];
 // Anything here makes it a real interruption or a real answer, whatever else is in it.
-const TAKES_THE_FLOOR = new Set(['no', 'nope', 'wait', 'stop', 'hold', 'actually', 'but', 'however', 'sorry', 'pause', 'what', 'why', 'how',
+export const TAKES_THE_FLOOR = new Set(['no', 'nope', 'wait', 'stop', 'hold', 'actually', 'but', 'however', 'sorry', 'pause', 'what', 'why', 'how',
   'when', 'where', 'who', 'can', 'could', 'would', 'please', "don't", 'dont', 'not', 'never']);
 const MAX_WORDS = 5;
 const hyphenated = phrases => phrases.map(phrase => phrase.replace(/ /g, '-'));
 const NOD_UNITS = new Set(hyphenated(PHRASES));
 const NOISE_UNITS = new Set(hyphenated(PHRASES.slice(0, 3)));
 
+const PUNCTUATION = text => String(text || '').replace(/[\u2018\u2019]/g, "'").replace(/[\u2010-\u2014]/g, '-');
+// Any letter outside a-z (accents, other scripts): the word lists are English, so what is said is not a nod. A mixed
+// "yeah, <their word for no>" used to lose the foreign word to the clean-up below and pass as "yeah".
+const otherLanguage = text => /[^\x00-\x7f]/.test(PUNCTUATION(text).replace(/[^\p{L}\x00-\x7f]/gu, ''));
+
 function words(text) {
-  let cleaned = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9'\- ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+  let cleaned = ' ' + PUNCTUATION(text).toLowerCase().replace(/[^a-z0-9'\- ]+/g, ' ').replace(/\s+/g, ' ') + ' ';
   for (const phrase of PHRASES) cleaned = cleaned.split(' ' + phrase + ' ').join(' ' + phrase.replace(/ /g, '-') + ' ');
   return cleaned.split(/\s+/).map(word => word.replace(/^[-']+|[-']+$/g, '')).filter(Boolean);
 }
 
 // True when `text` is only listener noises. `asked`: Kairos's last spoken sentence was a question.
 export function isBackchannel(text, asked = false) {
+  if (otherLanguage(text)) return false;
   const list = words(text);
   if (!list.length || list.length > MAX_WORDS) return false;
   if (list.some(word => TAKES_THE_FLOOR.has(word))) return false;

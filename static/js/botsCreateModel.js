@@ -15,14 +15,17 @@ export const SEED_SECTIONS = Object.freeze(['About this work', 'Preferences', 'C
 // The six Kip body pastels (keys without the hash, as botsUi.BOT_COLOR_KEYS).
 export const COLOR_KEYS = Object.freeze(['d9b260', 'b9d2e3', 'e8c39e', 'd99a92', 'b5c7a5', 'cdbfd9']);
 // 2026-11-17: the original three, then the iPhone's five (services/agent_service.py AJAR_SHAPES, mascot.js).
-export const SHAPES = Object.freeze(['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost']);
+export const SHAPES = Object.freeze(['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost', 'pebble', 'capsule', 'star', 'cloud', 'diamond', 'sprout', 'mochi', 'shield', 'cat', 'octopus']);
 export const ACCESSORIES = Object.freeze(['none', 'laurel', 'spectacles', 'quill', 'rays', 'scarf']);
 // Look v4 parts (static/js/kipParts.js, services/agent_service.py AJAR_EYES and the rest). A bot keeps
 // the six pastels; the muted Kip colours and the ink body are Kip's own.
-export const EYES = Object.freeze(['pill', 'round', 'wide', 'bright', 'level', 'sleepy', 'smiling', 'small']);
-export const GLASSES = Object.freeze(['none', 'round', 'half', 'frames', 'visor']);
-export const EXTRAS = Object.freeze(['none', 'laurel', 'quill', 'rays', 'scarf', 'wings', 'forelock', 'sprig']);
-export const TEXTURES = Object.freeze(['flat', 'halftone', 'pixel', 'engraved', 'grain']);
+export const EYES = Object.freeze(['pill', 'round', 'wide', 'bright', 'level', 'sleepy', 'smiling', 'small', 'determined', 'curious', 'robotic']);
+export const GLASSES = Object.freeze(['none', 'round', 'half', 'frames', 'visor', 'shades', 'monocle', 'square']);
+export const EXTRAS = Object.freeze(['none', 'laurel', 'quill', 'rays', 'scarf', 'wings', 'forelock', 'sprig', 'beanie', 'crown', 'headphones', 'wizard', 'halo', 'bowtie', 'cape', 'backpack']);
+const materialFields = parts => Object.fromEntries(['eyeFinish','pointFinish','trimFinish']
+  .filter(key => ['soft3d','fluffy','clay','plush','glass'].includes(parts?.texture) &&
+    ['soft3d','fluffy','clay','plush','glass'].includes(parts[key])).map(key => [key, parts[key]]));
+export const TEXTURES = Object.freeze(['flat', 'pixel', 'soft3d', 'fluffy', 'clay', 'glass', 'sketch', 'plush', 'neon', 'paper', 'retro', 'mono']);
 
 // The fields saved defaults may carry (services/bot_record.py DEFAULT_FIELDS, minus the
 // ones the dialog has no control for).
@@ -71,7 +74,7 @@ export function look(color = COLOR_KEYS[0], shape = SHAPES[0], acc = ACCESSORIES
     eyes: pick(parts?.eyes, EYES, EYES[0]),
     glasses: pick(parts?.glasses, GLASSES, accessory === 'spectacles' ? 'round' : 'none'),
     extra: pick(parts?.extra, EXTRAS, accessory === 'spectacles' ? 'none' : accessory),
-    texture: pick(parts?.texture, TEXTURES, TEXTURES[0]) };
+    ...materialFields(parts), texture: pick(parts?.texture, TEXTURES, TEXTURES[0]) };
 }
 // The look a picker reports (a v4 spec), as a draft look.
 export const lookOf = spec => look(spec?.color, spec?.shape, 'none', spec);
@@ -225,7 +228,11 @@ export function buildPayload(draft, { advanced = true } = {}) {
   const profile = { name: squash(draft.name), role: String(draft.role || '').trim(), avatar: { ...draft.avatar } };
   if (COLOR_KEYS.includes(color.replace('#', ''))) profile.color = color;
   const payload = { profile, approval_mode: 'full', use_defaults: !advanced, origin: { ...draft.origin } };
-  if (!advanced) return payload;
+  if (!advanced) {
+    if (draft.modelTouched && draft.model) payload.model = { endpoint_id: draft.model.endpoint_id || null,
+      model_override: draft.model.model_override ?? null, model_effort: draft.model.model_effort ?? null };
+    return payload;
+  }
   // Advanced starts from draftFromDefaults in botsCreate.js. Send the edited profile
   // whole, including deliberate clears, without letting the server fill it again.
   Object.assign(profile, { color, blurb: draft.blurb || '', soul: draft.soul || '',

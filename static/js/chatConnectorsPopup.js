@@ -33,11 +33,30 @@ async function readConnectors() {
 
 export function closeConnectorsPopup() { closeOpen?.(); }
 
+// Whether this chat uses an account: the session's enabled_integration_ids, null meaning every ordinary one. REA and an
+// added account not yet on everywhere (opt_in, core/connector_accounts.py) are on only where chosen.
+const chosenOnly = a => !!(a.rea || a.opt_in);
+const accountOn = (enabled, a) => enabled === null ? !chosenOnly(a) : enabled.includes(a.id);
+
+/** The + card's Connectors rows (Chats spec 2026-12-16): one per connector, its few words, and whether this chat uses it. */
+export async function connectorSummary(sessionId) {
+  const [data, session] = await Promise.all([readConnectors(), sessionId ? api(`/api/sessions/${sessionId}`).catch(() => null) : null]);
+  const enabled = session ? (session.enabled_integration_ids ?? null) : null;
+  return data.connectors.map(group => {
+    const usable = group.accounts.filter(a => a.enabled);
+    const single = group.accounts.length === 1 ? group.accounts[0] : null;
+    return { key: single ? single.id : group.key, title: single ? (single.display || group.product) : group.product,
+      hint: group.description || (single ? '' : `${group.accounts.length} accounts`),
+      on: !!sessionId && usable.some(a => accountOn(enabled, a)),
+      mark: { mark: group.mark, color: group.color, name: group.product, icon: group.accounts.find(a => a.icon)?.icon } };
+  });
+}
+
 /**
  * Open the popup above the composer. `anchor` is the + button (focus goes back there); `sessionId()` the open chat or
  * null; `onManage()` opens Settings > Connectors.
  */
-export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
+export async function openConnectorsPopup({ anchor, sessionId, onManage, focusKey = null }) {
   closeOpen?.();
   const host = anchor?.closest('.overflow-wrapper');
   if (!host?.isConnected) return null;
@@ -49,8 +68,7 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
   // null = every ordinary connector, as the session stores it. REA and an added account not yet on everywhere (opt_in,
   // core/connector_accounts.py) are on only where chosen.
   let enabled = session ? (session.enabled_integration_ids ?? null) : null;
-  const chosenOnly = a => !!(a.rea || a.opt_in);
-  const isOn = a => enabled === null ? !chosenOnly(a) : enabled.includes(a.id);
+  const isOn = a => accountOn(enabled, a);
   const menu = el('div', { class: 'overflow-menu rd-menu connectors-popover', role: 'dialog', 'aria-label': 'Connectors' });
   const rows = el('div', { class: 'connectors-popover-rows', role: 'group', 'aria-label': 'Connectors for this chat' });
   let closing = false, saving = Promise.resolve();
@@ -97,7 +115,7 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
   function accountHint(a, single = false) {
     if (!a.enabled) return 'Switched off in Settings';
     if (STATE_HINT[a.state]) return STATE_HINT[a.state];
-    if (a.opt_in && enabled === null && !isOn(a)) return 'New account: off until you turn it on';
+    if (a.opt_in && enabled === null && !isOn(a)) return 'Off until you turn it on';
     return single ? (a.state === 'working' ? 'Connected' : '') : a.default ? 'Default account' : '';
   }
 
@@ -169,7 +187,10 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
   menu.style.maxHeight = `${Math.max(180, Math.min(420, rect.top - 16))}px`;
   menu.dataset.opens = 'above';
   closeOpen = close;
-  (rows.querySelector('.connectors-row:not(.is-disabled)') || manage).focus({ preventScroll: true });
+  // Opened from a connector's row in the + card: that connector, scrolled into view.
+  const wanted = focusKey ? rows.querySelector(`.connectors-row[data-key="${CSS.escape(focusKey)}"]`) : null;
+  (wanted || rows.querySelector('.connectors-row:not(.is-disabled)') || manage).focus({ preventScroll: true, ...(wanted && { focusVisible: true }) });   // that one is framed after a mouse press too
+  wanted?.scrollIntoView({ block: 'nearest' });
   setTimeout(() => { if (!closing && menu.isConnected) document.addEventListener('click', outside); }, 0);
   return { menu, close };
 }

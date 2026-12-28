@@ -138,7 +138,7 @@ const path = require('node:path');
   // Renderer regression: the old score dash was a five-pixel rectangle at safe bottom.
   const rectangles = [];
   const context = new Proxy({ fillRect: (...args) => rectangles.push(args), measureText: text => ({ width: measure(text, 100) }),
-    createLinearGradient: () => ({ addColorStop() {} }) }, {
+    createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }) }, {
     get(target, key) { return key in target ? target[key] : () => {}; },
     set(target, key, value) { target[key] = value; return true; }
   });
@@ -162,8 +162,24 @@ const path = require('node:path');
     mounted.drawFrame(mounted.duration * .7);
     assert.ok(!rectangles.some(([x, y, w, h]) => h === 5), 'no persistent corner score mark');
     rectangles.length = 0;
+    // A drawn shot is a model's own picture: we put no words of ours into it (test_motion_screenshot.cjs mounts one with its pictures).
+    if (kind === 'drawn') { assert.ok(!mounted.layout(0).some(b => b.kind === 'text')); continue; }
     assert.ok(mounted.layout(kind === 'shot' ? 1.5 : 0).some(b => b.kind === 'text' && b.text.length), `${kind}/${aspect}/${camera}: frame zero has text`);
   }
+  // A film with its own direction (core/video_direction.py): the engine sets words and pictures and adds nothing of ours; the same shots
+  // without one keep our pattern, accent and rule.
+  const tokens = { '--ds-bg': '#101418', '--ds-text': '#ffffff', '--ds-accent': '#ff8800', '--ds-accent-2': '#ff8800', '--ds-text-dim': '#cccccc' };
+  const painted = async direction => {
+    const strokes = [], words = [], inks = new Set(), set = {};
+    const pen = new Proxy({ stroke: () => strokes.push(1), fillText: text => { words.push(text); inks.add(set.fillStyle); }, measureText: text => ({ width: measure(text, 100) }), createLinearGradient: () => { strokes.push(1); return { addColorStop() {} }; } },
+      { get: (target, key) => key in target ? target[key] : key in set ? set[key] : () => {}, set(_t, key, value) { set[key] = value; return true; } });
+    const page = { ...doc, createElement: () => ({ style: { setProperty() {} }, remove() {}, getContext: () => pen }) };
+    const film = E.mount({ ownerDocument: page, getContext: () => pen }, { ...(direction ? { direction } : {}), beats: [{ kind: 'statement', text: 'One lamp is lit' }, { kind: 'title', text: 'A dark room' }] }, { tokens });
+    await film.ready; film.drawFrame(1); strokes.length = 0; words.length = 0; inks.clear(); film.drawFrame(film.duration * .5 + .15); return { strokes: strokes.length, words: [...words], inks: inks.size };
+  };
+  const [bare, ours] = [await painted({ way: 'free' }), await painted(null)];
+  assert.deepEqual([bare.strokes, bare.inks], [0, 1], 'no pattern, no gradient, one ink'); assert.ok(['A', 'dark', 'room'].every(w => bare.words.includes(w)), 'its words are there together');
+  assert.ok(ours.strokes > 0, 'a film with a look keeps what it had');
   delete global.getComputedStyle;
   const portraitSafe = L.safeArea('9:16');
   assert.equal(portraitSafe.x, 54); assert.ok(Math.abs(portraitSafe.y - 249.6) < 1e-9);
@@ -270,5 +286,26 @@ const path = require('node:path');
       }
     }
   }
+  // The editor's Push in (a share of the frame, 0 to .5) and Hold title (seconds the complete title stays up, 0 to 4) are read.
+  const plain = L.normalizeProject({ bpm: 120, beats: [{ id: 'p', kind: 'title', bars: 2, text: 'Hi', camera: 'push' }] }).beats[0];
+  assert.equal('push' in plain, false); assert.equal('holdTitle' in plain, false, 'an untouched shot is read exactly as before');
+  assert.equal(L.cameraAt('push', 1).scale, 1.075); assert.equal(L.cameraAt('push', 1, 0, 0).scale, 1.075, 'no push in: the old default');
+  assert.equal(L.cameraAt('still', 1).scale, 1); assert.equal(L.cameraAt('pull', 0, 0, .3).scale, 1.075, 'a pull keeps its own move');
+  assert.ok(Math.abs(L.cameraAt('push', 1, 0, .25).scale - 1.25) < 1e-12, 'push in .25 ends a quarter of the frame closer');
+  assert.ok(Math.abs(L.cameraAt('still', 1, 0, .12).scale - 1.12) < 1e-12, 'a Push in on a still shot pushes it');
+  assert.equal(L.cameraAt('still', 0, 0, .3).scale, 1, 'a push starts where the shot starts');
+  assert.ok(L.cameraAt('push', .5, 0, .5).scale < L.cameraAt('push', 1, 0, .5).scale && L.cameraAt('push', 1, 0, .5).scale === 1.5);
+  const set = L.normalizeProject({ bpm: 120, beats: [{ id: 's', kind: 'title', bars: 2, text: 'Hi', camera: 'still', push: .2, hold_title: 1.5 },
+    { id: 'big', kind: 'title', bars: 2, push: 9, hold_title: 99 }, { id: 'zero', kind: 'title', bars: 2, push: 0, hold_title: 0 }] });
+  assert.equal(set.beats[0].push, .2); assert.equal(set.beats[0].holdTitle, 1.5);
+  assert.equal(set.beats[1].push, .5); assert.equal(set.beats[1].holdTitle, 4, 'held to the limits');
+  assert.equal('push' in set.beats[2] || 'holdTitle' in set.beats[2], false);
+  const free = L.titleReveal(set.beats[2], set.bar), held = L.titleReveal(set.beats[0], set.bar);   // a 4 s shot at 120 bpm
+  assert.equal(free.span, 1.5); assert.ok(Math.abs(free.held - 2.12) < 1e-9 && free.met, 'default: the title is up for 2.12 s');
+  assert.ok(held.span === free.span && held.held >= 1.5 && held.met, 'Hold title 1.5 s is already met by the default reveal: unchanged');
+  const tight = L.titleReveal({ start: 0, end: 4, holdTitle: 4 }, 2);
+  assert.equal(tight.span, .05); assert.equal(tight.met, false, 'a hold longer than the shot is reported, never faked');
+  const sixty = L.titleReveal({ start: 0, end: 4, holdTitle: 3 }, 2);
+  assert.ok(Math.abs(sixty.held - 3) < 1e-9 && Math.abs(sixty.span - .62) < 1e-9 && sixty.span < 1.5, 'Hold title 3 s shortens the reveal to leave it');
   console.log(`Motion engine pure checks passed (${boxesChecked} fitted text boxes; all kinds/aspects/cameras/transitions; Pack A rig and scenes; style packs and close shots).`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

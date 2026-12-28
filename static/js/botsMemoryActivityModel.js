@@ -30,10 +30,19 @@ export function memoryState(activity) {
   if (!activity.upkeep) {
     return { kind: 'manual', text: 'Automatic notes are off. Turn on keeping notes tidy to let the bot learn from chats and tidy up each night.' };
   }
+  if (activity.waits_for_key) {
+    return { kind: 'no-model', text: `Tidying up, looking back over past chats, and notes from work that ran by itself wait: only ${activity.waits_for_key}, an API key, could do them, and each time costs money. Pick a model for this bot to start them. Until then the newest are kept: 60 turns in each of 50 chats, and 10 runs.` };
+  }
   if (activity.model_available === false) {
     return { kind: 'no-model', text: 'No model can run in the background, so only expired and repeated notes are handled.' };
   }
   return { kind: 'on', text: '' };
+}
+
+// The same reason on the Memory page (botsSectionMemory.js), from its overview; '' while nothing waits.
+export function waitingLine(overview) {
+  const key = overview?.maintenance?.waits_for_key, { enabled, upkeep } = overview?.settings || {};
+  return key && enabled && upkeep ? memoryState({ memory_enabled: true, upkeep: true, waits_for_key: key }).text : '';
 }
 
 // A report's facts as rows: only what happened, no zero rows.

@@ -1,5 +1,5 @@
 import { ICONS } from './notchIcons.js';
-import { quickActions, upNextTile, nextEvent } from './notchQuiet.js';
+import { quickActions, upNextTile, nextEvent, usageRows, usageRowNode } from './notchQuiet.js';
 
 // The side-edge notch (Kairos Mobile v2 board NotchSide). It is the same shell as
 // the top-centre notch, laid out along the left or right edge: a vertical 44 px
@@ -29,11 +29,13 @@ export function sideCardAt(edge, shell, word, card, viewport) {
     top: clamp(top, 8, Math.max(8, viewport.height - card.height - 8)) };
 }
 
-export function createSideNotch({ shell, bridge, onNewChat = () => bridge.openApp?.('chat') }) {
+export function createSideNotch({ shell, bridge, onNewChat = () => bridge.openApp?.('chat'), v2 = () => false }) {
   const make = (tag, className) => { const node = document.createElement(tag); node.className = className; return node; };
   const newChat = make('button', 'n-ic ns-new'); newChat.type = 'button'; newChat.setAttribute('aria-label', 'New chat'); newChat.innerHTML = ICONS.plus;
   newChat.addEventListener('click', e => { e.stopPropagation(); onNewChat(); });
   const next = make('div', 'ns-next');
+  // The redesign's usage tile (board Dark-side-open): a bar per subscription in place of the reading words.
+  const usage = make('div', 'nq-tile ns-usage'); usage.hidden = true;
   const actions = make('div', 'nq-tile ns-actions'); actions.setAttribute('aria-label', 'Quick actions');
   actions.append(...quickActions(bridge, ['Chat', 'Note', 'Talk', 'Drop'], onNewChat));
   let edge = '', offset = .5;
@@ -47,12 +49,14 @@ export function createSideNotch({ shell, bridge, onNewChat = () => bridge.openAp
   // follows the expand animation frame by frame, so it opens about its own middle.
   if (typeof ResizeObserver === 'function') new ResizeObserver(place).observe(shell);
   return {
-    newChat, next, actions, place,
+    newChat, next, actions, usage, place,
+    // The redesign only: off, the 2.3 notch is unchanged (no tile, no rows).
+    usageRows(providers) { const rows = v2() ? usageRows(providers) : []; usage.replaceChildren(...rows.map(row => usageRowNode(row, true))); usage.hidden = !rows.length; },
     // Called with each configuration: which edge, and how far along it.
     setEdge(value, along) { edge = isSideEdge(value) ? value : ''; offset = along; place(); },
     update(events, now = Date.now()) {
       const event = events && nextEvent(events, now);
-      next.replaceChildren(...(event ? [upNextTile(bridge, event, { prep: false, now })] : []));
+      next.replaceChildren(...(event ? [upNextTile(bridge, event, { prep: false, now, v2: v2() })] : []));
       next.hidden = !event;
     },
   };

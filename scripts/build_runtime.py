@@ -584,6 +584,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Written to a file or a pipe, Windows uses its old code page, which cannot print the voice check's speech symbols.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         sys.exit(main())
     except Exception as e:

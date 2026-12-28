@@ -13,7 +13,7 @@
 // link, setup command or config block (botsMcpPaste.js); and the import from this computer's other AI tools.
 // Secrets are write-only everywhere: a saved header or variable shows as "saved" and is never read back.
 import { api, el, confirmDialog, toast } from './api.js';
-import { Card, Segmented, SwitchRow, Button, PageHeader, loadBotsCss } from './botsUi.js';
+import { Card, Segmented, SwitchRow, Button, IconButton, PageHeader, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
 import { segmented } from './kairosParts.js';
 import { openOutside } from './browserPane.js';
@@ -25,6 +25,9 @@ import { createClaudeConnectors } from './connectorsClaude.js';
 import { createMicrosoftCard } from './microsoftAccounts.js';
 import { accountForm, accountState } from './connectorsAccounts.js';
 import { connectorMark } from './connectorMarks.js';
+import { createBoard } from './connectorsBoard.js';
+import { appsOn } from './chatApps.js';
+import { takeWantedConnector } from './connectorOpen.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
   FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
@@ -79,7 +82,12 @@ export function mount(host, ctx = {}) {
   let custom = null;            // the "Add custom connector" form's draft (connectorsCustom.js), or null
   const openTools = new Set(), toolStates = new Map();   // connectors whose tools are open, and what each has loaded
   const accountForms = new Map();   // connector id -> its open Add account / Rename account form (connectorsAccounts.js)
-  const messaging = ctx.messaging ? createMessaging(ctx.page) : null;
+  // The page as drawn for connected apps (connectorsBoard.js, host feature chat_app_results): null while the feature is off or not
+  // read yet. Its search and Add stand beside the page's title, so a page that takes the title over (a channel's) gives them back.
+  let board = null, boardRead = null, finding = false;
+  const headEnd = el('div', { class: 'conn-head-end', 'data-app-mode': 'bots' });
+  const pageHead = ctx.page && Object.create(ctx.page, { actions: { value: nodes => ctx.page.actions(nodes?.length ? nodes : board ? [headEnd] : []) } });
+  const messaging = ctx.messaging ? createMessaging(pageHead) : null;
   const claudeOwn = createClaudeConnectors(() => draw(true));   // connectors through Claude's own sign-in (connectorsClaude.js)
   // Microsoft 365's app registration and accounts (microsoftAccounts.js), only on the Settings page, not inside a bot.
   const microsoft = ctx.messaging ? createMicrosoftCard() : null;
@@ -127,16 +135,18 @@ export function mount(host, ctx = {}) {
     loading = !inventory.apps.length && !quiet; loadError = ''; appsError = '';
     if (loading) draw();
     try {
+      await (boardRead ||= appsOn().then(on => { if (on && ctx.embedded && !destroyed) startBoard(); }));
       await ensureLegacy();
       // The chat and calendar half reads once, and again only when it changes itself or the page is refreshed; a bots action
       // (quiet) does not re-read it. It never rejects: it keeps its own error for the page to show.
       const legacy = integ && (!quiet || !integLoaded) ? integ.load().then(() => { integLoaded = true; }) : null;
       let apps, mcp;
-      try { [apps, mcp] = await Promise.all([api('/api/bots/connections', { toast: false }), api('/api/bots/mcp', { toast: false })]); }
+      try { [apps, mcp] = await Promise.all([api('/api/bots/connections', { toast: false }), api('/api/bots/mcp', { toast: false }), board?.load()]); }
       finally { await legacy; }
       if (destroyed || mine !== generation) return;
       inventory = apps; servers = mcp.servers || []; limit = mcp.limit || 20;
       noteKeys();
+      openWanted();
     } catch (error) {
       if (destroyed || mine !== generation) return;
       // With the chat and calendar half present, a failure to read the apps must not hide it (the old Integrations page did
@@ -180,7 +190,7 @@ export function mount(host, ctx = {}) {
       }
       await load(true, true);
       const found = inventory.apps.find(a => a.id === service || a.integration_id === service);
-      if (found && ['connected', 'added'].includes(found.state)) { stop(); notice = `${found.label} is connected.`; draw(true); return; }
+      if (found && ['connected', 'added'].includes(found.state)) { stop(); notice = board ? '' : `${found.label} is connected.`; draw(true); return; }   // the board opens its row
       if (signIn && !signIn.pending && signIn.error) { stop(); formError = `Signing in did not finish: ${signIn.error}`; notice = ''; draw(true); return; }
       pollTimer = setTimeout(tick, 3000);
     };
@@ -202,6 +212,7 @@ export function mount(host, ctx = {}) {
         watchFor(result.integration_id || app.id, result.url);
       } else if (result.signed_in) notice = `Already signed in to ${app.label}.`;
       else notice = result.note || `${app.label} was added.`;
+      if (board && result.added) { notice = ''; probes.set(result.added, await api(`/api/bots/mcp/${encodeURIComponent(result.added)}/test`, { method: 'POST', toast: false })); }   // no sign-in: seen to work at once
       await load(true);
     });
   }
@@ -312,6 +323,41 @@ export function mount(host, ctx = {}) {
       imported.picks = new Set(); imported.confirmed = new Set();
       await load(true);
     });
+  }
+
+  // -- the page as drawn for connected apps (connectorsBoard.js) ---------------------------------------------------------
+  function startBoard() {
+    board = createBoard({
+      chip, run, reload: () => load(true), redraw: () => draw(), tools: row => row.apps.forEach(app => toolStates.has(app.id) && loadTools(app.id, toolStates.get(app.id), () => draw(true))), busy: () => !!busy, full: limitBlock, servers: () => servers, waiting: () => waiting,
+      stateLabel: state => STATE_LABEL[state] || state,
+      describe: row => {
+        const words = (row.use && row.app.description === 'An MCP tool server.' ? servers.find(s => s.id === row.app.id)?.url || 'Runs on this computer.' : row.app.description || '').replace(/^https:\/\/([^/]+).*$/, '$1');
+        const n = row.use ? row.use.accounts.length : (row.app.accounts || []).length;
+        return n > 1 ? `${words.replace(/\.$/, '')}, ${n} accounts.` : words;
+      },
+      cancel: () => { stop(); notice = ''; draw(); }, reopen: () => waiting?.url && openOutside(waiting.url),
+      connect: app => primary(app), signIn, signOut, detail: appDetail,
+      account: (server, mode) => openAccount(server, mode, 'board'),
+      form: server => accountForms.get(server.id)?.where === 'board' ? accountForm(accountForms.get(server.id), server, { redraw: () => draw(),
+        onCancel: () => { accountForms.delete(server.id); draw(); }, done: result => accountSaved(server, result) }) : null,
+      more: row => [el('div', { class: 'bots-row-hint', text: usedByLabel(row.app) }), ...servers.filter(s => row.apps.some(app => app.id === s.id)).map(serverRow)],
+    });
+    root.classList.add('is-board');
+    root.closest('.set-page')?.classList.add('has-conn-board');
+    ctx.page?.actions([headEnd]);
+  }
+  // Opened for one app, from a chat's "@" list (connectorOpen.js): its row, or the search when an app is to be added.
+  function openWanted() {
+    const wanted = board && takeWantedConnector();
+    if (!wanted) return;
+    const id = wanted.id ? board.show(inventory, wanted.id) : '';
+    if (!id) finding = true;
+    setTimeout(() => {
+      if (destroyed) return;
+      const node = id ? root.querySelector(`[data-app="${CSS.escape(id)}"]`) : root.querySelector('.bots-conn-search');
+      node?.scrollIntoView({ block: id ? 'center' : 'nearest' });
+      (id ? node?.querySelector('.bots-btn, button') : node)?.focus({ preventScroll: true });
+    }, 60);
   }
 
   // -- drawing: apps ----------------------------------------------------------------------------------------------------
@@ -434,7 +480,7 @@ export function mount(host, ctx = {}) {
   function toggleTools(server) {
     if (openTools.delete(server.id)) { draw(); return; }
     openTools.add(server.id);
-    if (!toolStates.has(server.id)) { toolStates.set(server.id, toolsState()); loadTools(server.id, toolStates.get(server.id), () => draw(true)); }
+    if (!toolStates.has(server.id)) { toolStates.set(server.id, toolsState(() => board?.load().then(() => draw(true)).catch(() => {}))); loadTools(server.id, toolStates.get(server.id), () => draw(true)); }
     draw();
   }
 
@@ -664,12 +710,14 @@ export function mount(host, ctx = {}) {
     const q = view.query.trim().toLowerCase();
     const nodes = [];
     const shown = filterApps(inventory.apps, { query: view.query, category: view.category, view: view.mode });
-    nodes.push(...appSections(shown, inventory.categories).map(s => Card({ label: s.label, children: s.apps.map(appRow) })));
+    const shownIds = new Set(shown.map(app => app.id));
+    if (board) nodes.push(...board.sections(inventory, row => row.apps.some(app => shownIds.has(app.id))));
+    else nodes.push(...appSections(shown, inventory.categories).map(s => Card({ label: s.label, children: s.apps.map(appRow) })));
     // While the apps and servers could not be read, say nothing about them: "none yet" would be false.
     const showServers = appsError ? [] : servers.filter(server => (!q || `${server.name} ${server.url || ''}`.toLowerCase().includes(q))
       && (view.mode === 'connected' ? serverConnected(server) : view.mode === 'not_connected' ? !serverConnected(server) : true));
     const wantServers = ['all', 'mcp'].includes(view.mode) || showServers.length;
-    if (!appsError && wantServers && (showServers.length || (!q && !servers.length))) {
+    if (!board && !appsError && wantServers && (showServers.length || (!q && !servers.length))) {
       const children = showServers.length ? showServers.map(serverRow) : [el('div', { class: 'bots-conn-empty' }, [icon('wrench', { size: 18 }), el('div', {}, [
         el('div', { class: 'bots-row-title', text: 'No tool servers yet' }), el('div', { class: 'bots-row-hint', text: 'Add one, or connect an app above.' })])])];
       if (!editor && !custom && ['all', 'mcp'].includes(view.mode) && !q) {
@@ -707,9 +755,9 @@ export function mount(host, ctx = {}) {
     const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connectors', intro: 'The apps and tool servers your bots, chats and calendars can use. Each bot is given only the ones you choose in its Access settings.' })];
     if (appsError) { const warn = statusBox(`Apps and bot tool servers could not be read: ${appsError}`, 'error'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
     if (ctx.legacy && !integ && legacyError) { const warn = statusBox(legacyError, 'warn'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
-    if (notice) parts.push(statusBox(notice, 'good'));
+    if (notice && !(board && waiting)) parts.push(statusBox(notice, 'good'));
     if (formError && !editor) parts.push(statusBox(formError, 'error'));
-    if (waiting) {
+    if (waiting && !board) {
       const line = statusBox('Waiting for you to finish signing in...');
       // The link stays in case no window appeared.
       if (waiting.url) line.append(' ', el('a', { class: 'mcp-signin-link', href: waiting.url, rel: 'noopener', text: 'Open the sign-in page', onclick: event => { event.preventDefault(); openOutside(waiting.url); } }));
@@ -731,7 +779,15 @@ export function mount(host, ctx = {}) {
     const chips = el('div', { class: 'bots-conn-chips', role: 'group', 'aria-label': 'Filter by category' }, [...new Set(inventory.apps.map(a => a.category))].map(category => el('button', {
       type: 'button', class: 'bots-conn-chip', 'aria-pressed': view.category === category ? 'true' : 'false', text: category,
       onclick: () => { view.category = view.category === category ? '' : category; draw(); } })));
-    parts.push(el('div', { class: 'bots-conn-toolbar' }, [el('div', { class: 'bots-conn-searchrow' }, [el('label', { class: 'bots-conn-searchbox' }, [icon('search', { size: 16 }), search]), addControl]), el('div', { class: 'bots-conn-filterrow' }, [modeBar, chips])]));
+    const finds = !board || finding || view.query || view.category || view.mode !== 'all';
+    if (finds) parts.push(el('div', { class: 'bots-conn-toolbar' }, [el('div', { class: 'bots-conn-searchrow' }, [el('label', { class: 'bots-conn-searchbox' }, [icon('search', { size: 16 }), search]), board ? null : addControl].filter(Boolean)), el('div', { class: 'bots-conn-filterrow' }, [modeBar, chips])]));
+    if (board) {
+      const find = IconButton({ iconName: 'search', label: finds ? 'Close the search' : 'Search connectors', onClick: () => {
+        finding = !finds; if (!finding) Object.assign(view, { query: '', category: '', mode: 'all' });
+        draw(); if (finding) root.querySelector('.bots-conn-search')?.focus(); } });
+      find.setAttribute('aria-expanded', String(!!finds));
+      headEnd.replaceChildren(find, addControl);
+    }
     // An open form sits right under the toolbar, where the Add button put it.
     if (editor) parts.push(editorCard());
     else if (custom) parts.push(customCard(custom, { redraw: () => draw(), onCancel: () => { custom = null; draw(); }, onSaved: customSaved }));

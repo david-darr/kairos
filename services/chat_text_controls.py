@@ -37,7 +37,7 @@ from collections import OrderedDict
 
 from fastapi import HTTPException
 
-from core import mobile_activity, model_catalog, model_discovery, model_endpoints, permissions, text_controls
+from core import accounts, app_spend, mobile_activity, model_catalog, model_discovery, model_endpoints, permissions, text_controls
 from core.auth import SINGLE_USER, auth_manager
 from core.session_manager import session_manager
 from services import chat_controls, chat_live, chat_service
@@ -60,7 +60,7 @@ _ANSWERED_LIMIT = 200
 def owns(session: dict, user: str) -> bool:
     """The chat's own person: its owner, or on a single-user install the one local user (as /respond checks)."""
     owner = session.get("owner_user")
-    return owner == user or (owner is None and (user == SINGLE_USER or auth_manager.is_admin(user)))
+    return accounts.same_person(owner, user) or (owner is None and (user == SINGLE_USER or auth_manager.is_admin(user)))
 
 
 def _fingerprint(text: str) -> str:
@@ -93,6 +93,13 @@ async def handle(session_id: str, user: str, text: str, *, has_extras: bool = Fa
             return cached["result"]
     if chat_live.is_processing(session_id) or chat_service.is_busy(session_id):
         result = _answer_approval(session_id, session, user, text, approval_id, origin)
+    elif (approval_id and origin == "typed" and text_controls.approval_answer(text) is not None
+          and any(request["id"] == approval_id for request in _waiting(session_id))):
+        # No turn runs, and the card is a connected app's own screen asking (core/app_views.py): the same rules, this card only.
+        result = _answer_approval(session_id, session, user, text, approval_id, origin)
+    elif (approval_id and origin == "typed" and text_controls.approval_answer(text) is not None
+          and _answer_expired_card(session_id, user, text, approval_id)):
+        result = _answer_expired_card(session_id, user, text, approval_id, answer=True)
     elif approval_id and text_controls.approval_answer(text) is not None:
         # A "yes" or "no" to a card that is gone (its turn ended): never send it to the model as a new prompt.
         result = {"text_control": {"kind": "approval", "outcome": "gone",
@@ -100,7 +107,8 @@ async def handle(session_id: str, user: str, text: str, *, has_extras: bool = Fa
     else:
         # Anything else is an ordinary message, even if the client still named a card that has gone with its turn
         # (re-review R-L2): it is read like any other, and reaches the model unless it is a header command.
-        result = await _change_header(session_id, session, user, text, origin)
+        from core import chat_bot   # a bot answers here with its own approval level: these words are for it
+        result = None if chat_bot.attached(session) else await _change_header(session_id, session, user, text, origin)
     if key and result is not None:
         _answered[key] = {"fingerprint": fingerprint, "result": result}
         while len(_answered) > _ANSWERED_LIMIT:
@@ -110,8 +118,32 @@ async def handle(session_id: str, user: str, text: str, *, has_extras: bool = Fa
 
 # -- approvals ----------------------------------------------------------------------------------------------
 
+def _answer_expired_card(session_id: str, user: str, text: str, approval_id: str, answer: bool = False):
+    """A "yes" or "no" naming one expired card of this chat (card_typed_keep, services/chat_card_inbox.py). Without
+    `answer`, only says whether that card is waiting for this person; with it, answers that card and nothing else."""
+    from services import chat_card_inbox, task_park
+    from core import host_features
+    if not host_features.enabled("card_typed_keep"):
+        return None
+    row = chat_card_inbox.get(str(approval_id).removeprefix("expired:"))
+    if (row is None or row.get("session_id") != session_id or row.get("owner") != user
+            or not chat_card_inbox._live(row)):
+        return None
+    if not answer:
+        return True
+    allow = text_controls.approval_answer(text) == "allow"
+    if allow and row.get("only_no"):
+        return _approval("not_an_answer", task_park.TOO_LITTLE)
+    done = chat_card_inbox.answer_in_words(session_id, row["id"], allow, user)
+    if done is None:
+        return _approval("gone", "That approval is no longer waiting, so nothing was run.")
+    title = str(row.get("title") or row.get("tool") or "the request")[:120]
+    line = f"{'Approved' if allow else 'Denied'}: {title}"
+    return _approval("allow" if allow else "deny", line, expired_id=row["id"])
+
+
 def _waiting(session_id: str) -> list[dict]:
-    return [request for request in permissions.pending_for(f"chat:{session_id}") if request.get("kind") == "permission"]
+    return [request for request in permissions.pending_for(f"chat:{session_id}", own=True) if request.get("kind") == "permission"]
 
 
 def _approval(outcome: str, line: str, **extra) -> dict:
@@ -142,6 +174,10 @@ def _answer_approval(session_id: str, session: dict, user: str, text: str, appro
         # The client did not say which card it shows, so a "yes" could land on a card nobody saw (H2).
         raise HTTPException(409, "An approval is waiting. Answer it with its buttons: this app did not say which "
                                  "approval it was showing, so nothing was run.")
+    # The reply's question and one of an app's page stand side by side, each on its own card: the words count for the kind named.
+    own = permissions.own_requests(f"chat:{session_id}")
+    if any(request["id"] == approval_id for request in waiting):
+        waiting = [request for request in waiting if (request["id"] in own) == (approval_id in own)]
     if len(waiting) > 1:
         return _approval("ambiguous", "Two approvals are waiting, so nothing was run. Answer each with its own buttons.")
     request = waiting[0]
@@ -151,6 +187,8 @@ def _answer_approval(session_id: str, session: dict, user: str, text: str, appro
                                   "Nothing was run. Read it, then answer it.", waiting_id=request["id"])
     behavior = "allow" if answer == "allow" else "deny"
     choice = next((c for c in request.get("choices") or [] if c.get("behavior") == behavior and c.get("scope") == "once"), None)
+    if choice is None and behavior == "allow" and app_spend.short(request.get("price")):
+        return _approval("not_an_answer", "There is not enough left for this, so nothing was run. Say no, or use the card's buttons.")
     if choice is None:
         return _approval("ambiguous", "This approval cannot be answered in words. Use its buttons.")
     if not permissions.answer(request["id"], choice["id"], user, via="text"):

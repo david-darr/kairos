@@ -31,6 +31,7 @@ function registry() {
   const kairos = set('THIS_KAIROS'), machine = set('NEEDS_MACHINE');
   const sections = [];
   for (const group of context.registry) for (const section of group.sections) {
+    if (section.feature) continue;   // a field-report page shows only while its feature is on, and the demo leaves them off here
     sections.push({ id: section.id, label: section.label, keywords: Array.from(section.keywords || []), admin: !!(group.admin || section.admin || kairos.has(section.id)), machine: machine.has(section.id) });
   }
   return sections;
@@ -238,9 +239,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // The one poll allowed to run behind Settings is app.js refreshAgentBadge() reading /api/agents/inbox: bot notifications
   // depend on it, so it keeps its 30-second beat. The Home refresh and the sidebar poll pause while Settings is open.
   const idleReadsFrom = reads.length, idleWritesFrom = writes.length; await delay(6000);
-  const idle = reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending').length + (writes.length - idleWritesFrom);
+  // The Bots Inbox (botsAttentionHost.js) brings a bot's own notifications the same way, on a 20-second beat, so its two reads may
+  // fall into these six seconds: once each. A second one is a poll that runs too fast, and still fails. (Outdated check, corrected.)
+  const beats = new Set(['/api/bot-attention/inbox', '/api/bot-attention/notifications']);
+  const quiet = reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending' && !beats.delete(r.path));
+  const idle = quiet.length + (writes.length - idleWritesFrom);
   // Named in the message (2026-12-02: this failed now and then with 4 and no clue which poll it was).
-  const idlePaths = [...reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending'), ...writes.slice(idleWritesFrom)].map(r => (r.method || 'GET') + ' ' + r.path);
+  const idlePaths = [...quiet, ...writes.slice(idleWritesFrom)].map(r => (r.method || 'GET') + ' ' + r.path);
   await close();
   // Channels redraws its list every 5 seconds while it is on screen; once Settings is closed nothing should keep asking. Since
   // 2026-12-02 the list is the Messaging card on Connectors, and the old id opens that page.
@@ -307,6 +312,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
       return old(u, o); }; })()`);
   await navigate('home');
   const waiting = `document.querySelector('#rd-flyout:not([hidden]) .rd-item[data-key="notice:channels-1"] .rd-item-main')`;
+  const person = require('./mouse-press.cjs')({ js, win, delay });
   const notice = async (label, picture) => {   // from the sidebar's "need you" card, as a person gets there without opening Bots
     await delay(1200);   // identical reads are shared for a second (api.js): an older answer is over then
     await js("document.dispatchEvent(new Event('visibilitychange'))");   // it reads what waits for the person at once
@@ -317,13 +323,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     await js(`${waiting}.click()`);
     await waitFor("document.querySelectorAll('.bots-attn-read [data-links] button').length === 2");
     if (picture) { await delay(500); await capture('inbox-channels-notice'); }
-    await js(`[...document.querySelectorAll('.bots-attn-read [data-links] button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+    await person.press(`[...document.querySelectorAll('.bots-attn-read [data-links] button')].find(b => b.textContent === ${JSON.stringify(label)})`, label);
   };
   await notice('Open Home', true);
   await waitFor(`document.querySelector('.set-page')?.dataset.page === 'connections' && ${idField} && document.querySelector('.set-body').textContent.includes('Nobody is named')`, 15000);
   await close();
   await notice('Task: Every hour');
   await waitFor("document.activeElement?.dataset.task === 'task-linked'", 15000);
+  await person.framed('the task a link opens');
   const linked = await js("(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()");
   expect(linked, 'the linked task is in view');
   await undelay();

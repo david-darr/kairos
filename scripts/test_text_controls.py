@@ -387,6 +387,34 @@ class Live(LiveBase):
         permissions.answer(request["id"], "reject", "local")
         await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["status"] == "done", "the reply")
 
+    async def test_an_apps_own_screen_that_asks_while_no_turn_runs_is_answered_in_words_too(self):
+        surface = f"chat:{self.session_id}"
+        permissions.open_channel(surface)
+        self.addCleanup(permissions.close_channel, surface)
+
+        async def ask():
+            task = asyncio.create_task(permissions.decide(surface=surface, tool="mcp__made_up__book", arguments={"people": 2}, title="Book"))
+            await self.wait_for(lambda: permissions.pending_for(surface), "the question")
+            return task, permissions.pending_for(surface)[0]["id"]
+        for words, outcome in (("yes", "allow"), ("no", "deny")):
+            task, card = await ask()
+            result = await self.send(words, approval_id=card)
+            self.assertEqual(result.json()["text_control"]["outcome"], outcome)
+            self.assertEqual((await task).behavior, outcome)
+        # Spoken words, or words that name no card or another one, answer nothing.
+        task, card = await ask()
+        for extra in ({"approval_id": card, "origin": "voice"}, {"approval_id": "another"}):
+            await self.send("yes", **extra)
+            self.assertIsNotNone(permissions.pending_request(card), extra)
+        # Anything else is an ordinary message, and the question goes on waiting.
+        self.brain.prompts.clear()
+        result = await self.send("what is it about?", approval_id=card)
+        self.assertNotIn("text_control", result.json())
+        await self.wait_for(lambda: self.brain.prompts[-1:] == ["what is it about?"], "the model's turn")
+        self.assertIsNotNone(permissions.pending_request(card))
+        permissions.answer(card, "reject", "local")
+        self.assertEqual((await task).behavior, "deny")
+
     async def test_yes_with_nothing_waiting_is_an_ordinary_message(self):
         result = await self.send("yes")
         self.assertNotIn("text_control", result.json())
@@ -493,6 +521,28 @@ class SecurityReview(LiveBase):
         self.assertEqual(len(permissions.pending_for(surface)), 2, "neither was answered")
         await self.finish()
         await second
+
+    async def test_a_yes_in_words_goes_to_the_card_named_while_an_app_s_page_asks_too(self):
+        """The reply's question and the page's stand side by side, each on its own card: the words answer the one the person
+        sees, and never the other."""
+        surface = f"chat:{self.session_id}"
+        for named in ("reply", "page"):
+            with self.subTest(named=named):
+                self.brain = AskingBrain(self.session_id)
+                await self.send("List the folder")
+                await self.wait_for(lambda: self.run_state().get("permission"), "the reply's card")
+                page = permissions.OwnChannel(surface)
+                pressed = asyncio.create_task(permissions.decide(surface=surface, tool="Bash", arguments={"command": "pwd"}, title="The page's"),
+                                              context=page.context())
+                cards = {"reply": self.run_state()["permission"]["id"], "page": (await asyncio.wait_for(page.get(), 10))["id"]}
+                result = await self.send("yes", approval_id=cards[named])
+                self.assertEqual(result.json()["text_control"]["outcome"], "allow", result.text)
+                other = "page" if named == "reply" else "reply"
+                self.assertEqual([one["id"] for one in permissions.pending_for(surface, own=True)], [cards[other]], "the other one still asks")
+                self.assertTrue(permissions.answer(cards[other], "reject", "local"))
+                self.assertEqual((await pressed).behavior, "allow" if named == "page" else "deny")
+                page.close()
+                await self.wait_for(lambda: self.run_state().get("status") == "done", "the end of the reply")
 
     # H4 -------------------------------------------------------------------------------------------------------
     def test_h4_casual_words_never_name_a_raise(self):
@@ -949,7 +999,7 @@ class ClientWiring(unittest.TestCase):
         self.assertIn("shownAt", self.prompt)
 
     def test_r_l1_the_offer_is_never_drawn_from_history_and_expires(self):
-        history = self.chat.split("async function openSession", 1)[1][:6000]
+        history = self.chat.split("async function openSession", 1)[1].split("\n}\n", 1)[0]   # the whole function
         self.assertIn("{ live: index === lastControl }", history, "history lines are drawn without the offer")
         self.assertIn("{ live: current, offer: current }", self.chat)
         self.assertIn("control.confirm_seconds", self.chat)

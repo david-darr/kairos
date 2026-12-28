@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
-from core import accounts, file_checkpoints, workspace as workspace_guard
+from core import accounts, file_checkpoints, host_features, workspace as workspace_guard
 from core.constants import DATA_DIR
 from core.auth import SINGLE_USER, auth_manager
 from core.session_manager import session_manager
@@ -28,12 +28,14 @@ MAX_TURNS = 50
 MAX_ENTRIES = 2000
 MAX_SCAN = 4000
 MAX_OUTSIDE = 200
-MAX_CHANGES = 200
+MAX_CHANGES = 1000    # files of one turn, and of a chat: a turn that changes several hundred is counted whole
 MAX_SHELL_BYTES = 8 * TEXT_CAP
 MAX_EVENTS_SCANNED = 4096
 MAX_EVENT_BYTES = 2 * 1024 * 1024
 MAX_METADATA_BYTES = 16 * 1024 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
+ROW_BYTES = 560         # a changed file's row without its lines, kept free for every file of a turn
+REVISION_BYTES = 160    # the two revision ids turn_changes adds to a row
 MAX_FILE_RESPONSE_BYTES = 2 * TEXT_CAP
 MAX_PREVIEW_IMAGE_BYTES = 8 * TEXT_CAP
 PATCH_CAP = 100_000
@@ -41,6 +43,7 @@ MAX_DIFF_LINES = 1200
 MAX_DIFF_PAIR_WORK = 300_000
 MAX_TOUCHED = 200
 MAX_ROOTS = 6
+OPENED = 8  # folders opened in the Workspace card (core/session_manager.OPENED_FOLDERS)
 MAX_SKIPPED = 20_000
 CLIP = ' … '
 HIDDEN = file_checkpoints.SKIP_DIRS | {'.obsidian', '.trash'}
@@ -71,7 +74,7 @@ def owned(session_id: str, user: str) -> dict:
         real_owner = auth_manager.username_for_account(account)
         if user != real_owner and not (user == SINGLE_USER and account == accounts.local_account()):
             raise KeyError('session not found')
-    elif owner != user:
+    elif not accounts.same_person(owner, user):
         raise KeyError('session not found')
     return session
 
@@ -239,7 +242,41 @@ def roots_of(session):
         found.setdefault('folder', pinned)
     elif not found:
         found['vault'] = vault
+    # Folders the person opened in the Workspace card (2.4.0, workspace_repo_actions): the card's view only, never the
+    # chat's own folder. Only the owner can add one (open_folder), and only with machine access, so only then are they roots.
+    if machine and host_features.enabled('workspace_repo_actions'):
+        for folder in (session.get('workspace_opened') or [])[:OPENED]:
+            path = Path(os.path.abspath(str(folder)))
+            if not any(_same(path, known) for known in found.values()):
+                found['o' + hashlib.sha1(os.path.normcase(str(path)).encode()).hexdigest()[:12]] = path
     return list(found.items())
+
+
+def open_folder(session, raw):
+    """Open a folder in this chat's Workspace card: vetted as a chat's own folder is (core/workspace.vet_workspace),
+    then first in the card's list. The chat's tools keep their folder. Returns the folder's root id."""
+    accounts.require_machine_access('Workspace')
+    folder = workspace_guard.vet_workspace(str(raw or ''))
+    if not folder:
+        raise ValueError('Choose a folder that exists and is not a system or private one.')
+    confined_files.private_guard(accounts.effective_account())(Path(folder))
+    kept = [f for f in (session.get('workspace_opened') or []) if not _same(Path(os.path.abspath(str(f))), Path(folder))]
+    session['workspace_opened'] = session_manager.set_workspace_opened(session['id'], [folder, *kept])
+    rid = next((rid for rid, path in roots_of(session) if _same(path, Path(folder))), None)
+    if rid is None:
+        raise ValueError('This folder could not be opened here.')
+    return dict(root=rid, path=folder)
+
+
+def close_folder(session, rid):
+    """Take a folder the person opened off the card's list (the chat's own roots cannot be closed)."""
+    path = dict(roots_of(session)).get(rid)
+    opened = session.get('workspace_opened') or []
+    if path is None or not str(rid).startswith('o'):
+        raise KeyError('root not found')
+    kept = [f for f in opened if not _same(Path(os.path.abspath(str(f))), path)]
+    session['workspace_opened'] = session_manager.set_workspace_opened(session['id'], kept)
+    return dict(closed=rid)
 
 
 @contextmanager
@@ -313,6 +350,21 @@ def _root(session, requested=None):
                               else path.name or str(path),
                               path=path, opened=opened, policy=policy,
                               identity=opened.identity if opened else None)
+
+
+class OtherFolder(ValueError):
+    """The card asked for something in a folder this chat no longer shows under that root id. The routes answer 409."""
+
+
+def same_folder(root, folder, *, required=False):
+    """Refuse a step the card asked for while it showed another folder. A root's id ("folder", "vault") stays when the
+    chat gets another folder, so the card names the real path it last read. It is only compared with the root that was
+    opened, never used to choose one. None (an older page) passes, except where the step cannot be undone (`required`)."""
+    if folder is None:
+        if required:
+            raise OtherFolder('This page did not say which folder it shows, so nothing was done. Reload Kairos and try again.')
+    elif os.path.normcase(folder) != os.path.normcase(str(root.path)):
+        raise OtherFolder('This chat shows another folder now. Nothing was done.')
 
 
 def _public(root):
@@ -588,7 +640,9 @@ def _outside_name(candidate, account):
         return None
 
 
-def changes(session, root_id=None):
+def changes(session, root_id=None, only=None):
+    """This chat's changes in a root. `only`: one turn's id, or "running": the whole answer's room goes to that turn, and
+    the chat's own list of files is left out."""
     sid = session['id']
     with _root(session, root_id) as root:
         events, truncated = _events(sid)
@@ -598,9 +652,15 @@ def changes(session, root_id=None):
         turns, files, outside = [], [], dict.fromkeys(live_outside)
         remaining, count, inspected = MAX_RESPONSE_BYTES, MAX_CHANGES, 0
 
+        waiting = 0     # files of the one turn asked for that still need a row
+
         def append_row(target, row):
             nonlocal remaining, count, truncated
-            size = _size(row) + 1
+            ids = REVISION_BYTES if only else 0
+            size = _size(row) + 1 + ids
+            if only and row.get('patch') and size > remaining - ROW_BYTES * waiting:
+                row = dict(row, patch='', hunks=[], patch_truncated=True)      # the file still counts, without its lines
+                size = _size(row) + 1 + ids
             if size > remaining or not count:
                 truncated = True
                 return False
@@ -615,7 +675,7 @@ def changes(session, root_id=None):
                     outside.setdefault(name, None)
         outside_rows = [dict(name=name, outside=True) for name in sorted(outside)]
         remaining -= _size(outside_rows) + 16_384  # envelope and turn metadata
-        whole = _summary(sid, root, events)
+        whole = _summary(sid, root, events) if not only else {}
         # Reserve the summary before spending the response budget on patches.
         for name, entry in whole.items():
             if entry['live'] and entry['turns'] == 1:
@@ -631,23 +691,33 @@ def changes(session, root_id=None):
             remaining -= _size(row) + 1
             files.append(row)
         # Files this chat wrote here that no checkpoint holds (a folder outside the ones a turn snapshots): named, no lines.
-        for name, status in _touched_in(session, root).items():
+        for name, status in ({} if only else _touched_in(session, root)).items():
             if name not in whole and len(files) < MAX_CHANGES:
                 row = dict(path=name, status=status, added=None, removed=None, binary=False, too_large=False,
                            turns=0, last_changed=None, live=False)
                 remaining -= _size(row) + 1
                 files.append(row)
-        if live:
+        # Every turn the answer covers, also one whose files no longer fit in it: a saved reply finds its own by its time.
+        index = [dict(id=running['id'] if running else None, created=running['created'] if running else None, finished=None,
+                      running=True)] if live else []
+        index += [dict(id=event['id'], created=event['created'], finished=event['finished'], running=False)
+                  for event, info in _history(events, root) if next(_changes_for(info), None)]
+        if live and only in (None, 'running', running['id'] if running else None):
             rows = []
-            for name, observed in live.items():
+            for at, (name, observed) in enumerate(live.items(), 1):
+                waiting = len(live) - at
                 if _visible(root, name) and not append_row(rows, _live_diff(root, name, base, budget, observed)):
                     break
             if rows:
                 turns.append(dict(id=running['id'] if running else None, created=running['created'] if running else None,
                                   finished=None, running=True, files=rows))
         for event, info in _history(events, root):
+            if only and event['id'] != only:
+                continue
             rows = []
-            for change in _changes_for(info):
+            listed = list(_changes_for(info))
+            for at, change in enumerate(listed, 1):
+                waiting = len(listed) - at
                 if not count or remaining < 1024 or inspected >= 2 * MAX_CHANGES:
                     truncated = True
                     break
@@ -662,7 +732,7 @@ def changes(session, root_id=None):
                 turns.append(dict(id=event['id'], created=event['created'], finished=event['finished'],
                                   running=False, files=rows))
         files.sort(key=lambda row: (not row['live'], -(row['last_changed'] or 0), row['path']))
-        return dict(root=_public(root), turns=turns, files=files,
+        return dict(root=_public(root), turns=turns, index=index, files=files,
                     outside=outside_rows,
                     totals=dict(files=len(files), added=sum(r['added'] or 0 for r in files),
                                 removed=sum(r['removed'] or 0 for r in files)),
@@ -734,6 +804,35 @@ def reason(session):
             or next(_edit_targets(session), None) or next(_download_names(session), None)):
         why.append('files')
     return dict(show=bool(why), why=why, made=made)
+
+
+def root_state(session):
+    """Whether this chat's pinned folder is still there (2.4.0 Workspace §2, host feature workspace_reconnect): `ok`,
+    `missing` (it was deleted, renamed or its drive is gone; then `name` is its last folder name, never its path, and
+    `can_reconnect` is true) or `none` (no pinned folder). Nothing is read inside the folder."""
+    pinned = session.get('workspace_dir')
+    if not pinned:
+        return dict(state='none', name=None, can_reconnect=False)
+    accounts.require_machine_access('Workspace')
+    if os.path.isdir(pinned):
+        return dict(state='ok', name=Path(pinned).name or None, can_reconnect=False)
+    return dict(state='missing', name=Path(pinned).name or None, can_reconnect=True)
+
+
+def reconnect(session, raw=None):
+    """Point a chat whose folder is gone at a folder again: the one the person names, vetted as a chat's own folder is
+    (a folder that comes back to its old place needs nothing: the pin never changed, root_state is `ok` again). The same pin the Workspace picker makes (session_manager.set_workspace), so the
+    chat's running app record is forgotten with the old folder. Returns the new root_state. ValueError says why not."""
+    from core.session_manager import session_manager
+    state = root_state(session)
+    if state['state'] != 'missing':
+        raise ValueError('This chat\'s folder is still there.')
+    target = str(raw).strip() if raw else session['workspace_dir']
+    vetted = workspace_guard.vet_workspace(target)
+    if not vetted:
+        raise ValueError('That folder cannot be used.' if raw else 'The folder is still missing. Choose another one.')
+    session_manager.set_workspace(session['id'], vetted)
+    return root_state(session_manager.get_session(session['id']))
 
 
 def describe(session):
@@ -863,20 +962,22 @@ def _line_marks(row):
 
 
 def read_file(session, root_id, name):
+    """One text file. `folder` is the root's real path: an id like "folder" stays when the chat gets another one, so
+    a save names the folder its text was read from (workspace_repo.save_file)."""
     with _root(session, root_id) as root:
         confined_files.components(name)
         if not root.opened:
             raise FileNotFoundError('File not found.')
         with root.opened.file(name, policy=root.policy) as (path, stream, info):
             body = stream.read(TEXT_CAP + 1) if info.st_size <= TEXT_CAP else None
-        out = dict(root=root.id, path=name, name=path.name, size=info.st_size, mtime=str(info.st_mtime_ns),
+        out = dict(root=root.id, folder=str(root.path), path=name, name=path.name, size=info.st_size, mtime=str(info.st_mtime_ns),
                    language=LANGUAGES.get(path.suffix.lower(), 'text'), content='', binary=False, too_large=False)
         if body is None or len(body) > TEXT_CAP:
             return dict(out, too_large=True)
         text = _decode(body)
         if text is None:
             return dict(out, binary=True)
-        out.update(content=text, lines=len(text.splitlines()))
+        out.update(content=text, lines=len(text.splitlines()), base=file_checkpoints.blob_oid(body))
         events, _ = _events(session['id'])
         canonical = _relative(root, path)
         entry = _summary(session['id'], root, events).get(canonical)
@@ -902,6 +1003,106 @@ def read_file(session, root_id, name):
         return out
 
 
+RANGE_LINES = 2000                    # lines in one read of a large file (2.4.0, Chat §2: bounded ranges)
+RANGE_BYTES = 512 * 1024              # and at most this much text
+RANGE_SCAN_BYTES = 64 * 1024 * 1024   # how far into a file a range may start
+
+
+def _range_text(body):
+    """Text for a byte range that may end inside a character: up to three bytes are given back. None for binary."""
+    for cut in range(4):
+        text = _decode(body[:len(body) - cut] if cut else body)
+        if text is not None:
+            return text
+        if b'\0' in body:
+            return None
+    return None
+
+
+def read_range(session, root_id, name, start):
+    """Lines `start` onward of a file too large to read whole (2.4.0, Chat §2, host feature workspace_line_ranges): at
+    most RANGE_LINES lines and RANGE_BYTES of text, read in order and never past RANGE_SCAN_BYTES. `range` says which
+    lines came (`end` is the last one, `more` whether the file goes on, `total` the file's lines when the end is within
+    RANGE_SCAN_BYTES), and `cut`
+    when one line was longer than a whole range and only its start is shown. Read only: a range is never saved back."""
+    if start < 1:
+        raise ValueError('Lines start at 1.')
+    with _root(session, root_id) as root:
+        confined_files.components(name)
+        if not root.opened:
+            raise FileNotFoundError('File not found.')
+        with root.opened.file(name, policy=root.policy) as (path, stream, info):
+            line, kept, scanned, more, cut, binary = 1, bytearray(), 0, False, False, False
+            # Every newline read, and the last byte: the file's line count, so the foot line can say "of N".
+            newlines, last, counted = 0, b'', True
+            while True:
+                chunk = stream.read(64 * 1024)
+                if not chunk:
+                    break
+                if not scanned and b'\0' in chunk[:8000]:   # binary, as git decides it: a NUL near the start
+                    binary = True
+                    break
+                scanned += len(chunk)
+                newlines += chunk.count(b'\n')
+                last = chunk[-1:]
+                at, full = 0, False
+                while at < len(chunk):
+                    newline = chunk.find(b'\n', at)
+                    end = len(chunk) if newline < 0 else newline + 1
+                    if line >= start:
+                        kept += chunk[at:end]
+                    at = end
+                    if newline >= 0:
+                        line += 1
+                        if line - start >= RANGE_LINES:
+                            full = True
+                            break
+                    if len(kept) > RANGE_BYTES:
+                        full = True
+                        break
+                if full:
+                    more = at < len(chunk)
+                    # Only counted from here on, within the same scan limit; past it the total stays unknown.
+                    while True:
+                        tail = stream.read(64 * 1024)
+                        if not tail:
+                            break
+                        more = True
+                        if scanned >= RANGE_SCAN_BYTES:
+                            counted = False
+                            break
+                        scanned += len(tail)
+                        newlines += tail.count(b'\n')
+                        last = tail[-1:]
+                    break
+                if line < start and scanned >= RANGE_SCAN_BYTES:
+                    raise ValueError('These lines are too far into the file to read here.')
+        if binary:
+            return dict(root=root.id, path=name, name=path.name, size=info.st_size, mtime=str(info.st_mtime_ns),
+                        language=LANGUAGES.get(path.suffix.lower(), 'text'), content='', binary=True, too_large=True)
+        if line < start or (line == start and not kept):
+            raise ValueError('The file has fewer lines than that.')
+        if len(kept) > RANGE_BYTES:
+            whole = kept.rfind(b'\n', 0, RANGE_BYTES)
+            if whole >= 0:
+                kept = kept[:whole + 1]
+            else:
+                kept, cut = kept[:RANGE_BYTES], True
+            more = True
+        text = _range_text(bytes(kept))
+        out = dict(root=root.id, path=name, name=path.name, size=info.st_size, mtime=str(info.st_mtime_ns),
+                   language=LANGUAGES.get(path.suffix.lower(), 'text'), content='', binary=False, too_large=True)
+        if text is None:
+            return dict(out, binary=True)
+        if text.endswith('\n'):
+            text = text[:-2] if text.endswith('\r\n') else text[:-1]
+        count = text.count('\n') + 1
+        end_line = start + count - 1
+        total = (newlines + (1 if last and last != b'\n' else 0)) if counted else None
+        return dict(out, content=text, range=dict(start=start, end=end_line, more=more,
+                                                  total=end_line if not more else total), cut=cut)
+
+
 def preview_image(session, root_id, name):
     """Read a website asset from the same confined roots as its HTML source."""
     with _root(session, root_id) as root:
@@ -916,6 +1117,96 @@ def preview_image(session, root_id, name):
             if body is None or len(body) > MAX_PREVIEW_IMAGE_BYTES:
                 raise ValueError('The preview image is too large.')
             return body, media_type
+
+
+def turn_changes(session, root_id, turn_id):
+    """One turn's files (2.4.0, Chat §2, host feature workspace_turn_changes): the turn as changes() shows it, each
+    file with the blob ids it went from and to, so a viewer scoped to this turn can tell a later edit apart. turn_id is
+    the turn's checkpoint id (the `checkpoint` of its workspace_changed packet, or a turn id from changes())."""
+    whole = changes(session, root_id, turn_id)
+    # "running" names the turn in progress, which has no id until its first checkpoint.
+    turn = next((t for t in whole['turns'] if (t['running'] if turn_id == 'running' else t['id'] == turn_id)), None)
+    if turn is None:
+        return dict(root=whole['root'], found=False, turn=None, running=whole['running'])
+    revisions = {}
+    with _root(session, root_id) as root:
+        if turn['running']:
+            live, _, _ = _live(session['id'], root)
+            revisions = {name: dict(after=seen) for name, seen in live.items()}
+        else:
+            events, _ = _events(session['id'])
+            for event, info in _history(events, root):
+                if event['id'] == turn_id:
+                    revisions = {c['path']: dict(before=c['before'], after=c['after']) for c in _changes_for(info)}
+                    break
+        files = [{**row, **revisions.get(row['path'], {})} for row in turn['files']]
+        # What did not fit in the answer is still counted, in its area: the card never says fewer files than changed.
+        listed = {row['path'] for row in files}
+        rest = [dict(path=name) for name in revisions if name not in listed and _visible(root, name)]
+    # The turn's areas (at most six, as changes_since groups them): each file row gets its area's name. Additive.
+    return dict(root=whole['root'], found=True, running=whole['running'],
+                turn=dict(turn, files=files), areas=_areas(files + rest), truncated=bool(rest),
+                totals=dict(files=len(files) + len(rest), added=sum(r.get('added') or 0 for r in files),
+                            removed=sum(r.get('removed') or 0 for r in files)))
+
+
+MAX_AREAS = 6
+NO_TURNS = 'none'   # the cursor of a chat with no finished turn that changed a file here
+
+
+def _areas(files):
+    """At most MAX_AREAS areas for a list of changed files: the folders at the top of the root with the most changed
+    files, then "other" for the rest. A file at the top of the root is in ".". Each file row gets its area's name."""
+    groups = {}
+    for row in files:
+        head, _, rest = row['path'].partition('/')
+        groups.setdefault(head if rest else '.', []).append(row)
+    ranked = sorted(groups, key=lambda name: (-len(groups[name]), name))
+    kept = ranked if len(ranked) <= MAX_AREAS else ranked[:MAX_AREAS - 1]
+    areas = []
+    for name in kept + (['other'] if len(kept) < len(ranked) else []):
+        rows = groups[name] if name in kept else [row for other in ranked[len(kept):] for row in groups[other]]
+        for row in rows:
+            row['area'] = name
+        areas.append(dict(area=name, files=len(rows), added=sum(r.get('added') or 0 for r in rows),
+                          removed=sum(r.get('removed') or 0 for r in rows), live=any(r.get('live') for r in rows)))
+    return areas
+
+
+def changes_since(session, root_id, cursor):
+    """What changed in this root since `cursor` (2.4.0, Token §3, host feature workspace_changes_cursor): the files of
+    the turns that finished after it and of the turn now running, each once with its newest numbers and no patch, in at
+    most six areas, and the cursor to ask with next time. A cursor is the id of the newest finished turn the asker has
+    seen ("none" before any). One this chat's history no longer holds (trimmed, another root) answers reset=True with
+    everything, so the asker drops what it had; nothing is guessed. An unchanged chat answers without reading a diff."""
+    cursor = (cursor or '').strip() or NO_TURNS
+    sid = session['id']
+    with _root(session, root_id) as root:
+        events, _ = _events(sid)
+        newest = next((event['id'] for event, _ in _history(events, root)), NO_TURNS)
+        live, _, _ = _live(sid, root)
+        if newest == cursor and not live:
+            return dict(root=_public(root), cursor=newest, since=cursor, reset=False, running=_processing(sid),
+                        files=[], areas=[], totals=dict(files=0, added=0, removed=0), truncated=False)
+    whole = changes(session, root_id)
+    finished = [turn for turn in whole['turns'] if not turn['running']]
+    newest = finished[0]['id'] if finished else NO_TURNS
+    known = cursor == NO_TURNS or any(turn['id'] == cursor for turn in finished)
+    files = {}
+    for turn in whole['turns']:   # the running turn first, then newest to oldest
+        if known and not turn['running'] and turn['id'] == cursor:
+            break
+        for row in turn['files']:
+            files.setdefault(row['path'], dict(
+                {key: row.get(key) for key in ('path', 'status', 'added', 'removed', 'binary', 'too_large')},
+                turn=turn['id'], live=bool(turn['running']),
+                **{flag: True for flag in ('via_shell', 'uncertain') if row.get(flag)}))
+    rows = sorted(files.values(), key=lambda row: (not row['live'], row['path']))
+    return dict(root=whole['root'], cursor=newest, since=cursor, reset=not known, running=whole['running'],
+                files=rows, areas=_areas(rows),
+                totals=dict(files=len(rows), added=sum(r['added'] or 0 for r in rows),
+                            removed=sum(r['removed'] or 0 for r in rows)),
+                truncated=whole['truncated'])
 
 
 def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=None):
@@ -993,8 +1284,15 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=N
                         note['outside'][name] = None
             # Kept on the chat: the workspace's roots follow the files it wrote, wherever they are (roots_of).
             session_manager.add_workspace_files(session_id, whole)
-            return dict(type='workspace_changed', sessionId=session_id, turnId=turn_id,
-                        paths=[dict(root=root.id, path=name) for name in inside], outside=list(outside))
+            packet = dict(type='workspace_changed', sessionId=session_id, turnId=turn_id,
+                          paths=[dict(root=root.id, path=name) for name in inside], outside=list(outside))
+            from core import host_features
+            if host_features.enabled('workspace_turn_changes'):
+                # Additive (2.4.0, Chat §2): the turn's checkpoint (turn_changes) and each file's blob id as written.
+                packet['checkpoint'] = checkpoint_id
+                for row in packet['paths']:
+                    row['revision'] = inside[row['path']]
+            return packet
     except (OSError, ValueError, KeyError):
         return None
     except Exception:

@@ -35,12 +35,18 @@ kairos-mascot {
 kairos-mascot > svg { width: 100%; height: 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
+  kairos-mascot .ajar[data-state=walk] .aj-hop { animation: kip-stride .5s infinite; transform-origin: 70px 100px; }
+  kairos-mascot .ajar[data-state=walk] .aj-left { animation: kip-step .5s infinite; }
+  kairos-mascot .ajar[data-state=walk] .aj-right { animation: kip-step .5s -.25s infinite; }
+  kairos-mascot .ajar[data-state=walk] .aj-pt { animation: aj-bob .25s ease-in-out infinite alternate; }
+  @keyframes kip-step { 0%,100% { transform: translateX(-6px); } 25% { transform: translateY(-8px); } 50% { transform: translateX(6px); } }
+  @keyframes kip-stride { 0%,100% { transform: rotate(-3deg); } 25%,75% { transform: translateY(-5px); } 50% { transform: rotate(3deg); } }
   /* 2026-11-23 motion exception: the pose, blink, hop and loop timings below (raw seconds and ease keywords) are Kip's own, matched to his idle drawing; the app tokens do not apply. */
   kairos-mascot .ajar .aj-pt { transition: transform .35s ease, opacity .35s; }
   kairos-mascot .ajar .aj-tilt { transition: transform .35s ease; }
   kairos-mascot .ajar .aj-eyes { transition: transform .3s ease; }
   kairos-mascot .ajar:is([data-state=listening], [data-state=speaking]) :is(.aj-pt, .aj-eye, .aj-mouth, .aj-voice) { transition: transform .12s ease-out, opacity .12s; }
-  kairos-mascot.kip-swap > svg { animation: kip-swap .28s ease-out; } /* Kip's own swap, unchanged (2026-11-23) */
+  kairos-mascot.kip-swap > :is(svg, .kip-layers) { animation: kip-swap .28s ease-out; } /* Kip's own swap, unchanged (2026-11-23) */
   kairos-mascot .ajar .aj-breathe { animation: aj-breathe 3.8s ease-in-out infinite alternate; }
   kairos-mascot .ajar[data-state=idle] .aj-eye { animation: aj-blink 4.6s infinite; }
   kairos-mascot .ajar[data-state=idle] .aj-eyes { animation: aj-glance 9s infinite; }
@@ -60,6 +66,18 @@ kairos-mascot > svg { width: 100%; height: 100%; }
   kairos-mascot .ajar[data-state=error] .aj-tilt { animation: aj-shake 3s ease-in-out infinite; }
   kairos-mascot .ajar[data-state=sleeping] .aj-breathe { animation: aj-breathe-slow 5s ease-in-out infinite alternate; }
   kairos-mascot .ajar[data-state=sleeping] .aj-z text { animation: aj-z 3.6s ease-in infinite; }
+  /* Drawn in layers (mascot.js layeredMarkup, 2026-12-18): the breathe, and the idle blink, glance and bob, move the
+     HTML wrappers, so the compositor runs them; the same keyframes and timings as above, in the 140 box's units
+     (100cqmin is the box; the SVG fits it centred). Inside the SVG these four stop. */
+  kairos-mascot .kip-layers .ajar[data-state] .aj-breathe { animation: none; }
+  kairos-mascot .kip-layers .ajar[data-state=idle] :is(.aj-eye, .aj-eyes, .aj-pt) { animation: none; }
+  kairos-mascot .kip-layers .kip-breathe { animation: aj-breathe 3.8s ease-in-out infinite alternate; transform-origin: 50% calc(50% + 52 * 100cqmin / 140); }
+  kairos-mascot .kip-layers[data-state=sleeping] .kip-breathe { animation: aj-breathe-slow 5s ease-in-out infinite alternate; }
+  kairos-mascot .kip-layers[data-state=idle] .kip-blink { animation: aj-blink 4.6s infinite; transform-origin: 50% calc(50% + var(--kip-eye-mid) * 100cqmin / 140); }
+  kairos-mascot .kip-layers[data-state=idle] .kip-glance { animation: kip-glance 9s infinite; }
+  kairos-mascot .kip-layers[data-state=idle] .kip-bob { animation: kip-bob 3s ease-in-out infinite alternate; }
+  @keyframes kip-glance { 0%, 55%, 100% { transform: translate(0, 0); } 60%, 75% { transform: translate(calc(4 * 100cqmin / 140), calc(-1 * 100cqmin / 140)); } 80%, 90% { transform: translate(calc(-2 * 100cqmin / 140), 0); } }
+  @keyframes kip-bob { from { transform: translateY(0); } to { transform: translateY(calc(-3 * 100cqmin / 140)); } }
   kairos-mascot .ajar[data-state=sleeping] .aj-z text + text { animation-delay: 1.8s; }
   /* The notch's two poses: the lid breathes open over the drop zone; the carried point sways behind. */
   kairos-mascot .ajar .aj-orbit { transition: transform .3s ease; }
@@ -75,6 +93,8 @@ kairos-mascot .ajar[data-finish=pixel] .aj-tilt { animation: none !important; }
 }
 /* Off screen, in a hidden window, or held still by its host: no movement. */
 kairos-mascot[data-offscreen] *, :root[data-page-hidden] kairos-mascot * { animation-play-state: paused !important; }
+/* Held by Kip's quiet clock (kipClock.js), which sets the time these stand at. */
+kairos-mascot [data-kip-held] { animation-play-state: paused !important; will-change: transform; } /* still a moving layer: not drawn anew at each step */
 kairos-mascot[still] * { animation: none !important; transition: none !important; }
 
 @keyframes kip-swap { from { opacity: 0; } to { opacity: 1; } }
@@ -132,7 +152,7 @@ kairos-mascot[still] * { animation: none !important; transition: none !important
    reads Show Kip in the same spot, so the card keeps its layout. */
 .kip-switch { cursor: pointer; }
 .kip-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-.rd-kip-switch { display: flex; justify-content: center; min-height: 44px; padding: 0; border: 0; background: transparent; color: inherit; }
+.rd-kip-switch { display: flex; justify-content: center; min-height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: inherit; }
 .kip-show-chip { display: none; }
 :root[data-mascot="off"] .kip-show-chip { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; box-sizing: border-box; border: 1px dashed var(--border-strong);
   border-radius: 999px; background: var(--bg-panel-solid); color: var(--text-dim); font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; }
@@ -142,13 +162,13 @@ kairos-mascot[still] * { animation: none !important; transition: none !important
 /* The Kip style choices: the same four previews in Appearance, the Home popover and the phone sheet. */
 .kip-choices { display: grid; grid-template-columns: repeat(4, 80px); gap: 8px; }
 .kip-choice { display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 44px; padding: 8px 4px; box-sizing: border-box; border: 1px solid var(--border);
-  border-radius: 14px; background: transparent; color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.1; cursor: pointer; }
+  border-radius: var(--k-r); background: transparent; color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.1; cursor: pointer; }
 .kip-choice[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .kip-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .kip-choice-art { display: grid; place-items: center; width: 56px; height: 56px; --m-stage: var(--bg-panel-solid); }
 .kip-choice-hidden { position: relative; width: 44px; height: 44px; box-sizing: border-box; border: 2px dashed var(--border-strong); border-radius: 50%; }
 .kip-choice-hidden::after { content: ''; position: absolute; left: 50%; top: 14%; width: 2px; height: 72%; border-radius: 1px; background: var(--text-faint); transform: rotate(45deg); }
-.kip-menu { position: fixed; z-index: 60; padding: 14px; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-panel-solid); color: var(--text);
+.kip-menu { max-height: calc(100dvh - 16px); box-sizing: border-box; overflow-y: auto; position: fixed; z-index: 60; padding: 14px; border: 1px solid var(--border-strong); border-radius: var(--k-r); background: var(--bg-panel-solid); color: var(--text);
   box-shadow: 0 12px 32px rgba(var(--shade-rgb), .22); max-width: calc(100vw - 16px); box-sizing: border-box; }
 .kip-menu-title { margin: 0 0 10px; font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1; letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); }
 .kip-menu-needs { width: 100%; min-height: 36px; margin-top: 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: transparent; color: var(--accent); font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer; }

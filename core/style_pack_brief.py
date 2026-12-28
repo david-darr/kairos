@@ -175,32 +175,16 @@ def parse_reply(text: str) -> dict:
 
 
 def _endpoint(endpoint_id=None):
-    from core import model_endpoints
-    if endpoint_id:
-        endpoint = model_endpoints.get_endpoint(endpoint_id)
-        if endpoint is None:
-            raise LookupError("No such model connection.")
-        return endpoint
-    for endpoint in model_endpoints.list_endpoints():
-        if endpoint.get("kind") not in ("codex_cli", "antigravity_cli"):
-            return model_endpoints.get_endpoint(endpoint["id"]) or endpoint
-    raise LookupError("Turning a brief into a pack needs a model connection. Add one in Settings > Models and voice > Models and connections, or duplicate a pack and edit it.")
+    """The person's pick, else their first connection that answers a plain request (core/task_models.py, R4)."""
+    from core import task_models
+    return task_models.require("text", endpoint_id, "Turning a brief into a pack needs a model connection. Add one in "
+                               "Settings > Models and voice > Models and connections, or duplicate a pack and edit it.")
 
 
 async def ask_model(brief: str, endpoint_id=None) -> str:
     """One plain completion from the account's own model connection, recorded as a side run."""
-    from core import runs
-    from services.chat_service import _build_brain
-    endpoint = _endpoint(endpoint_id)
-    brain = _build_brain(endpoint, session_id=None, is_admin=False)
-    try:
-        await brain.connect()
-        return await runs.side_call(brain, SYSTEM + "\n\nThe brief:\n" + brief, "style_pack_brief", endpoint=endpoint)
-    finally:
-        try:
-            await brain.disconnect()
-        except Exception:
-            pass
+    from core import one_answer
+    return await one_answer.ask(_endpoint(endpoint_id), SYSTEM + "\n\nThe brief:\n" + brief, "style_pack_brief")
 
 
 async def draft_full(brief: str, endpoint_id=None, ask=None) -> dict:

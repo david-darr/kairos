@@ -40,7 +40,7 @@
 .kairos-redesign[data-view="cookbook"] .view-constrained > div > .meta:first-child { font-size: 14px; }
 
 /* Model rows: installed / downloaded / running. */
-.kairos-redesign[data-view="cookbook"] .card { border-radius: 18px; }
+.kairos-redesign[data-view="cookbook"] .card { border-radius: var(--k-r); }
 .kairos-redesign[data-view="cookbook"] .card .title { font-size: 14.5px !important; font-weight: 500; color: var(--rd-ink); }
 .kairos-redesign[data-view="cookbook"] .card .meta { color: var(--rd-ink-dim); font-size: 12.5px; }
 .kairos-redesign[data-view="cookbook"] .card-row { flex-wrap: wrap; gap: 12px; }
@@ -57,7 +57,7 @@
 
 /* Empty and unreachable states. */
 .kairos-redesign[data-view="cookbook"] .empty-state {
-  background-color: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: 18px; padding: 24px 20px; color: var(--rd-ink-dim);
+  background-color: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--k-r); padding: 24px 20px; color: var(--rd-ink-dim);
 }
 .kairos-redesign[data-view="cookbook"] .coming-soon {
   align-items: flex-start; text-align: left; padding: 22px 24px; border-radius: var(--rd-radius-card);
@@ -81,7 +81,7 @@
 .kairos-redesign .model-setup > .sub { color: var(--rd-ink-dim); font-size: 14px; }
 .kairos-redesign .model-setup-cards { gap: 12px; }
 .kairos-redesign .model-setup-choice {
-  padding: 16px 18px; gap: 8px; border-radius: 16px; background: var(--rd-surface-solid);
+  padding: 16px 18px; gap: 8px; border-radius: var(--k-r); background: var(--rd-surface-solid);
   border: 1px solid var(--rd-line); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .04);
 }
 .kairos-redesign .model-setup-choice h3 { font-size: 16px; font-weight: 500; color: var(--rd-ink); }
@@ -106,11 +106,11 @@
 .kairos-redesign .model-setup-words summary:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: 6px; }
 .kairos-redesign .model-setup-words h4 { font-size: 13px; font-weight: 500; color: var(--rd-ink); }
 .kairos-redesign .model-setup-error {
-  padding: 8px 12px; border-radius: 10px; background: var(--rdc-error-fill); color: var(--danger) !important;
+  padding: 8px 12px; border-radius: var(--k-r); background: var(--rdc-error-fill); color: var(--danger) !important;
 }
-.kairos-redesign .model-setup-progress { padding: 10px 12px; border-radius: 12px; background: var(--rd-ground); color: var(--rd-ink); }
+.kairos-redesign .model-setup-progress { padding: 10px 12px; border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink); }
 .kairos-redesign .model-setup-empty {
-  padding: 16px 18px; border-radius: 16px; background-color: var(--rd-surface); border-color: var(--rd-line); box-shadow: var(--rd-shadow);
+  padding: 16px 18px; border-radius: var(--k-r); background-color: var(--rd-surface); border-color: var(--rd-line); box-shadow: var(--rd-shadow);
 }
 @media (max-width: 768px) {
   .kairos-redesign .model-setup .btn, .kairos-redesign .model-setup-screen input, .kairos-redesign .model-setup-screen select { min-height: 44px !important; }

@@ -1,3 +1,4 @@
+import { FRAME_SCROLLBARS } from './frameScrollbars.js';
 import { el, api } from './api.js';
 import { DOMPurify, marked, hljs } from './vendor/chat-vendor.js';
 import { renderPDF } from './pdfViewer.js';
@@ -415,7 +416,7 @@ export function renderHTML(content, actions, text, name, controller) {
     control.setAttribute('aria-pressed', String(value === width)); controls.append(control);
   }
   const safe = DOMPurify.sanitize(text, { WHOLE_DOCUMENT: true, FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'base', 'meta', 'link', 'a'], FORBID_ATTR: ['srcset', 'src', 'href', 'poster', 'background'] });
-  frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{margin:24px;font-family:system-ui;color:#202124;background:white}</style>${safe}`;
+  frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>${FRAME_SCROLLBARS}body{margin:24px;font-family:system-ui;color:#202124;background:white}</style>${safe}`;
   frame.onload = () => {
     if (controller.signal.aborted) return;
     const body = frame.contentDocument?.body;

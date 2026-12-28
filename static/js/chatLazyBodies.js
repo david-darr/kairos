@@ -17,9 +17,9 @@ export function drawNow(body) {
   body._drawLater = null; delete body.dataset.deferred;
   draw();
 }
-// Draws the deferred bodies under `scroller`. Returns stop(), to call when the chat is left or rebuilt.
+// Draws what is deferred under `scroller`: replies' bodies, and in a bot's conversation its small Kips. Returns stop(), to call when the chat is left or rebuilt.
 export function drawDeferredBodies(scroller) {
-  const pending = [...scroller.querySelectorAll('.msg-body[data-deferred]')];
+  const pending = [...scroller.querySelectorAll('[data-deferred]')];
   if (!pending.length) return () => {};
   let frame = 0, stopped = false;
   // Replies near the screen go first, but still within each frame's budget: a window tall enough to be near many at once
@@ -33,6 +33,8 @@ export function drawDeferredBodies(scroller) {
   function step() {
     frame = 0;
     if (stopped) return;
+    // Not while the tabs and the page are still on their way (app.js tabFade).
+    if (document.documentElement.classList.contains('tab-fade')) { frame = requestAnimationFrame(step); return; }
     const started = performance.now();
     while ((urgent.length || pending.length) && performance.now() - started < BUDGET_MS) {
       const body = urgent.length ? urgent.shift() : pending.pop();

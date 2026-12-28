@@ -314,6 +314,17 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.deepEqual([settingsWrite.tidy_time, settingsWrite.capture_quiet_minutes, settingsWrite.expected_revision], ['04:15', 12, 0]);
     assert.equal((await json('/api/bots/resource-settings')).body.revision, 1);
 
+    assert.match(await text('#conn-scratch'), /Remember what is said in rooms[\s\S]*Saved, but nothing uses it yet\./, 'a setting nothing reads says so');
+    const clear = await js(`[...document.querySelectorAll('#conn-scratch .bots-conn-key')].filter(row => row.querySelector('input')).map(row => {
+      const words = Math.max(...[...row.querySelectorAll('.bots-conn-main > *')].map(n => n.getBoundingClientRect().right));
+      return [row.dataset.key, Math.round(row.querySelector('input').getBoundingClientRect().left - words)]; })`);
+    assert.ok(clear.length > 2 && clear.every(([, gap]) => gap >= 6), `each key's own words end before its field: ${JSON.stringify(clear)}`);
+    for (const mode of ['night', 'default']) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: '${mode}' }))`); await delay(400);
+      await js(`document.querySelector('[data-act=save-settings]').scrollIntoView({ block: 'end' }); true`); await delay(200);
+      await capture?.(`desktop-bots-keys-rooms-${mode === 'night' ? 'night' : 'parchment'}`);
+    }
+
     // -- Saved logins ---------------------------------------------------------------------------------------------------
     await mount('botsSectionLogins.js');
     await waitFor("!!document.querySelector('#conn-scratch .bots-conn[data-section=logins] [data-act=add]')");

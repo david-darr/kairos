@@ -17,12 +17,24 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await navigate('home'); await delay(700);
 
   // -- The glass panel -------------------------------------------------------------------------------------------
+  // The sidebar is the 2.3 line's, unchanged (David, 2026-12-16: "keep the one from 2.3.0, its perfect and will never change"):
+  // 2.4.0's one 12 px corner stops at the panel, whose corner roles keep the values 2.3 shipped with (redesign-sidebar.css).
   const panel = await js(`(() => { const s = getComputedStyle(document.getElementById('sidebar')), r = document.getElementById('sidebar').getBoundingClientRect();
-    return { radius: s.borderTopLeftRadius, want: getComputedStyle(document.documentElement).getPropertyValue('--rd-r-panel').trim(), blur: s.backdropFilter, left: Math.round(r.left), width: Math.round(r.width), border: s.borderTopWidth }; })()`);
+    return { radius: s.borderTopLeftRadius, want: s.getPropertyValue('--rd-r-panel').trim(), blur: s.backdropFilter, left: Math.round(r.left), width: Math.round(r.width), border: s.borderTopWidth,
+      padding: s.padding, alpha: (s.backgroundColor.match(/[\\d.]+/g) || []).length > 3 || /\\/\\s*0?\\.\\d/.test(s.backgroundColor), bg: s.backgroundColor }; })()`);
   assert.equal(panel.radius, panel.want, 'the sidebar is a rounded panel (--rd-r-panel)');
+  assert.equal(panel.radius, '22px', 'with the 2.3 panel corner, 22 px');
   assert.match(panel.blur, /blur/, 'with a backdrop blur (glass)');
+  assert.ok(panel.alpha, `over a see-through tint, never a solid fill (${panel.bg})`);
+  assert.equal(panel.border, '1px', 'a hairline');
+  assert.equal(panel.padding, '14px 10px', '14 px 10 px inside');
   assert.equal(panel.left, 12, 'floating 12 px in from the window edge');
   assert.equal(panel.width, 232, 'and 232 px wide');
+  // Its rows as 2.3 drew them: 40 px, a 10 px corner, 14.5 px, an 18 px icon 11 px from the label; group names in small capitals.
+  const navLook = await js(`(() => { const b = document.querySelector('#rd-primary .nav-item[data-tab=home]'), s = getComputedStyle(b), svg = b.querySelector('svg').getBoundingClientRect(), g = document.querySelector('#sidebar .nav-group-label'), gs = g && getComputedStyle(g);
+    return { h: Math.round(b.getBoundingClientRect().height), radius: s.borderTopLeftRadius, font: s.fontSize, gap: s.columnGap, pad: s.paddingLeft, icon: Math.round(svg.width),
+      group: gs && [gs.fontSize, gs.textTransform, gs.letterSpacing] }; })()`);
+  assert.deepEqual(navLook, { h: 40, radius: '10px', font: '14.5px', gap: '11px', pad: '12px', icon: 18, group: ['11px', 'uppercase', '1.54px'] }, `the sidebar's rows as in 2.3 (${JSON.stringify(navLook)})`);
   assert.equal(await js("getComputedStyle(document.getElementById('sidebar')).transitionProperty.includes('width') && getComputedStyle(document.getElementById('sidebar')).transitionDuration.split(',')[0].trim()"), '0.41s', 'its width moves on the snappy spring (410 ms)');
   await capture('shell-home-night');
 
@@ -47,7 +59,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     ['menuitemradio', 'forge', 'false', 'FORGE', 'Build, debug and ship', true, true, true]], 'KAIROS and FORGE (an admin; Browse is the desktop app\'s; Bots is not here), each with its mark, purpose, watermark and a check');
   assert.deepEqual(menu.delays, ['0s', '0.035s'], 'rows arrive 35 ms apart');
   assert.ok(menu.props.includes('transform') && menu.duration.includes('0.55s'), 'the menu grows on the bouncy spring (550 ms)');
-  assert.match(menu.filter, /blur/, 'a glass menu'); assert.equal(menu.radius, '24px');
+  assert.match(menu.filter, /blur/, 'a glass menu'); assert.equal(menu.radius, '12px', 'the one corner (2.4.0 visual pass, kairos-theme.css --k-r)');
   assert.equal(menu.focus, 'kairos', 'focus lands on the current row');
   await delay(700); await capture('shell-switcher-night');
   // The marks: Forge's Hex with its flame and sparks, Browse's globe with its meridians, eyes and orbiting moon.
@@ -86,6 +98,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await js("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   await waitFor(closed);
   assert.equal(await js("document.getElementById('app-switcher').getAttribute('aria-expanded')"), 'false', 'an outside click closes it');
+  // The Bots row opens the Bots list over the page it is on, and the list's Home row opens Bots home (David, 2026-12-18).
+  const listHome = async from => {
+    await waitFor("!!document.querySelector('#rd-bots-popout.is-on .bl-home')");
+    assert.equal(await js("document.getElementById('view-content').dataset.view"), from, 'the Bots row opens its list and stays on the page');
+    await js("document.querySelector('#rd-bots-popout .bl-home').click()");
+    await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bb-page .bb-head') && !document.querySelector('#rd-bots-popout')");
+  };
   // Forge from the menu, then back; Bots from its pinned tile shows KAIROS as current.
   await js(shell.pickApp('forge'));
   await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
@@ -93,8 +112,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await capture('shell-forge-night');
   await js(shell.pickApp('kairos'));
   await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
-  await js(shell.enterBots);
-  await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+  await js(shell.enterBots); await listHome('home');
   assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the logo shows KAIROS');
   assert.deepEqual((await js(shell.menuApps)).filter(r => r.checked).map(r => r.mode), ['kairos']);
   await js(shell.pickApp('kairos'));
@@ -189,8 +207,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     return { seen, off }; })()`);
   assert.deepEqual(inner.off, [], 'each rail button\'s content is centred in it: ' + JSON.stringify(inner));
   assert.ok(['#rd-needs', '#rd-all-tabs-btn', '#sidebar .sidebar-user-card', '#sidebar .rd-brand-mk'].every(box => inner.seen.includes(box)), 'Updates, All tabs, Profile and the switcher were measured: ' + JSON.stringify(inner.seen));
-  await js("document.querySelector('#rd-primary .rd-bots-row').click()");
-  await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+  { const from = await js("document.getElementById('view-content').dataset.view");
+    await js("document.querySelector('#rd-primary .rd-bots-row').click()"); await listHome(from); }
   assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'from the rail the row opens Bots home');
   await js(shell.pickApp('kairos'));
   await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
@@ -199,8 +217,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 232) <= 1");
   await delay(600);
   await capture('shell-bots-row-night');
-  await js("document.querySelector('#rd-primary .rd-bots-row').click()");
-  await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+  { const from = await js("document.getElementById('view-content').dataset.view");
+    await js("document.querySelector('#rd-primary .rd-bots-row').click()"); await listHome(from); }
   assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'the row opens Bots home, the same place the pin did');
   await js(shell.pickApp('kairos'));
   await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
@@ -368,14 +386,75 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     return { radius: s.borderTopLeftRadius, blur: s.backdropFilter, props: s.transitionProperty, left: Math.round(r.left), side: Math.round(document.getElementById('sidebar').getBoundingClientRect().right), contentLeft: Math.round(c.left), panelRight: Math.round(r.right),
       width: Math.round(c.width), view: document.documentElement.dataset.view, expanded: document.querySelector('.rd-history-trigger').getAttribute('aria-expanded'),
       switchBefore: getComputedStyle(p.querySelector('.rd-history-switch'), '::before').transform, rowsArrived: p.querySelector('.rd-history-body').classList.contains('is-arriving') }; })()`);
-  assert.equal(hist.radius, (await js("getComputedStyle(document.documentElement).getPropertyValue('--rd-r-panel').trim()"))); assert.match(hist.blur, /blur/); assert.ok(hist.props.includes('transform') && hist.props.includes('left'));
+  assert.equal(hist.radius, '12px', 'the Chats list is a side card with the 12 px corner (David, 2026-12-17), not the sidebar\'s 22 px'); assert.match(hist.blur, /blur/); assert.ok(hist.props.includes('transform') && hist.props.includes('left'));
+  // The 2.3 colours (David, 2026-12-16): the same glass as the sidebar beside it (its tint, blur and hairline) and the floating panel's shadow, never a solid fill.
+  assert.deepEqual(await js("(() => { const p = getComputedStyle(document.getElementById('rd-history')), s = getComputedStyle(document.getElementById('sidebar')); return [p.backgroundColor === s.backgroundColor, p.backdropFilter === s.backdropFilter, p.borderTopColor === s.borderTopColor, p.borderTopWidth, p.boxShadow !== 'none']; })()"),
+    [true, true, true, '1px', true], 'the Chats list has the sidebar\'s glass tint, blur and hairline, and a shadow');
+  assert.deepEqual(await js(`(() => { const probe = document.createElement('i'), root = getComputedStyle(document.documentElement); document.body.append(probe);
+    const colour = value => { probe.style.background = value; return getComputedStyle(probe).backgroundColor; }, want = [colour('var(--rd-raised)'), colour('var(--rd-glass-tint)')]; probe.remove();
+    const p = document.getElementById('rd-history'); return [getComputedStyle(p.querySelector('.rd-history-tab[aria-selected=true]')).backgroundColor === want[0], getComputedStyle(p.querySelector('.rd-history-filters [aria-pressed=true]')).backgroundColor === want[0],
+      getComputedStyle(p.querySelector('.rd-history-searchbox')).backgroundColor === want[1], getComputedStyle(p.querySelector('.rd-history-switch')).backgroundColor === want[1]]; })()`), [true, true, true, true],
+    'what is chosen on it is the raised surface, and its switch and search box the glass tint, as in 2.3');
   assert.equal(hist.left, hist.side + 8, 'beside the sidebar'); assert.equal(hist.view, 'notes', 'it never navigates by itself'); assert.equal(hist.expanded, 'true');
   assert.ok(hist.contentLeft >= hist.panelRight, `the open tab narrows beside the panel instead of being covered (${hist.contentLeft} vs ${hist.panelRight})`);
   assert.ok(hist.width < widthBefore - 300, 'and it is narrower by the panel\'s width');
   assert.equal(await js("getComputedStyle(document.getElementById('content')).transitionDuration"), '0.64s', 'on the sheet spring (640 ms)');
   assert.equal(await js("[...document.querySelectorAll('.rd-history-tab')].map(t => t.textContent).join()"), 'Chats,Projects', 'Chats | Projects');
   assert.ok(await js("document.querySelectorAll('.rd-history-filters button').length === 4 && !!document.querySelector('.rd-history-keep') && !!document.querySelector('.rd-history-search')"), 'filters, Keep open and search are kept');
+  // Its top row (David, 2026-12-16: no "Chats" title): the Chats / Projects switch at the left, then Keep open, New chat and
+  // Close at the right, all on one line; the search box, the filters and the list are under that row.
+  const listHead = () => js(`(() => { const p = document.getElementById('rd-history'), head = p.querySelector('.rd-history-head'), box = n => n.getBoundingClientRect(), mid = n => Math.round(box(n).top + box(n).height / 2),
+    shown = [...head.children].filter(n => n.getClientRects().length), below = n => !n.getClientRects().length || Math.round(box(n).top) >= Math.round(box(head).bottom) - 1;
+    return { order: shown.map(n => n.classList.contains('rd-history-switch') ? 'switch' : n.classList.contains('rd-history-keep') ? 'keep' : n.classList.contains('rd-history-new') ? 'new' : n.getAttribute('aria-label') === 'Close chat history' ? 'close' : n.className),
+      oneRow: new Set(shown.map(mid)).size === 1, leftToRight: shown.every((n, i) => !i || box(n).left >= box(shown[i - 1]).right),
+      switchLeft: Math.round(box(shown[0]).left - box(head).left) <= 4, closeRight: Math.round(box(head).right - box(shown.at(-1)).right) <= 4, fits: head.scrollWidth <= head.clientWidth && box(head).right <= box(p).right,
+      titles: [...p.querySelectorAll('h1, h2, h3, .rd-history-title')].filter(n => n.getClientRects().length).map(n => n.textContent),
+      chatsOutsideSwitch: [...head.querySelectorAll('*')].filter(n => !n.closest('.rd-history-switch') && n.getClientRects().length && /^(Chats|Projects)$/.test(n.textContent.trim())).length,
+      label: p.getAttribute('aria-label'), labelledby: p.getAttribute('aria-labelledby'),
+      under: [p.querySelector('.rd-history-searchbox'), p.querySelector('.rd-history-filters'), p.querySelector('.rd-history-body')].map(below) }; })()`);
+  const headRow = { order: ['switch', 'keep', 'new', 'close'], oneRow: true, leftToRight: true, switchLeft: true, closeRight: true, fits: true, titles: [], chatsOutsideSwitch: 0, label: 'Chats', labelledby: null, under: [true, true, true] };
+  assert.deepEqual(await listHead(), headRow, `the Chats list's top row is the switch, Keep open, New chat and Close, with no title, and the rest is under it (${JSON.stringify(await listHead())})`);
+  await js("document.querySelector('#rd-history .rd-history-tab[data-mode=projects]').click()"); await delay(300);
+  assert.deepEqual(await listHead(), { ...headRow, label: 'Projects' }, `the same row on Projects, still with no title (${JSON.stringify(await listHead())})`);
+  await js("document.querySelector('#rd-history .rd-history-tab[data-mode=chats]').click()"); await delay(500);
   await capture('shell-history-night');
+  // The desktop app (David, 2026-12-16: "all left-side sidebars such as the Chats list are outside the main tab's leftside-curved
+  // container like how it is in 2.3.0"): the sidebar card, then the list's card, then the page's container. The container's left
+  // edge, its rounded corner and the top bar with the window tabs all start after the list, never under or behind it.
+  await js("document.documentElement.classList.add('electron-shell')"); await delay(300);
+  const listOutside = async (id, name) => {
+    for (const [w, h] of [[2000, 1000], [1440, 900]]) {
+      win.setContentSize(w, h); await delay(900);
+      const o = await js(`(() => { const p = document.getElementById('${id}').getBoundingClientRect(), c = document.getElementById('content').getBoundingClientRect(), side = document.getElementById('sidebar').getBoundingClientRect(),
+        head = [...document.querySelectorAll('.wt-bar:not([hidden]), #chat-main > .rd-chat-header')].filter(n => n.getClientRects().length).map(n => Math.round(n.getBoundingClientRect().left)),
+        probe = document.querySelector('.wt-probe')?.getBoundingClientRect();
+        return { sideRight: Math.round(side.right), listLeft: Math.round(p.left), listRight: Math.round(p.right), content: Math.round(c.left), bars: head, frame: probe ? Math.round(probe.left + probe.width) : null }; })()`);
+      assert.equal(o.listLeft, o.sideRight + 8, `${name} ${w}x${h}: the list's card is 8 px past the sidebar card (${JSON.stringify(o)})`);
+      assert.ok(o.content >= o.listRight + 8 && o.bars.every(left => left >= o.listRight + 8) && (o.frame === null || o.frame >= o.listRight + 8),
+        `${name} ${w}x${h}, desktop app: the page's container, its corner and the top bar start past the list, as in 2.3 (${JSON.stringify(o)})`);
+      await capture(`shell-${name}-electron-${w}-night`);
+    }
+  };
+  await listOutside('rd-history', 'history');
+  // The same on a chat (its header is the top bar) and for the Bots popout, which docks with the same class.
+  await press('Escape'); await waitFor("!document.getElementById('rd-history')"); await delay(500);
+  await navigate('chat'); await delay(800);
+  await js("document.querySelector('.rd-history-trigger').click()"); await waitFor("!!document.querySelector('#rd-history.is-on')"); await delay(900);
+  await listOutside('rd-history', 'history-chat');
+  await press('Escape'); await waitFor("!document.getElementById('rd-history')"); await delay(500);
+  await js("import('/static/js/botsPopout.js').then(m => m.openBotsPopout()), true"); await waitFor("!!document.querySelector('#rd-bots-popout.is-on')"); await delay(900);
+  await listOutside('rd-bots-popout', 'bots-popout');
+  await js("import('/static/js/botsPopout.js').then(m => m.closeBotsPopout()), true"); await waitFor("!document.getElementById('rd-bots-popout')"); await delay(600);
+  win.setContentSize(1440, 900); await delay(500);
+  await js("document.documentElement.classList.remove('electron-shell')"); await delay(300);
+  await navigate('notes'); await delay(500);
+  await js("document.querySelector('.rd-history-trigger').click()"); await waitFor("!!document.querySelector('#rd-history.is-on')"); await delay(900);
+  // Under 1000 px the Chats list slides over the page on a dimmed backdrop instead of pushing it over (Chats spec 2026-12-16).
+  win.setContentSize(960, 800); await delay(700);
+  const over = await js("({ margin: getComputedStyle(document.getElementById('content')).marginLeft, dim: getComputedStyle(document.body, '::after').content, open: !!document.querySelector('#rd-history.is-on') })");
+  assert.deepEqual(over, { margin: '0px', dim: '""', open: true }, `Under 1000 px the list is over the page on a dimmed backdrop (${JSON.stringify(over)})`);
+  await capture('shell-history-narrow');
+  win.setContentSize(1440, 900); await delay(700);
   // The collapsed rail: the panel and All tabs follow it to the rail's edge.
   await js("document.getElementById('sidebar-toggle').click()");
   await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 64) <= 1");
@@ -435,10 +514,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.ok(!css('redesign-forge.css').includes('#view-content :not(kairos-mascot, kairos-mascot *, .model-mark, .model-mark *),'), 'redesign-forge.css: Forge is no longer square');
   assert.ok(css('redesign-overlays.css').includes('David reversed the sharp board on 2026-11-16') && css('redesign-forge.css').includes('David reversed the sharp board on 2026-11-16'), 'the reversal is dated in the stylesheets');
 
-  // -- The conversations column turns its chevron and collapses on the snappy spring -------------------------------------------------------------
+  // -- The conversations column collapses on the snappy spring --------------------------------------------------------------------------------------
+  // 2.4.0 visual pass: its toggle button no longer carries a chevron (no small arrows inside buttons), so only the column is timed, and the
+  // chevron must stay gone.
   await navigate('chat'); await delay(500);
-  const col = await js("(() => { const s = getComputedStyle(document.getElementById('chat-sessions')), c = document.querySelector('#chat-history-toggle > svg:last-child'); return [s.transitionProperty.includes('width'), s.transitionDuration.split(',')[0].trim(), c && getComputedStyle(c).transitionDuration]; })()");
-  assert.deepEqual(col, [true, '0.41s', '0.41s'], 'the conversations column and its chevron move on snappy');
+  const col = await js("(() => { const s = getComputedStyle(document.getElementById('chat-sessions')), t = document.getElementById('chat-history-toggle'); return [s.transitionProperty.includes('width'), s.transitionDuration.split(',')[0].trim(), !!t && !t.querySelector(':scope > svg')]; })()");
+  assert.deepEqual(col, [true, '0.41s', true], 'the conversations column moves on snappy, and its toggle has no chevron');
 
   // -- Solid chrome: Settings > Appearance, saved, one attribute ---------------------------------------------------------------------------------------
   await navigate('home'); await delay(400);
@@ -553,7 +634,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await js("document.getElementById('sidebar-toggle').click()"); await delay(900); await capture('shell-rail-parchment');
   await js("document.getElementById('sidebar-toggle').click()"); await delay(700);
   await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')"); await delay(600); await capture('shell-forge-parchment');
-  assert.deepEqual(await js("(() => { const g = s => getComputedStyle(document.querySelector(s)).borderTopLeftRadius; return [g('.forge-hero-composer, .forge-composer')]; })()"), ['22px'], 'Forge\'s composer is rounded (group 22)');
+  assert.deepEqual(await js("(() => { const g = s => getComputedStyle(document.querySelector(s)).borderTopLeftRadius; return [g('.forge-hero-composer, .forge-composer')]; })()"), ['12px'], 'Forge\'s composer has the one corner (2.4.0 visual pass, --k-r)');
   await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))"); await delay(500);
 };

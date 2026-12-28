@@ -1,0 +1,28 @@
+<!doctype html>
+<title>Cards</title>
+<h1>Cards</h1>
+<p><button type="button" id="load">Load cards</button> <button type="button" id="keep" disabled>Keep these cards</button></p>
+<ul id="cards"></ul>
+<p id="pinned"></p>
+<p id="result"></p>
+<script>
+  let cards = ['Apples', 'Pears', 'Plums', 'Quinces'], pinned = [];
+  const at = id => document.getElementById(id);
+  const draw = () => {
+    cards = [...cards.slice(1), cards[0]];
+    at('cards').replaceChildren(...cards.map(name => {
+      const item = document.createElement('li'), pin = document.createElement('button');
+      pin.textContent = `Pin ${name}`;
+      pin.onclick = () => {
+        pinned.push(name);
+        at('pinned').textContent = 'Pinned: ' + pinned.join(', ');
+        if (pinned.length === 2) setTimeout(() => { at('keep').disabled = false; }, 700);
+      };
+      item.append(pin);
+      return item;
+    }));
+  };
+  // The cards come after 1.5 seconds, and then every redraw replaces their buttons.
+  at('load').onclick = () => { at('load').disabled = true; setTimeout(() => { draw(); setInterval(draw, 400); }, 1500); };
+  at('keep').onclick = () => { at('result').textContent = 'Kept: ' + pinned.join(', ') + '.'; };
+</script>

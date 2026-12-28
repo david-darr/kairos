@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StrictBool
 
-from core import model_endpoints
+from core import model_endpoints, older_accounts
 from core.middleware import require_admin, require_user
 from services import bot_avatar_service, bot_record, bot_threads
 from services.agent_service import agent_service
@@ -205,6 +205,11 @@ def _check_endpoint(endpoint_id: Optional[str]) -> None:
         raise HTTPException(status_code=400, detail="endpoint_id must name a model added in Settings")
 
 
+def _items(items: list[dict]) -> list[dict]:
+    """Inbox items for any signed-in user. What only one of them reads is in the Bots Inbox (services/bot_attention.py)."""
+    return [{key: value for key, value in item.items() if key != "for_person"} for item in items]
+
+
 def _owned(agent_id: str) -> list[dict]:
     return [t for t in task_service.list_tasks() if t.get("agent_id") == agent_id]
 
@@ -247,7 +252,26 @@ def _summary(agent: dict, user: str | None = None, prefs: dict | None = None) ->
     return {**agent, "blurb": agent.get("blurb", ""), "soul": agent.get("soul"),
             "instructions": agent.get("soul") or "", "revision": agent.get("revision", 0),
             "status": status, "status_detail": activity["name"] if activity else why_not, "activity": activity,
-            "needs_you": needs_you, "unread_reports": unread_reports, "runs_today": agent_service.runs_today(agent["id"])}
+            "needs_you": needs_you, "unread_reports": unread_reports, "runs_today": agent_service.runs_today(agent["id"]),
+            **_progress(running), **_kips_level(agent)}
+
+
+def _kips_level(agent: dict) -> dict:
+    """The approval level in force for Kip, which is Full until the person picks one for him (core/full_autonomy.py
+    `applies`), whatever his record says. For his own pages; absent for every other bot."""
+    if agent.get("builtin") != "front_desk":
+        return {}
+    from core import bot_policy, full_autonomy
+    policy = bot_policy.effective_policy(agent["id"])
+    return {"approval_in_force": "full" if full_autonomy.applies(agent["id"], policy) else policy.mode}
+
+
+def _progress(running) -> dict:
+    """The Bots briefing's "2 of 3" (services/bots_briefing.py, host feature bots_briefing; absent when off)."""
+    from services import bots_briefing
+    if not bots_briefing.enabled():
+        return {}
+    return {"progress": bots_briefing.progress(running if running and running.get("schedule_kind") == "card" else None)}
 
 
 def _teams(agent_id: str, owner: str) -> list[dict]:
@@ -319,17 +343,37 @@ async def whole_inbox(user: str = Depends(require_user)) -> dict:
     Questions are settled only by their answers, so they always stay."""
     import time
     from core import bot_attention_store
+    from services import bot_room_review
     done = {key for key, pref in bot_attention_store.inbox_preferences(user).items() if pref["done"]}
     cutoff = time.time() - 30 * 86400
     reviews = [t for t in task_service.list_tasks()
                if t.get("agent_id") and t["schedule_kind"] == "card" and t.get("status") == "review"
-               and "review:" + t["id"] not in done and (t.get("updated_at") or t.get("created_at") or 0) >= cutoff]
+               and "review:" + t["id"] not in done
+               and ((t.get("updated_at") or t.get("created_at") or 0) >= cutoff or bot_room_review.card_waits(t))]
     from services.agent_handoff import person_inbox
     items = [i for i in person_inbox() if i["kind"] == "question"
              or ("item:" + i["id"] not in done and (i.get("created_at") or 0) >= cutoff)]
     from services.bot_attention import channel_rows   # Kairos's own word about the person's channels: Home shows it too
     notices = [row for row in channel_rows(user) if row["id"] not in done]
-    return {"items": items, "reviews": reviews, "notices": notices, "count": len(items) + len(reviews) + len(notices)}
+    return {"items": _items(items), "reviews": reviews, "notices": notices, "count": len(items) + len(reviews) + len(notices)}
+
+
+class DraftBody(BaseModel):
+    description: str = Field(max_length=4000)
+    endpoint_id: Optional[str] = Field(default=None, max_length=120)
+
+
+@router.post("/draft")
+async def draft_from_words(body: DraftBody, user: str = Depends(require_user)) -> dict:
+    """The Make page's one sentence (host feature bots_make_page): one model call on the person's own connection,
+    a draft back, nothing made. 404 while the feature is off."""
+    from services import bot_make_draft
+    if not bot_make_draft.enabled():
+        raise HTTPException(404, "This is not available on this Kairos.")
+    try:
+        return await bot_make_draft.draft(body.description, user, body.endpoint_id)
+    except bot_make_draft.Refused as refused:
+        raise HTTPException(refused.status, str(refused))
 
 
 @router.post("/configured")
@@ -518,7 +562,7 @@ async def get_agent(agent_id: str, user: str = Depends(require_user)) -> dict:
     from services.agent_handoff import person_inbox
     agent = _require(agent_id)
     owned = _owned(agent_id)
-    owned_ids = {t["id"] for t in owned}
+    by_id = {t["id"]: t for t in owned}
     return {
         "agent": _summary(agent, user),
         "soul_file": agent_service.read_soul(agent_id),
@@ -527,9 +571,9 @@ async def get_agent(agent_id: str, user: str = Depends(require_user)) -> dict:
         "setup_receipts": agent_service.setup_receipts(agent_id),
         "goals": [t for t in owned if t["schedule_kind"] != "card"],
         "cards": [t for t in owned if t["schedule_kind"] == "card"],
-        "inbox": person_inbox(agent_id),
-        "answered": agent_service.inbox(agent_id, status=None)[:20],
-        "runs": [r for r in task_service.list_runs() if r["task_id"] in owned_ids][:50],
+        "inbox": _items(person_inbox(agent_id)),
+        "answered": _items(agent_service.inbox(agent_id, status=None)[:20]),
+        "runs": [older_accounts.shown_to(user, by_id[r["task_id"]], r) for r in task_service.list_runs() if r["task_id"] in by_id][:50],
         "teams": _teams(agent_id, user),
         "triggers": _triggers(agent_id),
         "avatar_snapshot": bot_avatar_service.snapshot_of(agent),
@@ -546,6 +590,9 @@ async def update_agent(agent_id: str, body: AgentBody, user: str = Depends(requi
         agent = agent_service.update(agent_id, expected_revision=expected, **fields)
     except ValueError as e:
         raise _refused(e)
+    if fields.get("approval_mode"):
+        from core import bot_policy
+        bot_policy.person_chose(agent_id, fields["approval_mode"])
     if "name" in fields or "role" in fields:
         _team_change(agent, user)
     if agent.get("builtin") == "front_desk" and {"endpoint_id", "model_override", "model_effort"} & set(fields):
@@ -697,6 +744,8 @@ async def delete_agent(agent_id: str, user: str = Depends(require_user)) -> dict
     await computer.stop(f"agent:{agent_id}")
     removed = task_service.delete_agent_work(agent_id)
     session_manager.release_agent_chats(agent_id)
+    from services import chat_bot_service
+    chat_bot_service.released(agent_id)   # ordinary chats it answers in: Kairos does from now on, and each says so
     agent_service.delete(agent_id)
     # Its team seats stay, as ordinary teammates under the same name.
     _team_change({"id": agent_id}, user, deleted=True)
@@ -719,11 +768,12 @@ async def start_chat(agent_id: str, user: str = Depends(require_user)) -> dict:
     are now, frozen for this chat."""
     from core.session_manager import session_manager
     agent = _require(agent_id)
+    from core import default_model
     endpoint_id = agent_service.chat_endpoint(agent)
     if endpoint_id is None:
-        raise HTTPException(status_code=400, detail="add a Claude connection in Settings, or pick this agent's model")
+        raise HTTPException(status_code=400, detail=default_model.CONNECT)
     session = session_manager.create_session(f"Chat with {agent['name']}", owner_user=user)
-    session_manager.set_model_endpoint(session["id"], endpoint_id)
+    session_manager.set_model_endpoint(session["id"], endpoint_id, by_default=not agent.get("endpoint_id"))
     # Agents always run in Auto, chats with them included.
     return agent_service.make_agent_chat(session["id"], agent)
 

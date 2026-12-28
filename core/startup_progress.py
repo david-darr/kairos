@@ -9,11 +9,14 @@ said which port to use (APP_PORT), serve_if_needed() opens that port first with 
 - GET /api/health answers 503 {"status": "updating", "phase", "detail", "done", "total", ...}. Anything that
   waits for a 200 (the desktop app, scripts) keeps waiting, and the desktop app shows the progress.
 - GET /api/startup answers 200 with the same, for anything that only wants the progress.
+  "status": "blocked" when a store is held by another program (core/start_stores.py): "detail" says which, and
+  nothing starts until it is free; then it is "updating" again.
 - Every other path answers 503 with a short page that reloads itself, for a browser pointed at Kairos.
 
 stop() closes it when app.py's start-up is done (the end of its lifespan start), and uvicorn opens the same
 port at once. Loopback only; it says nothing but the phase and the counts.
 """
+import html
 import json
 import logging
 import os
@@ -40,6 +43,28 @@ def update(phase: str, detail: str = "", done: int = 0, total: int = 0) -> None:
         _state.update(phase=phase, detail=detail, done=int(done), total=int(total), updated_at=time.time())
 
 
+def block(detail: str) -> None:
+    """Say why Kairos cannot start yet, on the port the desktop app looks at (none was set: only the log says it)."""
+    with _lock:
+        _state.update(status="blocked", phase="blocked", detail=detail, done=0, total=0, updated_at=time.time())
+    port = os.getenv("APP_PORT") or ""
+    if port.isdigit():
+        serve(int(port))
+
+
+def unblock() -> None:
+    with _lock:
+        _state.update(status="updating", phase="starting", detail="Starting Kairos", done=0, total=0, updated_at=time.time())
+
+
+def _page() -> str:
+    state = snapshot()
+    if state["status"] != "blocked":
+        return PAGE
+    return (PAGE.split("<p>", 1)[0] + "<p>Kairos can't start yet</p><p style='white-space:pre-wrap;overflow-wrap:anywhere'>"
+            + html.escape(state["detail"]) + "</p>")
+
+
 def snapshot() -> dict:
     with _lock:
         return dict(_state)
@@ -61,7 +86,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path in ("/api/health", "/api/startup"):
             self._send(200 if path == "/api/startup" else 503, json.dumps(snapshot()).encode(), "application/json")
         else:
-            self._send(503, PAGE.encode(), "text/html; charset=utf-8")
+            self._send(503, _page().encode(), "text/html; charset=utf-8")
 
     do_HEAD = do_GET
 

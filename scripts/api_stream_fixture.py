@@ -108,7 +108,7 @@ async def run_turn(server: FakeServer, state=None, history=None, *, until=None, 
     with patch.object(openai_compatible, "_client", client):
         async with contextlib.aclosing(openai_compatible.turn_events(
                 spec["base_url"], spec["model"], "test-key", history if history is not None else messages(),
-                tools=TOOLS, tool_executor=executor, rounds=rounds, tool_stream=state)) as items:
+                tools=TOOLS, tool_executor=executor, rounds=rounds, tool_stream=state, watched=True)) as items:
             async for item in items:
                 events.append(item)
                 if until and until(item):

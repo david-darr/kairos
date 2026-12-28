@@ -27,6 +27,8 @@ const check = (name, fn) => { fn(); passed.push(name); };
 
   check('the screen-reader name for every state', () => {
     assert.equal(J.labelFor({}), 'Jump to latest');
+    assert.equal(J.noticeText({ review: 1 }), 'Review needed · 1 issue'); assert.equal(J.noticeText({ review: 3 }), 'Review needed · 3 issues');
+    assert.equal(J.noticeText({ review: 0, done: true }), 'Done · View result'); assert.equal(J.noticeText({ review: 0, done: false }), ''); assert.equal(J.noticeText(null), '');
     assert.equal(J.labelFor({ working: true }), 'Jump to latest, working');
     assert.equal(J.labelFor({ streaming: true }), 'Jump to latest, a reply is arriving');
     assert.equal(J.labelFor({ count: 2 }), 'Jump to latest, 2 new replies');

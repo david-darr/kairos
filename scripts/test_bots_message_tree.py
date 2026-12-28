@@ -15,6 +15,7 @@ from pathlib import Path
 _DATA = tempfile.TemporaryDirectory(prefix="kairos-bots-tree-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi import HTTPException  # noqa: E402
@@ -369,7 +370,7 @@ class CompactionTests(BranchCase):
                 return "summary of the selected version"
 
         from unittest.mock import patch
-        with patch.object(service.chat_service, "_build_brain", return_value=Summariser()):
+        with patch.object(service.chat_service, "_words_only", return_value=Summariser()):
             result = await service.chat_service._compact_session(self.sid, keep_tail=2)
         self.assertGreater(result["archived"], 0)
         self.assertNotIn("answer two", seen[0], "the other version was not summarised")

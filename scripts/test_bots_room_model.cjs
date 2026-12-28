@@ -23,6 +23,10 @@ const load = file => import(pathToFileURL(path.join(__dirname, '../static/js', f
   assert.equal(m.anchorAfterLoad({ top: 37, height: 100 }, 200), 137);
   assert.deepEqual(m.roomSendPayload({ text: 'hello', mode: 'chat', send_id: 'receipt123', expected_leaf_id: 'no', attachment_ids: [] }, 't'),
     { text: 'hello', mode: 'text', send_id: 'receipt123', thread_id: 't', reply_to_id: null });
+  assert.deepEqual(m.roomSendPayload({ text: '', send_id: 'receipt123', attachment_ids: ['f1'] }, 't').attachment_ids, ['f1'], 'files go with the message');
+  const files = await load('botsChatAttachments.js'), sent = { id: 'f1', name: 'a.png', url: '/api/bot-rooms/r/files/f1' };
+  assert.equal(files.pictureUrl(undefined, sent), sent.url, "a room's picture loads from the room");
+  assert.equal(files.roomFileUrl({ url: 'https://elsewhere.example/api/bot-rooms/r/files/f1' }), '', 'and from nowhere else');
   const model = m.createRoomModel('r'), s = model.state;
   const snapshot = () => ({ room: { id: 'r', revision: 2, members: members.map(b => ({ ...b, working: true })) },
     page: { thread_id: 't', messages: [], has_more: true }, queue: { items: [] }, goal: { goal: null } });
@@ -49,6 +53,25 @@ const load = file => import(pathToFileURL(path.join(__dirname, '../static/js', f
   frame('room.chunk', { turn_id: 'missing-prefix', thread_id: 't', revision: 8, chunk: 'suffix', bot_id: 'b1' });
   assert.equal(s.live.get('missing-prefix').incomplete, true);
   assert.equal(s.live.get('missing-prefix').text, '', 'a replay gap must never display a suffix as a full reply');
+  // What a member's connected app made: one record per id, whole on each change, beside the words, with the chat it belongs to.
+  assert.ok((await load('botsRoomStream.js')).ROOM_EVENTS.includes('room.app'));
+  const app = (id, state, turn_id = 'apps') => frame('room.app', { turn_id, thread_id: 't', bot_id: 'b1', chat: 'seat', record: { id, state } });
+  assert.equal(app('r1', 'running'), true); app('r2', 'running'); app('r1', 'done');
+  frame('room.chunk', { turn_id: 'apps', thread_id: 't', revision: 1, chunk: 'Made it', bot_id: 'b1' });
+  assert.deepEqual(s.live.get('apps').appResults, [{ id: 'r1', state: 'done' }, { id: 'r2', state: 'running' }]);
+  assert.deepEqual([s.live.get('apps').app_results_chat, s.live.get('apps').text], ['seat', 'Made it']);
+  frame('room.turn', { thread_id: 't', turn_id: 'apps', bot_id: 'b1', status: 'ended' });
+  assert.equal(app('r1', 'done'), false, 'nothing comes back after the turn is over');
+  // Auto asks who should answer: a line in the thread until somebody starts, and never one that stays.
+  assert.equal(frame('room.choosing', { thread_id: 'other', choosing: true }), false);
+  frame('room.choosing', { thread_id: 't', choosing: true }); assert.ok(s.choosing);
+  model.hydrate(snapshot()); assert.ok(s.choosing, 'the read after a send keeps it');
+  frame('room.choosing', { thread_id: 't', choosing: false }); assert.equal(s.choosing, 0);
+  frame('room.choosing', { thread_id: 't', choosing: true }); s.choosing -= 60; model.hydrate(snapshot()); assert.equal(s.choosing, 0, 'a missed end clears itself');
+  frame('room.choosing', { thread_id: 't', choosing: true }); frame('room.turn', { thread_id: 't', status: 'stopped' }); assert.equal(s.choosing, 0);
+  assert.ok((await load('botsRoomStream.js')).ROOM_EVENTS.includes('room.choosing'));
+  const { liveStatus } = await load('botsTranscript.js');
+  assert.match(liveStatus({ choosing: true, status: 'processing', text: '' }).line, /^Choosing who answers/);
   assert.equal(frame('room', { room: { revision: 1 } }), false);
   frame('room.deleted', {}); assert.equal(s.deleted, true);
   assert.deepEqual(m.mergeMessages([{ id: 'x', seq: 3 }, { id: 'y', seq: 2 }], [{ id: 'y', seq: 2, text: 'patched' }, { id: 'a', seq: 1 }]).map(i => i.id), ['a', 'y', 'x']);

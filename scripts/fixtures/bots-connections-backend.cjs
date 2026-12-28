@@ -57,7 +57,7 @@ module.exports = ({ state, now }) => {
     const first = group.find(x => !x.added_account) || v;
     const product = v.connector_name || first.name;
     const account = v.account_label || (v.added_account ? v.name : 'Account 1');
-    return { key: groupKey(v), product, product_id: product.toLowerCase().replace(/[^a-z0-9]+/g, '_'), description: '', mark: product.toLowerCase().replace(/[^a-z0-9]+/g, '_'), color: '', account, accounts: group.length,
+    return { key: groupKey(v), product, product_id: product.toLowerCase().replace(/[^a-z0-9]+/g, '_'), description: '', mark: product.toLowerCase().replace(/[^a-z0-9]+/g, '_'), color: v.color || first.color || '', account, accounts: group.length,
       default: !v.added_account, display: group.length > 1 || v.account_label ? `${product} - ${account}` : v.name };
   }
 
@@ -104,9 +104,9 @@ module.exports = ({ state, now }) => {
     const apps = [];
     for (const server of s.servers) {
       const state_ = !server.enabled ? 'off' : (server.oauth || server.auth === 'oauth') && !server.signedIn ? 'pending' : server.status?.state === 'down' ? 'failed' : server.status?.state === 'working' ? 'connected' : 'pending';
-      apps.push({ id: server.id, kind: 'mcp', label: describe(server).display, connector: describe(server), category: server.category || 'Other', description: 'An MCP tool server.', state: state_, reason: state_ === 'pending' ? 'Sign in to finish setup.' : '',
+      apps.push({ id: server.id, kind: 'mcp', label: describe(server).display, connector: describe(server), category: server.category || 'Other', description: server.description || 'An MCP tool server.', state: state_, reason: state_ === 'pending' ? 'Sign in to finish setup.' : '',
         enabled: server.enabled, auth: server.oauth || server.auth === 'oauth' ? 'oauth' : 'none', multi_account: false, accounts: [{ id: 'server', label: server.name, status: state_ === 'connected' ? 'connected' : 'pending', error: null, default: true, alias: s.aliases[`${server.id}/server`] || '' }],
-        tools: server.status?.tools ?? null, held_tools: 0, used_by: (s.users?.[server.id] || []), limited_for: [], catalog_id: server.catalog_id || null });
+        tools: server.status?.tools ?? null, held_tools: (server.held_tools || []).length, used_by: (s.users?.[server.id] || []), limited_for: [], catalog_id: server.catalog_id || null });
     }
     for (const spec of NATIVE) {
       const app = { ...spec, state: 'available', reason: '', accounts: [], used_by: s.users?.[spec.id] || [], limited_for: [], tools: null };
@@ -124,7 +124,7 @@ module.exports = ({ state, now }) => {
     const needle = String(query.q || '').toLowerCase();
     const shown = apps.filter(a => (!needle || [a.label, a.description, a.category].join(' ').toLowerCase().includes(needle)) && (!query.category || a.category === query.category)
       && (query.mcp_only !== 'true' || a.kind === 'mcp') && (query.connected_only !== 'true' || ['connected', 'expired', 'failed', 'pending', 'off', 'added'].includes(a.state)));
-    return { apps: shown, categories: CATEGORIES, counts: { connected: shown.filter(a => a.state === 'connected').length, total: shown.length }, bots_without_apps: s.botsWithoutApps || [] };
+    return { apps: shown, categories: (state.fieldReports || []).includes('chat_app_results') ? ['Creative', ...CATEGORIES] : CATEGORIES, counts: { connected: shown.filter(a => a.state === 'connected').length, total: shown.length }, bots_without_apps: s.botsWithoutApps || [] };
   }
 
   const maskedKey = (def, value) => ({ id: def.id, group: def.group, label: def.label, hint: def.hint, secret: def.secret, has_value: !!value, updated_at: value ? clock() : null,
@@ -364,6 +364,47 @@ module.exports = ({ state, now }) => {
       delete server.chat_opt_in; s.everywhereWrites = (s.everywhereWrites || 0) + 1;
       return { connector: maskedServer(server) };
     }
+    // The page's plain lines (core/connector_use.py, host feature chat_app_results). A check seeds server.look ('allow' unless it
+    // says ask, some or off), server.change, server.makes (the kinds that cost credits), server.may_cost and server.unsure (what else asks), server.look_uses (what a search may use though it runs), server.counts (Kairos sees that it counts credits), server.marked (the person said so), server.told (that Kairos cannot tell whether it charges was seen), server.credits and server.held_tools.
+    const use = key => {
+      const group = s.servers.filter(v => groupKey(v) === key), usable = group.filter(v => v.enabled && !((v.oauth || v.auth === 'oauth') && !v.signedIn)),
+        plain = group.find(v => !v.added_account) || group[0], first = usable.find(v => v.use_first) || (usable.includes(plain) || !usable.length ? plain : usable[0]);
+      const sorted = [...group].sort((a, b) => (b === first) - (a === first) || !!a.added_account - !!b.added_account);
+      const waits = v => (v.held_tools || []).length > 0;
+      return { key: first.catalog_id ? `catalog:${first.catalog_id}` : key, product: first.connector_name || CATALOG.find(c => c.id === first.catalog_id)?.label || first.name,   // the catalog's name, as core/connector_accounts.describe
+         held: group.reduce((n, v) => n + (v.held_tools || []).length, 0), new_chats: group.some(v => !v.chat_opt_in),
+        look: waits(first) || !first.status ? null : first.look || 'allow', change: waits(first) ? null : first.change || null, makes: waits(first) || !first.makes ? null : { tools: first.makes.length, kinds: first.makes },
+        ...(!waits(first) && first.look_uses ? { look_uses: first.look_uses } : {}), may_cost: !waits(first) && !!first.may_cost, unsure: waits(first) ? 0 : first.unsure || 0, credits: { counts: group.some(v => v.counts || v.marked), on: group.every(v => v.counts || v.marked), fixed: group.every(v => v.counts) },
+        accounts: sorted.map(v => ({ id: v.id, label: describe(v).account, name: v.name, default: !v.added_account, used_first: v === first, enabled: v.enabled, ...(v.credits === undefined ? {} : { credits: { left: v.credits, unit: 'credits' } }) })) };
+    };
+    // What the accounts have left, asked when a row opens: server.balance is what the app would say now.
+    if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/credits$/)) && method === 'POST') {
+      const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));
+      if (!server) throw new Refusal(404, 'No such connector.');
+      s.creditAsks = (s.creditAsks || 0) + 1;
+      for (const v of s.servers) if (groupKey(v) === groupKey(server) && v.balance !== undefined) v.credits = v.balance;
+      return { app: use(groupKey(server)) };
+    }
+    if (route === '/api/mcp-connectors/use' && method === 'GET') return { apps: [...new Set(s.servers.map(groupKey))].map(use) };
+    if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(use|first)$/))) {
+      const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));
+      if (!server) throw new Refusal(404, 'No such connector.');
+      const group = s.servers.filter(v => groupKey(v) === groupKey(server));
+      if (m[2] === 'first' && method === 'POST') { for (const v of group) delete v.use_first; server.use_first = true; if (group.some(v => !v.chat_opt_in)) delete server.chat_opt_in; }
+      else if (method === 'PUT' && ['look', 'new_chats', 'credits'].filter(k => k in body).length === 1) {
+        if ('look' in body) { if (!['allow', 'ask'].includes(body.look)) throw new Refusal(422, 'allow or ask'); for (const v of group) v.look = body.look; }
+        else if ('credits' in body) { if (group.every(v => v.counts)) throw bad('Kairos sees itself that this app counts credits, so it asks every time.'); for (const v of group) v.marked = body.credits; }
+        else if (!body.new_chats) for (const v of group) v.chat_opt_in = true;
+        else delete s.servers.find(v => v.id === use(groupKey(server)).accounts[0].id).chat_opt_in;
+      } else throw bad('Send one of look, new_chats and credits.');
+      return { app: use(groupKey(server)) };
+    }
+    if ((m = route.match(/^\/api\/integrations\/([0-9a-f]{12})\/tools\/accept$/)) && method === 'POST') {
+      const server = s.servers.find(v => v.id === m[1]);
+      if (!server) throw new Refusal(404, 'MCP server not found');
+      server.held_tools = (server.held_tools || []).filter(t => !body.names.includes(t.name));
+      return maskedServer(server);
+    }
     if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(accounts|account)$/))) {
       const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));
       if (!server) throw new Refusal(404, 'No such connector.');
@@ -400,7 +441,11 @@ module.exports = ({ state, now }) => {
           server.modes[name] = mode;
         }
       }
-      return { connector: maskedServer(server), tools: names.map(name => {
+      // As services/connector_page.py `tools` answers (scripts/test_connector_use.py holds the real one to the same fields): the sentence with
+      // its tools until a screen said that it has shown it, and that counts only while there was something to show.
+      const counts = !!(server.counts || server.marked), dark = names.filter(name => /^(create|send)_/.test(name) && server.modes[name] === 'allow');
+      if (m[2] === 'tools' && method === 'PUT' && body.notice_shown && dark.length && !counts) server.told = true;
+      return { connector: maskedServer(server), counts_credits: counts, ...(dark.length && !server.told && !counts ? { notice: "Kairos can't tell whether this app charges for what it does. Allowed runs it without asking.", notice_tools: dark } : {}), tools: names.map(name => {
         const kind = READ.test(name) ? 'read' : 'write';
         return { name, description: `${name.replace(/_/g, ' ')} in ${server.name}.`, kind, default: kind === 'read' ? 'allow' : 'ask', mode: server.modes[name] || (kind === 'read' ? 'allow' : 'ask'), held: false };
       }) };
@@ -409,7 +454,7 @@ module.exports = ({ state, now }) => {
   }
 
   const answer = (route, method, body, query) => {
-    if (!state.botsLive || !(route.startsWith('/api/bots/') || route.startsWith('/api/mcp-connectors/') || /^\/api\/integrations\/[0-9a-f]{12}\/oauth$/.test(route))) return undefined;
+    if (!state.botsLive || !(route.startsWith('/api/bots/') || route.startsWith('/api/mcp-connectors/') || /^\/api\/integrations\/[0-9a-f]{12}\/(oauth|tools\/accept)$/.test(route))) return undefined;
     try { return handle(route, method, body || {}, query || {}); }
     catch (error) { if (error instanceof Refusal) return { _status: error.status, detail: error.message }; throw error; }
   };

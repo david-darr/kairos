@@ -3,6 +3,7 @@
 //   - the label beside the ring: "5h 34% · Week 61%", one window alone, the recorded-tokens line for a model with no quota,
 //     the sign-in note, and never a percent that was not measured
 //   - the popover lists every group (Home's card stops at five), the chat's own flagged
+//   - in a chat on an API or a local model the button is the context meter: a ring where the window is known, else a word
 //   - two sign-ins of one provider (Personal and Work) are two labelled groups, the default first; the ring is the chat's own
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -51,6 +52,21 @@ const check = (name, fn) => { fn(); passed.push(name); };
     const empty = R.rowsFor(models, 'a1', NOW).here;
     assert.equal(R.ringLabel(empty), 'No usage yet');
     assert.equal(R.hasQuota(empty), false);
+  });
+  check('a chat on an API or a local model keeps its way to usage and Chat details: how full it is', () => {
+    const half = R.contextReading({ available: true, used_tokens: 45000, capacity_tokens: 90000, percent: 50 });
+    const open = R.contextReading({ available: true, used_tokens: 4200, capacity_tokens: null, percent: null });
+    for (const [id, name] of [['a1', 'Some API'], ['l1', 'Local Llama']]) {
+      const row = R.rowsFor(models, id, NOW).here, ring = R.meterFor(row, half), word = R.meterFor(row, open);
+      assert.deepEqual([ring.kind, ring.fill], ['context', 0.5], `${name}: half full is half a ring`);
+      assert.ok(ring.name.startsWith(`Model usage. Context 50% used. ${name}`), ring.name);
+      assert.match(ring.title, /^Context: 45,000 of 90,000 tokens/);
+      assert.deepEqual([word.kind, word.name.includes('Context 4.2k tokens')], ['word', true], 'no window known: no ring that reads as empty');
+      assert.deepEqual([R.meterFor(row, R.contextReading(null, true)).kind, R.meterFor(row, R.contextReading(null, true)).name.includes('not reported')], ['word', true]);
+      assert.equal(R.meterFor(row, null).kind, 'none', 'a new chat has nothing to show');
+      assert.equal(R.meterFor(row, half, false).kind, 'none', 'Studio and the bots have no Chat details');
+    }
+    assert.equal(R.meterFor(R.rowsFor(models, 'c1', NOW).here, half).kind, 'limits', 'a plan keeps its two rings');
   });
   check('a model that needs sign-in says so', () => {
     assert.match(R.ringLabel(R.rowsFor(models, 'g1', NOW).here), /Sign in to Antigravity/);

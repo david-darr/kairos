@@ -745,18 +745,18 @@ window.LESSONS=[
     "where": "Settings > Remote Access",
     "steps": [
       "Settings > Remote Access",
-      "Tailscale + login + HTTPS",
-      "Open private URL on phone"
+      "Kairos address or Tailscale",
+      "Open your address on phone"
     ],
-    "tryit": "Check the private address from a phone on your tailnet.",
-    "notes": "The remote listener binds to the Tailscale address, not the public internet. It requires login and serves HTTPS. The phone browser has responsive navigation, chat-history drawers and notifications in the October 14 development snapshot. PWA and push behavior depend on the browser and permission settings. Kairos still runs on the host computer; this is not an independently running native iOS app or offline device-sync system.",
+    "tryit": "Open the address on your phone and sign in.",
+    "notes": "There are two ways, and both serve HTTPS and need your Kairos sign-in. A Kairos address is a web address through Cloudflare: it can be reached from the public internet, admins need two-step sign-in, and Cloudflare can technically read the traffic. Tailscale is a private network between your own devices: that listener binds to the Tailscale address, not the public internet. The phone browser has responsive navigation, chat-history drawers and notifications in the October 14 development snapshot. PWA and push behavior depend on the browser and permission settings. Kairos still runs on the host computer; this is not an independently running native iOS app or offline device-sync system.",
     "image": "mobile",
     "section": "Access",
     "kind": "phone",
     "demo": [
       "Settings > Remote Access",
-      "Tailscale + login + HTTPS",
-      "Open private URL on phone"
+      "Kairos address or Tailscale",
+      "Open your address on phone"
     ]
   },
   {

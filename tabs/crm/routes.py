@@ -99,8 +99,10 @@ async def configure(body: SettingsBody, user: str = Depends(active_user)):
     fields = changed(body)
     if fields.get("endpoint_id"):
         endpoint = next((e for e in tab_api.list_models() if e["id"] == fields["endpoint_id"]), None)
-        if not endpoint or endpoint["kind"] == "codex_cli":
-            raise HTTPException(400, "Select Claude CLI, a local model or an API model for scanning")
+        if not endpoint:
+            raise HTTPException(400, "Choose one of your model connections for scanning")
+        if tab_api.left_out(endpoint["kind"]):
+            raise HTTPException(400, tab_api.left_out(endpoint["kind"]))
     if any(value is None and name not in ("endpoint_id", "model") for name, value in fields.items()):
         raise HTTPException(400, "Settings values cannot be null")
     previous = crm_service.settings(user)
@@ -136,8 +138,8 @@ async def connections(user: str = Depends(active_user)):
     choices = [{"kind": "email", "id": a["id"], "label": a["email"]} for a in tab_api.email_accounts()]
     choices += tab_api.message_connections()
     choices += [{"kind": "document", "id": d["id"], "label": d["title"] + " ? Library"} for d in tab_api.documents()]
-    return {"connections": choices,
-            "models": [e for e in tab_api.list_models() if e["kind"] != "codex_cli"]}
+    models = [{**m, "left_out": tab_api.left_out(m["kind"])} for m in tab_api.list_models()]
+    return {"connections": choices, "models": models}
 
 
 @router.post("/sources")

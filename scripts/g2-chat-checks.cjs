@@ -12,7 +12,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const livePosts = () => writes.filter(w => w.path === '/api/chat/live' && w.method === 'POST');
   const clearToasts = () => js("document.querySelectorAll('.toast').forEach(t => t.remove()); true");
   const plus = label => js(`(() => { document.body.click(); document.querySelector('#overflow-plus-btn').click();
-    const item = [...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.textContent.trim() === ${JSON.stringify(label)});
+    const item = [...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => (b.querySelector(':scope > span')?.textContent || b.textContent).trim() === ${JSON.stringify(label)});
     if (!item) throw Error('No + item ' + ${JSON.stringify(label)}); item.click(); return true; })()`);
   const openChat = async () => { await navigate('chat', { sessionId: 's1' }); await waitFor("!!document.querySelector('#chat-input') && document.querySelectorAll('#chat-messages .msg').length > 0"); };
 
@@ -82,7 +82,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const g = expr => js(`window.__g2.${expr}`);
 
   // ---- 1. + > Attach files: multiple / image / rejected / removal / send once ---------------
-  await plus('Attach files');   // the + item must hand off to the real file input
+  await plus('Files and folders');   // the + item must hand off to the real file input
   await js(`(() => { window.__g2.uploadRule = f => f.name.endsWith('.exe') ? { status: 415, detail: 'That file type is not supported' }
       : f.size > 5e6 ? { status: 413, detail: 'That file is too large' } : {}; return true; })()`);
   const feed = (selector, specs) => js(`(() => { const input = document.querySelector(${JSON.stringify(selector)}); const dt = new DataTransfer();
@@ -100,6 +100,10 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   await waitFor("window.__g2.uploads.length === 4");
   assert.deepEqual(await g("uploads.map(u => [u.name, u.status])"), [['plan.txt', 200], ['dot.png', 200], ['tool.exe', 415], ['huge.pdf', 413]], 'every file is uploaded on its own and judged on its own');
   assert.equal(await js("document.querySelectorAll('.attach-chip').length"), 2, 'only the accepted files become chips');
+  // The files show inside the bar, as cards across its top (David, 2026-12-16): on a desktop, above the prompt's line.
+  const cards = await js("(() => { const bar = document.querySelector('.chat-input-bar'), row = bar.querySelector('.chat-input-staged'), input = document.querySelector('#chat-input').getBoundingClientRect(); if (innerWidth <= 768 || !document.documentElement.classList.contains('kairos-redesign')) return 'skip'; return [...row.querySelectorAll('.attach-chip')].every(c => { const r = c.getBoundingClientRect(); return r.bottom <= input.top + 1 && r.top >= bar.getBoundingClientRect().top; }); })()");
+  assert.ok(cards === true || cards === 'skip', 'the file cards sit inside the bar, above the prompt');
+  await capture('desktop-attachments-staged');
   assert.ok(await js(toast("Couldn't attach tool.exe")) && await js(toast("Couldn't attach huge.pdf")), 'each rejected file says why, by name');
   assert.ok(await js(toast('not supported')) && await js(toast('too large')), 'the server reason reaches the user');
   assert.equal(await js("document.querySelector('#g2-file-input').value"), '', 'the picker is reset so the same file can be chosen again');
@@ -131,7 +135,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   // 2a. Web dialog opens, Escape closes, focus lands inside the dialog. A browser without
   // CaptureController (a phone, Safari, Firefox) gets the upload-only dialog.
   await js("window.__realCaptureController = window.CaptureController; delete window.CaptureController; true");
-  await plus('Capture screen');
+  await plus('Screenshot');
   await waitFor("!!document.querySelector('.screen-capture-dialog')");
   assert.equal(await js("document.querySelector('.screen-capture-dialog').getAttribute('role')"), 'dialog');
   assert.equal(await js("document.activeElement.closest('.screen-capture-dialog') !== null"), true, 'focus moves into the dialog');
@@ -143,7 +147,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   assert.equal(await g('uploads.length'), 0, 'cancelling attaches nothing');
   await js("if (window.__realCaptureController) window.CaptureController = window.__realCaptureController; true");
   // 2b. Upload path attaches; a refusal keeps the dialog open with a message.
-  await plus('Capture screen');
+  await plus('Screenshot');
   await waitFor("!!document.querySelector('.screen-capture-dialog')");
   await js(`(() => { window.__g2.uploadRule = () => ({ status: 415, detail: 'bad image' }); const i = document.querySelector('.screen-capture-file'); const dt = new DataTransfer();
     dt.items.add(new File([new Uint8Array(10)], 'shot.png', { type: 'image/png' })); i.files = dt.files; i.dispatchEvent(new Event('change')); return true; })()`);
@@ -171,7 +175,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
     };
     return true; })()`);
   await js("window.__g2.uploads.length = 0; true");
-  const openPicker = async () => { await plus('Capture screen'); await waitFor("!!document.querySelector('.screen-capture-dialog') && !document.querySelector('.screen-capture-choice[data-action=screen]').disabled"); };
+  const openPicker = async () => { await plus('Screenshot'); await waitFor("!!document.querySelector('.screen-capture-dialog') && !document.querySelector('.screen-capture-choice[data-action=screen]').disabled"); };
   await openPicker();
   await js("window.__g2.display = 'denied'; document.querySelector('.screen-capture-choice[data-action=screen]').click()");
   await waitFor("!document.querySelector('.screen-capture-dialog').hidden && !document.querySelector('.screen-capture-choices').hidden");
@@ -246,20 +250,20 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   // 2d. Desktop-shell path (window.jarvis.screenGrab): success, cancel, failure, malformed data.
   await js(`(() => { const g = window.__g2; g.grab = async () => 'data:image/png;base64,${png}';
     window.jarvis = { screenGrab: { capture: () => g.grab() } }; g.uploads.length = 0; return true; })()`);
-  await plus('Capture screen');
+  await plus('Screenshot');
   await waitFor("window.__g2.uploads.length === 1");
   assert.equal(await g('uploads[0].type'), 'image/png');
   assert.ok(/^Screenshot-\d+\.png$/.test(await g('uploads[0].name')), 'the native grab is attached directly with no dialog');
   assert.equal(await js("!!document.querySelector('.screen-capture-dialog')"), false);
   await js("document.querySelector('.attach-chip button[title=Remove]').click(); window.__g2.grab = async () => null; true");
-  await plus('Capture screen'); await delay(300);
+  await plus('Screenshot'); await delay(300);
   assert.equal(await g('uploads.length'), 1, 'a cancelled native grab attaches nothing');
   await js("window.__g2.grab = async () => { throw new Error('Screen recording permission denied'); }; true");
-  await plus('Capture screen');
+  await plus('Screenshot');
   await waitFor(toast("Couldn't capture screen: Screen recording permission denied"));
   await clearToasts();
   await js("window.__g2.grab = async () => 'data:text/html;base64,PHNjcmlwdD4='; true");
-  await plus('Capture screen');
+  await plus('Screenshot');
   await waitFor(toast('Invalid screenshot data'));
   assert.equal(await g('uploads.length'), 1, 'non-image data is refused before upload');
   await js("delete window.jarvis; true");
@@ -300,7 +304,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   assert.equal(JSON.parse(writes.findLast(w => /\/api\/sessions\/s1\/workspace$/.test(w.path)).body).path, null, 'clearing the pill clears the workspace');
 
   // + > Connectors is a popover since feat/connector-accounts (2026-12-03): a row switches a connector for this chat at once.
-  await plus('Connectors');
+  await plus('Manage connectors');
   await waitFor("document.querySelectorAll('.connectors-popover .connectors-row').length >= 2");
   await js("[...document.querySelectorAll('.connectors-popover .connectors-row')].find(r => r.textContent.includes('Sentry')).click()");
   await delay(300);
@@ -308,14 +312,15 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   assert.ok(integ, 'switching a connector posts this chat\'s integration selection');
   assert.ok(Array.isArray(JSON.parse(integ.body).enabled_integration_ids) || JSON.parse(integ.body).enabled_integration_ids === null, 'a selection or the ordinary default is sent');
 
-  await plus('Browse the web');
+  await plus('Web');
   await waitFor("!!document.querySelector('.browser-pane, .chat-browser-pane, [class*=browser-pane]')");
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
   await delay(200);
   await openChat();
 
-  // Mode: the permission control lives on the composer (Base/Auto).
-  assert.ok(await js("!!document.querySelector('.chat-input-left [aria-label*=ermission], .chat-input-left .permission-control, #permission-control')"), 'the Mode control is on the composer');
+  // Mode: the permission control lives with the composer (Base/Auto); on a desktop, in the row under the bar (2.4.0 prompt bar,
+  // David 2026-12-16: "Under-row, left").
+  assert.ok(await js("!!document.querySelector('.chat-input-left [aria-label*=ermission], .chat-input-left .permission-control, #permission-control, .chat-under-start #chat-permission-pill')"), 'the Mode control is on the composer');
 
   // ---- 4. Dictation ---------------------------------------------------------------------------
   const resetVoice = () => js("(() => { const g = window.__g2; g.transcribes.length = 0; g.gum.length = 0; g.stopped = 0; g.recorders = 0; g.mic = 'ok'; g.transcript = 'hello world'; g.transcribeError = null; g.transcribeDelay = 0; g.speech.active_model = 'base.en'; return true; })()");
@@ -409,7 +414,10 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   await openChat();
 
   // ---- 5. Open Mic from the real button -------------------------------------------------------
-  await resetVoice(); await clearToasts();
+  // The button is Open Mic where chats take no calls (host feature chat_calls off); from here on, that is what is checked.
+  demoState.chatCalls = false;
+  await js("import('/static/js/chatCall.js').then(m => m._forgetFeatures()), true");
+  await openChat(); await resetVoice(); await clearToasts();
   await js("document.querySelector('#chat-openmic').click()");
   await waitFor("document.querySelector('#chat-openmic').dataset.micState === 'listening'");
   assert.ok(await js("document.querySelector('#chat-openmic').classList.contains('active') && document.querySelector('#chat-main').classList.contains('open-mic')"));
@@ -435,6 +443,24 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   await openChat();
   await waitFor("document.querySelectorAll('#chat-messages > .msg').length === 4 && !!document.querySelector('#chat-messages .msg-fork')");
   assert.equal(await js("document.querySelectorAll('#chat-messages .msg-fork').length"), 4, 'every saved message offers Fork');
+  // Chats spec 2026-12-16: under your own messages Edit, Fork and Copy are 28 px icons, the words their tooltips and names; a reply keeps words.
+  assert.deepEqual(await js(`[...document.querySelector('#chat-messages > .msg.user .msg-actions').querySelectorAll('.msg-action-btn')].map(b => [b.getAttribute('aria-label'), b.title, b.textContent.trim(), !!b.querySelector('svg'), Math.round(b.getBoundingClientRect().width)])`),
+    [['Edit', 'Edit and resend', '', true, 28], ['Fork', 'Fork chat from this message', '', true, 28], ['Copy', 'Copy', '', true, 28]], 'your message: pencil, fork, copy as icons');
+  assert.equal(await js("document.querySelector('#chat-messages > .msg.assistant .msg-fork').textContent"), 'Fork', 'a reply keeps the word');
+  // Chats spec 2026-12-16: the Chat tools menu as drawn, in its groups, on a wide window.
+  await js("document.querySelector('.chat-phone-tools > button').click()");
+  await waitFor("!document.querySelector('.chat-phone-tools .overflow-menu').classList.contains('hidden')");
+  await delay(150);
+  const toolRows = await js(`[...document.querySelector('.chat-phone-tools .overflow-menu').children].filter(n => !n.hidden && getComputedStyle(n).display !== 'none')
+    .map(n => n.classList.contains('overflow-menu-divider') ? '|' : n.textContent.trim()).join(',')`);
+  const groups = toolRows.split(',|,');
+  const summary = toolRows.includes('Chat summary') ? 'Chat summary,' : '';
+  // Open in new window is there only in the desktop app (window.jarvis.openChatWindow), under its own line.
+  const newWindow = await js('!!window.jarvis?.openChatWindow');
+  assert.deepEqual(groups, ['New chat,Find in chat', 'Rename,Star,Move to Project', summary + 'Files in this chat,Generated documents', ...(newWindow ? ['Open in new window'] : []), 'Archive,Delete'], 'Chat tools rows in their groups: ' + toolRows);
+  assert.ok(await js("document.querySelector('.chat-phone-tools .chat-tools-delete').classList.contains('danger')"), 'Delete in the danger colour');
+  await js("document.querySelector('.chat-phone-tools .overflow-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await waitFor("document.querySelector('.chat-phone-tools .overflow-menu').classList.contains('hidden')");
   assert.equal(await js("document.querySelectorAll('#chat-messages .msg-fallback').length"), 1, 'only the failed last reply offers another model');
   assert.equal(await js("document.querySelector('.msg-fallback').textContent"), 'Try another model', 'an empty failure offers a retry, not a continue');
   assert.equal(await js("document.querySelectorAll('#chat-messages .msg-regenerate').length"), 1);

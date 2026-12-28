@@ -31,6 +31,17 @@ export function desktopOnlyHere() {
   return isRemoteAccount();
 }
 
+// Whether a request was refused because it was made away from the computer Kairos runs on: the public address
+// (core/route_access.py) and a paired phone or another computer (core/phone_devices.py) each have their own sentence for it.
+export const AWAY_ANSWERS = [
+  "This can only be done on the computer Kairos runs on.",
+  "Do this in Kairos on your desktop. A paired phone cannot.",
+  "Do this in Kairos on the computer it runs on. Another computer signed in to it cannot.",
+];
+export function refusedAway(error) {
+  return AWAY_ANSWERS.some(answer => String(error?.message || "").includes(answer));
+}
+
 // The settings view's stand-in (built from the Settings kit, loaded only when it is shown).
 export async function changeOnHostNote(what = "this") {
   const { group, row } = await import("./settingsKit.js");

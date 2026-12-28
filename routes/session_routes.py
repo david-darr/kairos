@@ -1,12 +1,13 @@
 """Session CRUD — the sidebar list, create/rename/delete surface."""
+import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field, StrictInt
 from functools import wraps
 from typing import Literal, Optional
 
-from core import attachments, chat_references, workspace, model_endpoints
+from core import app_results, attachments, chat_references, quiet_steps, workspace, model_endpoints
 from core.auth import auth_manager
 from core.middleware import require_admin, require_user
 from core.session_manager import session_manager
@@ -49,6 +50,10 @@ class RenameSessionRequest(BaseModel):
 
 class StarSessionRequest(BaseModel):
     starred: bool
+
+
+class ContextRebuildRequest(BaseModel):
+    revision: str = Field(max_length=200)   # of the preview the person confirmed
 
 
 class SetModelRequest(BaseModel):
@@ -104,7 +109,7 @@ def _for_client(session: dict) -> dict:
     `tool_rounds` exist for the model (see core/external_brain.py's _seed),
     not the chat window, and can be large - a whole file read, say - so they
     stay on the server."""
-    messages = [{k: v for k, v in m.items() if k != "tool_rounds"} for m in session.get("messages") or []]
+    messages = [{k: v for k, v in app_results.shown(quiet_steps.shown_message(m)).items() if k != "tool_rounds"} for m in session.get("messages") or []]
     result = {**session, "messages": messages} if "messages" in session else dict(session)
     if "compactions" in result:
         result["compactions"] = [{k: v for k, v in c.items() if k != "native"} for c in result["compactions"]]
@@ -144,6 +149,8 @@ async def get_session(session_id: str, user: str = Depends(require_user)) -> dic
     session = require_session(session_id, user)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
+    from core import file_checkpoints
+    file_checkpoints.read_ahead(session.get("workspace_dir"), bot=bool(session.get("agent_id")))
     result = _for_client(session)
     if not auth_manager.is_admin(user):
         result = {**result, "permission_mode": "base"}
@@ -154,6 +161,21 @@ async def get_session(session_id: str, user: str = Depends(require_user)) -> dic
         if target.get("tab") == "botsShell" and target.get("sessionId") != session_id:
             target = {"tab": "botsShell", "agentId": session["agent_id"], "sessionId": session_id}
         result = {**result, "bots_target": target}
+    from core import chat_bot
+    if any(k.startswith("attached_") for k in session):   # who answers here (routes/chat_bot_routes.py), and never the private parts of it
+        result = {k: v for k, v in result.items() if not k.startswith("attached_") or k == "attached_agent_id"}
+        if chat_bot.enabled() and not session.get("agent_id") and not session.get("forge"):
+            from services import chat_bot_service
+            result["answerer"] = await asyncio.to_thread(chat_bot_service.state, session, user)
+        else:
+            result.pop("attached_agent_id", None)
+    if chat_bot.enabled() and any(m.get("answered_by") for m in session.get("messages") or []):
+        from services import chat_bot_service
+        result["answer_faces"] = chat_bot_service.faces(session)
+        result["messages"] = chat_bot_service.shown_messages(session, result["messages"])
+    from core import chat_archive
+    if chat_archive.enabled():
+        result = {**result, **chat_archive.state(session_id)}
     return result
 
 
@@ -164,6 +186,8 @@ async def rename_session(session_id: str, body: RenameSessionRequest, user: str 
         session_manager.rename_session(session_id, body.title)
     except KeyError:
         raise HTTPException(status_code=404, detail="session not found")
+    from services import chat_live
+    chat_live.renamed(session_id)
     return {"ok": True}
 
 
@@ -220,6 +244,11 @@ async def retry_with_model(session_id: str, body: FallbackRequest, user: str = D
         raise HTTPException(409, "This failed response has partial text or tool activity. Switch models and continue instead.")
     if endpoint["id"] == failed.get("failure_model_endpoint_id"):
         raise HTTPException(400, "Choose a different model for fallback")
+    bot = chat_controls._choosing_bot(session_id)   # a bot that answers here and picks its models: its list only
+    if bot is not None:
+        from services import bot_model_turn
+        if not bot_model_turn.may_use(bot["id"], endpoint["id"], endpoint.get("model")):
+            raise HTTPException(409, f"That model is not on {bot['name']}'s list. Add it in Access first.")
     saved_attachments = original.get("attachments") or []
     if not saved_attachments and "[Attached file(s)" in (original.get("sent") or ""):
         raise HTTPException(409, "The original attachments cannot be restored. Reattach them before sending again.")
@@ -237,6 +266,8 @@ async def retry_with_model(session_id: str, body: FallbackRequest, user: str = D
     await chat_service.close_session_brain(session_id)
     session_manager.rewind(session_id, index - 1)
     session_manager.set_model_endpoint(session_id, endpoint["id"])
+    if bot is not None:   # the person's choice here from now on, as when they pick it under the prompt
+        bot_model_turn.pin(session_id, bot, endpoint["id"], None)
     return {"ok": True, "model_endpoint_id": endpoint["id"]}
 
 
@@ -272,6 +303,106 @@ async def get_session_context(session_id: str, user: str = Depends(require_user)
     if not state:
         return {"available": False}
     return {"available": True, **state, **_compaction(endpoint, state)}
+
+
+@router.get("/{session_id}/context/inspect")
+async def inspect_session_context(session_id: str, user: str = Depends(require_user)) -> dict:
+    """What the next request of this chat carries, part by part (2.4.0, context inspector data). Owner only, read
+    only, no model call; 404 while the host feature context_inspector is off."""
+    from core import host_features
+    from services import chat_context_inspect
+    from services.chat_live import require_session
+    if not host_features.enabled("context_inspector"):
+        raise HTTPException(404, "The context inspector is not available on this Kairos.")
+    session = require_session(session_id, user)
+    from services import chat_service
+    fixed = chat_service._fixed_prompt_chars(session_id)
+    return await asyncio.to_thread(chat_context_inspect.inspect, session, fixed)
+
+
+def _context_rebuild(session_id: str, user: str) -> dict:
+    """The owner's chat, while the host feature context_rebuild_queue is on; else 404."""
+    from services import chat_context_queue
+    from services.chat_live import require_session
+    if not chat_context_queue.enabled():
+        raise HTTPException(404, "A context rebuild cannot be queued on this Kairos.")
+    return require_session(session_id, user)
+
+
+@router.get("/{session_id}/context/rebuild")
+async def preview_context_rebuild(session_id: str, user: str = Depends(require_user)) -> dict:
+    """What rebuilding this chat's context at its next message would leave out, and whether one is queued. Read only,
+    no model call (services/chat_context_queue.py)."""
+    from services import chat_context_queue, chat_service
+    session = _context_rebuild(session_id, user)
+    return await asyncio.to_thread(chat_context_queue.preview, session, chat_service._fixed_prompt_chars(session_id))
+
+
+@router.post("/{session_id}/context/rebuild")
+async def queue_context_rebuild(session_id: str, body: ContextRebuildRequest, user: str = Depends(require_user)) -> dict:
+    """Queue it for the next message. 409 when the chat changed since the preview, or nothing would be left out."""
+    from services import chat_context_queue, chat_service
+    session = _context_rebuild(session_id, user)
+    try:
+        return chat_context_queue.queue(session, body.revision, chat_service._fixed_prompt_chars(session_id))
+    except (chat_context_queue.Changed, chat_context_queue.Nothing) as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@router.delete("/{session_id}/context/rebuild")
+async def undo_context_rebuild(session_id: str, user: str = Depends(require_user)) -> dict:
+    """Undo the queued rebuild; 409 once it has started."""
+    from services import chat_context_queue
+    _context_rebuild(session_id, user)
+    try:
+        chat_context_queue.undo(session_id)
+    except chat_context_queue.Nothing as error:
+        raise HTTPException(409, str(error)) from error
+    return {"queued": False}
+
+
+def _model_window(session: dict, endpoint: dict) -> int:
+    """A chat with no reply yet has nothing measured: its model's own window, or 0 when that is not known."""
+    from core import model_catalog
+    kind, model = endpoint.get("kind"), session.get("model_override") or endpoint.get("model")
+    found = (model_catalog.api_context_capacity(endpoint.get("base_url"), model) if kind == "api"
+             else model_catalog.context_capacity(kind, model) if kind else None)
+    return int((found or {}).get("effective") or 0)
+
+
+def _reference_chars(session_id: str, reference: dict, user: str) -> int:
+    """How long one picked reference is as the model gets it (core/chat_references.py, the person's own access). One that
+    cannot be read counts as nothing here: sending it says what is wrong."""
+    from core import chat_references
+    from core.auth import auth_manager
+    try:
+        whole = chat_references.resolve(session_id, [reference], auth_manager.is_admin(user), user)
+        return max(0, len(whole) - len(chat_references.resolve(session_id, [], False, user)))
+    except (ValueError, LookupError, OSError):
+        return 0
+
+
+@router.post("/{session_id}/context/fit")
+async def context_fit(session_id: str, body: dict = Body(...), user: str = Depends(require_user)) -> dict:
+    """Whether the next message fits, and if not the two ways out: split it or pick references (2.4.0 Token §4, host
+    feature fit_offer; 404 while off). Read only: nothing is sent, saved or dropped. Owner only."""
+    from core import host_features
+    from services import chat_fit_offer, chat_service
+    from services.chat_live import require_session
+    if not host_features.enabled("fit_offer"):
+        raise HTTPException(404, "This is not available on this Kairos.")
+    session = require_session(session_id, user)
+    endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
+    state = _display_context(session, endpoint) or {}
+    text = str(body.get("text") or "")[:2_000_000]
+    refs = [{"id": str(r.get("id") or r.get("name") or "")[:200], "name": str(r.get("name") or "")[:200],
+             "chars": r["chars"] if "chars" in r else await asyncio.to_thread(_reference_chars, session_id, r, user)}
+            for r in (body.get("references") or [])[:200] if isinstance(r, dict)]
+    capacity = int(state.get("capacity_tokens") or 0) or (0 if state else _model_window(session, endpoint))
+    return chat_fit_offer.offer(capacity, int(state.get("used_tokens") or 0), text, refs,
+                                images=max(0, min(int(body.get("images") or 0), 50)),
+                                reply_reserve=min(chat_service.REPLY_RESERVE_MAX, capacity // 8),
+                                picture_tokens=chat_service.PICTURE_TOKENS, texts=body.get("texts") is True)
 
 
 def _compaction(endpoint, state):
@@ -353,6 +484,8 @@ async def set_session_workspace(session_id: str, body: SetWorkspaceRequest, user
         raise HTTPException(status_code=404, detail="session not found")
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    from core import file_checkpoints
+    file_checkpoints.read_ahead(resolved, bot=bool((session_manager.get_session(session_id) or {}).get("agent_id")))
     await chat_service.close_session_brain(session_id)
     return {"workspace_dir": resolved}
 
@@ -364,8 +497,11 @@ async def set_session_project(session_id: str, body: SetProjectRequest, user: st
     instructions/documents are injected into the landing-zone prompt at
     connection time, so any live brain has to reconnect to pick up the
     change, same pattern as /model and /workspace above."""
+    before = session_manager.get_session(session_id)
     try:
         session_manager.set_project(session_id, body.project_id)
+        from services import chat_bot_service
+        chat_bot_service.moved(before, body.project_id)   # a bot that answers here can use the new project, not the old one
     except KeyError:
         raise HTTPException(status_code=404, detail="session not found")
     await chat_service.close_session_brain(session_id)

@@ -85,7 +85,8 @@ def dashboard(store, now=None):
         if state in ("approved", "prepared", "waiting_for_you", "failed"):
             from . import prepare
             check = prepare.render_check(post, package)
-            if check and check["state"] != "ok" and state in ("approved", "prepared"):
+            sent = ((prep or {}).get("fill") or {}).get("stage") == "api_pending"      # the platform has it already
+            if check and check["state"] != "ok" and (state in ("approved", "prepared") or check.get("other_cut") and not sent):
                 who, what = "you", check["text"]
         scheduled = (prep or {}).get("scheduled_at")
         # The day the post sits on in the calendar: when it went up, when it is scheduled, else when it was approved

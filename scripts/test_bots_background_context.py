@@ -173,7 +173,7 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
                                        "confidence": 0.9, "until": None, "about_user": False, "topic": None,
                                        "aliases": []}]})
 
-        async def generate(bot_id, prompt, job):
+        async def generate(bot_id, prompt, job, engines=None):
             return types.SimpleNamespace(text=reply, run_id="side-1")
 
         with patch.object(bot_side_jobs, "generate", generate):
@@ -191,7 +191,7 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
                                        "evidence": "the person likes a loud tone", "confidence": 0.9, "until": None,
                                        "about_user": False, "topic": None, "aliases": []}]})
 
-        async def generate(bot_id, prompt, job):
+        async def generate(bot_id, prompt, job, engines=None):
             return types.SimpleNamespace(text=reply, run_id="side-1")
 
         with patch.object(bot_side_jobs, "generate", generate):
@@ -401,6 +401,9 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         self.assertNotIn("—", text, "no em-dashes")
 
     async def test_the_tool_rule_matches_the_approval_level(self):
+        """Without full_autonomy; its own words and gate are held together in test_full_autonomy_words.py."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         rules = {mode: self.block(mode) for mode in ("ask", "edits", "auto", "full", "custom")}
         self.assertEqual(len(set(rules.values())), 5, "every level reads differently")
         self.assertIn("Ask level", rules["ask"])
@@ -418,7 +421,10 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
 
     async def test_every_claim_in_the_sentence_matches_what_the_gate_does(self):
         """The sentence is built from bot_policy.approval_facts; this checks each cell of that table against
-        authorize_operation for a representative tool set, at every level, attended and not, with sends capped or not."""
+        authorize_operation for a representative tool set, at every level, attended and not, with sends capped or not.
+        Without full_autonomy; its own words and gate are held together in test_full_autonomy_words.py."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         import uuid
         from core import bot_policy
         ops = {"read": ("Read", {}), "draft": ("save_draft", {}), "own_data": ("agent_remember", {}),
@@ -445,7 +451,7 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
                         self.assertEqual(action("send") == "allow", facts["send"] in ("go", "allowance"), label)
                         self.assertEqual(action("reach_person"), "allow", label)
                         if not facts["reviewer"]:   # Auto with someone present judges these case by case
-                            self.assertEqual(action("own_data") == "allow", facts["own_data_and_folders"], label)
+                            self.assertEqual(action("own_data") == "allow", facts["own_data_and_folders"] or facts["own_notes"], label)
                             self.assertEqual(action("outside_edit") == "allow", facts["outside_edit"], label)
                             self.assertEqual(action("command") == "allow", facts["command"], label)
                     sentence = approval_rule(agent_service.get(self.bid), None, unattended)
@@ -460,6 +466,9 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         text = agent_service.run_prompt(agent_service.get(self.bid), "work")
         self.assertIn("reviewer works only while the person is here", text)
         self.assertIn("Nobody is here", text)
+        # What Full says with full_autonomy: test_full_autonomy_words.py.
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         agent_service._agents[self.bid]["approval_mode"] = "full"
         self.assertIn("once you have read outside content", agent_service.run_prompt(agent_service.get(self.bid), "work"))
         self.assertNotIn("Nobody is here", identity_block(agent_service.get(self.bid), "", chat=True))
@@ -477,13 +486,16 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         run = {"access": "normal", "unattended": True, "bot_id": self.bid}
         with patch.object(bot_policy, "run_context", lambda bot_id=None: run):
             clean = bot_policy.authorize_operation(bot_id=self.bid, tool="send_email", surface=f"agent:{self.bid}",
-                                                   explicit_review=False)
+                                                   explicit_review=False, facts={"taint_known": True})
             read_outside = bot_policy.authorize_operation(bot_id=self.bid, tool="send_email",
                                                           surface=f"agent:{self.bid}", explicit_review=True)
         self.assertEqual(clean.action, "allow")
         self.assertEqual(read_outside.action, "ask", "after outside content it still asks, even at Full")
 
     async def test_the_sentence_matches_command_rules_outside_content_phone_calls_and_read_and_draft(self):
+        """Without full_autonomy; its own words and gate are held together in test_full_autonomy_words.py."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         import uuid
         from core import bot_policy
         folder = "C:\\Windows"
@@ -511,12 +523,13 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
                                              facts["outside_content_asks"], label)
                             self.assertEqual(decide("dial_someone", explicit_review=True) == "ask", facts["phone_asks"], label)
                         else:
-                            for tool, args in (("Bash", {"command": "echo hi"}), ("send_email", {}), ("agent_remember", {}),
-                                               ("message_me", {})):
+                            for tool, args in (("Bash", {"command": "echo hi"}), ("send_email", {}), ("message_me", {})):
                                 self.assertEqual(decide(tool, args), "deny", (tool, label))
+                            self.assertEqual(decide("agent_remember") == "allow", facts["own_notes"], label)
                             self.assertNotEqual(decide("save_draft"), "deny", label)
                     sentence = approval_rule(agent_service.get(self.bid), None, unattended, access)
                     self.assertEqual("only read and save drafts" in sentence, facts["read_and_draft"], label)
+                    self.assertEqual("own notebook" in sentence, facts["own_notes"] and not facts["own_data_and_folders"], label)
                     self.assertEqual("approved before" in sentence, facts["command_rules"], label)
                     self.assertEqual("Phoning someone always asks" in sentence or facts["read_and_draft"], True, label)
 
@@ -599,16 +612,26 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         try:
             original = agent_service._background_context
 
+            ended = []
+
             def slow(scope, work):
                 clock.sleep(0.3)
-                return original(scope, work)
+                try:
+                    return original(scope, work)
+                finally:
+                    ended.append(True)
             with patch.object(agent_service, "_background_context", slow):
                 job = asyncio.ensure_future(agent_service.aprefetch_context(self.bid))
                 await asyncio.sleep(0.05)
                 job.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await job
-                await asyncio.sleep(0.5)
+                for _ in range(100):        # its thread works on: wait for its end, however busy the disk is
+                    if ended:
+                        break
+                    await asyncio.sleep(0.05)
+                await asyncio.sleep(0.2)
+            self.assertEqual(ended, [True])
             self.assertEqual(agent_service._prefetched, {})
             self.assertEqual(agent_service._prefetch_dropped, set())
         finally:

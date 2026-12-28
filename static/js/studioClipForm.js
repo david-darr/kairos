@@ -60,7 +60,7 @@ export function clipForm({ p, trackIndex, clipIndex, images = [], sounds = {}, m
     const picker = select('Clip video', [['', 'Choose a video'], ...list.map(([m, info]) => [m, `${info.title} (${info.seconds.toFixed(1)} s)`])], clip.video || '', v => edit(c => { c.video = v; }, 'video'));
     picker.disabled = locked;
     const info = media[clip.video];
-    content.append(field('Video', picker, `${path}.video`, info ? `${info.seconds.toFixed(1)} s, ${info.width} x ${info.height}, 30 frames a second. Its sound is a separate sound clip.` : 'Upload a video file in the Assets tab first.'),
+    content.append(field('Video', picker, `${path}.video`, info ? `${info.seconds.toFixed(1)} s, ${info.width} x ${info.height}, ${info.fps || 30} frames a second. Its sound is a separate sound clip.` : 'Upload a video file in the Assets tab first.'),
       choice('Fit', 'fit', ['contain', 'cover'], { contain: 'Whole picture in the box', cover: 'Fill the box' }));
   } else if (clip.kind === 'shape') {
     content.append(el('div', { class: 'ste-row2' }, [choice('Shape', 'shape', M.CLIP_SHAPES, { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow' }),

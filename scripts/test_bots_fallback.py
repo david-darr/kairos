@@ -19,6 +19,20 @@ from core.session_manager import session_manager
 from services import bot_fallback, bot_keep_warm, bot_sweeps, bot_usage, chat_service
 
 
+class WhatTheSettingsDoTests(unittest.TestCase):
+    """The words under these settings (static/js/botsPanelSections.js, botsMemoryModel.js) rest on this."""
+    def test_follow_default_is_off_and_only_a_key_keeps_warm(self):
+        usage = SimpleNamespace(cache_write_tokens=10)
+        self.assertTrue(bot_keep_warm.eligible({"cache_keep_warm": "on"}, {"kind": "api"}, usage))
+        self.assertFalse(bot_keep_warm.eligible({"cache_keep_warm": "follow"}, {"kind": "api"}, usage))
+        self.assertFalse(bot_keep_warm.eligible({"cache_keep_warm": "on"}, {"kind": "claude_cli"}, usage))
+
+    def test_no_notes_are_taken_from_a_room_by_themselves(self):
+        from services.bot_turn_context import owner_conversation
+        self.assertTrue(owner_conversation({"agent_id": "b", "thread": {"opened_by": "person"}}))
+        self.assertFalse(owner_conversation({"agent_id": "b", "thread": {"opened_by": "room"}}))
+
+
 class FallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_retry_order_dedup_five_cap_and_quiet_line(self):
         calls, switched = [], []
@@ -84,6 +98,20 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reply["recovery"]["line"], "Answered by Backup.")
             self.assertEqual(store.get_run(reply["run_id"])["endpoint_id"], "backup")
         await asyncio.to_thread(bot_usage.drain)
+
+    async def test_a_backup_without_pictures_is_passed_over_only_for_a_picture(self):
+        """AR236: a sign-in sees pictures, a local model often does not, and it answered nothing at all."""
+        primary = dict(id="primary", kind="claude_cli", model=None, name="Claude", supports_images=True)
+        backup = dict(id="backup", kind="local", model="small", name="Local", supports_images=False)
+        session = session_manager.create_session("Pictures", owner_user="alice")
+        with patch("core.model_endpoints.get_endpoint", return_value=backup), patch("services.bot_spend.check"):
+            brain = chat_service._BotRecovery(session["id"], primary, True, SimpleNamespace(agent_id="b"), [{"endpoint_id": "backup"}])
+            brain.pin = (session.get("model_endpoint_id"), session.get("model_override"))
+            self.assertTrue(brain.allowed({"endpoint_id": "backup"}), "words only")
+            brain.image_ids = ["a-picture"]
+            self.assertFalse(brain.allowed({"endpoint_id": "backup"}), "a picture it cannot see")
+            backup["supports_images"] = True
+            self.assertTrue(brain.allowed({"endpoint_id": "backup"}))
 
     async def test_keep_warm_eligibility_clock_three_and_busy(self):
         usage = runs.Usage(cache_write_tokens=100)

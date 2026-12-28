@@ -2,7 +2,9 @@
 
 Mode per bot: off, ask or auto. A person pressing Share always acts; a model or the background
 reviewer is refused when the mode is off, waits for approval when it is ask, and publishes when
-it is auto. Only the library audience works today. Naming a department or room needs the trusted
+it is auto. The library audience puts the skill in the library and assigns it to no bot, and the result says so
+(`reaches: "library"`); "every" gives it to Every bot, and only the person can choose that: a model or the reviewer
+only ever queues it for the person's answer, even in auto mode. Only these two audiences work today. Naming a department or room needs the trusted
 audience resolver that arrives with rooms: until one is installed with `set_audience_resolver`,
 every other audience is refused. The skill text a bot shares is the reviewed revision, never newer bytes.
 """
@@ -15,6 +17,7 @@ from services import bot_skill_library, bot_skills
 from services.bot_skills import ABSENT, LOCK, SkillError, checked, ident, name, read_json, state_path, write_json
 
 MODES = ("off", "ask", "auto")
+EVERY = "every"
 _resolver = None
 
 
@@ -25,7 +28,7 @@ def set_audience_resolver(resolver):
 
 
 def resolve_audience(bot_id, audience):
-    if audience == "library":
+    if audience in ("library", EVERY):
         return []
     if _resolver is None:
         raise SkillError("Sharing with a department or room is not available yet. Share to the library instead.", 403)
@@ -73,9 +76,9 @@ def share(scope, skill_name, *, audience="library", actor="person", note="", exp
     if actor != "person":
         if chosen == "off":
             raise SkillError("Sharing is off for this bot.", 403)
-        if chosen == "ask":
+        if chosen == "ask" or audience == EVERY:
             return _queue(bot_id, skill_name, value, audience, note, expected_revision)
-    return _publish(bot_id, value, members, note, expected_revision)
+    return _publish(bot_id, value, members, note, expected_revision, every=audience == EVERY)
 
 
 def _queue(bot_id, skill_name, value, audience, note, expected_revision):
@@ -92,7 +95,7 @@ def _queue(bot_id, skill_name, value, audience, note, expected_revision):
     return {"status": "pending", "request": row["id"]}
 
 
-def _publish(bot_id, value, members, note, expected_revision):
+def _publish(bot_id, value, members, note, expected_revision, every=False):
     skill_name = value["name"]
     with LOCK:
         try:
@@ -106,9 +109,18 @@ def _publish(bot_id, value, members, note, expected_revision):
                                                 source=f"shared:{bot_id}", origin="shared", expected_revision=expected_revision,
                                                 reviewed=True, shared_by=bot_id)
         added = bot_skill_library.assign_to(_without_own(members, skill_name), skill_name) if members else []
+        if every:
+            bot_skill_library.set_every(skill_name, True)
         if added:
             _note(skill_name, added, note)
-    return {"status": "published", "library_revision": library["storage_revision"], "assigned": added}
+    if every:
+        reaches, message = "every_bot", "Shared with every bot."
+    elif added:
+        reaches, message = "bots", f"Shared with {len(added)} bot{'s' if len(added) != 1 else ''}."
+    else:
+        reaches, message = "library", "In the library. No bot has it yet: assign it to a bot, or share it with every bot."
+    return {"status": "published", "library_revision": library["storage_revision"], "assigned": added,
+            "reaches": reaches, "message": message}
 
 
 def _without_own(members, skill_name):
@@ -154,4 +166,5 @@ def decide(request_id, approve):
     value = next((s for s in bot_skills.list_private(row["bot_id"]) if s["name"] == row["name"]), None)
     if value is None or not value["effective_enabled"] or value["sha256"] != row["sha256"]:
         raise SkillError("The skill changed after this was requested. Share it again.", 409)
-    return _publish(row["bot_id"], value, resolve_audience(row["bot_id"], row["audience"]), row["note"], row["expected_revision"])
+    return _publish(row["bot_id"], value, resolve_audience(row["bot_id"], row["audience"]), row["note"], row["expected_revision"],
+                    every=row["audience"] == EVERY)

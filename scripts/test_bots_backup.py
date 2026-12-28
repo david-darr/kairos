@@ -50,6 +50,7 @@ class BackupTests(unittest.TestCase):
         result = backup.apply_pending_restore(str(self.root))
         self.assertTrue(result["ok"], result)
         self.assertTrue(result["automations_disabled"])
+        self.assertIn("Scheduled work is off", backup.last_restore()["note"])
         self.assertFalse(json.loads((self.root / "tasks.json").read_text())["r1"]["enabled"])
         self.assertFalse(json.loads((self.root / "tasks.json").read_text())["r1"]["routine"]["run_on_startup"])
         self.assertFalse(json.loads((self.root / "triggers.json").read_text())["triggers"]["w1"]["enabled"])
@@ -59,6 +60,24 @@ class BackupTests(unittest.TestCase):
             db = sqlite3.connect(self.root / filename)
             self.assertEqual(db.execute(sql).fetchone()[0], "failed"); db.close()
         self.assertFalse((self.root / "computer" / "profiles").exists())
+
+    def test_no_card_starts_by_itself_after_a_restore_and_the_restore_says_so(self):
+        cards = {name: {"id": name, "schedule_kind": "card", "status": name, "name": name}
+                 for name in ("backlog", "ready", "running", "review", "done", "blocked")}
+        cards["running"].update(run_started_at=1, run_id="r", active_run_id="a", claimed_until=2)
+        (self.root / "tasks.json").write_text(json.dumps(cards))
+        result = backup.disable_restored_automations(str(self.root))
+        after = json.loads((self.root / "tasks.json").read_text())
+        self.assertEqual({name: card["status"] for name, card in after.items()},
+                         {"backlog": "backlog", "ready": "backlog", "running": "blocked", "review": "review",
+                          "done": "done", "blocked": "blocked"})
+        self.assertIn("backup was made", after["running"]["blocker"]["reason"])
+        self.assertFalse(after["running"].get("run_started_at") or after["running"].get("claimed_until"))
+        self.assertEqual((result["cards"], result["cards_blocked"]), (1, 1))
+        self.assertEqual(backup.restored_words(result),
+                         "Scheduled work is off until you turn it on. 1 card in Ready went back to Backlog. "
+                         "1 card that was running is in Blocked.")
+        self.assertEqual(backup.restored_words({"routines": 2}), "Scheduled work is off until you turn it on.")
 
     def test_wrong_password_tamper_limits_checked_before_key_derivation(self):
         service.export(self.password, self.out)
@@ -87,7 +106,7 @@ class BackupTests(unittest.TestCase):
         from core import auth
 
         marker = secrets.token_urlsafe(32)
-        paths = ("auth.json", "sessions.json", "password_resets.json", "phone_devices.json", "mobile_activity.db",
+        paths = ("auth.json", "sessions.json", "password_resets.json", "phone_devices.json", "watchdog_tokens.json", "mobile_activity.db",
                  ".secret_key", "remote_address.json", "accounts/local/cli/codex/auth.json", "accounts/local/.secret_key")
         current_auth = {"users": {"owner": {"account_id": "local", "is_admin": True}}}
         old_sessions = {marker: {"username": "owner", "expires_at": 9999999999}}
@@ -128,7 +147,7 @@ class BackupTests(unittest.TestCase):
 
     def test_post_restore_disable_failure_restores_safety_copy(self):
         zip_path = self.root.parent / (self.root.name + ".zip")
-        backup.make_backup(str(zip_path)); backup.stage_restore(str(zip_path), disable_automations=True)
+        backup.make_backup(str(zip_path)); backup.stage_restore(str(zip_path))
         (self.root / "marker.txt").write_text("current")
         with patch.object(backup, "disable_restored_automations", side_effect=ValueError("failed")):
             result = backup.apply_pending_restore(str(self.root))

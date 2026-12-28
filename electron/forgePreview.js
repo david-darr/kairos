@@ -1,5 +1,6 @@
 // Forge's separate local viewer. Port authority comes only from trusted main-process fetches.
 const { WebContentsView, session, shell } = require('electron');
+const { isLoopback } = require('./browser-gate');   // one test for this computer's own address
 const { GUEST_ARGUMENTS, WEBRTC_POLICY } = require('./makesFrameGuard');
 const PARTITION = 'persist:forge-preview';
 const WIDTHS = Object.freeze({ desktop: null, tablet: 768, phone: 390 });
@@ -17,17 +18,6 @@ function safeUrl(raw) {
         || url.username || url.password || port === backendPort || !ports.has(port)) return null;
     return url.toString();
   } catch { return null; }
-}
-// Same loopback test as electron/browser.js: any localhost name, ::1, and
-// 127.x / 0.0.0.0 literals (a prefix test would also match real domains).
-function isLoopback(hostname) {
-  const name = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (name === 'localhost' || name.endsWith('.localhost') || name === '::1' || name === '0:0:0:0:0:0:0:1') return true;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) {
-    const octets = name.split('.').map(Number);
-    if (octets.every(o => o <= 255)) return octets[0] === 127 || name === '0.0.0.0';
-  }
-  return false;
 }
 // Every request the page makes, not only navigations. The app's own ports
 // (http, and ws for dev-server live reload) are allowed; every OTHER loopback
@@ -181,7 +171,9 @@ async function reload() {
   if (view && await refresh(sessionId, generation) && safeUrl(view.webContents.getURL())) view.webContents.reload();
 }
 async function openExternal() {
-  if (chatPreview || !view || !await refresh(sessionId, generation)) return { ok: false };
+  // A chat's site opens in the system browser too (workspace_open_browser; the page only offers the button when the host feature
+  // is on). safeUrl still vets the address: for a chat preview, http on 127.0.0.1 and a port the chat's own app holds.
+  if (!view || !await refresh(sessionId, generation)) return { ok: false };
   const target = safeUrl(view.webContents.getURL());
   if (!target) return { ok: false };
   await shell.openExternal(target); return { ok: true };

@@ -223,6 +223,16 @@ def _jobs(jobs) -> list[dict]:
     return clean
 
 
+def _off_the_list(ctx, endpoint: dict) -> bool:
+    """A bot that picks its model from a list hands work to no other model (services/bot_model_choice.py)."""
+    from core import chat_bot
+    from core.session_manager import session_manager
+    from services import bot_model_turn
+    agent_id = getattr(ctx, "agent_id", None) or (chat_bot.answering(session_manager.get_session(ctx.session_id))
+                                                  if ctx.session_id else None)
+    return not bot_model_turn.may_use(agent_id, endpoint["id"], endpoint.get("model"))
+
+
 async def delegate(jobs, ctx) -> str:
     """The `delegate` tool: start the helpers, wait for them up to
     WAIT_SECONDS, and say what they found."""
@@ -231,6 +241,8 @@ async def delegate(jobs, ctx) -> str:
     except ValueError as e:
         return f"Not run: {e}."
     endpoint = helper_endpoint()
+    if endpoint is not None and _off_the_list(ctx, endpoint):
+        return "Not run: the helpers' model is not on this bot's list of models. Do the work yourself."
     if endpoint is None:
         return ("Not run: helpers are off. Choose a local or API model for them in Settings > Models and voice > Models and connections > "
                 "Helpers. Do the work yourself for now.")

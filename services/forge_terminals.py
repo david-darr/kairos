@@ -46,6 +46,8 @@ class OutputBuffer:
 
 
 class ForgeTerminals:
+    LIMIT = 'You can open up to four terminals in a session. Close one first.'
+
     def __init__(self, sessions=None, spawn=None):
         self.sessions = sessions or forge_sessions
         self.spawn = spawn
@@ -62,14 +64,20 @@ class ForgeTerminals:
         with self.lock, self.sessions.lock:
             if self.closed:
                 raise ValueError('Kairos is shutting down.')
-            root = self.sessions.workspace(session_id)
+            return self._open(session_id, self.sessions.workspace(session_id), rows, cols, remote)
+
+    def _open(self, session_id, root, rows, cols, remote):
+        """Start one shell in `root` for this session. The caller made the access checks and holds the locks."""
+        with self.lock:
+            if self.closed:
+                raise ValueError('Kairos is shutting down.')
             old = [r for r in self.records.values() if r['session_id'] == session_id]
             for record in old:
                 if record['ended']:
                     self._close(record)
                     self.records.pop(record['id'], None)
             if sum(r['session_id'] == session_id for r in self.records.values()) >= MAX_TERMINALS:
-                raise ValueError('You can open up to four terminals in a session. Close one first.')
+                raise ValueError(self.LIMIT)
             env = child_env(); env.update(TERM='xterm-256color', COLORTERM='truecolor')
             args = shell_args(env)
             if self.spawn:

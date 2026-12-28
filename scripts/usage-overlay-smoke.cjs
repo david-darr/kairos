@@ -1,7 +1,8 @@
 // Isolated Electron smoke for the desktop usage notch. No real backend, CLI or
 // account call: the page is served from a local stub with synthetic readings,
 // and the main-process side of its bridge is stubbed here to record what the
-// page asks for. Run: node scripts/run-electron-test.cjs usage-overlay-smoke
+// page asks for. Run: node scripts/run-electron-test.cjs usage-overlay-smoke (both notches, one after the other;
+// KAIROS_SMOKE_NOTCH=old or new runs one).
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const { trackOverlay } = require('../electron/usage-overlay-tracking');
 const placement = require('../electron/usage-overlay-placement');
@@ -16,7 +17,14 @@ const root = path.resolve(__dirname, '..');
 // first capturePage of it fails with UnknownVizError (2026-12-07: every capture after the suite's first reload did).
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.setPath('userData', require('./run-isolation.cjs').perRunDir(path.join(root, 'data', 'usage-overlay-smoke-profile'), { removeAtExit: true }));  // per run (2026-12-10)
-const output = path.join(root, 'data', 'usage-overlay-review');
+// 2.3's notch (host feature notch_redesign off), or the one that ships.
+const NEW = process.env.KAIROS_SMOKE_NOTCH === 'new';
+const output = path.join(root, 'data', NEW ? 'usage-overlay-review-new' : 'usage-overlay-review');
+// What each notch calls the same thing. The new one's edge is a 1 px line, which its outer size includes.
+const COMPOSE = NEW ? '.n-compose2' : '.n-compose', FIELD = NEW ? '.n-compose2 .n2-field' : '.n-compose-field', SEND = NEW ? '.n-compose2 .n2-send' : '.n-compose-send',
+  MODEL = NEW ? '.n-compose2 .n2-model-name' : '.n-compose-model', CHIP = NEW ? '.n-compose2 .n2-chip' : '.n-compose-chip',
+  NOTE = NEW ? '.n-compose2 .n2-note' : '.n-panel-note', DISMISS = NEW ? '#notch-takeover .n-act:not(.n-act-gold)' : '#notch-takeover .n-act-link';
+const sized = (value, board) => NEW ? value >= board && value <= board + 2 : value === board;
 const now = Date.now() / 1000;
 let claudeStatus = 'ok', codexStatus = 'ok', quotaForbidden = false, twoClaude = false;
 let liveRuns = {}, cliPairs = [];
@@ -70,6 +78,7 @@ function quota() {
 const files = {
   '/usage-overlay': ['static/usage-overlay.html', 'text/html'],
   '/static/css/usage-overlay.css': ['static/css/usage-overlay.css', 'text/css'],
+  '/static/css/notch-v2.css': ['static/css/notch-v2.css', 'text/css'],
   '/static/js/usage-overlay.js': ['static/js/usage-overlay.js', 'text/javascript'],
   '/static/js/quotaReadings.js': ['static/js/quotaReadings.js', 'text/javascript'],
 };
@@ -165,6 +174,8 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(quota()));
     return;
   }
+  if (NEW && req.url === '/api/notch/features') return sendJson(res, 200, { redesign: true, actions: true, calls: true, notices: true });
+  if (NEW && req.url.startsWith('/api/front-desk/notices')) return sendJson(res, 200, { notices: [] });
   if (req.url === '/api/chat/live/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.write('data: {"type":"snapshot","runs":{}}\n\n'); return; }
   if (req.url === '/api/chat/live/snapshot') {
     res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ runs: liveRuns, cliPairs })); return;
@@ -223,6 +234,8 @@ const openedIds = [];
 ipcMain.on('usage-overlay:open-chat', (_event, id) => openedIds.push(['chat', id]));
 ipcMain.on('usage-overlay:open-agent', (_event, id) => openedIds.push(['agent', id]));
 ipcMain.on('usage-overlay:focus', (_event, on) => focus.push(on));
+ipcMain.on('usage-overlay:calls', () => {});
+ipcMain.handle('usage-overlay:call-state', () => null);
 ipcMain.handle('usage-overlay:config', () => ({ edge: 'top-centre', foldOnHover: false, offset: 0.5 }));
 let win;
 let nativeWin;
@@ -250,6 +263,7 @@ async function run() {
       new Promise(done => setTimeout(() => done('no animation frame in 5 s; the page is ' + document.visibilityState), 5000))])`);
     assert.equal(state, 'painted', 'the page is not drawing, so it cannot be captured');
   };
+  const shotNow = async name => { await delay(250); fs.writeFileSync(path.join(output, name), (await win.webContents.capturePage()).toPNG()); };
   const move = (x, y) => js(`document.dispatchEvent(new MouseEvent('mousemove',{clientX:${x},clientY:${y},bubbles:true}))`);
   const collapsedPage = async () => {
     assert.equal(await js("document.body.dataset.edge === 'top-centre' && !document.getElementById('notch-shell').classList.contains('expanded')"), true);
@@ -272,6 +286,7 @@ async function run() {
   };
 
   await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 2");
+  await waitFor(`document.body.classList.contains('n2') === ${NEW}`);   // the notch this pass is about
   await painted();
 
   // Phase-1 shell: collapsed and expanded geometry at renderer scale factors.
@@ -284,7 +299,7 @@ async function run() {
     // Collapsed (NotchCollapsed): 40 DIP tall, as wide as its contents, centred and flush with the top.
     // The two rings and "+3" for the models without one.
     assert.equal(await js("document.querySelector('#notch-usage .n-models')?.textContent"), '+3');
-    const collapsed = async () => { const [w, h, t, c] = await size(); assert.ok(h === 40 && t === 0 && w >= 120 && w <= 480 && Math.abs(c - await js('innerWidth / 2')) <= 1, 'collapsed ' + JSON.stringify([w, h, t, c, await js('[innerWidth, document.getElementById("notch-usage").outerHTML.slice(0,300), document.getElementById("notch-shell").dataset.state]')])); };
+    const collapsed = async () => { const [w, h, t, c] = await size(); assert.ok(sized(h, 40) && t === 0 && w >= 120 && w <= 480 && Math.abs(c - await js('innerWidth / 2')) <= 1, 'collapsed ' + JSON.stringify([w, h, t, c, await js('[innerWidth, document.getElementById("notch-usage").outerHTML.slice(0,300), document.getElementById("notch-shell").dataset.state]')])); };
     await collapsed();
     await collapsedPage();
     fs.writeFileSync(path.join(output, `notch-collapsed-${zoom}.png`), (await win.webContents.capturePage()).toPNG());
@@ -292,7 +307,7 @@ async function run() {
     await waitFor("document.getElementById('notch-shell').getAnimations().length === 0");
     // Expanded (NotchQuiet with nothing running): 820 DIP wide; the status row and the cards set the height.
     fs.writeFileSync(path.join(output, `notch-expanded-${zoom}.png`), (await win.webContents.capturePage()).toPNG());
-    { const [w, h, t, c] = await size(); assert.ok(w === 820 && h >= 200 && h <= 380 && t === 0 && Math.abs(c - await js('innerWidth / 2')) <= 1, 'expanded ' + JSON.stringify([w, h, t, c, await js('innerWidth')])); }
+    { const [w, h, t, c] = await size(); assert.ok(sized(w, 818 + (NEW ? 0 : 2)) && h >= 200 && h <= 380 && t === 0 && Math.abs(c - await js('innerWidth / 2')) <= 1, 'expanded ' + JSON.stringify([w, h, t, c, await js('innerWidth')])); }
     // Every connected model is in the status row as its logo and reading, no names: three readings and "+2", all inside the notch.
     assert.deepEqual(await js("[...document.querySelectorAll('#notch-readings .n-word')].map(n => n.textContent)"),
       ['5h 24%', '5h 86%', '2.1K today', '+2'], 'status row lists every model by logo');
@@ -301,6 +316,21 @@ async function run() {
     assert.equal(await js("document.querySelector('#notch-readings .n-word > svg').getAttribute('fill')"), 'currentColor');
     assert.ok(await js("(s => [...document.querySelectorAll('#notch-readings .n-word')].every(n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= s.left && r.right <= s.right; }))(document.getElementById('notch-shell').getBoundingClientRect())"), 'readings stay inside the notch');
     if (zoom === 1) {
+      if (NEW) {
+        const spot = selector => js(`(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('${selector}').getBoundingClientRect())`);
+        const unseen = await spot('#notch-readings [data-p=antigravity]');
+        await move(unseen[0], unseen[1]); await delay(300);
+        assert.equal(await js("document.getElementById('card').classList.contains('show')"), false, 'no card opens over the place of a reading that is not shown');
+        for (const [id, name] of [['claude', 'Claude'], ['codex', 'Codex']]) {
+          const bar = await spot(`.nq-view .nq-usage-row[data-p=${id}]`);
+          await move(bar[0], bar[1]);
+          await waitFor(`document.getElementById('card').classList.contains('show') && /${name} Usage/.test(document.getElementById('card').innerText)`);
+        }
+        await shotNow('notch-card-quiet-bar.png');
+        await js("document.getElementById('notch-new').click()");
+        await waitFor("getComputedStyle(document.getElementById('notch-readings')).visibility === 'visible'");
+        await delay(400);
+      }
       const at = async selector => js(`(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('${selector}').getBoundingClientRect())`);
       const agy = await at('#notch-readings [data-p=antigravity]');
       await move(agy[0], agy[1]);
@@ -312,9 +342,12 @@ async function run() {
       await waitFor("/^Models/.test(document.getElementById('card').innerText)");
       const all = await js("document.getElementById('card').innerText");
       for (const line of [/Claude\s+5h 24%/, /Codex\s+5h 86%/, /Antigravity\s+2\.1K tokens today/, /qwen3\s+12K tokens today/, /Grok\s+no usage yet/]) assert.match(all, line);
+      // The card's words show before its pictures arrive, so on a busy machine give the two files time to be asked for.
+      for (let i = 0; i < 100 && !(servedMarks.includes('qwen.svg') && servedMarks.includes('grok.svg')); i += 1) await delay(50);
       assert.ok(servedMarks.includes('qwen.svg') && servedMarks.includes('grok.svg'), 'models with other marks draw their files');
       assert.ok(await js("(r => r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)(document.getElementById('card').getBoundingClientRect())"), 'the card stays within the window');
       await delay(250); fs.writeFileSync(path.join(output, 'notch-card-all-models.png'), (await win.webContents.capturePage()).toPNG());
+      if (NEW) await js(`document.querySelector('${FIELD}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
       await move(430, 15);
     }
     await move(-1, -1); await delay(550);
@@ -343,7 +376,9 @@ async function run() {
     assert.deepEqual(await js("[...document.querySelectorAll('#notch-readings .n-word')].slice(0, 3).map(n => n.title + ' ' + n.textContent)"),
       ['Claude · Personal 5h 24%', 'Claude · Work 5h 72%', 'Codex 5h 86%'], 'a word per account');
     assert.ok(await js("(s => [...document.querySelectorAll('#notch-readings .n-word')].every(n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= s.left && r.right <= s.right; }))(document.getElementById('notch-shell').getBoundingClientRect())"), 'readings stay inside the notch');
-    const fedAt = await js("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('#notch-readings .n-word[data-p^=\"claude:\"]').getBoundingClientRect())");
+    if (NEW) assert.deepEqual(await js("[...document.querySelectorAll('.nq-view .nq-usage-row')].map(n => n.getAttribute('aria-label'))"),
+      ['Claude · Personal 24% used', 'Claude · Work 72% used', 'Codex 86% used'], 'a bar per account, each named');
+    const fedAt = await js("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('" + (NEW ? '.nq-view .nq-usage-row' : '#notch-readings .n-word') + "[data-p^=\"claude:\"]').getBoundingClientRect())");
     await move(fedAt[0], fedAt[1]);
     await waitFor("document.getElementById('card').classList.contains('show') && /Claude · Work Usage/.test(document.getElementById('card').innerText)");
     assert.match(await js("document.getElementById('card').innerText"), /72%/, "Work's card has its own windows");
@@ -375,6 +410,18 @@ async function run() {
   };
   const panelKind = () => js("document.querySelector('#notch-takeover .n-panel')?.dataset.kind || ''");
   const panelButtons = () => js("[...document.querySelectorAll('#notch-takeover .n-act')].map(b => b.getAttribute('aria-label') || b.textContent)");
+  // A state's colour: 2.3 draws a glow in the panel; the new notch has none, there the closed notch's line takes the colour.
+  const glowIs = async (selector, old, what) => { assert.equal(await js(`document.querySelector('${selector}').dataset.glow`), NEW ? '' : old, what);
+    if (NEW) assert.equal(await js("[...document.querySelectorAll('.n-glow-layer')].filter(l => getComputedStyle(l).display !== 'none').length"), 0, 'no glow is drawn'); };
+  const lineIs = async (token, what) => { if (!NEW) return; await delay(500);
+    const [line, want] = await js(`(() => { const shell = document.getElementById('notch-shell'), probe = document.createElement('i'); probe.style.color = 'var(${token})'; shell.append(probe);
+      const out = [getComputedStyle(shell).borderBottomColor, getComputedStyle(probe).color]; probe.remove(); return out; })()`); assert.equal(line, want, what); };
+  // A panel's words have the same role in both themes (the new notch): `token` is asked in the theme shown.
+  const wordsAre = async (selector, token, what) => { if (!NEW) return;
+    for (const light of [false, true]) { await js(`document.body.classList.toggle('notch-light', ${light})`); await delay(450);
+      const [is, want] = await js(`(() => { const probe = document.createElement('i'); probe.style.color = 'var(${token})'; document.getElementById('notch-shell').append(probe);
+        const out = [getComputedStyle(document.querySelector('${selector}')).color, getComputedStyle(probe).color]; probe.remove(); return out; })()`);
+      assert.equal(is, want, `${what}, ${light ? 'light' : 'dark'}`); } };
   const kipState = () => js("document.getElementById('notch-kip-large').getAttribute('state')");
   const expandNow = async () => { await move(430, 15); await waitFor("document.getElementById('notch-shell').classList.contains('expanded')"); };
   const collapseNow = async () => { await move(-1, -1); await waitFor("!document.getElementById('notch-shell').classList.contains('expanded')"); };
@@ -397,11 +444,12 @@ async function run() {
   await move(430, 15); await delay(450);
   assert.equal(await js("document.getElementById('notch-panel').dataset.layout"), 'quiet', 'nothing at work shows the quiet view');
   const quietText = await js("document.querySelector('.nq-view').innerText");
-  for (const line of [/all quiet/i, /Good (morning|afternoon|evening), David/, /up next · in \d+ min/i, /Design review/, /Prep with Kairos/, /pick up where you left off/i,
+  for (const line of [/all quiet/i, /Good (morning|afternoon|evening), David/, ...(NEW ? [/Design review\s+In \d+ min · /, /\bPrep\b/] : [/up next · in \d+ min/i, /Design review/, /Prep with Kairos/, /pick up where you left off/i]),
     /Q4 planning/, /Here are three roadmap themes/, /Continue/, /1\s+chats today/, /2\s+notes due/, /4\s+agents/, /24%/, /86%/, /New chat/, /Drop files/]) assert.match(quietText, line);
   assert.ok(await js("[...document.querySelectorAll('.nq-view')].every(v => (r => r.left >= 0 && r.right <= innerWidth)(v.getBoundingClientRect()))"), 'the quiet view fits the window');
-  assert.equal(await js("document.querySelectorAll('.nq-usage-row').length"), 2, 'a usage row for each quota');
-  assert.equal(await js("document.querySelectorAll('.nq-usage-row')[0].querySelectorAll('.nq-dots i.on').length"), 6, '24% fills 6 of 24 dots');
+  assert.equal(await js("document.querySelectorAll('.nq-view .nq-usage-row').length"), 2, 'a usage row for each quota');
+  if (NEW) assert.equal(await js("(row => Math.round(100 * row.querySelector('.nq-bar i').getBoundingClientRect().width / row.querySelector('.nq-bar').getBoundingClientRect().width))(document.querySelector('.nq-view .nq-usage-row'))"), 24, '24% fills 24% of the bar');
+  else assert.equal(await js("document.querySelectorAll('.nq-usage-row')[0].querySelectorAll('.nq-dots i.on').length"), 6, '24% fills 6 of 24 dots');
   // Every quick action reaches the app, with Prep and Continue carrying their chat.
   for (const label of ['Note', 'Talk', 'Drop files']) await js(`document.querySelector('.nq-view .nq-qa[aria-label="${label}"]').click()`);
   await js("document.querySelector('.nq-view .nq-pill:not(.nq-primary)').click()");
@@ -414,7 +462,7 @@ async function run() {
   await js(`document.querySelector('.nq-view .nq-qa[aria-label="New chat"]').click()`);
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'composer'");
   await shot('notch-quiet-composer.png');
-  await js("document.querySelector('.n-compose-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await js(`document.querySelector('${FIELD}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await waitFor("!document.querySelector('#notch-takeover .n-panel') && document.getElementById('notch-panel').dataset.layout === 'quiet'");
   assert.equal(opened.length, 5, 'New chat did not go to the app');
   opened.length = 0;
@@ -435,10 +483,10 @@ async function run() {
   assert.deepEqual(await js("[...document.querySelectorAll('.n-lines span')].map(n => n.textContent)"),
     ['Reading Q4 notes/revenue.md', 'Searching quarterly targets', 'Next: Save to Library'], 'the step list is the real steps');
   assert.ok(await js("document.querySelector('.n-current').classList.contains('n-shimmer')"), 'the current step shimmers');
-  assert.equal(await js("document.querySelector('.n-now').dataset.glow"), 'gold', 'working glows gold');
+  await glowIs('.n-now', 'gold', 'working glows gold');
   assert.equal(await js("document.querySelectorAll('.n-now canvas.n-glow-layer').length"), 2, 'two prepared glow canvases, cross-faded');
-  assert.ok((await js("[...document.querySelectorAll('.n-chips .n-chip')].map(c => c.textContent)")).includes('Index the vault: running'), 'a running background item is a chip');
-  assert.equal(await js("document.querySelector('.n-chips .n-chip').textContent"), 'Index the vault: running', 'running work comes before resting agents');
+  assert.ok((await js("[...document.querySelectorAll('.n-chips .n-chip')].map(c => c.textContent)")).includes(NEW ? 'Index the vaultWorking' : 'Index the vault: running'), 'a running background item is a chip');
+  assert.equal(await js("document.querySelector('.n-chips .n-chip').textContent"), NEW ? 'Index the vaultWorking' : 'Index the vault: running', 'running work comes before resting agents');
   await realClick('.n-chips .n-chip[data-session]');
   assert.deepEqual(openedIds.at(-1), ['chat', 'smoke-chat'], 'a chip opens its chat');
 
@@ -451,11 +499,13 @@ async function run() {
   await both('notch-needs-you');
   assert.equal(await panelKind(), 'approval');
   assert.deepEqual(await panelButtons(), ['Allow once', 'Always in this chat (ls -la)', 'Reject', 'Open chat'], 'Always is this chat, its scope in words');
-  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /needs your approval[\s\S]*Run a shell command[\s\S]*ls -la[\s\S]*Tool: Bash[\s\S]*Answer within 1:/i);
+  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), NEW ? /\nDrafting the Q4 summary · needs your approval\s+Run a shell command\s+ls -la\s+Answer within 1:/i
+    : /needs your approval[\s\S]*Run a shell command[\s\S]*ls -la[\s\S]*Tool: Bash[\s\S]*Answer within 1:/i);
   assert.equal(await kipState(), 'needs');
-  assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'gold');
+  await glowIs('#notch-takeover', 'gold');
   assert.ok(await js("document.querySelector('.n-row').classList.contains('n-rail-mode')"), 'the chips fold to the rail');
   await collapseNow(); await delay(300);
+  await lineIs('--n2-gold', 'a chat that needs you turns the line gold');
   assert.equal(posts.length, 0, 'collapsing never answers');
   await expandNow();
   await realClick('#notch-takeover [data-choice=once]');
@@ -540,12 +590,14 @@ async function run() {
   // Error: a failed turn, fixed copy, Open chat (never a re-send).
   setRun('smoke-chat', { status: 'failed', error: 'The selected model failed. Check its connection or choose another model. Any partial reply has been saved.' });
   await sync();
+  if (NEW) { await collapseNow(); await lineIs('--n2-danger', 'an error turns the line red'); }
   await expandNow();
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'error'");
-  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /Couldn't finish Drafting the Q4 summary[\s\S]*The reply stopped before it finished/);
+  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), NEW ? /\nDrafting the Q4 summary\n+The reply stopped before it finished\s+Open the chat to retry it/ : /Couldn't finish Drafting the Q4 summary[\s\S]*The reply stopped before it finished/);
   assert.deepEqual(await panelButtons(), ['Open chat', 'Dismiss'], 'no Retry for a chat turn');
   assert.equal(await kipState(), 'error');
-  assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'ember');
+  await glowIs('#notch-takeover', 'ember');
+  await wordsAre('#notch-takeover .n-eyebrow', '--n2-danger', "the failed chat's name is red");
   await shot('notch-error-expanded-light.png');
   await js("document.body.classList.remove('notch-light')"); await shot('notch-error-expanded-dark.png'); await js("document.body.classList.add('notch-light')");
   await realClick('#notch-takeover .n-act-gold');
@@ -555,6 +607,7 @@ async function run() {
   claudeStatus = 'needs_sign_in'; await js('refreshUsageReadings()');
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'error'");
   assert.deepEqual(await panelButtons(), ['Retry', 'Dismiss']);
+  await wordsAre('#notch-takeover .n-panel-reason', '--n2-faint', 'the reason is a quiet line');
   const refreshed = refreshes.length;
   await delay(450); await realClick('#notch-takeover .n-act-round');
   await waitFor("document.querySelector('#notch-takeover .n-panel-note').textContent === 'Still not working. Try again shortly.'");
@@ -570,11 +623,11 @@ async function run() {
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'recovering'");
   await delay(1000);
   assert.equal(await js("document.querySelector('#notch-takeover .n-panel-title').textContent"), 'Kairos lost its place and is getting back on its feet.');
-  assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'recover');
+  await glowIs('#notch-takeover', 'recover');
   assert.equal(await kipState(), 'sleeping');
   await shot('notch-recovering-expanded-light.png');
   await js("document.body.classList.remove('notch-light')"); await shot('notch-recovering-expanded-dark.png'); await js("document.body.classList.add('notch-light')");
-  await realClick('#notch-takeover .n-act-link');
+  await realClick(DISMISS);
   await waitFor("!document.querySelector('#notch-takeover .n-panel')");
   codexStatus = 'rate_limited'; await js('refreshUsageReadings()');
   await waitFor("/Codex asked for a pause/.test(document.querySelector('#notch-takeover .n-panel-title')?.getAttribute('aria-label') || '')");
@@ -587,13 +640,14 @@ async function run() {
   setRun('smoke-three', { status: 'done' });
   await sync();
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'done'");
-  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /Reply ready[\s\S]*Q4 summary/);
+  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), NEW ? /\nReply ready\nQ4 summary\nOpen$/ : /Reply ready[\s\S]*Q4 summary/);
   assert.equal(await kipState(), 'success');
-  assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'sage');
+  await glowIs('#notch-takeover', 'sage');
   // Done shows for 6 s (notchShell.js DONE_MS), so the collapsed check comes first and the pictures after it (2026-12-02:
   // three screenshots first took over 6 s on a loaded machine, and the collapsed Kip read 'idle').
   await collapseNow();
   assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await lineIs('--n2-sage', 'a finished reply turns the line green');
   await shot('notch-done-collapsed.png');
   await expandNow();
   await shot('notch-done-expanded-light.png');
@@ -623,9 +677,9 @@ async function run() {
     await waitFor(`document.body.dataset.edge === '${edge}' && !document.body.classList.contains('folded')`);
     await move(-1, -1); await delay(750);
     let b = await box();
-    assert.ok(Math.round(b.w) === 44 && flush(b, edge), `${edge}: a 44 px pill flush to the edge ${JSON.stringify(b)}`);
+    assert.ok(sized(Math.round(b.w), 44) && flush(b, edge), `${edge}: a 44 px pill flush to the edge ${JSON.stringify(b)}`);
     assert.ok(Math.abs((b.t + b.b) / 2 - mid) <= 2, `${edge}: centred along the edge at offset .5 ${JSON.stringify(b)}`);
-    assert.equal(await js("getComputedStyle(document.getElementById('notch-shell')).borderRadius"), edge === 'left' ? '0px 22px 22px 0px' : '22px 0px 0px 22px', 'rounded on the inner side');
+    assert.equal(await js("getComputedStyle(document.getElementById('notch-shell')).borderRadius"), (r => edge === 'left' ? `0px ${r} ${r} 0px` : `${r} 0px 0px ${r}`)(NEW ? '12px' : '22px'), 'rounded on the inner side');
     assert.equal(await js("document.querySelectorAll('#notch-usage .nm-ring .nm-logo').length"), 2, 'the logo rings are stacked in the rail');
     assert.ok(!/Claude|Codex|Antigravity|%/.test(await js("document.getElementById('notch-bar').innerText")), 'no names or figures in the rail');
     assert.equal(await js("getComputedStyle(document.querySelector('#notch-cluster')).display"), 'grid', 'the agent dots show at rest');
@@ -636,15 +690,16 @@ async function run() {
     await delay(450);
     await shot(`side-${edge}-expanded.png`);
     b = await box();
-    assert.ok(Math.round(b.w) === 380 && flush(b, edge) && b.t >= 0 && b.b <= H, `${edge}: a 380 px panel flush to the edge ${JSON.stringify(b)}`);
+    assert.ok(sized(Math.round(b.w), 380) && flush(b, edge) && b.t >= 0 && b.b <= H, `${edge}: a 380 px panel flush to the edge ${JSON.stringify(b)}`);
     const panelText = await js("document.getElementById('notch-panel').innerText");
-    for (const line of [/up next · in \d+ min/i, /Design review/, /5h 24%/, /Scout: asking research/]) assert.match(panelText, line);
-    assert.equal(await js("getComputedStyle(document.querySelector('#notch-panel .n-chips'), '::before').content"), '"Agents"', 'the agents list is labelled');
+    for (const line of NEW ? [/Design review\s+In \d+ min · /, /24%/, /86%/, /Scout\s+Working/, /Atlas\s+Resting/] : [/up next · in \d+ min/i, /Design review/, /5h 24%/, /Scout: asking research/]) assert.match(panelText, line);
+    if (!NEW) assert.equal(await js("getComputedStyle(document.querySelector('#notch-panel .n-chips'), '::before').content"), '"Agents"', 'the agents list is labelled');
+    else assert.deepEqual(await js("[...document.querySelectorAll('#notch-panel .ns-usage .nq-usage-row')].map(n => n.getAttribute('aria-label'))"), ['Claude 24% used', 'Codex 86% used'], 'a named bar for each subscription');
     assert.equal(await js("document.querySelectorAll('#notch-panel .ns-actions .nq-qa').length"), 4, 'four quick actions in a row');
     assert.equal(await js("getComputedStyle(document.querySelector('#notch-panel .nq-view')).display"), 'none', 'the quiet view is the top notch only');
-    const anti = await js("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('#notch-readings [data-p=antigravity]').getBoundingClientRect())");
+    const anti = await js("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('" + (NEW ? '.ns-usage [data-p=codex]' : '#notch-readings [data-p=antigravity]') + "').getBoundingClientRect())");
     await move(anti[0], anti[1]);
-    await waitFor("document.getElementById('card').classList.contains('show') && /Antigravity Usage/.test(document.getElementById('card').innerText)");
+    await waitFor("document.getElementById('card').classList.contains('show') && /" + (NEW ? 'Codex' : 'Antigravity') + " Usage/.test(document.getElementById('card').innerText)");
     await delay(250);
     const card = await js("(r => ({ l: r.left, r: r.right, t: r.top, b: r.bottom }))(document.getElementById('card').getBoundingClientRect())");
     assert.ok(card.l >= 0 && card.r <= W && card.t >= 0 && card.b <= H, `${edge}: the card stays in the window ${JSON.stringify(card)}`);
@@ -654,7 +709,9 @@ async function run() {
     await js("document.querySelector('#notch-panel .ns-new').click()");
     await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'composer'");
     await shot(`side-${edge}-composer.png`);
-    await js("document.querySelector('.n-compose-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    if (NEW) assert.deepEqual(await js("(r => [Math.round(r.left), Math.round(r.right)])(document.querySelector('.n-compose2 .n2-bar').getBoundingClientRect())"),
+      await js("(r => [Math.round(r.left), Math.round(r.right)])(document.querySelector('.ns-usage').getBoundingClientRect())"), `${edge}: the prompt bar is as wide as the tiles`);
+    await js(`document.querySelector('${FIELD}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await waitFor("!document.querySelector('#notch-takeover .n-panel')");
     // An approval takes the Kip card's place, with the same guard: a deliberate click after 400 ms answers.
     setRun('side-chat', { sessionTitle: 'Side check', status: 'processing', permission: approval(`side-${edge}`) });
@@ -708,7 +765,7 @@ async function run() {
   await move(-1, -1); await delay(500);
   // Usage is admin-only: a non-admin sees no usage arcs, not an error.
   quotaForbidden = true; await js('refreshUsageReadings()');
-  await waitFor("document.querySelectorAll('#notch-usage .n-reading').length === 0 && document.querySelectorAll('#notch-readings .n-word').length === 0");
+  await waitFor("document.querySelectorAll('#notch-usage .n-reading').length === 0 && document.querySelectorAll('#notch-readings .n-word').length === 0 && document.querySelectorAll('.nq-usage-row').length === 0");
   assert.equal(await panelKind(), '', 'and no error panel');
   quotaForbidden = false;
 
@@ -717,21 +774,21 @@ async function run() {
   await expandNow(); await delay(300);
   focus.length = 0;
   await realClick('#notch-new');
-  await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'composer' && !!document.querySelector('.n-compose-field')");
+  await waitFor(`document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'composer' && !!document.querySelector('${FIELD}')`);
   assert.deepEqual(focus, [true], 'the composer asks for the keyboard as it opens');
-  await waitFor("document.querySelector('.n-compose-model').textContent === 'Sonnet 5.5'");
-  assert.ok(await js("document.activeElement === document.querySelector('.n-compose-field')"), 'the field has focus');
-  await js("(f => { f.value = 'Book a table for four on Friday'; f.dispatchEvent(new Event('input')); })(document.querySelector('.n-compose-field'))");
+  await waitFor(`document.querySelector('${MODEL}').textContent === 'Sonnet 5.5'`);
+  assert.ok(await js(`document.activeElement === document.querySelector('${FIELD}')`), 'the field has focus');
+  await js(`(f => { f.value = 'Book a table for four on Friday'; f.dispatchEvent(new Event('input')); })(document.querySelector('${FIELD}'))`);
   await move(-1, -1); await delay(600);
   assert.equal(await js("document.getElementById('notch-shell').classList.contains('expanded')"), true, 'the open composer keeps the notch open');
-  await js("document.querySelector('.n-compose-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await js(`document.querySelector('${FIELD}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await waitFor("!document.querySelector('#notch-takeover .n-panel')");
   assert.deepEqual(focus, [true, false], 'closing gives the keyboard back to the app underneath');
   assert.equal(backend.live.length + backend.sessions.length, 0, 'nothing was sent or created');
   // Clicking Kip opens it again, with the draft kept.
   await expandNow(); await delay(300);
   await realClick('#notch-kip-large');
-  await waitFor("document.querySelector('.n-compose-field')?.value === 'Book a table for four on Friday'");
+  await waitFor(`document.querySelector('${FIELD}')?.value === 'Book a table for four on Friday'`);
   assert.deepEqual(focus, [true, false, true]);
   await shot('notch-composer-expanded-light.png');
   await js("document.body.classList.remove('notch-light')"); await shot('notch-composer-expanded-dark.png'); await js("document.body.classList.add('notch-light')");
@@ -742,39 +799,39 @@ async function run() {
     document.dispatchEvent(new DragEvent('${type}', { dataTransfer: data, bubbles: true, cancelable: true })); })()`);
   await drag('dragenter', [['notes.md', 10]]);
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'drop'");
-  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /Drop files to start a chat[\s\S]*Documents[\s\S]*Folders[\s\S]*25 MB/);
+  assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), NEW ? /\nDrop files to start a chat\nUp to 25 MB a file\. Nothing is sent yet\.$/ : /Drop files to start a chat[\s\S]*Documents[\s\S]*Folders[\s\S]*25 MB/);
   assert.equal(await kipState(), 'open', 'Kip opens into the box');
   assert.equal(await js("document.querySelector('#notch-takeover kairos-mascot').getAttribute('state')"), 'open');
-  assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'sage');
+  await glowIs('#notch-takeover', 'sage');
   await delay(400); await shot('notch-drop-expanded-light.png');
   // One file, then five, then one over the limit, refused in words and never uploaded.
   await drag('drop', [['notes.md', 10]]);
-  await waitFor("[...document.querySelectorAll('.n-compose-chip')].map(c => c.textContent).join() === 'notes.md'");
+  await waitFor(`[...document.querySelectorAll('${CHIP}')].map(c => c.textContent).join() === 'notes.md'`);
   await drag('drop', [['a.pdf', 10], ['b.png', 10], ['c.js', 10], ['d.docx', 10], ['e.txt', 10]]);
-  await waitFor("document.querySelectorAll('.n-compose-chip').length === 6");
+  await waitFor(`document.querySelectorAll('${CHIP}').length === 6`);
   assert.deepEqual(backend.uploads, ['notes.md', 'a.pdf', 'b.png', 'c.js', 'd.docx', 'e.txt']);
   await drag('drop', [['big.zip', 25 * 1024 * 1024 + 1]]);
-  await waitFor("document.querySelector('#notch-takeover .n-panel-note')?.textContent === 'big.zip is over the 25 MB limit, so it was not added.'");
+  await waitFor(`document.querySelector('#notch-takeover ${NOTE}')?.textContent === 'big.zip is over the 25 MB limit, so it was not added.'`);
   assert.equal(backend.uploads.length, 6, 'an over-limit file is never uploaded');
   // A slow upload shows the bar with Kip as its thumb.
   const dropping = drag('drop', [['slow-report.pdf', 10]]);
   await waitFor("document.querySelector('#notch-takeover .n-panel')?.dataset.kind === 'upload'");
-  assert.equal(await js("document.querySelector('.n-upload-thumb').getAttribute('state')"), 'carry', 'Kip carries the files');
-  assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'sage');
+  assert.equal(await js("document.querySelector('" + (NEW ? '.n-upload .n-panel-kip' : '.n-upload-thumb') + "').getAttribute('state')"), 'carry', 'Kip carries the files');
+  await glowIs('#notch-takeover', 'sage');
   await shot('notch-upload-expanded-light.png');
   await dropping;
-  await waitFor("document.querySelectorAll('.n-compose-chip').length === 7");
+  await waitFor(`document.querySelectorAll('${CHIP}').length === 7`);
   assert.equal(backend.live.length + backend.sessions.length, 0, 'dropping sends nothing');
   await shot('notch-composer-files-light.png');
 
   // Send: one new chat, its model, marked as carrying dropped files, and one
   // turn even though the first answer was lost and Send was pressed again.
   failNextLive = true;
-  await realClick('.n-compose-send');
-  await waitFor("document.querySelector('#notch-takeover .n-panel-note')?.textContent === 'The message could not be sent.'");
-  assert.equal(await js("document.querySelector('.n-compose-field').value"), 'Book a table for four on Friday', 'a failed send keeps the draft');
-  await realClick('.n-compose-send');
-  await waitFor("!document.querySelector('#notch-takeover .n-compose')");
+  await realClick(SEND);
+  await waitFor(`document.querySelector('#notch-takeover ${NOTE}')?.textContent === 'The message could not be sent.'`);
+  assert.equal(await js(`document.querySelector('${FIELD}').value`), 'Book a table for four on Friday', 'a failed send keeps the draft');
+  await realClick(SEND);
+  await waitFor(`!document.querySelector('#notch-takeover ${COMPOSE}')`);
   assert.deepEqual(backend.sessions, ['notch-new-1'], 'one new chat');
   assert.deepEqual(backend.models, [['notch-new-1', 'm1']], 'the default model, once');
   assert.deepEqual(backend.dropped, ['notch-new-1'], 'dropped files mark the chat untrusted');
@@ -829,7 +886,7 @@ async function run() {
   assert.equal(await nativeWin.webContents.executeJavaScript("document.body.classList.contains('folded')"), false, 'actual native cursor wakes click-through window');
   nativeWin.hide(); nativeWin.destroy(); nativeWin = null;
   console.log('PASS: actual native transparent window bounds on all edges and native cursor wake on this display');
-  console.log('PASS: usage notch folded/unfold, card, click-through, ring refresh, quiet view, side edges, logos. Screenshots: ' + output);
+  console.log('PASS: usage notch folded/unfold, card, click-through, ring refresh, quiet view, side edges, logos (' + (NEW ? 'the new notch' : "2.3's notch") + '). Screenshots: ' + output);
 }
 run().then(() => exitAfterFlush(0), (error) => { console.error(error); exitAfterFlush(1); }).finally(() => {
   if (win && !win.isDestroyed()) win.destroy();

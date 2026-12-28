@@ -110,9 +110,9 @@ export function mount(host, ctx) {
         const blocked = switchState(tool, app.available);
         const row = SwitchRow({ title: OPT_IN_LABEL[tool.name] || tool.name,
           hint: blocked.disabled ? blocked.reason : app.id === 'google'
-            ? 'Needed for scheduled runs and routines (in your own chats with this bot, all tools still covers it). Your own Google account only. Deleting, sharing, publishing and invitations always ask you.'
+            ? 'Needed for scheduled runs and routines (in your own chats with this bot, all tools still covers it). Your own Google account only. Deleting, sharing, publishing and invitations ask you. A bot at Full does this without asking: moving things to the trash, inviting people and sharing with someone you named.'
             : (tool.effect === 'read'
-            ? 'Off until you turn it on. What it reads is treated as outside content, and a send after reading always asks you.'
+            ? 'Off until you turn it on. What it reads is treated as outside content, and a send after reading asks you, except a bot at Full answering in the same conversation.'
             : 'Off until you turn it on. Changes stay in your own inbox: nothing is sent or deleted.'),
           checked: (state.extra || []).includes(tool.name) && !blocked.disabled, disabled: blocked.disabled,
           onChange: on => change(withOptIn(form, app.id, tool.name, on)) });
@@ -120,7 +120,7 @@ export function mount(host, ctx) {
         rows.push(row);
       }
       if (advancedNow(ctx) && app.tools.some(t => !t.opt_in)) {
-        const toggle = Button({ label: open.has(app.id) ? 'Hide tools' : `Choose tools (${app.tools.filter(t => !t.opt_in).length})`, iconName: 'chevron-down', onClick: () => {
+        const toggle = Button({ label: open.has(app.id) ? 'Hide tools' : `Choose tools (${app.tools.filter(t => !t.opt_in).length})`, onClick: () => {
           if (open.has(app.id)) open.delete(app.id); else open.add(app.id);
           draw();
         } });

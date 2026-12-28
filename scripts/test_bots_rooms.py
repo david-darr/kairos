@@ -7,9 +7,11 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 _DATA = tempfile.TemporaryDirectory(prefix="kairos-bots-rooms-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -19,10 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fastapi import HTTPException  # noqa: E402
 
 from bots_chat_harness import OWNER, Harness  # noqa: E402
-from core import bot_rooms_store as store  # noqa: E402
+from core import bot_assignments, bot_rooms_store as store  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from services import bot_room_events as feed, bot_room_guard, bot_room_turns as turns, bot_rooms as rooms, bot_threads  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
+from services.task_service import task_service  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
 
@@ -265,18 +268,13 @@ class WebhookAndReportTests(RoomCase):
 
 class ConnectTests(RoomCase):
     async def test_connect_registers_the_room_sink_and_the_delete_hook_once(self):
-        from types import ModuleType
-        from unittest.mock import patch
-        sinks, hooks = {}, []
-        fake = ModuleType("services.bot_assignments")
-        fake.register_sink = lambda kind, fn: sinks.__setitem__(kind, fn)
-        import services
+        hooks = []
         rooms._connected = False
         self.addCleanup(setattr, rooms, "_connected", False)
-        with patch.dict(sys.modules, {"services.bot_assignments": fake}), patch.object(services, "bot_assignments", fake, create=True),                 patch.object(agent_service, "on_delete", hooks.append, create=True):
+        with patch.dict(bot_assignments._SINKS, clear=True), patch.object(agent_service, "on_delete", hooks.append, create=True):
             rooms.connect()
             rooms.connect()
-        self.assertEqual(sinks, {"room": rooms.post_report})
+            self.assertEqual(bot_assignments._SINKS, {"room": rooms.post_report})     # the real module: a stand-in hid a wrong name
         self.assertEqual(hooks, [rooms.bot_deleted])
 
     async def test_startup_interrupts_running_turns_and_resumes_the_queue(self):
@@ -286,6 +284,82 @@ class ConnectTests(RoomCase):
         result = await rooms.startup()
         self.assertEqual(result["interrupted"], 1)
         self.assertEqual(store.turns(made["id"])[0]["outcome"], "interrupted")
+
+
+class HandedOutWorkTests(RoomCase):
+    """Work a bot hands to a teammate in a room, with the real assignments: its result comes back to the room, and the
+    person's Stop ends what is not finished."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from services import agent_handoff  # noqa: F401  (a cancelled job's card leaves the queue)
+        folder = tempfile.TemporaryDirectory(dir=_DATA.name, ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        for item in (patch.object(bot_assignments, "PATH", os.path.join(folder.name, "a.sqlite3")), patch.dict(bot_assignments._SINKS, clear=True)):
+            item.start()
+            self.addCleanup(item.stop)
+        rooms._connected = False
+        self.addCleanup(setattr, rooms, "_connected", False)
+        rooms.connect()
+
+    def job(self, room, title="Pull numbers", mode="work"):
+        node = bot_assignments.admit({"kind": "room", "agent_id": self.a["id"], "session_id": f"s-{title}", "run_id": f"r-{title}", "room_id": room["id"]},
+                                     self.b["id"], title, origin="room", title=title, mode=mode, approved=True)
+        card = task_service.create_task(title, title, "card", status="ready", agent_id=self.b["id"])
+        bot_assignments.update(node["id"], card_id=card["id"])
+        return node["id"], card["id"]
+
+    def tick(self, **extra):
+        bot_assignments.tick(reachable=lambda n: True, **extra)
+
+    def cards(self, room):
+        return [m for m in store.messages(room["id"], room["threads"][0]["id"]) if m["kind"] == "card"]
+
+    async def test_a_finished_job_is_reported_in_its_room_once(self):
+        made = self.room()
+        aid, _ = self.job(made)
+        self.tick()
+        self.assertEqual(self.cards(made), [])
+        bot_assignments.settle(aid, "done", "Revenue is up.")
+        self.tick()
+        self.tick()
+        rooms.post_report(bot_assignments.get(aid))     # Kairos closed between the card and the note that it was posted
+        rows = self.cards(made)
+        self.assertEqual([(r["bot_id"], r["text"]) for r in rows], [(self.b["id"], "Bo finished: Pull numbers\n\nRevenue is up.")])
+        self.assertTrue(bot_assignments.get(aid)["reported"])
+
+    async def test_what_it_found_marks_the_bot_that_found_it_in_the_room(self):
+        made = self.room()
+        aid, _ = self.job(made)
+        bot_assignments.settle(aid, "done", "Revenue is up.")
+        self.tick()
+        seat = session_manager.get_session(store.member(made["id"], self.b["id"])["seat_session_id"])
+        self.assertTrue(seat["untrusted_context"], "its card stands under its own name, and may quote what the work read")
+        self.assertIsNone(store.member(made["id"], self.a["id"])["seat_session_id"], "nobody else is touched")
+
+    async def test_old_work_and_a_notice_are_not_news(self):
+        made = self.room()
+        aid, _ = self.job(made)
+        bot_assignments.settle(aid, "done", "Revenue is up.", now=time.time() - 2 * 86400)
+        note, _ = self.job(made, "Heads up", mode="notify")
+        bot_assignments.settle(note, result="Notification delivered.")
+        self.tick()
+        self.assertEqual(self.cards(made), [])
+        self.assertTrue(bot_assignments.get(aid)["reported"])
+
+    async def test_stop_ends_the_rooms_open_work_and_no_other(self):
+        made, elsewhere = self.room(), self.room(name="Elsewhere")
+        (queued, card), (running, _), (review, _), (done, _) = (self.job(made, t) for t in ("Queued", "Running", "For review", "Done"))
+        other, other_card = self.job(elsewhere, "Other")
+        bot_assignments.update(running, status="running")
+        bot_assignments.update(review, status="needs_input", review={"state": "awaiting_person"}, result="Look at this")
+        bot_assignments.settle(done, "done", "Ready.")
+        turns.stop(made["id"], OWNER)
+        status = {name: bot_assignments.get(i)["status"] for name, i in (("queued", queued), ("running", running), ("review", review), ("done", done), ("other", other))}
+        self.assertEqual(status, {"queued": "cancelled", "running": "cancelled", "review": "needs_input", "done": "completed", "other": "queued"})
+        self.assertEqual((task_service.get_task(card)["status"], task_service.get_task(other_card)["status"]), ("blocked", "ready"))
+        self.tick()
+        self.assertEqual([r["text"] for r in self.cards(made)], ["Bo finished: Done\n\nReady."], "the person stopped the rest and needs no card about it")
 
 
 class StoreTests(unittest.TestCase):

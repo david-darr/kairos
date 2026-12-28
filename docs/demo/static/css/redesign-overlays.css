@@ -16,7 +16,7 @@
    button, a body and an optional footer. :where keeps this a floor that the
    per-area sheets (Calendar, Forge, Tool Store) can still refine. */
 .kairos-redesign :where(.panel-dialog, .modal-panel):not(.settings-window) {
-  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: 20px;
+  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
   box-shadow: 0 24px 60px rgba(var(--shade-rgb), .22); color: var(--rd-ink);
 }
 .kairos-redesign .panel-dialog { gap: 12px; padding: 20px 22px; font-size: 13px; }
@@ -49,7 +49,7 @@
 .kairos-redesign .palette-backdrop { padding: 120px 24px 24px; box-sizing: border-box; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .kairos-redesign .palette-panel {
   width: min(620px, 100%); max-width: 100%; padding: 0; gap: 0; overflow: hidden;
-  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: 18px;
+  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
   box-shadow: 0 24px 70px rgba(var(--shade-rgb), .28); color: var(--rd-ink);
 }
 .kairos-redesign .palette-input-row {
@@ -72,7 +72,7 @@
   border-radius: 6px; border: 1px solid var(--rd-line-strong); color: var(--rd-ink-dim);
 }
 .kairos-redesign .palette-list { padding: 6px; gap: 0; max-height: 420px; }
-.kairos-redesign .palette-item { padding: 10px 12px; border-radius: 10px; font-size: 14px; color: var(--rd-ink); }
+.kairos-redesign .palette-item { padding: 10px 12px; border-radius: var(--k-r); font-size: 14px; color: var(--rd-ink); }
 .kairos-redesign .palette-item.active { background: var(--rd-surface-2); color: var(--rd-ink); }
 .kairos-redesign .palette-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; box-shadow: none; }
 .kairos-redesign .palette-item-hint { font-size: 11px; letter-spacing: 0; text-transform: capitalize; color: var(--rd-ink-dim); }
@@ -89,7 +89,7 @@
    and the choices. Said in the mockup's order: a small label, an italic title,
    the command in a mono well, the deadline, then the pills. */
 .kairos-redesign .permission-dialog:not(.agent-inline-permission) {
-  width: min(480px, calc(100vw - 32px)); padding: 22px 24px; border-radius: 20px;
+  width: min(480px, calc(100vw - 32px)); padding: 22px 24px; border-radius: var(--k-r);
   background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong);
   box-shadow: 0 24px 70px rgba(var(--shade-rgb), .28); color: var(--rd-ink);
 }
@@ -110,13 +110,13 @@
 }
 .kairos-redesign .permission-dialog .muted { margin: 0; font-size: 14px; line-height: 1.5; color: var(--rd-ink-dim); }
 .kairos-redesign .permission-target {
-  margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--rd-ground); color: var(--rd-ink);
+  margin: 0; padding: 8px 10px; border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink);
   font-family: var(--font-mono, "Cascadia Code", Consolas, monospace); font-size: 12px;
 }
 .kairos-redesign .permission-args { margin: 0; font-size: 13px; }
 .kairos-redesign .permission-args summary { cursor: pointer; }
 .kairos-redesign .permission-args pre {
-  margin: 6px 0 0; padding: 8px 10px; border: 0; border-radius: 10px; background: var(--rd-ground); color: var(--rd-ink); font-size: 11px;
+  margin: 6px 0 0; padding: 8px 10px; border: 0; border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink); font-size: 11px;
 }
 .kairos-redesign .permission-error { margin: 0; font-size: 12px; color: var(--rd-ink-dim); }
 .kairos-redesign .permission-error:empty { display: none; }
@@ -132,7 +132,7 @@
 .kairos-redesign .permission-dialog :focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; box-shadow: none; }
 /* Inline in an agent's stream: the same pieces on a soft card. */
 .kairos-redesign .permission-dialog.agent-inline-permission {
-  border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface); box-shadow: var(--rd-shadow);
+  border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface); box-shadow: var(--rd-shadow);
 }
 .kairos-redesign .agent-inline-permission .permission-title { font-size: 22px; margin: 0 0 4px; }
 .kairos-redesign .agent-inline-permission .permission-target { margin-top: 6px; }
@@ -146,7 +146,7 @@
 /* Glass pills that rise on the snappy spring (the iPhone's toast; 2026-11-16). */
 .kairos-redesign .toast {
   position: relative; max-width: 380px; padding: 12px 16px 12px 40px; border: 1px solid var(--rd-line);
-  border-left-width: 1px; border-radius: 22px; color: var(--rd-ink);
+  border-left-width: 1px; border-radius: var(--k-r); color: var(--rd-ink);
   background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
   box-shadow: var(--rd-elev-panel); font-family: var(--rd-font-ui); font-size: 13px; line-height: 1.45;
   transform: translateY(24px);
@@ -160,15 +160,17 @@
 .kairos-redesign .toast.success::before { background: var(--success); }
 .kairos-redesign .toast.error::before { background: var(--danger); }
 .kairos-redesign .toast.info::before { background: var(--rd-ink-dim); }
+.kairos-redesign .toast.warn::before { background: var(--accent); }
+.kairos-redesign .toast.warn { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .kairos-redesign .toast.error { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 .kairos-redesign .toast:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 
 /* -- Option menus, model pickers, context menus ------------------------------------ */
 .kairos-redesign :is(.custom-select-menu, .model-picker-menu, .overflow-menu, .context-menu, .chat-reference-picker):not(.rd-menu, #chat-main .chat-reference-picker) {
-  padding: 6px; border: 1px solid var(--rd-line-strong); border-radius: 16px; background: var(--rd-surface-solid);
+  padding: 6px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid);
   box-shadow: 0 16px 44px rgba(var(--shade-rgb), .2);
 }
-.kairos-redesign :is(.custom-select-item, .model-picker-item, .overflow-menu-item, .context-menu-item):not(.rd-menu-row, .rd-menu *) { border-radius: 10px; }
+.kairos-redesign :is(.custom-select-item, .model-picker-item, .overflow-menu-item, .context-menu-item):not(.rd-menu-row, .rd-menu *) { border-radius: var(--k-r); }
 .kairos-redesign :is(.custom-select-item, .model-picker-item, .overflow-menu-item, .context-menu-item):not(.rd-menu-row, .rd-menu *):hover:not(.disabled) { background: var(--rd-surface-2); }
 .kairos-redesign .custom-select-heading {
   font-size: var(--rd-label-size); font-weight: 500; letter-spacing: var(--rd-label-tracking); color: var(--rd-ink-dim);
@@ -188,7 +190,7 @@
 
 /* -- Keyboard help (Settings, Shortcuts) -------------------------------------------------- */
 .kairos-redesign .set-kbd {
-  padding: 3px 9px; border-radius: 8px; border: 1px solid var(--rd-line-strong); background: var(--rd-ground);
+  padding: 3px 9px; border-radius: var(--k-r); border: 1px solid var(--rd-line-strong); background: var(--rd-ground);
   color: var(--rd-ink); font-family: var(--rd-font-ui); font-size: 12px; font-weight: 500; letter-spacing: .02em;
 }
 
@@ -201,7 +203,7 @@
   .kairos-redesign .panel-dialog .modal-header { font-size: 26px; }
   /* A confirm stays a centred card; it does not need the whole screen. */
   .kairos-redesign .modal-backdrop > .panel-dialog.confirm-panel {
-    width: min(560px, calc(100vw - 32px)); max-width: calc(100vw - 32px); height: auto; border-radius: 20px; padding: 20px;
+    width: min(560px, calc(100vw - 32px)); max-width: calc(100vw - 32px); height: auto; border-radius: var(--k-r); padding: 20px;
   }
   .kairos-redesign .confirm-panel .modal-footer .btn { min-height: 44px; }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) { padding: 20px; }
@@ -233,7 +235,7 @@
 @media (min-width: 769px) {
   .kairos-redesign .model-picker-menu.rd-model-picker { display: flex; flex-direction: column; width: 540px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 8px; gap: 6px; overflow: hidden; }
   /* Forge's model card is not a .rd-menu: it keeps the shell it had. */
-  .kairos-redesign .model-picker-menu.rd-model-picker:not(.rd-menu) { border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface-solid); box-shadow: 0 18px 50px rgba(var(--shade-rgb), .18); transform-origin: bottom right; animation: rd-menu var(--rd-dur-menu) var(--rd-ease) backwards; }
+  .kairos-redesign .model-picker-menu.rd-model-picker:not(.rd-menu) { border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); box-shadow: 0 18px 50px rgba(var(--shade-rgb), .18); transform-origin: bottom right; animation: rd-menu var(--rd-dur-menu) var(--rd-ease) backwards; }
   .kairos-redesign .model-picker-menu.rd-model-picker.hidden, .kairos-redesign .model-picker-menu.rd-model-picker[hidden] { display: none; }
   .kairos-redesign .rd-model-picker > * { flex: 0 0 auto; }
   .kairos-redesign .rd-model-picker .model-picker-heading { display: none; }
@@ -246,7 +248,7 @@
   .kairos-redesign .rd-mp-rail { padding-right: 6px; border-right: 1px solid var(--rd-line); }
   .kairos-redesign .rd-mp-rail .model-connection-list { display: flex; flex-direction: column; gap: 1px; }
   .kairos-redesign .rd-model-picker .model-picker-item:not(#_) { min-height: 0; padding: 7px 10px; gap: 8px; font-size: 13px; }
-  .kairos-redesign .rd-model-picker:not(.rd-menu) .model-picker-item:not(#_) { border-radius: 10px; }
+  .kairos-redesign .rd-model-picker:not(.rd-menu) .model-picker-item:not(#_) { border-radius: var(--k-r); }
   .kairos-redesign .rd-model-picker .model-picker-item.active:not(#_) { background: none; box-shadow: none; }
   .kairos-redesign .rd-mp-rail .model-connection-item:not(#_) { display: flex; align-items: center; text-align: left; }
   .kairos-redesign .rd-mp-rail .model-connection-item.active:not(#_) { background: var(--rd-ground); box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
@@ -304,11 +306,11 @@
   .kairos-redesign .question-dialog .question-body { padding: 0; flex: 1; }
   .kairos-redesign .question-dialog .question-item { padding: 0 0 16px; }
   .kairos-redesign .question-dialog .question-item legend { font: 600 26px/1.2 var(--rd-font-title); margin-bottom: 16px; }
-  .kairos-redesign .question-dialog .question-option { box-sizing: border-box; min-height: 52px; gap: 12px; padding: 8px 16px; border: 1px solid var(--rd-line); border-radius: 18px; margin: 0 0 8px; background: var(--rd-ground); font-size: 15px; }
+  .kairos-redesign .question-dialog .question-option { box-sizing: border-box; min-height: 52px; gap: 12px; padding: 8px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); margin: 0 0 8px; background: var(--rd-ground); font-size: 15px; }
   .kairos-redesign .question-dialog .question-option:has(input:checked) { border-color: var(--rd-ink); background: var(--rd-surface-solid); }
   .kairos-redesign .question-dialog .question-option input { width: 20px; height: 20px; margin: 0; accent-color: var(--rd-ink); }
   .kairos-redesign .question-dialog .question-other-choice { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
-  .kairos-redesign .question-dialog .question-item > input[type=text] { height: 52px; border: 1px dashed var(--rd-line-strong); border-radius: 18px; padding: 0 16px; background: transparent; font: 15px var(--rd-font-ui); color: var(--rd-ink); }
+  .kairos-redesign .question-dialog .question-item > input[type=text] { height: 52px; border: 1px dashed var(--rd-line-strong); border-radius: var(--k-r); padding: 0 16px; background: transparent; font: 15px var(--rd-font-ui); color: var(--rd-ink); }
   .kairos-redesign .question-dialog .question-footer { background: transparent; position: static; margin-top: auto; }
   .kairos-redesign .question-dialog .question-actions { gap: 10px; }
   .kairos-redesign .question-dialog .question-actions button { height: 52px; border-radius: 999px; font-size: 15px; }
@@ -316,13 +318,13 @@
   .kairos-redesign .question-dialog .question-actions button:last-child { flex: 1; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) { height: 600px; gap: 14px; }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .kairos-redesign .permission-phone-icon { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--rd-line); border-radius: 16px; background: var(--rd-ground); }
+  .kairos-redesign .permission-phone-icon { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-ground); }
   .kairos-redesign .permission-phone-icon svg { width: 22px; height: 22px; }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-head h2 { flex: 1; font: 500 11px var(--rd-font-ui); text-transform: uppercase; letter-spacing: .16em; }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-tool { order: 3; width: 100%; font: 13px var(--rd-font-ui); }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-title { font: 600 26px/1.2 var(--rd-font-title); }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-choices { display: flex; flex-direction: column; gap: 8px; counter-reset: permission; }
-  .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-choices .btn { min-height: 52px; border-radius: 18px; border: 1px solid var(--rd-line); padding: 0 16px; text-align: left; justify-content: flex-start; background: var(--rd-ground); color: var(--rd-ink); font: 15px var(--rd-font-ui); }
+  .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-choices .btn { min-height: 52px; border-radius: var(--k-r); border: 1px solid var(--rd-line); padding: 0 16px; text-align: left; justify-content: flex-start; background: var(--rd-ground); color: var(--rd-ink); font: 15px var(--rd-font-ui); }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-choices .btn::before { counter-increment: permission; content: counter(permission) '  '; margin-right: 10px; }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-choices .btn.primary { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: var(--rd-primary-bg); }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) .permission-choices .btn.danger { color: var(--danger); }
@@ -391,3 +393,72 @@
   .kairos-redesign .question-card { border: 1px solid var(--rd-line-strong); box-shadow: none; }
   .kairos-redesign .question-option:has(input:checked) { box-shadow: inset 2px 0 0 var(--point); }
 }
+
+/* -- The permission card (Chats spec 2026-12-16): gold outline, a shield and "Permission needed", what it asked for in a
+   mono well, then "Or type yes or no" and Deny, the always choices and Allow in gold on one line. In a chat on a wide
+   window it sits in the transcript under the reply that asked (.in-transcript). */
+.kairos-redesign .permission-dialog.permission-card {
+  width: min(560px, calc(100vw - 32px)); padding: 14px; gap: 10px; border: 1px solid var(--accent);
+  background: var(--rd-surface-solid); color: var(--rd-ink); border-radius: var(--k-r);
+}
+.kairos-redesign .permission-dialog.permission-card.in-transcript[open] {
+  position: static; inset: auto; margin: 14px 0 0; width: 100%; max-width: 100%; max-height: none; overflow: visible;
+  box-shadow: none; z-index: auto;
+}
+.kairos-redesign .permission-card .permission-head { align-items: center; gap: 8px; }
+.kairos-redesign .permission-card .permission-shield { display: inline-flex; color: var(--accent-strong, var(--accent)); }
+.kairos-redesign .permission-card .permission-head h2 {
+  font-family: var(--rd-font-ui); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--rd-ink);
+}
+.kairos-redesign .permission-card .permission-context { margin: 0; font-size: 12px; color: var(--rd-ink-dim); }
+.kairos-redesign .permission-card .permission-asked { font-size: 12px; color: var(--rd-ink-dim); }
+.kairos-redesign .permission-card .permission-target {
+  padding: 9px 12px; border: 1px solid var(--rd-line); background: var(--rd-ground); font-size: 12.5px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* Written in plain words, not as a command or a path (permissionPrompt.js PLAIN). */
+.kairos-redesign .permission-dialog.is-plain :is(.permission-target, .permission-tool) { font-family: var(--rd-font-ui); letter-spacing: 0; }
+.kairos-redesign .permission-card .permission-title { font-family: var(--rd-font-ui); font-style: normal; font-size: 13.5px; line-height: 1.5; }
+.kairos-redesign .permission-card .muted { font-size: 13px; }
+.kairos-redesign .permission-card .permission-args summary { font-size: 12px; color: var(--rd-ink-dim); }
+.kairos-redesign .permission-card .permission-choices {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 0;
+}
+.kairos-redesign .permission-card .permission-choices .permission-note { flex: 1 1 140px; display: block; margin: 0; font-size: 12.5px; color: var(--rd-ink-dim); }
+.kairos-redesign .permission-card .permission-choices .btn {
+  min-height: 30px; height: auto; padding: 4px 12px; border-radius: var(--k-r); font-size: 12.5px; font-weight: 400;
+  border: 1px solid var(--rd-line-strong); background: transparent; color: var(--rd-ink);
+}
+.kairos-redesign .permission-card .permission-choices .btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.kairos-redesign .permission-card .permission-choices .btn.danger { color: var(--rd-ink); border-color: var(--rd-line-strong); }
+.kairos-redesign .permission-card .permission-choices .btn:hover:not(:disabled) { background: rgba(var(--ink-rgb), .06); }
+.kairos-redesign .permission-card .permission-choices .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.05); }
+
+/* -- The question card (Chats spec 2026-12-16), desktop: the permission card's frame; the answers as chips. */
+.kairos-redesign .question-card.question-card-look { border-radius: var(--k-r); padding: 14px; gap: 10px; border: 1px solid var(--accent); background: var(--rd-surface-solid); box-shadow: none; }
+.kairos-redesign .question-card-look .question-head { gap: 8px; flex-wrap: nowrap; align-items: flex-start; }
+.kairos-redesign .question-card-look .question-mark { display: inline-flex; padding-top: 2px; color: var(--accent-strong, var(--accent)); }
+.kairos-redesign .question-card-look .question-head h2 { font: 600 14px/1.45 var(--rd-font-ui); letter-spacing: 0; text-transform: none; color: var(--rd-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.kairos-redesign .question-card-look .question-body { padding-block: 0; }
+.kairos-redesign .question-card-look .question-item { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; }
+.kairos-redesign .question-card-look .question-item legend { float: left; width: 100%; margin-bottom: 6px; font-size: 13.5px; }
+.kairos-redesign .question-card-look .question-legend-quiet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.kairos-redesign .question-card-look .question-option {
+  position: relative; min-height: 28px; margin: 0; padding: 0 10px; gap: 0; border: 1px solid var(--rd-line); border-radius: var(--k-r);
+  font-size: 12.5px; color: var(--rd-ink-dim); box-shadow: none;
+}
+.kairos-redesign .question-card-look .question-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.kairos-redesign .question-card-look .question-option:has(input:focus-visible) { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.kairos-redesign .question-card-look .question-option:has(input:checked) { border-color: var(--rd-line-strong); background: rgba(var(--ink-rgb), .12); color: var(--rd-ink); box-shadow: none; }
+.kairos-redesign .question-card-look .question-description { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.kairos-redesign .question-card-look :is(.question-item > input[type=text], .question-free input) { width: 100%; min-height: 34px; font-size: 13px; border-radius: var(--k-r); }
+.kairos-redesign .question-card-look .question-footer { position: static; background: none; }
+.kairos-redesign .question-card-look .question-actions { flex-wrap: wrap; align-items: center; gap: 6px; }
+.kairos-redesign .question-card-look .question-waiting { flex: 1 1 140px; font-size: 12.5px; color: var(--rd-ink-dim); }
+.kairos-redesign .question-card-look .question-actions .btn {
+  min-height: 30px; height: auto; padding: 4px 12px; border-radius: var(--k-r); font-size: 12.5px; flex: none;
+  border: 1px solid var(--rd-line-strong); background: transparent; color: var(--rd-ink);
+}
+.kairos-redesign .question-card-look .question-actions .btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.kairos-redesign .question-card-look .question-actions .btn.primary:disabled { opacity: .5; }
+.kairos-redesign .permission-card .permission-title { color: var(--rd-ink-dim); }

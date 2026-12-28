@@ -51,7 +51,8 @@ FIELDS = {"text": COMMON + ("text", "box", "role", "style", "color", "align"),
           "image": COMMON + ("image", "box", "fit"),
           "shape": COMMON + ("shape", "box", "color", "fill", "stroke"),
           "video": COMMON + ("video", "box", "fit"),
-          "sound": ("id", "kind", "start", "in", "out", "volume", "fade_in", "fade_out", "audio")}
+          # solo, link, tail and loop_of: the audio edit's own fields (core/studio_audio_edit.py, host feature studio_audio_edit)
+          "sound": ("id", "kind", "start", "in", "out", "volume", "fade_in", "fade_out", "audio", "solo", "link", "tail", "loop_of")}
 # Keyframes (step 5): the properties, their ranges and the eases (static/motion/overlay.js has the same lists).
 KEY_PROPS = ("x", "y", "scale", "rotation", "opacity")
 KEY_RANGES = {"x": (-1, 2), "y": (-1, 2), "scale": (.05, 10), "rotation": (-3600, 3600), "opacity": (0, 1)}
@@ -134,6 +135,8 @@ def validate(p: dict, audio_seconds=None, media_seconds=None) -> None:
         for a, b in zip(clips, clips[1:]):
             if end(a) > b["start"] + 1e-6:
                 _error(f"{path}.clips", f"clips {a['id']} and {b['id']} overlap on this track; move one later or onto another track.")
+    from core import studio_audio_edit
+    studio_audio_edit.apply_all(p)      # with studio_audio_edit on, a fade linked to a beat follows the beat
 
 
 def _box(value, path):
@@ -205,6 +208,8 @@ def _clip(clip, path, track_kind, audio_seconds, media_seconds=None):
             _error(path + ".audio", "this video holds no such sound; upload the file to the video first.")
         if seconds is not None and clip["out"] > seconds + 1 / 30:
             _error(path + ".out", f"the sound is {seconds:.2f} seconds long; end the clip at or before that.")
+        from core import studio_audio_edit
+        studio_audio_edit.check_fields(clip, path)      # raises "<path>: <what to fix>" like every check here
         return
     clip["opacity"] = _number(clip.get("opacity", 1), path + ".opacity", 0, 1)
     clip["box"] = _box(clip.get("box", copy.deepcopy(DEFAULT_BOX[kind])), path + ".box")
@@ -340,7 +345,7 @@ def timeline(project) -> dict:
         for key in ("text", "sub", "number", "items", "image", "camera", "transition", "say"):
             if key in b:
                 item[key] = b[key]
-        for key in ("scene", "stage", "voxel", "world"):
+        for key in ("scene", "stage", "voxel", "world", "screen"):
             if key in b:
                 item[key] = b[key]
         beats.append(item)
@@ -423,6 +428,10 @@ def apply_op(draft, op, n, agent=False):
         clip = copy.deepcopy(op.get("clip"))
         if not isinstance(clip, dict):
             raise ValueError(f"ops[{n}].clip: give a clip object.")
+        from core import studio_audio_edit
+        for field in studio_audio_edit.SETTABLE:
+            if field in clip:
+                studio_audio_edit.refuse_unless_on(field, n)
         clip.setdefault("id", _unique(draft, "k"))
         clip.setdefault("in", 0)
         if "out" not in clip and isinstance(clip.get("length"), (int, float)):
@@ -435,6 +444,8 @@ def apply_op(draft, op, n, agent=False):
         field = op.get("field")
         if field not in SETTABLE.get(clip.get("kind"), ()) or "value" not in op:
             raise ValueError(f"ops[{n}].field: a {clip.get('kind')} clip's fields are " + ", ".join(SETTABLE.get(clip.get("kind"), ())) + ".")
+        from core import studio_audio_edit
+        studio_audio_edit.refuse_unless_on(field, n)
         clip[field] = copy.deepcopy(op["value"])
     elif kind == "clip_remove":
         track["clips"].pop(index)
@@ -505,6 +516,12 @@ def split(clip, at, new_id):
     clip["out"], clip["fade_out"] = cut, 0
     clip["fade_in"] = min(clip["fade_in"], length(clip))
     second["fade_out"] = min(second["fade_out"], length(second))
+    link = clip.get("link")
+    if link:     # a fade anchored to a beat stays with the part that has that fade (an out fade ends the second part)
+        if link["fade"] == "out":
+            clip.pop("link", None)
+        else:
+            second.pop("link", None)
     return second
 
 

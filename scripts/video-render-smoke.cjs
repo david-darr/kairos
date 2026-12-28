@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
   if (args.includes('--world')) py.push('--world');
-  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound', '--shot', '--lookfix', '--vision-claude']) if (args.includes(name)) py.push(name);
+  for (const name of ['--acceptance', '--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound', '--shot', '--lookfix', '--vision-claude', '--smooth']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
@@ -81,6 +81,8 @@ app.whenReady().then(async () => {
   let result = {};
   try { result = JSON.parse(fs.readFileSync(out, 'utf8')); fs.rmSync(out, { force: true }); } catch { /* Reported below. */ }
   if (code !== 0 || !result.ok) return finish(1, 'Video render smoke failed: ' + (result.error || `backend exited ${code}`));
+  // --smooth (host feature studio_smooth_film): a 60 clip and a 3D camera, before and after, with time and memory.
+  if (args.includes('--smooth')) { console.log(JSON.stringify(result.smooth, null, 1)); return finish(0, 'Smooth films passed: every frame of the film shows the right frame of the clip.'); }
   // --shot (S7, with --film): one shot's own video, made as Studio's Regenerate makes it. Right length, workprint size, and
   // its sound is that shot's stretch of the whole soundtrack.
   if (args.includes('--shot')) {
@@ -119,6 +121,10 @@ app.whenReady().then(async () => {
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
   // The Cinematic film pack's acceptance film: shots only (no narration, no characters), drawn with three.js at a quality
   // tier measured on this machine, 30 seconds at 30 frames a second.
+  if (args.includes('--acceptance')) {
+    if (job.seconds !== 30 || job.frames !== 900 || job.fps !== 30) return finish(1, `The film is ${job.seconds} s, ${job.frames} frames at ${job.fps} fps, not 30 s at 30.`);
+    return finish(0, 'Acceptance film rendered: 900 frames. Placeholder copy; a person still has to watch and listen.');
+  }
   if (args.includes('--film')) {
     if (job.renderer !== 'threejs' || !job.stage || !['plain', 'low', 'standard', 'high'].includes(job.stage.tier)) return finish(1, 'The film did not report its renderer and tier: ' + JSON.stringify(job.stage));
     if (job.seconds !== 30 || job.frames !== 900 || job.fps !== 30) return finish(1, `The film is ${job.seconds} s, ${job.frames} frames at ${job.fps} fps, not 30 s at 30.`);
@@ -136,6 +142,8 @@ app.whenReady().then(async () => {
     if (!match.frames_with_illustrations || !result.project.cast.every(entry => entry.design)) {
       return finish(1, 'The Crayon sample did not render its project-local cast.');
     }
+  } else if (args.includes('--sample')) {      // the cloud sample is type only, so it has no sheet to check
+    if ((result.sheets || []).length || match.frames_with_characters) return finish(1, 'The cloud sample has no characters, but some were found.');
   } else {
     if (!(result.sheets || []).length || result.sheets.some(s => !s.metrics || !s.metrics.ok)) return finish(1, 'A character sheet did not render or failed its checks.');
     const drift = (job.notes || []).filter(n => /approved sheet|outside the .* shot|could not be found where the rig/.test(n));

@@ -34,6 +34,20 @@ const shell = require('../electron/content-trash.js');
   assert.equal(foreverDesign.message, 'Delete the design "Habit app" forever?');
   assert.match(foreverDesign.detail, /This cannot be undone\./);
 
+  // A Studio channel (studio_channel_delete): Kairos forgets it, the channel on its platform stays, and both prompts say so.
+  const channel = shell.promptFor({ action: 'delete', kind: 'channel', name: '@cooks on Youtube' });
+  assert.equal(channel.message, 'Delete the channel "@cooks on Youtube"?');
+  assert.match(channel.detail, /stays on its platform.*restore it there for 30 days/);
+  assert.equal(channel.defaultId, 0);
+  assert.match(shell.promptFor({ action: 'forever', kind: 'channel', name: '@cooks' }).detail, /channel itself and your video files stay\. This cannot be undone/);
+  // Studio's Delete forever for a character or a style (studio_delete_forever): names it, says it cannot be undone.
+  for (const [kind, word] of [['character', 'character'], ['style_pack', 'style']]) {
+    const gone = shell.promptFor({ action: 'forever', kind, name: 'Pip' });
+    assert.equal(gone.message, `Delete the ${word} "Pip" forever?`);
+    assert.match(gone.detail, /This cannot be undone\./);
+    assert.deepEqual([gone.buttons, gone.defaultId, gone.cancelId], [['Cancel', 'Delete forever'], 0, 0]);
+  }
+
   // A chat in Recently deleted (2026-12-06): Delete forever names the chat and says it cannot be undone.
   const chat = shell.promptFor({ action: 'forever', kind: 'chat', name: 'Plan the launch' });
   assert.equal(chat.message, 'Delete the chat "Plan the launch" forever?');

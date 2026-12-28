@@ -2,6 +2,7 @@ import { mobileOn } from '../mobileShared.js';
 import { ICONS } from "../icons.js";
 import { appearanceName } from '../appearance.js';
 import { api, el, customSelect, toast, confirmDialog, modelMark } from "../api.js";
+import { mountRemoteUpdate } from "../remoteUpdate.js";
 import { openModelSetup } from "../modelSetup.js";
 import { shortcutGroups, readQuickEntry } from '../shortcuts.js';
 import { suppressBrowser, releaseBrowser } from "../browserPane.js";
@@ -19,7 +20,11 @@ import { iphonePairing } from "../iphonePairing.js";
 import { setSettingsOpen } from "../settingsOpen.js";
 import { desktopOnlyHere, isOnHost, changeOnHostNote } from "../hostCheck.js";
 import { requestRecentAuth } from "../recentAuth.js";
+import { accountRow, readTwoStep, renderTwoStepGroup } from "../twoStepSettings.js";
 import { qrEncode, qrSvg } from "../qrCode.js";
+import { fieldFeatures } from "../fieldFeatures.js";
+import { navMark, readStatus, renderKnowHow } from "../knowHowPage.js";
+import { openSession } from "../floatingProgress.js";
 
 // The side browser's page is a NATIVE view composited above the HTML in the
 // desktop app (see static/js/browserPane.js), so it would paint straight
@@ -97,6 +102,8 @@ const NAV_ICONS = {
   "bots": I('<circle cx="12" cy="12" r="7"/><path d="M12 2v3M8 11h.01M16 11h.01M8 16h8"/>'),
   "phone": I('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>'),
   "reach-me": I('<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>'),
+  'know-how': I('<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13"/>'),
+  'standing-rules': I('<path d="M6 4h12v16H6z"/><path d="M9 9h6M9 13h6M9 17h3"/>'),
   safety: I('<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>'),
   "bot-voice": I('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'),
   "file-checkpoints": I('<path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/>'),
@@ -148,23 +155,23 @@ const SECTION_GROUPS = [
       { id: "bot-skill-library", label: "Skill library", render: (body) => renderBotResource(body, () => import("../botsSectionSkillLibrary.js")),
         description: "Reviewed procedures you can share with your bots.", keywords: ["bots", "skills", "library", "reviewed"] },
       // Bots Phase 6: usage and spend, run-detail housekeeping, and the bots' computers.
-      { id: "bots", label: "Bot preferences", render: (body) => renderBotResource(body, () => import("../botsSettingsBots.js")),
+      { id: "bots", label: "Bot preferences", render: (body) => botsPageOr("bots", body) || renderBotResource(body, () => import("../botsSettingsBots.js")),
         description: "Interface, conversations, voice, and getting started.", keywords: ["bots", "preferences", "simple", "advanced", "send key", "chat width", "tool calls", "tour", "welcome"] },
-      { id: "bot-voice", label: "Bot call voice", render: (body) => renderBotResource(body, () => import("../botsCallBar.js"), "mountLiveSettings"),
+      { id: "bot-voice", label: "Bot call voice", render: (body) => botsPageOr("voice", body) || renderBotResource(body, () => import("../botsCallBar.js"), "mountLiveSettings"),
         description: "Live call voice, typed replies, and idle time.", keywords: ["bots", "bot voice", "voice", "calls", "live", "idle", "speech"] },
-      { id: "bot-usage", label: "Usage and spend", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js")),
+      { id: "bot-usage", label: "Usage and spend", render: (body) => botsPageOr("usage", body) || renderBotResource(body, () => import("../botsSettingsUsage.js")),
         description: "What your bots used and cost, a monthly spend cap, and plan meters.",
         keywords: ["bots", "bot usage", "usage", "spend", "cost", "budget", "cap", "tokens", "plan", "traces"] },
-      { id: "bot-housekeeping", label: "Housekeeping", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js"), "mountHousekeeping"),
+      { id: "bot-housekeeping", label: "Housekeeping", render: (body) => botsPageOr("usage", body) || renderBotResource(body, () => import("../botsSettingsUsage.js"), "mountHousekeeping"),
         description: "How long your bots' run details are kept.", keywords: ["bots", "bot housekeeping", "retention", "housekeeping", "runs", "prune"] },
       { id: "bot-templates", label: "Templates", render: (body) => renderBotResource(body, () => import("../botsTemplates.js")),
         description: "Team templates, sharing your bots as a package, and importing one.",
         keywords: ["bots", "bot templates", "templates", "team", "package", "import", "export", "share", "backup"] },
-      { id: "bot-computers", label: "Bot computers", render: (body) => renderBotResource(body, () => import("../botsSettingsComputers.js")),
+      { id: "bot-computers", label: "Bot computers", render: (body) => botsPageOr("computers", body) || renderBotResource(body, () => import("../botsSettingsComputers.js")),
         description: "Your bots' computers and the limits they run within.", keywords: ["bots", "computers", "desktop", "browser", "limits"] },
       { id: "remote", label: "Remote access", render: renderRemotePanel,
-        description: "Reach this Kairos from your phone or another computer over Tailscale, a private network between your own devices. Nothing is exposed to the public internet.",
-        keywords: ["tailscale", "remote", "phone", "iphone", "pair", "pairing code", "https", "certificate", "tunnel", "sign in", "account login", "url"] },
+        description: "Reach this Kairos from your phone or another computer. A Kairos address works in any browser: it is on the public internet, through Cloudflare, and needs your sign-in. Tailscale is a private network between your own devices, not on the public internet.",
+        keywords: ["tailscale", "cloudflare", "kairos address", "web address", "remote", "phone", "iphone", "pair", "pairing code", "https", "certificate", "tunnel", "sign in", "account login", "url"] },
     ],
   },
   {
@@ -181,6 +188,24 @@ const SECTION_GROUPS = [
   },
   {
     id: "personal", label: "Personal", sections: [
+      // 2.4.0 field reports (host feature standing_rules; Designs/Field reports/spec.md, section 2): listed only while the
+      // feature is on (`feature`, read from /api/field/features).
+      { id: "standing-rules", label: "Standing rules", feature: "standing_rules",
+        render: (body) => import("./settingsStandingRules.js").then(m => m.renderStandingRulesPanel(body)),
+        description: "What Kairos follows in every chat and call: your rules, and the corrections you made.",
+        keywords: ["rules", "standing rules", "from now on", "corrections", "always", "never", "instructions", "preferences"] },
+      { id: "know-how", label: "Know-how", feature: "know_how", bare: true,
+        render: (body, status, page) => renderKnowHow(body, {
+          onStatus: (next) => { cachedKnowHow = next; refreshNavValues(); },
+          openSection: (id) => selectSection(id),
+          openChat: (sessionId) => { if (mobile) mobile.showList(); else closeSettingsWindow(); openSession(sessionId); },
+          openBot: (botId) => { if (!mobile) closeSettingsWindow();
+            document.dispatchEvent(new CustomEvent("jarvis:navigate", { detail: { tab: "botsShell", agentId: botId, section: "access" } })); },
+          onLeave: (leave) => page.onLeave(leave),
+          askFirst: (ask) => page.askFirst(ask),
+          current: () => page.current,
+        }),
+        keywords: ["know-how", "knowhow", "cards", "learned", "learning", "how to", "skills", "memory"] },
       { id: "notifications", label: "Notifications", render: renderNotificationsPanel,
         description: "Alerts for replies, failures and permission requests on this device.",
         keywords: ["phone", "mobile", "iphone", "push", "notification", "alert", "permission", "home screen"] },
@@ -317,6 +342,8 @@ let modalEl = null;
 let pillEl = null;
 let activeSectionId = "appearance";
 let cachedStatus = null;
+let cachedKnowHow = null;          // know-how's status for its row (the count of waiting cards, or Off)
+let cachedFeatures = new Set();   // the field-report screens that are on (fieldFeatures.js)
 let renderVersion = 0;
 // Invalidate pending opens when Settings is closed, minimized, or opened again.
 let openVersion = 0;
@@ -345,7 +372,8 @@ export async function openSettingsWindow(section) {
   // Settings opened with no page asked for starts on Appearance (David, 2026-10-28).
   activeSectionId = SECTION_GROUPS.some(group => group.sections.some(item => item.id === section)) ? section : "appearance";
   if (pillEl) { pillEl.remove(); pillEl = null; }
-  cachedStatus = await api("/api/auth/status");
+  [cachedStatus, cachedFeatures] = await Promise.all([api("/api/auth/status"), fieldFeatures({ fresh: true })]);
+  cachedKnowHow = cachedFeatures.has("know_how") ? await readStatus() : null;
   if (version !== openVersion) return;
   const modal = getModal();
   // Remember what had the keys, so closing hands them back (a keyboard user opened Settings from somewhere).
@@ -388,7 +416,8 @@ export async function renderMobilePage(container, section, onExit) {
   // Only one of the floating modal and this page can exist at a time: both
   // use the #settings-nav/#settings-content ids.
   if (modalEl) { modalEl.remove(); modalEl = null; }
-  cachedStatus = await api("/api/auth/status");
+  [cachedStatus, cachedFeatures] = await Promise.all([api("/api/auth/status"), fieldFeatures({ fresh: true })]);
+  cachedKnowHow = cachedFeatures.has("know_how") ? await readStatus() : null;
   container.innerHTML = "";
 
   const backBtn = el("button", { class: "settings-titlebar-btn settings-mobile-back", title: "Back", "aria-label": "Back" });
@@ -425,8 +454,7 @@ export async function renderMobilePage(container, section, onExit) {
   };
   backBtn.addEventListener("click", () => {
     if (container.dataset.mobileView !== "page") { mobile = null; onExit?.(); return; }
-    if (mobile.subBack) mobile.subBack();
-    else mobile.showList(true);
+    leavePage(() => { if (mobile.subBack) mobile.subBack(); else { pageAsks = null; mobile.showList(true); } });
   });
 
   buildNav();
@@ -438,6 +466,7 @@ export async function renderMobilePage(container, section, onExit) {
 // jump to Home). The window floats over that tab, so hiding it is enough.
 function closeSettingsWindow() {
   openVersion++;
+  pageAsks = null;
   routeChanged(null);
   dropBotResource();
   const had = modalEl && !modalEl.classList.contains("hidden") && modalEl.contains(document.activeElement);
@@ -494,7 +523,7 @@ function minimizeSettingsWindow() {
 function getModal() {
   if (modalEl) return modalEl;
 
-  const closeBtn = el("button", { class: "settings-titlebar-btn", title: "Close", onclick: closeSettingsWindow, text: "✕" });
+  const closeBtn = el("button", { class: "settings-titlebar-btn", title: "Close", onclick: () => leavePage(closeSettingsWindow), text: "✕" });
   const minBtn = el("button", { class: "settings-titlebar-btn", title: "Minimize", onclick: minimizeSettingsWindow, text: "–" });
   const titlebar = el("div", { class: "settings-titlebar" }, [
     titleWithIcon(),
@@ -507,7 +536,7 @@ function getModal() {
 
   const panel = el("div", { class: "glass settings-window", "aria-label": "Settings" }, [titlebar, body]);
   const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeSettingsWindow(); });
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) leavePage(closeSettingsWindow); });
   panel.addEventListener("click", (e) => e.stopPropagation());
   document.body.appendChild(backdrop);
   attachResizeHandles(panel);
@@ -523,7 +552,7 @@ function getModal() {
     if (e.key !== "Escape" || backdrop.classList.contains("hidden")) return;
     if (document.querySelector(".confirm-panel, dialog[open]")) return;
     if ([...document.querySelectorAll(".custom-select-menu, .overflow-menu")].some((m) => !m.classList.contains("hidden"))) return;
-    closeSettingsWindow();
+    leavePage(closeSettingsWindow);
   });
 
   modalEl = backdrop;
@@ -660,6 +689,8 @@ function refreshNavValues() {
     const node = document.querySelector(`#settings-nav [data-section="${id}"] .settings-nav-value`);
     if (node) node.textContent = navValue(id);
   }
+  const knowHow = document.querySelector('#settings-nav [data-section="know-how"] .settings-nav-value');
+  if (knowHow) navMark(knowHow, cachedKnowHow);
 }
 document.addEventListener('kairos:appearance', refreshNavValues);
 
@@ -668,7 +699,8 @@ document.addEventListener('kairos:appearance', refreshNavValues);
 function visibleSections() {
   const isAdmin = !!cachedStatus.is_admin;
   const machine = isAdmin || !!cachedStatus.machine_access;
-  const reachable = (section) => isAdmin || (sectionScope(section) === "mine" && (!NEEDS_MACHINE.has(section.id) || machine));
+  const reachable = (section) => (!section.feature || cachedFeatures.has(section.feature))
+    && (isAdmin || (sectionScope(section) === "mine" && (!NEEDS_MACHINE.has(section.id) || machine)));
   const groups = SECTION_GROUPS
     .filter((group) => !group.admin || isAdmin)
     .map((group) => ({ ...group, sections: group.sections.filter((section) => (!section.admin || isAdmin) && reachable(section)) }))
@@ -682,7 +714,7 @@ function visibleSections() {
   // and the phone's Administration group is for admins). "You" is the phone's unlabelled first card (Your account).
   return [
     ['you', 'You', ['account']],
-    ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
+    ['general', 'General', ['standing-rules', 'know-how', 'appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
     ['models', 'Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
     ['connections', 'Connections', ['connections', 'remote', 'phone']],
     ['bots', 'Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
@@ -734,12 +766,13 @@ function buildNav() {
       const item = el("button", {
         type: "button",
         class: "settings-nav-item" + (sec.id === activeSectionId ? " active" : ""),
-        onclick: () => selectSection(sec.id),
+        onclick: () => leavePage(() => selectSection(sec.id)),
       }, [icon, el("span", { class: 'settings-nav-label', text: sec.label })]);
       if (sec.id === activeSectionId) item.setAttribute("aria-current", "page");
       // A row's saved value sits before its chevron, as on the phone: the theme, who is signed in, or that sign-in is off. The span
       // is always there for those two rows (empty spans take no room) so a change of look can be written into it (refreshNavValues).
       if (sec.id === 'appearance' || sec.id === 'account') item.append(el('span', { class: 'settings-nav-value', text: navValue(sec.id) }));
+      if (sec.id === 'know-how') { const mark = el('span', { class: 'settings-nav-value' }); navMark(mark, cachedKnowHow); item.append(mark); }
       // data-section rather than matching on text: two groups could hold
       // panels with the same label.
       item.dataset.section = sec.id;
@@ -781,6 +814,7 @@ async function selectSection(id) {
   activeSectionId = section.id;
   // What the page just left registered outside its own content (a Electron subscription, a poll) is let go of now; the content
   // being replaced below does not tell it anything.
+  pageAsks = null;
   for (const leave of pageLeaves.splice(0)) { try { leave(); } catch { /* already gone */ } }
   routeChanged(section.id);
   const mine = ++renderVersion;
@@ -809,8 +843,11 @@ async function selectSection(id) {
     get current() { return mine === renderVersion; },
     // `leave` runs when another page is chosen (or this one is drawn again).
     onLeave(leave) { pageLeaves.push(leave); },
+    askFirst(ask) { pageAsks = ask; },
   };
-  page.actions();
+  // A page that draws its own head (Know-how) takes no shared header; the phone's top bar still names it.
+  if (!section.bare) page.actions();
+  else if (mobile) { mobile.subBack = null; mobile.showPage(section.label); }
   await section.render(body, cachedStatus, page);
   if (page.current) staggerEntrance(body);
 }
@@ -820,11 +857,30 @@ async function selectSection(id) {
 // type without changing the application's selected mode.
 let botResource = null;
 const pageLeaves = [];
+// A page holding something typed and not saved asks before the person's own press takes it away (another row, closing Settings).
+let pageAsks = null;
+function leavePage(go) {
+  if (!pageAsks) return go();
+  return pageAsks().then((ok) => (ok ? go() : undefined));
+}
 function dropBotResource() {
   const handle = botResource;
   botResource = null;
   try { handle?.destroy(); } catch { /* a page that is already gone */ }
 }
+// 2.4.0 as drawn (bots_redesign): the Bots settings are one page in Bots mode (Designs/Bots spec "Seventh set"); these
+// Settings entries open it at their tab. Returns true when it did.
+function botsPageOr(view, body) {
+  if (!document.documentElement.classList.contains("bots-v24")) return false;
+  body.replaceChildren(el("p", { class: "settings-desc", text: "Bots settings open in Bots." }));
+  closeSettings();   // the page opens behind the window otherwise, and only the line above would be seen
+  // A phone's Settings is a page, not the window: it leaves its address too. Back came to /settings/<section> otherwise, which opened
+  // the Bots settings again, and there was no way out of them.
+  if (document.querySelector(".settings-mobile-page")) routeChanged(null);
+  document.dispatchEvent(new CustomEvent("jarvis:navigate", { detail: { tab: "botsSettings", settingsView: view } }));
+  return true;
+}
+
 async function renderBotResource(body, load, exportName = "mount", extra = {}) {
   const mine = renderVersion;
   const host = el("div", { class: "bots-settings-host", "data-app-mode": "bots" });
@@ -964,6 +1020,10 @@ async function renderAddedModelsPanel(body, status, page) {
   const tests = [];
   // Each connection's measured speed and reliability over the last 7 days (Session Usage and Model Tracking).
   const measured = (await api("/api/models/stats").catch(() => null))?.endpoints || {};
+  // A status chip per connection (2.4.0 field reports, host feature limit_watch): null while the feature is off.
+  const chips = await import("../fieldConnectionChips.js")
+    .then(async (m) => ({ status: await m.connectionStatus(), chip: m.connectionChip, note: m.connectionsNote() }))
+    .then((got) => (got.status ? got : null)).catch(() => null);
   // Admins can share each of their own connections with chosen people (core/model_endpoints.py set_shares).
   const canShare = !!(status?.is_admin && status?.auth_enabled);
   const people = canShare ? (await api("/api/auth/users").catch(() => [])).filter((u) => u.username !== status.username) : [];
@@ -1028,6 +1088,7 @@ async function renderAddedModelsPanel(body, status, page) {
       controls.push(shares.button);
       below = shares.panel;
     }
+    if (chips) controls.unshift(...chips.chip(chips.status.get(ep.id)));
     controls.push(el("button", { class: "btn", text: "Test", onclick: runTest }));
     if (!ep.shared && !ep.cli_sign_in) controls.push(remove);  // a sign-in's own connection goes with the sign-in
     const speed = speedLine(measured[ep.id]);
@@ -1165,7 +1226,7 @@ async function renderAddedModelsPanel(body, status, page) {
     const list = endpoints.filter((e) => e.kind === kind && !e.shared);
     return group({ title }, list.length ? list.map(endpointRow) : [empty("None added")]);
   }), ...(sharedList.length ? [group({ title: "Shared with you", description: "Connections other accounts on this Kairos let you use." }, sharedList.map(endpointRow))] : []),
-  longChats, replies, design, helpers);
+  chips && endpoints.length ? note(chips.note, "connection-chips-note") : "", longChats, replies, design, helpers);
   if (!endpoints.length) body.prepend(note(["Nothing added yet. ", el("button", { type: "button", class: "btn quiet", text: "Add a model", onclick: () => selectSection("add-models") })]));
 }
 
@@ -1252,14 +1313,21 @@ async function renderVaultPanel(body, status, page) {
 // firewall, a login) is a separate thing someone might be missing, and one
 // opaque failure gives them nothing to act on. See core/remote_access.py.
 async function renderRemotePanel(body) {
+  // A downloaded update the owner can restart into from here (host feature remote_update); empty otherwise.
+  const update = el("div", { class: "remote-update" });
+  mountRemoteUpdate(update);
   // A remote account (another computer's Kairos shown here) is a signed-in device: remote access and pairing are that computer's (hostCheck.js).
-  if (desktopOnlyHere()) { body.replaceChildren(await changeOnHostNote("remote access and pairing")); return; }
+  if (desktopOnlyHere()) { body.replaceChildren(update, await changeOnHostNote("remote access and pairing")); return; }
   // The Kairos address through Cloudflare sits above Tailscale, in its own box that keeps itself current
   // (kairosAddressPanel.js). Tailscale below is unchanged; both can be on while people move over.
   const address = el("div", { class: "kairos-address" });
   const tailscale = el("div", { class: "remote-tailscale" });
-  body.replaceChildren(address, tailscale);
+  // Two-step sign-in (host feature two_step_signin): its gold notice above every group, its group below them.
+  const twoStepNotice = el("div", { class: "two-step-notice-host" });
+  const twoStep = el("div", { class: "two-step-host" });
+  body.replaceChildren(update, twoStepNotice, address, tailscale, twoStep);
   renderKairosAddress(address);
+  renderTwoStepGroup(twoStep, twoStepNotice).catch(() => twoStep.replaceChildren());
   body = tailscale;
   async function refresh() {
     let s;
@@ -1481,7 +1549,10 @@ async function renderAccountPanel(body, status) {
     } catch (e) { err.textContent = errorText(e); }
   });
   const totp = el("div");
-  await renderTotpSection(totp, status.totp_enabled);
+  // With two-step sign-in's own group in Remote access, Account keeps a single row that links there.
+  const twoStepState = await readTwoStep().catch(() => null);
+  if (twoStepState) totp.replaceChildren(accountRow(twoStepState, () => selectSection("remote")));
+  else await renderTotpSection(totp, status.totp_enabled);
   const recovery = el("div");
   await renderRecoverySection(recovery);
   const switching = el("div");
@@ -1900,7 +1971,7 @@ async function renderSystemPanel(body, status, page) {
     restoreInput.value = "";
     if (!file) return;
     const ok = await confirmDialog({ title: "Restore this backup?",
-      message: "At the next start, Kairos replaces its data with this backup. Your current data is kept first as a safety copy in the data folder. Your vault is not touched.",
+      message: "At the next start, Kairos replaces its data with this backup. Your current data is kept first as a safety copy in the data folder. Your vault is not touched. Scheduled work is off afterwards, and emails that were approved but not sent wait for a new yes.",
       confirmLabel: "Restore at next start" });
     if (!ok) return;
     const form = new FormData();
@@ -1931,7 +2002,7 @@ async function renderSystemPanel(body, status, page) {
   if (restoreState.last) {
     const last = restoreState.last;
     restoreRows.push(row({ title: last.ok ? "Last restore" : "Last restore failed", cls: last.ok ? "backup-last" : "backup-last is-error",
-      description: last.ok ? `Restored ${when(last.at)}. The data from before it is kept at ${last.safety_copy}.`
+      description: last.ok ? `Restored ${when(last.at)}. The data from before it is kept at ${last.safety_copy}.${last.note ? ` ${last.note}` : ""}`
         : `${when(last.at)}: ${last.error}. Nothing was changed.` }));
   }
 
@@ -2292,7 +2363,7 @@ async function renderPermissionsPanel(body, status, page) {
 
 // The Settings sections this person can open, for the Go to box (goToBox.js): names, ids and search words only.
 export async function settingsSections() {
-  if (!cachedStatus) cachedStatus = await api("/api/auth/status").catch(() => null);
+  if (!cachedStatus) [cachedStatus, cachedFeatures] = await Promise.all([api("/api/auth/status").catch(() => null), fieldFeatures()]);
   if (!cachedStatus) return [];
   return visibleSections().flatMap(group => group.sections).map(({ id, label, keywords }) => ({ id, label, keywords: keywords || [] }));
 }

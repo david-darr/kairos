@@ -34,6 +34,9 @@ os.environ["JARVIS_VAULT_DIR"] = str(Path(_DATA.name) / "vault")
 
 from core import connector_modes, integrations, mcp_bridge, mcp_client, permissions  # noqa: E402
 from services import bot_setup_import, connector_page  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 TOKEN = "tok-SECRET-CONNECTOR-4821"
 
@@ -405,6 +408,32 @@ class SignInThatNeverAnswers(unittest.TestCase):
         state = mcp_oauth.status(item["id"])
         self.assertEqual((state["pending"], state["signed_in"]), (False, False))
         self.assertIn("did not answer", state["error"], "GET /api/integrations/{id}/oauth carries it to the page")
+
+    def test_a_finished_sign_in_asks_for_the_tools_at_once_and_a_failed_one_does_not(self):
+        from core import accounts, mcp_client, mcp_oauth
+        item, checked = connector_page.create_custom("Fresh", "https://fresh.example.test/mcp", "oauth"), []
+
+        async def check(item_id):
+            checked.append((item_id, accounts.current_account()))
+            raise RuntimeError("the check itself failed")
+
+        async def sign_in(works):
+            async def connect(url, provider):
+                if not works:
+                    raise RuntimeError("refused")
+            with patch.object(mcp_oauth, "_connect_signed_in", connect), patch.object(mcp_oauth, "_remember_endpoints"), patch.object(mcp_client, "check", check):
+                try:
+                    return await mcp_oauth.start_sign_in(item["id"], "http://127.0.0.1:8000/api/integrations/oauth/callback")
+                except ValueError:
+                    return None
+                finally:
+                    await asyncio.sleep(0.05)
+        self.assertIsNone(run(sign_in(False)))
+        self.assertEqual(checked, [])
+        self.assertEqual(run(sign_in(True)), {"signed_in": True}, "a check that fails does not undo the sign-in")
+        self.assertEqual(checked, [(item["id"], accounts.current_account())], "once, for the account that signed in")
+        self.assertFalse(mcp_oauth._checks)
+        self.assertFalse(mcp_oauth.status(item["id"]).get("error"))
 
 
 class CatalogAddresses(unittest.TestCase):

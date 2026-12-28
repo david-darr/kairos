@@ -18,13 +18,15 @@ Comments and runs live beside the project in review.json; they never reach the r
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
+import re
 import secrets
 import time
 
 from core import video_store, video_tracks
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import newest, read_json, write_json_atomic
 
 DRY_RUN_OVER = 5            # more changed items than this wait for the person's Apply
 MAX_COMMENTS, MAX_RUNS = 100, 30
@@ -63,8 +65,8 @@ def load(video_id) -> dict:
 
 
 def _save(video_id, data):
-    data["comments"] = data["comments"][-MAX_COMMENTS:]
-    data["runs"] = data["runs"][-MAX_RUNS:]
+    data["comments"] = newest(data["comments"], MAX_COMMENTS, lambda c: c.get("status") == "open")
+    data["runs"] = newest(data["runs"], MAX_RUNS, lambda r: r.get("status") == "pending")
     write_json_atomic(str(_path(video_id)), data)
 
 
@@ -132,7 +134,7 @@ def delete_comment(video_id, comment_id):
 PROJECT_FIELDS = ("title", "look", "bpm", "fps", "aspects", "music", "narration", "cast", "palette", "style_pack", "chapters", "renderer")
 FIELD_WORDS = {"text": "text", "sub": "supporting text", "number": "number", "items": "list items", "image": "picture",
                "camera": "camera", "transition": "transition", "treatment": "picture treatment", "say": "narration line",
-               "bars": "length", "kind": "kind", "scene": "scene", "stage": "3D stage", "voxel": "blocky world", "world": "2.5D world", "opacity": "opacity", "fade_in": "fade in",
+               "bars": "length", "kind": "kind", "scene": "scene", "stage": "3D stage", "voxel": "blocky world", "world": "2.5D world", "screen": "screen recording", "show": "how the app opens or ends the film", "opacity": "opacity", "fade_in": "fade in",
                "fade_out": "fade out", "box": "position and size", "role": "text size role", "style": "text style",
                "color": "colour", "align": "alignment", "fit": "fit", "shape": "shape", "fill": "fill", "stroke": "line width",
                "volume": "volume", "audio": "sound", "name": "name", "hidden": "visibility", "locked": "lock", "scale": "size",
@@ -269,13 +271,13 @@ def revert(current: dict, changes: list[dict]) -> tuple[dict, list[str], int]:
         if not same(key, c["after"]):
             conflicts.append(f"Clip {c['id']} changed again since; left as it is.")
             continue
+        target = track_of.get(c["before"]["track"]) if c["before"] is not None else None
+        if c["before"] is not None and target is None:
+            conflicts.append(f"Clip {c['id']}'s track is gone; it could not come back.")
+            continue
         for t in cur["tracks"]:
             t["clips"] = [x for x in t["clips"] if x["id"] != c["id"]]
-        if c["before"] is not None:
-            target = track_of.get(c["before"]["track"])
-            if target is None:
-                conflicts.append(f"Clip {c['id']}'s track is gone; it could not come back.")
-                continue
+        if target is not None:
             target["clips"].append(copy.deepcopy(c["before"]["value"]))
         done += 1
     for c in by_type.get("beat", []):
@@ -382,12 +384,31 @@ def _selection_text(project, selection):
     return "\n".join(lines) or "Nothing selected."
 
 
-def prompt(project, request, selection, comments, since) -> str:
+SCREEN = (
+    "A beat of kind screen shows a recording of an app: set its field screen whole, {source, view, steps, recording, in, out, speed, frame, cursor, "
+    "clicks, zoom, chapter_line}, and keep what you do not change. steps is what the recorder does: {do: open}, {do: click or move, target}, "
+    "{do: type, target, text}, {do: scroll, by}, {do: key, key}, {do: wait, seconds}, {do: mark, name, target}; a target is {role, name} exactly as the page "
+    "names it. The caption under the app is the beat's text until the first mark, then the name of the mark it is at, so a mark before each thing shown keeps "
+    "the words true to the picture. zoom is auto, none or a list of {to, at, until, scale}, or one of these for each shape of the film, "
+    "{\"16:9\": auto, \"9:16\": none}; auto chooses for each shape by itself. New steps show only after the person records the shot again; you cannot record. A title may open and an end may close with a recorded app: "
+    "field show, {style}: close, layers or name for a title; scenes, two or press for an end. They are offers for when one suits this film; without show it is a plain card.")
+
+
+def prompt(project, request, selection, comments, since, scope=None, failed=None) -> str:
     from core.untrusted import wrap_untrusted
     parts = [SYSTEM, wrap_untrusted("video timeline (JSON)", json.dumps(video_tracks.timeline(project), ensure_ascii=False))]
     if since.get("changes"):
         parts.append("What the person changed since your last turn:\n" + "\n".join("- " + c["words"] for c in since["changes"]))
     parts.append("The person's selection:\n" + _selection_text(project, selection))
+    if scope:
+        from core import video_scope
+        parts.append(video_scope.describe(scope))
+    if any(b["kind"] == "screen" for b in project["beats"]):
+        parts.append(SCREEN)
+        if failed:
+            parts.append(wrap_untrusted("why a recording stopped (the names are the page's own)", "\n".join(f"beat {k}: {v}" for k, v in failed.items())))
+    from core import video_direction, video_drawn
+    parts += [p for p in (video_direction.told(project), video_drawn.told(project, [b for b in (selection or {}).get("beats") or [] if isinstance(b, str)])) if p]
     if comments:
         parts.append("Comments the person pinned on the preview (their own words; x and y are shares of the frame):\n" + "\n".join(
             f"- {c['id']} at {video_tracks.clock(c['t'])}, x {c['x']:g} y {c['y']:g}"
@@ -442,41 +463,72 @@ def _check_assets(video_id, before, draft):
 
 
 def endpoint(endpoint_id=None):
-    from core import model_endpoints
-    if endpoint_id:
-        found = model_endpoints.get_endpoint(endpoint_id)
-        if found is None:
-            raise LookupError("No such model connection.")
-        return found
-    for ep in model_endpoints.list_endpoints():
-        if ep.get("kind") not in ("codex_cli", "antigravity_cli"):
-            return model_endpoints.get_endpoint(ep["id"]) or ep
-    raise LookupError("Ask Kairos needs a model connection. Add one in Settings > Models and voice > Models and connections.")
+    """The person's pick, else the default connection (core/task_models.py, R4)."""
+    from core import task_models
+    return task_models.require("text", endpoint_id, "Ask Kairos needs a model connection. "
+                               "Add one in Settings > Models and voice > Models and connections.")
 
 
-async def ask_model(text, endpoint_id=None) -> str:
-    """One plain completion from the account's own model connection, recorded as a side run."""
-    from core import runs
-    from services.chat_service import _build_brain
+async def ask_model(text, endpoint_id=None, effort=None, model_id=None) -> str:
+    """One plain completion from the account's own model connection, recorded as a side run. `effort`: the prompt
+    bar's thinking level, only one this model offers (None sends none, as before). `model_id`: a model within the
+    connection, the prompt bar's model card (None: the connection's own)."""
+    from core import one_answer
     ep = endpoint(endpoint_id)
-    brain = _build_brain(ep, session_id=None, is_admin=False)
-    try:
-        await brain.connect()
-        return await runs.side_call(brain, text, "studio_ask_kairos", endpoint=ep)
-    finally:
-        try:
-            await brain.disconnect()
-        except Exception:
-            pass
+    if model_id:
+        ep = {**ep, "model": model_id}
+    if effort is not None:
+        from core import cli_env, model_catalog
+        if not model_catalog.validate_effort(ep["kind"], ep.get("model") or None, effort, cli_env.account_for_endpoint(ep)):
+            raise ValueError("effort: this model does not offer that thinking level; choose another.")
+    return await one_answer.ask(ep, text, "studio_ask_kairos", effort)
 
 
 def _public(run):
     return {k: v for k, v in run.items() if k not in ("ops", "prompt")} | {"operations": len(run.get("ops") or [])}
 
 
-async def ask(video_id, request="", selection=None, comment_ids=(), endpoint_id=None, model=None) -> dict:
-    """One request to the model. `model(text, endpoint_id)` replaces the model connection in tests."""
-    from core import video_tools
+# -- cancel (2.4.0 audit gaps, host feature studio_cancel) ---------------------------------------------------------------
+# An Ask run waits on the model before it has a record, so a run in flight is kept here by (video, run id): the person
+# stops it with `cancel`, the model call is cancelled, and a run recorded as cancelled never applies anything, even if
+# the model's answer arrives in the same moment.
+RUN_ID = re.compile(r"^r[0-9a-f]{10}$")
+_flights: dict = {}
+
+
+def _cancel_on() -> bool:
+    from core import host_features
+    return host_features.enabled("studio_cancel")
+
+
+def cancel(video_id, run_id) -> dict:
+    """Stop an Ask run that has not finished: one in flight (the model call is cancelled, nothing is applied) or one
+    waiting for Apply (it becomes cancelled, like Discard). An applied run is undone with Undo, not cancelled."""
+    flight = _flights.get((video_id, run_id))
+    if flight is not None:
+        flight["cancelled"] = True
+        task = flight.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return {"id": run_id, "status": "cancelled", "stopped": "in_flight"}
+    with _lock(video_id):
+        data = load(video_id)
+        run = _find(data, run_id)
+        if run["status"] == "pending":
+            run.update(status="cancelled", cancelled=time.time())
+            _save(video_id, data)
+            return _public(run) | {"stopped": "pending"}
+        if run["status"] == "cancelled":
+            return _public(run) | {"stopped": "already"}
+    raise ValueError("This change already finished. Undo it if it was applied.")
+
+
+async def ask(video_id, request="", selection=None, comment_ids=(), endpoint_id=None, model=None, scope=None,
+              effort=None, model_id=None, run_id=None) -> dict:
+    """One request to the model. `model(text, endpoint_id)` replaces the model connection in tests. `scope` (shot,
+    range or film; host feature studio_scoped_edits) limits what the change may touch (core/video_scope.py).
+    `model_id`: a model within the connection (the prompt bar's model card)."""
+    from core import host_features, video_scope, video_tools
     request = _text(request, REQUEST_LIMIT, "request") if request and str(request).strip() else ""
     project = video_store.get(video_id)
     data = load(video_id)
@@ -486,20 +538,57 @@ async def ask(video_id, request="", selection=None, comment_ids=(), endpoint_id=
         raise ValueError("comments: a comment is gone or already resolved; reload the comments.")
     if not request and not comments:
         raise ValueError("request: describe the change, or pin a comment on the preview first.")
+    scoped = video_scope.resolve(project, scope, selection) if scope and host_features.enabled("studio_scoped_edits") else None
     since = changes_since_last_turn(video_id, project)
-    text = prompt(project, request, selection, comments, since)
-    answer = parse(await (model or ask_model)(text, endpoint_id))
-    run = {"id": "r" + secrets.token_hex(5), "created": time.time(), "request": request, "comments": [c["id"] for c in comments],
+    from core import video_screen_takes
+    text = prompt(project, request, selection, comments, since, scoped, video_screen_takes.why_failed(video_id))
+    rid = run_id or "r" + secrets.token_hex(5)
+    flight = None
+    if _cancel_on():
+        if not RUN_ID.fullmatch(rid) or any(r["id"] == rid for r in data["runs"]) or (video_id, rid) in _flights:
+            raise ValueError("run_id: a new id of the form r and ten hex digits.")
+        flight = _flights[(video_id, rid)] = {"cancelled": False, "task": None}
+    elif run_id:
+        raise ValueError("run_id: not available on this Kairos.")
+    try:
+        pending = (model or ask_model)(text, endpoint_id, **({"effort": effort} if effort else {}),
+                                       **({"model_id": model_id} if model_id else {}))
+        if flight is not None:
+            flight["task"] = asyncio.ensure_future(pending)
+            pending = flight["task"]
+        raw = await pending
+    except asyncio.CancelledError:
+        if flight is None or not flight["cancelled"]:
+            raise
+        raw = None
+    finally:
+        _flights.pop((video_id, rid), None)
+    if flight is not None and flight["cancelled"]:
+        # Stopped: whatever the model said (or was about to) is dropped. The run is recorded as cancelled and applies nothing.
+        run = {"id": rid, "created": time.time(), "request": request, "comments": [c["id"] for c in comments], "selection": None,
+               "reply": "Stopped before anything was changed.", "ops": [], "resolved": [], "base_version": project["version"],
+               "changes": [], "status": "cancelled", "cancelled": time.time()}
+        with _lock(video_id):
+            data = load(video_id)
+            data["runs"].append(run)
+            _save(video_id, data)
+        return _public(run)
+    answer = parse(raw)
+    run = {"id": rid, "created": time.time(), "request": request, "comments": [c["id"] for c in comments],
            "selection": selection if isinstance(selection, dict) and len(json.dumps(selection)) <= 4000 else None,
            "reply": answer["reply"], "ops": answer["ops"],
            "resolved": [r for r in answer["resolved"] if r in wanted], "base_version": project["version"], "changes": [],
-           "status": "answered"}
+           "status": "answered", **({"scope": scoped} if scoped else {})}
     if answer["ops"]:
-        # The model may have taken a while: the operations apply to the video as it is now, under its lock, so an edit
-        # the person saved meanwhile is never overwritten.
+        # The model may have taken a while. The operations are tried on the video as it is now, under its lock. If the
+        # person saved meanwhile (2.4.0, R1), nothing is saved: the change waits for their Apply, based on the version
+        # the model read, so Apply can tell which of their edits it would touch.
         with video_store._lock("video:" + video_id):
             current = video_store.get(video_id)
-            run["base_version"] = current["version"]
+            moved = current["version"] != project["version"]
+            run["base_version"] = project["version"] if moved else current["version"]
+            if moved:
+                run["moved_since_read"] = [c["words"] for c in diff(project, current)][:20]
             try:
                 _guard_ops(current, answer["ops"])
                 draft = video_tools.edit(current, answer["ops"], agent=True)
@@ -509,9 +598,17 @@ async def ask(video_id, request="", selection=None, comment_ids=(), endpoint_id=
                 draft = None
             if draft is not None:
                 run["changes"] = diff(current, draft)
+                wide = video_scope.outside(scoped, run["changes"], draft)
+                if wide:
+                    run.update(status="failed", error="The change went outside the selected " + ("shot" if scoped["kind"] == "shot" else "range")
+                               + ", so nothing was saved: " + " ".join(wide[:6]), outside=wide[:20])
+                    draft = None
+            if draft is not None:
+                if scoped and scoped["kind"] == "film" and run["changes"]:
+                    run["review"] = video_scope.review(current, draft, run["changes"], video_tools._estimate(draft))
                 if not run["changes"]:
                     run["status"] = "answered"
-                elif len(run["changes"]) > DRY_RUN_OVER:
+                elif moved or len(run["changes"]) > DRY_RUN_OVER or (scoped and scoped["kind"] == "film"):
                     run["status"] = "pending"
                 else:
                     saved = video_store.save(video_id, draft)
@@ -539,9 +636,52 @@ def _find(data, run_id):
     return run
 
 
+class ProposalConflict(ValueError):
+    """Applying a proposal would overwrite edits made after it was proposed (2.4.0, R2). `fields` names them."""
+
+    def __init__(self, fields, why="and the change would overwrite your newer edits"):
+        self.fields = list(fields)
+        super().__init__(f"The video changed since Kairos proposed this, {why}: "
+                         + " ".join(self.fields) + " Nothing was changed; ask again.")
+
+
+def _overwrites(video_id, base_version, current, draft) -> list[str]:
+    """What applying would undo: the items the proposal changes that someone else changed since it was based."""
+    if current["version"] == base_version:
+        return []
+    base = video_store.revision(video_id, base_version)
+    if base is None:
+        return [f"The version it was made from ({base_version}) is no longer in history."]
+    since = {c["item"]: c["words"] for c in diff(base, current)}
+    return [since[c["item"]] for c in diff(current, draft) if c["item"] in since]
+
+
+# What the pictures of every shot are drawn in. Changing one changes a shot the proposal was made for, although the
+# shot's own fields are the same (combined check 02 of the 2.4.0 matrix).
+STYLE_FIELDS = {"look": "look", "style_pack": "saved style", "style_preset": "built-in style", "palette": "colours"}
+RESTYLED = "and it was made for the style the video had then"
+
+
+def _restyled(video_id, base_version, current, draft) -> list[str]:
+    """The style changes saved since the proposal, when it adds or changes something that is seen: such a proposal was
+    judged in another style, so the person asks again. Sound, order, lengths of the film and removals are not judged by it."""
+    if current["version"] == base_version:
+        return []
+    base = video_store.revision(video_id, base_version)
+    if base is None:
+        return []           # _overwrites already refuses it
+    changed = [f"Changed the video's {word}." for field, word in STYLE_FIELDS.items() if base.get(field) != current.get(field)]
+    if not changed:
+        return []
+    seen = any(c["change"] != "removed" and (c["type"] == "beat" or (c["type"] == "clip" and c["after"]["value"].get("kind") != "sound"))
+               for c in diff(current, draft))
+    return changed if seen else []
+
+
 def apply(video_id, run_id) -> dict:
     """Apply a dry run the person looked at. The operations apply to the video as it is now; if it changed so that
-    they no longer fit, nothing is saved and the person asks again."""
+    they no longer fit, or (2.4.0, R2) so that they would overwrite an item edited since they were proposed, or the
+    video's style changed under the shots they change, nothing is saved and the person asks again."""
     from core import video_tools
     with _lock(video_id), video_store._lock("video:" + video_id):
         data = load(video_id)
@@ -556,7 +696,19 @@ def apply(video_id, run_id) -> dict:
         except (ValueError, LookupError) as error:
             raise ValueError("The video changed since Kairos proposed this, and it no longer fits: "
                              f"{str(error).strip(chr(39))}. Ask again.") from None
-        run["changes"] = diff(current, draft)
+        overwrites = _overwrites(video_id, run.get("base_version"), current, draft)
+        if overwrites:
+            raise ProposalConflict(overwrites)
+        restyled = _restyled(video_id, run.get("base_version"), current, draft)
+        if restyled:
+            raise ProposalConflict(restyled, RESTYLED)
+        changes = diff(current, draft)
+        from core import video_scope
+        wide = video_scope.outside(run.get("scope"), changes, draft)
+        if wide:   # the video moved so that the same operations now reach outside the person's selection
+            raise ValueError("The video changed since Kairos proposed this, and it would now change more than the selection: "
+                             + " ".join(wide[:6]) + " Ask again.")
+        run["changes"] = changes
         saved = video_store.save(video_id, draft)
         run.update(status="applied", after_version=saved["version"], applied=time.time())
         data["last_turn_version"] = saved["version"]

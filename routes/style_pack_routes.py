@@ -114,13 +114,31 @@ def _public(meta, user: str | None = None):
     return out
 
 
+# Two colours for each style's tile in Studio Create's Style popup (approved 2026-12-15): a built-in style's own pair, and
+# for a saved style the top and bottom of its scene palette's sky. Display only.
+BUILT_IN_SWATCH = {
+    "crayon-explainers": ["#efe6d2", "#5a5248"], "illustrated-stories": ["#f2c7a5", "#6a4a6e"],
+    "motion-type": ["#f4f1ea", "#1f1d1a"], "flat-2d": ["#9fd6c6", "#2f6a63"], "glossy-3d": ["#b9d2e3", "#3d5a80"],
+    "voxel-3d": ["#b5c7a5", "#5b7a3a"], "cinematic-film": ["#d9b260", "#2a2347"], "block-classic": ["#d99a92", "#7d3c35"],
+    "world-25d": ["#cdbfd9", "#4b3f6b"],
+}
+
+
+def _swatch(meta) -> list[str] | None:
+    try:
+        sky = style_pack_store.palette_colours(style_pack_store.spec(meta["id"], meta["versions"][-1]["version"]))["sky"]
+        return [sky[0], sky[-1]]
+    except Exception:
+        return None
+
+
 @router.get("")
 def list_packs(user: str = Depends(require_user)):
     from core.video_illustrated import mascot_options
 
-    return {"packs": [_public(m, user) for m in style_pack_store.list_all()],
+    return {"packs": [{**_public(m, user), "swatch": _swatch(m)} for m in style_pack_store.list_all()],
             "illustrated_mascots": mascot_options(),
-            "built_in": [{"id": k, **v} for k, v in style_packs.BUILT_IN.items()],
+            "built_in": [{"id": k, **v, "swatch": BUILT_IN_SWATCH.get(k)} for k, v in style_packs.BUILT_IN.items()],
             "available": [{"id": p["id"], "name": p["name"]} for p in [{"id": k, **v} for k, v in style_packs.all_packs().items()]
                           if p["available"]],
             "starters": style_pack_store.starters(),

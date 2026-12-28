@@ -32,8 +32,11 @@ class KairosCallProcessor extends AudioWorkletProcessor {
       }
       if (data.type === 'barge' && data.value !== this.barge) {
         this.barge = data.value && this.enabled && !this.manual;
-        if (this.barge) this.bargeIn.reset(this.segmenter.noise);
+        // Resuming after a false alarm keeps the leak floor it had (the watch was re-armed when it fired); a voice that
+        // starts right then must not be learned as Kairos's own leak.
+        if (this.barge && !data.resume) this.bargeIn.reset(this.segmenter.noise);
       }
+      if (data.type === 'barge_voice' && data.value > 0) this.bargeIn.voice = Math.round(sampleRate * data.value / 1000);
       if (data.type === 'smart_turn') this.segmenter.smartTurn(data.value);
       if (data.type === 'verdict') this.segmenter.answer(data.id, data.complete);
       // A caller that wants a longer end-of-speech wait than the call's 700 ms (Open Mic keeps its 900 ms).
@@ -42,6 +45,8 @@ class KairosCallProcessor extends AudioWorkletProcessor {
       if (data.type === 'hold_start' && this.enabled && this.manual) this.held.begin();
       if (data.type === 'hold_end') this.held.release();
       if (data.type === 'hold_cancel') this.held.cancel();
+      // "Finish speaking" (Kip's call page): the person is done, so what has been said goes now instead of after a pause.
+      if (data.type === 'finish') { if (this.manual) this.held.release(); else if (this.segmenter.active) this.segmenter.finish(); }
     };
   }
   process(inputs) {

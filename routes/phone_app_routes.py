@@ -10,22 +10,22 @@ Who may call what:
   stolen token must not be able to pair a second phone.
 - pair/claim: nobody signed in. The six-digit code is the only thing it trusts, and wrong tries are limited.
 - desktop/sign-in: nobody signed in. Another computer's Kairos adding this account to its switcher: the password and
-  two-step code, under the same wrong-try limits as the sign-in page, and only for an account that allows it.
+  two-step code (or a recovery code), under the same wrong-try limits as the sign-in page, and only for an account that allows it.
 - session, devices, home: any signed-in account, for its own data only.
 - push/register, push/activity: a paired phone only, for itself.
 - push/relay: an admin in a browser session (where pushes are sent is a setting of this whole Kairos).
 """
 import re
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from core import mobile_activity, phone_addresses, phone_devices, phone_push, remote_tunnel
+from core import host_features, mobile_activity, phone_addresses, phone_devices, phone_push, remote_tunnel
 from core import settings as settings_store
-from core.auth import auth_enabled, auth_manager
+from core.auth import SESSION_COOKIE_NAME, auth_enabled, auth_manager
 from core.middleware import phone_device, require_admin, require_recent_auth, require_user
 from services import phone_home
 
@@ -52,7 +52,9 @@ _version: Optional[str] = None
 
 def _server() -> dict:
     """This Kairos, for the phone's "connected to" line: the app's name and its version (electron/package.json,
-    the one place the version is written; KAIROS_VERSION overrides it for a build that sets it)."""
+    the one place the version is written; KAIROS_VERSION overrides it for a build that sets it), and since 2.4.0
+    `features`, what it can do (core/host_features.py). The app decodes only the fields it knows, so an older app
+    ignores the map, and a newer app that finds no map is talking to a host older than 2.4.0."""
     global _version
     if _version is None:
         import json
@@ -64,7 +66,8 @@ def _server() -> dict:
         except (OSError, ValueError):
             found = None
         _version = str(os.environ.get("KAIROS_VERSION") or found or "unknown")
-    return {"name": "Kairos", "version": _version}
+    from core import host_features
+    return {"name": "Kairos", "version": _version, "features": host_features.advertised()}
 
 
 def _this_phone(request: Request) -> dict:
@@ -85,9 +88,13 @@ async def pair_start(request: Request, response: Response, user: str = Depends(r
     _from_this_app(request)
     if phone_device(request) is not None:   # the middleware already refuses this; never rely on one lock
         raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
-    require_recent_auth(request, user)
+    # A recovery code confirms this one action (F68), and the code it makes pairs an iPhone only.
+    recovered = bool(auth_manager.consume_recovery_proof(user, request.cookies.get(SESSION_COOKIE_NAME) or "",
+                                                         request.headers.get("X-Kairos-Reauth") or "", "pairing"))
+    if not recovered:
+        require_recent_auth(request, user)
     try:
-        code, expires_at = phone_devices.start_pairing(user)
+        code, expires_at = phone_devices.start_pairing(user, phone_only=recovered)
     except phone_devices.PairError as error:
         raise HTTPException(status_code=error.status, detail=error.detail)
     response.headers["Cache-Control"] = "no-store"
@@ -140,9 +147,13 @@ class DesktopSignInBody(BaseModel):
     username: str = Field(max_length=200)
     password: str = Field(max_length=1024)
     totp_code: Optional[str] = Field(default=None, max_length=16)
+    recovery_code: Optional[str] = Field(default=None, max_length=32)     # in place of the app's code (two_step_signin)
     device_name: str = Field(default="", max_length=120)
     device_model: str = Field(default="", max_length=80)
     app_version: str = Field(default="", max_length=40)
+
+
+RECOVERY_WRONG = "That recovery code didn't work. Check it against your saved list."
 
 
 def _desktop_refused(status: int, code: str, detail: str, headers: Optional[dict] = None) -> JSONResponse:
@@ -152,7 +163,7 @@ def _desktop_refused(status: int, code: str, detail: str, headers: Optional[dict
 @router.post("/desktop/sign-in")
 async def desktop_sign_in(body: DesktopSignInBody, request: Request) -> Response:
     """Another computer's Kairos adds this account to its account switcher. No sign-in: the account's password (and its
-    two-step code when it has one) is the proof, under the sign-in page's own wrong-try limits, which this shares
+    two-step code or a recovery code when it has one) is the proof, under the sign-in page's own wrong-try limits, which this shares
     (routes/auth_routes.py). Only an account that allows it (its setting "Allow sign-in from other Kairos desktops") gets
     a token, of kind "desktop": a paired phone's rights, never the tool channel or the Mac sources. Answers it once."""
     from routes import auth_routes
@@ -161,13 +172,16 @@ async def desktop_sign_in(body: DesktopSignInBody, request: Request) -> Response
     address_wait, name_wait = auth_routes._login_wait(request, body.username)
     if address_wait:
         return _desktop_refused(429, "locked", auth_routes.LOGIN_LOCKED, {"Retry-After": str(max(address_wait, name_wait))})
+    recovery = (body.recovery_code or "").strip() if auth_routes._two_step_on() else ""
     if name_wait:
         # A held name, as the sign-in page: only the password and a current two-step code together get through, and
         # every miss looks the same.
         password_ok = await run_in_threadpool(auth_manager.verify_password, body.username, body.password)
         code = "".join((body.totp_code or "").split())
-        if not (password_ok and code and auth_manager.totp_enabled(body.username) and auth_manager.verify_totp(body.username, code)):
-            if code or not password_ok:
+        if not (password_ok and (code or recovery) and auth_manager.totp_enabled(body.username)
+                and (auth_manager.use_recovery_code(body.username, recovery, spend=False) if recovery
+                     else auth_manager.verify_totp(body.username, code))):
+            if code or recovery or not password_ok:
                 auth_routes._login_by_address.add(auth_routes._login_caller(request, body.username)[0])
             return _desktop_refused(429, "locked", auth_routes.LOGIN_NAME_LOCKED, {"Retry-After": str(name_wait)})
     elif not await run_in_threadpool(auth_manager.verify_password, body.username, body.password):
@@ -178,11 +192,12 @@ async def desktop_sign_in(body: DesktopSignInBody, request: Request) -> Response
         pass   # already checked with its code above
     elif auth_manager.totp_enabled(body.username):
         code = "".join((body.totp_code or "").split())
-        if not code:   # the password was right and nothing was guessed: not a wrong try (as the sign-in page)
+        if not (code or recovery):   # the password was right and nothing was guessed: not a wrong try (as the sign-in page)
             return _desktop_refused(401, "totp_required", "Enter the two-step code from your authenticator app.")
-        if not auth_manager.verify_totp(body.username, code):
+        if not (auth_manager.use_recovery_code(body.username, recovery, spend=False) if recovery
+                else auth_manager.verify_totp(body.username, code)):
             auth_routes._login_failed(request, body.username)
-            return _desktop_refused(401, "totp_wrong", "That two-step code is not right.")
+            return _desktop_refused(401, "totp_wrong", RECOVERY_WRONG if recovery else "That two-step code is not right.")
     elif auth_manager.is_admin(body.username) and remote_tunnel.is_tunnel(request.scope):
         # As the sign-in page: an admin signs in on the public address only with two-step sign-in on.
         return _desktop_refused(403, "admin_needs_two_step", auth_routes.ADMIN_NEEDS_TWO_STEP)
@@ -190,6 +205,10 @@ async def desktop_sign_in(body: DesktopSignInBody, request: Request) -> Response
     if not auth_manager.allows_desktop_sign_in(body.username):
         return _desktop_refused(403, "not_allowed", "This account does not allow sign-in from other Kairos desktops. "
                                 "Turn on \"Allow sign-in from other Kairos desktops\" in Settings, Your account, on that computer.")
+    # Spent last, so a sign-in the account does not allow costs no code; of two at once with one code, one gets in.
+    if recovery and auth_manager.totp_enabled(body.username) and not auth_manager.use_recovery_code(body.username, recovery):
+        auth_routes._login_failed(request, body.username)
+        return _desktop_refused(401, "totp_wrong", RECOVERY_WRONG)
     try:
         made = phone_devices.sign_in_desktop(body.username, body.device_name, body.device_model, body.app_version)
     except phone_devices.PairError as error:
@@ -248,11 +267,13 @@ async def devices(request: Request, user: str = Depends(require_user)) -> dict:
     sources and each one's state (core/mac_channel.py), never what they hold; a Mac that handed them to another lists none."""
     from core import mac_channel
     asking = phone_device(request)
+    says_notices = host_features.enabled("phone_push_default")
     return {"devices": [{"id": d["id"], "kind": d["kind"], "name": d["name"], "model": d["model"],
                          "created_at": phone_home.iso(d["created_at"]), "last_seen_at": phone_home.iso(d["last_seen_at"]),
                          "current": bool(asking and asking["id"] == d["id"]),
                          **({"source_mac": d["source_mac"], "sources": mac_channel.device_sources(d["account_id"], d["id"]) if d["source_mac"] else []}
-                            if d["kind"] == "mac" else {})}
+                            if d["kind"] == "mac" else {}),
+                         **({"notifications": mobile_activity.phone_notice_state(d["id"])} if says_notices and d["kind"] == "phone" else {})}
                         for d in phone_devices.devices_for(user)]}
 
 
@@ -330,20 +351,40 @@ async def push_activity(body: ActivityRegistration, request: Request, user: str 
 
 class RelayBody(BaseModel):
     url: str = Field(default="", max_length=phone_push.MAX_URL)
+    # Left out by an older page: then an address is the admin's own and an empty one is off.
+    mode: Optional[Literal["default", "own", "off"]] = None
+
+
+def _relay_view() -> dict:
+    mode, url = phone_push.relay_choice()
+    if not host_features.enabled("phone_push_default"):
+        return {"url": url or ""}
+    return {"url": url if mode == "own" else "", "mode": mode, "default_available": phone_push.default_relay() is not None}
 
 
 @router.get("/push/relay")
 async def push_relay(user: str = Depends(require_admin)) -> dict:
-    return {"url": phone_push.relay_url() or ""}
+    return _relay_view()
 
 
 @router.put("/push/relay")
 async def set_push_relay(body: RelayBody, request: Request, user: str = Depends(require_admin)) -> dict:
-    """Where phone pushes are sent: the Kairos push relay's address, or nothing (then no push is sent)."""
+    """Where phone pushes are sent: the relay Kairos runs, the admin's own, or off (then no push is sent). Off is kept
+    as a choice, so a default that arrives later never turns notifications back on."""
     _from_this_app(request)
-    try:
-        url = phone_push.check_relay_url(body.url)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-    settings_store.update_settings(**{phone_push.RELAY_SETTING: url or None})
-    return {"url": url}
+    mode = body.mode or ("own" if body.url.strip() else "off")
+    if mode == "default":
+        if phone_push.default_relay() is None:
+            raise HTTPException(status_code=400, detail="This Kairos has no relay of its own to use. Give a relay address.")
+        saved = None
+    elif mode == "off":
+        saved = phone_push.RELAY_OFF
+    else:
+        try:
+            saved = phone_push.check_relay_url(body.url)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error))
+        if not saved:
+            raise HTTPException(status_code=400, detail="Give the relay's address, for example https://relay.example.com")
+    settings_store.update_settings(**{phone_push.RELAY_SETTING: saved})
+    return _relay_view()

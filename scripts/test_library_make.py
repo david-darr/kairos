@@ -36,7 +36,7 @@ os.environ["JARVIS_DATA_DIR"] = str(Path(_fixture.name))
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from core import chat_makes, chat_references, make_comments, make_patch, phone_devices  # noqa: E402
+from core import chat_makes, chat_references, host_features, make_comments, make_patch, phone_devices  # noqa: E402
 from core.auth import auth_manager  # noqa: E402
 from core.middleware import SecurityHeadersMiddleware, require_user  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
@@ -263,8 +263,23 @@ class EditTests(Base):
     def test_an_edit_on_an_older_version_or_on_moved_words_is_a_409(self):
         made = self.make("alice", self.alice_chat)
         self.add_version(made, APP.replace("Hello", "Hi"))
-        self.assertEqual(self.edit(made, text="Welcome").status_code, 409)
+        with patch.dict(host_features.FEATURES, {"makes_revisions": False}):
+            self.assertEqual(self.edit(made, text="Welcome").status_code, 409)
         self.assertEqual(self.edit(made, version=2, text="Welcome", expect="Hello").status_code, 409)
+
+    def test_with_revisions_an_edit_on_an_older_version_is_kept_beside_the_latest_until_it_is_used(self):
+        made = self.make("alice", self.alice_chat)
+        self.add_version(made, APP.replace("Hello", "Hi"))
+        with patch.dict(host_features.FEATURES, {"makes_revisions": True}):
+            answer = self.edit(made, text="Welcome").json()
+            self.assertEqual((answer["conflict"], answer["version"], answer["latest"]), (True, 3, 2), "the page says so")
+            self.assertEqual(chat_makes.get(made["id"])["latest"], 2)
+            self.assertIn("Hi", chat_makes.content(made["id"]), "the newer version is untouched")
+            row = next(v for v in answer["make"]["versions"] if v["n"] == 3)
+            self.assertTrue(row["branch"], "the Versions list can mark it")
+            used = self.client.post(f"/api/makes/{made['id']}/branches/3/adopt")
+            self.assertEqual((used.status_code, used.json()["version"]), (200, 4))
+        self.assertIn("Welcome", chat_makes.content(made["id"]))
 
     def test_edits_are_for_the_owner_and_an_admin_only(self):
         made = self.make("bob", self.bob_chat)
@@ -275,7 +290,8 @@ class EditTests(Base):
         self.assertEqual(chat_makes.get(made["id"])["latest"], 2)
 
     def test_a_phone_token_cannot_reach_edits_or_restore(self):
-        for path in ("/api/makes/abcdef012345/edits", "/api/makes/abcdef012345/versions/2/restore", "/api/makes/abcdef012345//edits/"):
+        for path in ("/api/makes/abcdef012345/edits", "/api/makes/abcdef012345/versions/2/restore", "/api/makes/abcdef012345//edits/",
+                     "/api/makes/abcdef012345/branches/3/adopt"):
             with self.subTest(path=path):
                 self.assertFalse(phone_devices.route_allowed(path))
         self.assertTrue(phone_devices.route_allowed("/api/makes/abcdef012345/comments"))

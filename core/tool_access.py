@@ -48,6 +48,8 @@ class Grant:
     # later sensitive tools ask, as in the other brains (core/turn_taint.py).
     turn_taint: TurnTaint
     screenshot_dir: str | None = None
+    # The command line's own tool that opens a saved picture (routes/tool_routes.py says it): Codex's, or Antigravity's.
+    opens_pictures_with: str = field(default="view_image", kw_only=True)
     assignment_run_id: str | None = None
     source_card_id: str | None = None
     # 2026-10-15: one scoped MCP catalog per turn, discarded with its grant.
@@ -59,16 +61,82 @@ class Grant:
     account: str | None = None
     # The plain task this turn runs for (core/task_scope.py): its asks wait in the owner's Inbox.
     task_id: str | None = None
+    # Whether the person started the job this turn belongs to (core/job_origin.py): the command line's calls come back as
+    # web requests of their own, which cannot know.
+    by_hand: bool | str | None = None
     mcp_catalog: dict = field(default_factory=dict, compare=False)
     mcp_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
 
+CATALOG = "MCP tool catalog"
+
+
+@dataclass
+class ProxyTaint(TurnTaint):
+    """The record a Claude bot's connector proxy is judged with. The proxy outlives a turn and its tokens; `turn` is the record of
+    the turn the bot is in (core/brain.py), so what that turn read by any other way counts for a connector call too."""
+    turn: TurnTaint | None = None
+    borrowed: set = field(default_factory=set)   # sources that only `turn` has said
+    earlier: set = field(default_factory=set)    # sources left by turns before this one
+
+    def mark(self, source: str) -> None:
+        super().mark(source)
+        self.borrowed.discard(source)
+        self.earlier.discard(source)
+
+    def look(self) -> "ProxyTaint":
+        """Before each call: what the turn has read by now."""
+        if self.turn is not None and self.turn.tainted:
+            self.tainted = True
+            for source in self.turn.sources:
+                self.earlier.discard(source)
+                if source not in self.sources:
+                    self.sources.append(source)
+                    self.borrowed.add(source)
+            for ident, people in self.turn.conversations.items():
+                self.conversations.setdefault(ident, set()).update(people)
+        return self
+
+    def _keep(self, sources) -> None:
+        self.sources[:] = sources
+        self.tainted = bool(self.sources)
+
+    def start_turn(self) -> None:
+        self.failed_reads.clear()
+        self.read_ranges.clear()
+        self._keep([s for s in self.sources if s not in self.borrowed])
+        self.borrowed.clear()
+        self.earlier = set(self.sources)
+
+    def renewed(self) -> "ProxyTaint":
+        """A new token forgets what earlier turns left, never what this turn read."""
+        self.look()
+        self._keep([s for s in self.sources if s not in self.earlier and s != CATALOG])
+        self.earlier.clear()
+        return self
+
+
 _grants: dict[str, Grant] = {}
+_proxies: dict[str, ProxyTaint] = {}   # by a proxy's first token, which core/brain.py holds; its tokens are renewed
+
+# The web tools a command line brings itself: Codex's, then Antigravity's.
+OWN_WEB_TOOLS = frozenset({"web_search", "search_web", "read_url_content"})
+
+
+def _looks_outside(name) -> bool:
+    """The web, a browser page or a connected server's tool. Codex's stream names the last mcp__server__tool (codex_brain.py
+    _codex_tool); Antigravity's program holds two names for it, call_mcp_tool and mcp_server_tool (agy, 2026-12-23), and which one
+    its stream says has not been recorded, so either counts."""
+    name = str(name)
+    if name.startswith("mcp__hive_mind__"):
+        return False
+    return name in OWN_WEB_TOOLS or name == "call_mcp_tool" or name.startswith(("mcp_", "browser_"))
 
 
 def issue(session_id: Optional[str], is_admin: bool, agent_id: Optional[str] = None,
-          model: Optional[str] = None, integration_ids=None, read_only: bool = False) -> str:
-    from core import runs, task_scope
+          model: Optional[str] = None, integration_ids=None, read_only: bool = False,
+          opens_pictures_with: str = "view_image") -> str:
+    from core import job_origin, runs, task_scope
     from services.agent_service import agent_service
     context = runs.current_for(session_id)
     active = agent_service._current.get() or {}
@@ -78,11 +146,37 @@ def issue(session_id: Optional[str], is_admin: bool, agent_id: Optional[str] = N
     token = secrets.token_urlsafe(32)
     folder = str(screen_root() / secrets.token_hex(8))
     _grants[token] = Grant(session_id, bool(is_admin), agent_id, model, now + TOKEN_LIFETIME_SECONDS,
-                           TurnTaint(), folder, context.run_id if context else None, active.get("card_id"),
+                           TurnTaint(partial=True, session_id=session_id), folder, context.run_id if context else None, active.get("card_id"),
                            tuple(integration_ids) if integration_ids is not None else None, read_only,
                            owner_user=task_scope.current_owner(agent_id), account=_turn_account(),
-                           task_id=task_scope.current_task_id())
+                           task_id=task_scope.current_task_id(), by_hand=job_origin.now(),
+                           opens_pictures_with=opens_pictures_with)
     return token
+
+
+def new_turn(token) -> None:
+    """A long-lived proxy grant starts a new turn: reads that failed in the last one may run again (2.4.0 Token §4)."""
+    record = _record(token)
+    if isinstance(record, ProxyTaint):
+        record.start_turn()
+    elif record is not None:
+        record.failed_reads.clear()
+        record.read_ranges.clear()
+
+
+def _record(token) -> Optional[TurnTaint]:
+    grant = _grants.get(token) if token else None
+    return grant.turn_taint if grant is not None else _proxies.get(token)
+
+
+def own_tool_ran(token, name, given=None) -> None:
+    """A command line's own tool starts or has ended: what this turn failed to read may be there now (core/repeat_reads.py)."""
+    record = _record(token)
+    if record is not None:
+        from core import repeat_reads
+        repeat_reads.own_tool_ran(record, name, given)
+        if _looks_outside(name):
+            record.looked_outside = True
 
 
 def _turn_account():
@@ -93,13 +187,31 @@ def _turn_account():
         return None
 
 
-def issue_proxy(session_id, is_admin: bool, agent_id: str, model, integration_ids, lifetime: float = 1800) -> str:
+def issue_proxy(session_id, is_admin: bool, agent_id: str, model, integration_ids, lifetime: float = 1800, *,
+                turn: TurnTaint | None = None) -> str:
     """A short-lived loopback capability for a bot's Claude MCP proxy (mcp_servers/bot_mcp_proxy.py).
-    It carries no upstream credential: every call is judged afresh against the bot's current grants."""
+    It carries no upstream credential: every call is judged afresh against the bot's current grants, and against the record of
+    the turn the bot is in (`turn`)."""
     token = issue(session_id, is_admin, agent_id, model, integration_ids)
-    grant = _grants[token]
-    _grants[token] = dataclasses.replace(grant, expires_at=time.time() + lifetime)
+    record = _proxies[token] = ProxyTaint(partial=True, session_id=session_id, turn=turn)
+    _grants[token] = dataclasses.replace(_grants[token], expires_at=time.time() + lifetime, turn_taint=record)
     return token
+
+
+def renew_proxy(old: Grant, lifetime: float) -> str:
+    """The next token of the same proxy, with the same record of what its turn read."""
+    token = issue(old.session_id, old.is_admin, old.agent_id, old.model, old.integration_ids)
+    record = old.turn_taint
+    _grants[token] = dataclasses.replace(_grants[token], expires_at=time.time() + lifetime,
+                                         turn_taint=record.renewed() if isinstance(record, ProxyTaint) else record)
+    return token
+
+
+def end_proxy(token: str) -> None:
+    """The bot's program ended: every token its proxy was given ends with it."""
+    record = _proxies.pop(token or "", None)
+    for held in [t for t, g in _grants.items() if t == token or (record is not None and g.turn_taint is record)]:
+        revoke(held)
 
 
 def resolve(token: str) -> Optional[Grant]:

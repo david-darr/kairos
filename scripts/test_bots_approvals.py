@@ -12,8 +12,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bots_approvals_harness import (ApprovalCase, asyncio, bot_policy, make_bot, make_thread, permissions,  # noqa: E402
-                                    agent_service, session_manager, set_mode, patch, tool_registry, ctx_for)
+                                    agent_service, session_manager, set_mode, patch, settings, tool_registry, ctx_for)
 
+from core import send_rules  # noqa: E402
 from services import bot_record  # noqa: E402
 
 
@@ -24,7 +25,7 @@ class Levels(ApprovalCase):
         self.assertEqual(bot_policy.effective_policy(bot, sid).mode, "full")
         self.assertEqual(session_manager.get_session(sid)["permission_mode"], "base")
         for tool, args in (("Bash", {"command": "ls"}), ("Write", {"file_path": "x.txt"}), ("send_email", {})):
-            decision = await self.decide(bot, sid, tool, args)
+            decision = await self.decide(bot, sid, tool, args, bot_context={"tainted": False})
             self.assertEqual(decision.behavior, "allow", tool)
 
     async def test_ask_asks_even_when_the_chat_carries_the_old_auto_switch(self):
@@ -55,6 +56,26 @@ class Levels(ApprovalCase):
             denied = await self.decide(bot, sid, tool, args, timeout=1)
             self.assertEqual(denied.behavior, "deny", tool)
             self.assertIn("cannot ask", denied.reason)
+
+    async def test_unpacking_an_emailed_zip_is_a_change_and_asks_with_its_own_card(self):
+        plain, unpack = {"id": "g.m1", "attachment": "pack.zip"}, {"id": "g.m1", "attachment": "pack.zip", "zip_extract": True}
+        settings.update_settings(host_features={"email_zip_open": False})
+        self.assertEqual(bot_policy.classify("read_email_attachment", unpack).kind, bot_policy.READ, "off: it is saved unopened")
+        settings.update_settings(host_features={"email_zip_open": True})
+        self.addCleanup(settings.update_settings, host_features={})
+        self.assertEqual(bot_policy.classify("read_email_attachment", plain).kind, bot_policy.READ)
+        op = bot_policy.classify("read_email_attachment", unpack)
+        self.assertEqual((op.kind, op.scope), (bot_policy.EDIT, "internal"))
+        bot = make_bot("Unzip")
+        agent_service._agents[bot].update(connector_tools={"email": {"tools": ["read_email_attachment"]}}, connector_scopes={"email": "read"})
+        sid = make_thread(bot)
+        full = await self.decide(bot, sid, "read_email_attachment", unpack, bot_context={"tainted": False})
+        self.assertEqual(full.behavior, "allow", f"Full: {full.reason}")
+        set_mode(bot, "ask")
+        self.assertEqual((await self.decide(bot, sid, "read_email_attachment", plain)).behavior, "allow")
+        self.assertEqual((await self.decide(bot, sid, "read_email_attachment", unpack, timeout=1)).behavior, "deny")
+        with patch.object(permissions, "decide", side_effect=AssertionError("the tool's own card is the one ask")):
+            self.assertEqual((await permissions.gate_bot_call(ctx_for(bot, sid), "read_email_attachment", unpack)).behavior, "allow")
 
     async def test_edits_allows_edits_in_the_bots_own_folders_and_asks_for_the_rest(self):
         from services.agent_service import agents_dir
@@ -124,7 +145,7 @@ class Levels(ApprovalCase):
         self.assertEqual((outcome.action, outcome.source), ("ask", "auto-unattended"))
         set_mode(bot, "full")
         outcome = bot_policy.authorize_operation(bot_id=bot, tool="Bash", arguments={"command": "git status"},
-                                                 surface=f"chat:{sid}")
+                                                 surface=f"chat:{sid}", facts={"taint_known": True})
         self.assertEqual(outcome.action, "allow")
 
     async def test_custom_asks_unless_the_exact_command_was_approved_here(self):
@@ -181,6 +202,9 @@ class Levels(ApprovalCase):
         self.assertEqual(outcome.action, "deny")
 
     async def test_explicit_review_tools_ask_even_at_full(self):
+        """Without full_autonomy. What asks with it: test_full_autonomy_gate.py (SavingASkill for this tool)."""
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         bot = make_bot("Review")
         sid = make_thread(bot)
         denied = await self.decide(bot, sid, "save_skill", {"name": "x"}, force_prompt=True, timeout=1)
@@ -189,6 +213,13 @@ class Levels(ApprovalCase):
 
     async def test_calling_someone_else_asks_every_time_even_at_full_and_shows_what_is_approved(self):
         # Build spec step 9: a bot phoning someone else is approved one call at a time, at every level.
+        # By day: at night a call to someone else is held without asking (test_field_send_rules.py).
+        # Without full_autonomy: with it a clean turn at Full may phone someone (David, 2026-12-21).
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
+        clock = patch.object(send_rules, "in_quiet_hours", lambda *a, **k: False)
+        clock.start()
+        self.addCleanup(clock.stop)
         bot = make_bot("Dialer")
         sid = make_thread(bot)
         self.assertEqual(bot_policy.effective_policy(bot, sid).mode, "full")
@@ -337,7 +368,7 @@ class Asking(ApprovalCase):
         bot = make_bot("Once")
         sid = make_thread(bot)
         set_mode(bot, "ask")
-        task, payload = await self.asked(f"chat:{sid}", tool="send_email", arguments={"to": "a@b.c"}, agent_id=bot,
+        task, payload = await self.asked(f"chat:{sid}", tool="send_email", arguments={"to": "a@example.com"}, agent_id=bot,
                                          is_admin=True)
         self.assertEqual([c["id"] for c in payload["choices"]], ["once", "reject"])
         permissions.answer(payload["id"], "once", "local")
@@ -565,7 +596,7 @@ class Downgrade(ApprovalCase):
     async def test_a_new_turn_after_the_downgrade_asks(self):
         bot = make_bot("Down4")
         sid = make_thread(bot)
-        self.assertEqual((await self.decide(bot, sid, "Bash", {"command": "ls"})).behavior, "allow")
+        self.assertEqual((await self.decide(bot, sid, "Bash", {"command": "ls"}, bot_context={"tainted": False})).behavior, "allow")
         bot_policy.change_mode(bot, "ask", scope="bot")
         self.assertEqual((await self.decide(bot, sid, "Bash", {"command": "ls"}, timeout=1)).behavior, "deny")
 
@@ -719,7 +750,7 @@ class History(ApprovalCase):
         set_mode(bot, "ask")
         await self.decide(bot, sid, "Bash", {"command": "echo password=hunter2 ok"}, timeout=0.1)
         set_mode(bot, "full")
-        await self.decide(bot, sid, "Bash", {"command": "=cmd|' /C calc'!A0"})
+        await self.decide(bot, sid, "Bash", {"command": "=cmd|' /C calc'!A0"}, bot_context={"tainted": False})
         rows = bot_policy.decisions("local", bot_id=bot)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["outcome"], "allow")

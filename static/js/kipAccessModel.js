@@ -44,3 +44,11 @@ export const connectedCount = status => providerCards(status).reduce((sum, card)
 
 // Whether a refreshed status shows something new compared with an earlier count (a sign-in finished in the browser).
 export const gained = (before, status) => connectedCount(status) > before;
+
+// Kip's full access (David, 2026-12-17: on by default; the owner's own switch, POST /api/front-desk/companion {full_access}). Kip
+// himself cannot change it. Read from GET /api/front-desk/companion: on unless it says false.
+// The words name Kip as the person named him, like the rest of the sheet.
+export const FULL_ACCESS = {
+  title: 'Full access',
+  detail: (name = 'Kip') => `${name} can read and prompt your chats, change your settings and your bots' settings, and use every inbox you allow. It still asks about money, deleting for good, sign-ins, public links, calls to other people and a few other things.` };
+export const fullAccessOn = companion => companion?.full_access !== false;

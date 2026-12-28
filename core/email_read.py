@@ -43,38 +43,42 @@ def readable_accounts(user: str) -> list[dict]:
 
 
 def mailboxes(user: str, kind: str) -> list[dict]:
-    """The user's own mailboxes with a switch on: "read", "write" or "send". {email, via, id}."""
+    """The user's own mailboxes with a switch on: "read", "write" or "send". {email, via, id}. "any": every one of the
+    user's own connected mailboxes, whatever its switches (only to say which switch is off, never to read one)."""
     from core import google_workspace as google
     from services.email_service import email_service
 
-    def mine(owner) -> bool:
-        # The user's own account; one from before ownership only for an admin (or the single local user), as the
-        # Email tab shows it. Never a member using a shared or someone else's inbox.
-        return owner == user or (owner is None and _is_admin(user))
-
-    google_flag = {"read": "can_read_email", "write": "can_write_email", "send": "can_send_email"}[kind]
-    rows = []
+    # The user's own accounts (core/accounts.py own_accounts); one from before ownership only for an admin (or the single
+    # local user), as the Email tab shows it. Never a member using a shared or someone else's inbox.
+    shared = _is_admin(user)
+    every = kind == "any"
+    google_flag = {"read": "can_read_email", "write": "can_write_email", "send": "can_send_email", "any": None}[kind]
+    rows = []       # (one from before sign-in, its address, (whether its switch is on, the row)): core/accounts.py since_first
     try:
         records = (google._state().get("accounts") or {})
         for item in google.status(user)["accounts"]:
-            if item.get(google_flag) and mine((records.get(item["id"]) or {}).get("owner")):
-                rows.append({"email": item["email"], "via": "Google", "id": item["id"]})
+            record = records.get(item["id"]) or {}
+            if shared or record.get("owner") is not None:
+                rows.append((accounts.older(record, user), item["email"],
+                             (every or item.get(google_flag), {"email": item["email"], "via": "Google", "id": item["id"]})))
     except Exception:   # noqa: BLE001 - no Google setup is simply no Google mailboxes
         pass
     try:   # Microsoft (Outlook) accounts connected in Library, 2026-12-03: always the user's own (no older shared ones)
         from core import microsoft_graph
-        capability = {"read": "mail_read", "write": "mail_write", "send": "mail_send"}[kind]
+        capability = {"read": "mail_read", "write": "mail_write", "send": "mail_send", "any": None}[kind]
         for item in microsoft_graph._mine(microsoft_graph._load(), user):
-            if microsoft_graph.allowed(item, capability) and item.get("email"):
-                rows.append({"email": item["email"], "via": "Microsoft", "id": item["id"]})
+            if item.get("email"):
+                rows.append((accounts.older(item, user), item["email"], (every or microsoft_graph.allowed(item, capability),
+                                                                         {"email": item["email"], "via": "Microsoft", "id": item["id"]})))
     except Exception:   # noqa: BLE001 - no Microsoft setup is simply no Outlook mailboxes
         pass
-    seen = {r["email"].lower() for r in rows}
-    for item in email_service.list_accounts():
-        on = {"read": item.get("read_enabled"), "write": item.get("write_enabled"), "send": not item.get("send_off")}[kind]
-        if mine(item.get("owner")) and on and item["email"].lower() not in seen:
-            rows.append({"email": item["email"], "via": "Email tab", "id": item["id"]})
-    return rows
+    for item in accounts.own_accounts(email_service.list_accounts(), user, shared=shared):
+        on = every or {"read": item.get("read_enabled"), "write": item.get("write_enabled"),
+                       "send": not item.get("send_off")}[kind]
+        old = accounts.older(item, user)
+        if not any(was == old and shown and email.lower() == item["email"].lower() for was, email, (shown, _) in rows):
+            rows.append((old, item["email"], (on, {"email": item["email"], "via": "Email tab", "id": item["id"]})))
+    return [row for on, row in accounts.since_first(rows) if on]
 
 
 def _is_admin(user: str) -> bool:
@@ -92,7 +96,14 @@ def _pick(user: str, account: Optional[str], via: Optional[str] = None, kind: st
     rows = mailboxes(user, kind)
     if via:
         rows = [r for r in rows if r["via"] == via]
+    from core import older_accounts
+
+    def left_out(named=None):
+        return older_accounts.left_out(user, lambda: [r for r in mailboxes(user, kind) if not via or r["via"] == via], named)
     if not rows:
+        why = left_out(account)
+        if why:
+            raise ReadRefused(why)
         verb = {"read": "read", "write": "write in"}[kind]
         raise ReadRefused(f"No inbox has {'reading' if kind == 'read' else 'writing'} turned on. Turn on \"Let Kairos "
                           f"{verb} this inbox\" for an account in Library (Google or Microsoft) or the Email tab.")
@@ -101,9 +112,70 @@ def _pick(user: str, account: Optional[str], via: Optional[str] = None, kind: st
     wanted = str(account).strip().lower()
     match = next((r for r in rows if r["email"].lower() == wanted), None)
     if match is None:
-        raise ReadRefused(f"{account} is not an inbox Kairos may {'read' if kind == 'read' else 'write in'}. Allowed: "
+        raise ReadRefused(left_out(account) or f"{account} is not an inbox Kairos may {'read' if kind == 'read' else 'write in'}. Allowed: "
                           + ", ".join(r["email"] for r in rows))
     return match
+
+
+# -- every allowed inbox (Kip with full access, kip_full_access) ---------------------------------------
+# David, 2026-12-17: Kip reads every inbox whose "Let Kairos read this inbox" switch is on, not only the first; an
+# inbox with its switch off is never read, for Kip too. The tool handlers (core/tool_registry.py) call these only for
+# Kip with the feature on; every row and result is still fenced and marks the turn there.
+
+def refuse_if_off(user: str, account: Optional[str], kind: str = "read") -> None:
+    """A named inbox of the user's own whose switch is off: say so, plainly, instead of "not an inbox"."""
+    if not account:
+        return
+    wanted = str(account).strip().lower()
+    if any(r["email"].lower() == wanted for r in mailboxes(user, kind)):
+        return
+    if any(r["email"].lower() == wanted for r in mailboxes(user, "any")):
+        verb = {"read": "read", "write": "write in"}[kind]
+        raise ReadRefused(f"Reading is turned off for {account}, so Kairos does not open it. The person can turn on "
+                          f"\"Let Kairos {verb} this inbox\" for it in Library or the Email tab.")
+
+
+async def list_every(user: str, *, account: Optional[str] = None, **options) -> dict:
+    """list_messages across every readable inbox when none is named, newest first; each row names its inbox, so
+    read_email can be given it. One inbox that fails is reported, and the others still answer."""
+    if account:
+        refuse_if_off(user, account)
+        return await list_messages(user, account=account, **options)
+    boxes = mailboxes(user, "read")
+    if not boxes:
+        _pick(user, None)   # the usual "no inbox has reading turned on"
+    limit = max(1, min(int(options.get("limit") or 20), LIST_MAX))
+    rows, failed = [], []
+    for box in boxes:
+        try:
+            got = await list_messages(user, account=box["email"], **options)
+        except ReadRefused as problem:
+            failed.append({"account": box["email"], "not_read": str(problem)})
+            continue
+        rows += [{**row, "account": got["account"]} for row in got["rows"]]
+    rows.sort(key=_when, reverse=True)
+    result = {"accounts": [box["email"] for box in boxes], "rows": rows[:limit]}
+    if failed:
+        result["not_read"] = failed
+    return result
+
+
+async def read_every(user: str, ref: str, account: Optional[str], run) -> dict:
+    """read_message or an attachment read (`run(account)`) for a message whose inbox is not named: each readable inbox
+    of the message's kind is tried until one has it. A named inbox is read as named, after the switch check."""
+    if account:
+        refuse_if_off(user, account)
+        return await run(account)
+    boxes = [box for box in mailboxes(user, "read") if box["via"] == (via_of(ref) or box["via"])]
+    if len(boxes) <= 1:
+        return await run(None)
+    last = None
+    for box in boxes:
+        try:
+            return await run(box["email"])
+        except ReadRefused as problem:
+            last = problem
+    raise last
 
 
 # -- daily limits ---------------------------------------------------------------------------------
@@ -256,14 +328,19 @@ async def brief_unread(user: str, since: float) -> tuple[list[dict], list[str]]:
     """The built-in Daily Brief follows its own legacy IMAP and connector mail access."""
     from services.email_service import email_service
 
-    boxes = [{"id": row["id"], "address": row["email"], "provider": "imap"}
-             for row in email_service.list_accounts()
-             if row.get("owner") == user or (row.get("owner") is None and _is_admin(user))]
-    seen = {row["address"].casefold() for row in boxes}
-    for row in readable_accounts(user):
-        provider = {"Google": "google", "Microsoft": "microsoft"}.get(row["via"])
-        if provider and row["email"].casefold() not in seen:
-            boxes.append({"id": row["id"], "address": row["email"], "provider": provider})
+    def find():
+        boxes = [{"id": row["id"], "email": row["email"], "address": row["email"], "via": "Email tab", "provider": "imap"}
+                 for row in accounts.own_accounts(email_service.list_accounts(), user, shared=_is_admin(user))]
+        seen = {row["address"].casefold() for row in boxes}
+        for row in readable_accounts(user):
+            provider = {"Google": "google", "Microsoft": "microsoft"}.get(row["via"])
+            if provider and row["email"].casefold() not in seen:
+                boxes.append({**row, "address": row["email"], "provider": provider})
+        return boxes
+    from core import older_accounts
+    with accounts.by_itself():      # nobody asked for this read just now
+        boxes = find()
+        older_accounts.left_out(user, find)
     unread, failed = [], []
     for box in boxes:
         try:

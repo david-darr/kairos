@@ -45,6 +45,7 @@ const context = { document: { body, documentElement: root, createElement: elemen
   // So are phase 3's drop zone and composer.
   watchDrags: () => ({ dragging: false }), dropPanel: () => null,
   createComposer: () => ({ open: false, want: () => null, folderWant: () => null, openComposer() {} }),
+  createNotchCall: () => ({ bar: element(), shown: false, want: () => null, enable() {}, setExpanded() {} }),
   kipStyleOf: raw => raw?.mascot === false ? 'hidden' : 'halftone',
   window: { addEventListener(name, fn) { if (name === 'storage') storageListener = fn; } },
   localStorage: { getItem: () => JSON.stringify(stored) }, matchMedia: () => ({ matches: reduced }),
@@ -64,7 +65,7 @@ function load(file, globals, names) {
 }
 const icons = load('notchIcons.js', {}, 'ICONS');
 const marks = load('notchModelMarks.js', {}, 'logoKeyOf, initialOf, modelLogo, logoRing');
-const quietApi = load('notchQuiet.js', { ...icons, ...marks }, 'layoutFor, workingAgents, createQuietView, createQuietData, quickActions, upNextTile, nextEvent');
+const quietApi = load('notchQuiet.js', { ...icons, ...marks }, 'layoutFor, workingAgents, createQuietView, createQuietData, quickActions, upNextTile, nextEvent, usageRows, usageRowNode');
 const sideApi = load('notchSide.js', { ...icons, ...quietApi }, 'createSideNotch, isSideEdge, sideCardAt, sideTop');
 // The motion tokens (since 3fe23a3a), with no stylesheet here: each falls back to the value the shell passes.
 const motion = load('motionTokens.js', {}, 'motionMs, motionCurve');

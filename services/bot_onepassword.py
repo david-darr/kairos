@@ -18,6 +18,7 @@ import threading
 import time
 from typing import Callable, Optional
 
+from core import atomic_io
 from services import bot_logins
 from services.bot_logins import LoginError, host_matches, normalize_host
 
@@ -69,12 +70,13 @@ def _read_state() -> dict:
 def _write_state(state: dict) -> None:
     folder = bot_logins._folder()
     os.makedirs(folder, exist_ok=True)
+    sealed = bot_logins.seal(json.dumps(state))
     temp = _state_path() + ".tmp"
     with open(temp, "w", encoding="utf-8") as f:
-        f.write(bot_logins.seal(json.dumps(state)))
+        f.write(sealed)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(temp, _state_path())
+    atomic_io.put_in_place(temp, _state_path())
     _cache.clear()
 
 

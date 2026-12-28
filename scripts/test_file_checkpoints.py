@@ -129,6 +129,25 @@ class FileCheckpointTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(cp.Conflict, "Already restored"):
             cp.restore(event["id"], choices[:1])
 
+    async def test_details_by_ids_match_each_detail_read_on_its_own(self):
+        # A Forge chat reads every turn's checkpoint detail in one request (2026-12-18).
+        import httpx
+        from fastapi import FastAPI
+        from core import middleware
+        from routes import checkpoint_routes
+        for text in ("one\n", "two\n"):
+            async with cp.around_turn("chat:abc", str(self.work)):
+                (self.vault / "changed.md").write_text(text)
+        ids = [event["id"] for event in cp.list_events()]
+        self.assertEqual(len(ids), 2)
+        app = FastAPI(); app.include_router(checkpoint_routes.router)
+        app.dependency_overrides[middleware.require_user] = lambda: "admin"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+            single = [(await client.get("/api/file-checkpoints/" + i)).json() for i in ids]
+            batched = (await client.get("/api/file-checkpoints", params={"ids": ",".join(ids + ids[:1] + ["missing"])})).json()
+            self.assertEqual(batched, single)
+            self.assertEqual(len((await client.get("/api/file-checkpoints")).json()), 2)
+
     async def test_a_bot_turn_watches_only_its_working_folder_never_the_app(self):
         # 100-bot scale test, 2026-11-10: every bot turn in a source checkout snapshotted the whole tree.
         data = Path(self.temp.name) / "appdata"
@@ -1076,6 +1095,105 @@ class ReviewFixTests(_CacheCase):
         self.assertEqual(len(index.entries), 40)
         self.assertIsNone(cp._source_claim)
 
+    def test_the_vault_is_read_ahead_of_the_first_turn_which_then_reads_nothing(self):
+        # 2026-12-22: the first message waited over 20 s while 1,500 notes were read for the first time.
+        for n in range(12):
+            self.age(self.one_file(f"body {n}", f"f{n}.txt"))
+        stop = threading.Event()
+        with patch("core.vault.chosen_vault_dir", return_value=str(self.root)), \
+                patch.object(cp, "resolve_vault_dir", return_value=str(self.root)), \
+                patch.object(cp, "BASE_DIR", self.temp.name), patch.object(cp, "VAULT_WARM_DELAY", 0):
+            worker = threading.Thread(target=cp.maintain, args=(stop, False, True))
+            worker.start()
+            try:
+                deadline = time.monotonic() + 10
+                while not any(w.index and not w.index.partial for w in list(cp._watches.values())):
+                    self.assertLess(time.monotonic(), deadline, "the vault was never read")
+                    time.sleep(0.01)
+                calls, hook = self.blob_writes()
+                with hook:
+                    event = cp._start("chat:first", None)
+            finally:
+                stop.set()
+                worker.join(10)
+        self.assertEqual(calls, [])
+        self.assertEqual(len(event["roots"][0]["before_files"]), 12)
+        self.assertEqual(cp._vault_claims, {})
+
+    def test_the_vault_waits_for_the_window_but_the_source_does_not(self):
+        # 2026-12-22: read at once the vault slowed the window opening; a source made to wait slowed the first message.
+        order, source_read, stop = [], threading.Event(), threading.Event()
+        with patch.object(cp, "BASE_DIR", self.temp.name), patch.object(cp, "VAULT_WARM_DELAY", 60), \
+                patch.object(cp, "warm_source", side_effect=lambda _stop: (order.append("source"), source_read.set())), \
+                patch.object(cp, "warm_vaults", side_effect=lambda _stop: order.append("vault")):
+            worker = threading.Thread(target=cp.maintain, args=(stop, True, True))
+            worker.start()
+            try:
+                self.assertTrue(source_read.wait(10), "the source waited for the vault's delay")
+            finally:
+                stop.set()
+                worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(order, ["source"])
+
+    def test_a_turn_takes_over_from_the_vault_being_read_ahead(self):
+        for n in range(40):
+            self.age(self.one_file(f"body {n}", f"f{n:02}.txt"))
+        warming, release = threading.Event(), threading.Event()
+        real_files, warm_thread, after = cp._files, [], []
+
+        def paused(root, opened, policy):
+            mine = not warm_thread
+            if mine:
+                warm_thread.append(threading.current_thread())
+            for index, name in enumerate(real_files(root, opened, policy)):
+                if mine and index == 25:
+                    warming.set()
+                    release.wait(5)
+                elif mine and index > 25:
+                    after.append(name)
+                yield name
+
+        with patch("core.vault.chosen_vault_dir", return_value=str(self.root)), patch.object(cp, "_files", paused), \
+                patch.object(cp, "PARTIAL_FIRST", 8):
+            warm = threading.Thread(target=cp.warm_vaults, args=(threading.Event(),))
+            warm.start()
+            try:
+                self.assertTrue(warming.wait(5))
+                calls, hook = self.blob_writes()
+                with hook:
+                    manifest = cp._snapshot(self.root)[1]  # a turn: it is not held up, and keeps what was read
+            finally:
+                release.set()
+                warm.join(5)
+        self.assertEqual(len(manifest), 40)
+        self.assertLessEqual(len(calls), 40 - 16)
+        self.assertEqual(after, [], "the reading ahead stops once a turn has started")
+
+    def test_a_small_file_is_read_at_its_own_size(self):
+        # 2026-12-26: each file was read with room for the 50 MB limit, 8 ms a file: 6,000 files took over a minute.
+        import tracemalloc
+        for n in range(5):
+            self.one_file(f"body {n}", f"f{n}.txt")
+        cp._snapshot(self.root)      # what the first pass loads is not counted
+        for n in range(5):
+            self.one_file(f"new body {n}", f"f{n}.txt")
+        tracemalloc.start()
+        try:
+            manifest = cp._snapshot(self.root)[1]
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(cp.read_blob(self.root, manifest["f3.txt"]), b"new body 3")
+        self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_reading_ahead_makes_no_vault(self):
+        missing = Path(self.temp.name) / "no-vault-yet"
+        with patch("core.vault.chosen_vault_dir", return_value=str(missing)):
+            cp.warm_vaults(threading.Event())
+        self.assertFalse(missing.exists())
+        self.assertEqual(cp._watches, {})
+
     def test_a_stopped_cold_pass_keeps_what_it_read_for_the_next_pass(self):
         for n in range(12):
             self.age(self.one_file(f"body {n}", f"f{n}.txt"))
@@ -1363,6 +1481,64 @@ class ReviewFixTests(_CacheCase):
         self.assertEqual(cp.list_events(), [])
 
     # Walker review: S1 (a held directory moved mid-walk), N1, N2.
+    @unittest.skipUnless(os.name == "nt", "the two-call check of an unchanged file is Windows only")
+    def test_an_unchanged_file_is_recognised_without_a_second_handle_or_a_stream(self):
+        # 2026-12-22: 1,500 unchanged notes cost 0.32 s before the model was asked, most of it in opening a stream per file.
+        for n in range(40):
+            self.one_file(f"body {n}", f"d{n % 4}/F{n}.txt")
+        first = cp._snapshot(self.root)
+        full = []
+        real = cp._Walker.file
+
+        def opened(walker, name):
+            full.append(name)
+            return real(walker, name)
+
+        with patch.object(cp._Walker, "file", opened):
+            self.assertEqual(cp._snapshot(self.root), first)
+            if not full:
+                stamp = (self.root / "d1" / "F1.txt").stat().st_mtime_ns
+                (self.root / "d1" / "F1.txt").write_text("BODY 1")   # same size, its modified time put back
+                os.utime(self.root / "d1" / "F1.txt", ns=(stamp, stamp))
+                changed = cp._snapshot(self.root)[1]
+                self.assertEqual(full, ["d1/F1.txt"], "only the edited file is opened in full")
+                self.assertEqual(cp.read_blob(self.root, changed["d1/F1.txt"]), b"BODY 1")
+                full.clear()
+        self.assertEqual(full, [], "an unchanged file needs only the short check")
+
+    @unittest.skipUnless(os.name == "nt", "the two-call check of an unchanged file is Windows only")
+    def test_the_short_check_needs_every_part_of_the_stamp(self):
+        self.one_file("aaaa")
+        cp._snapshot(self.root)
+        index = next(iter(cp._watches.values())).index
+        row = index.entries["note.txt"]
+        with confined_files.anchor(self.root) as opened:
+            walker = cp._Walker(opened)
+            try:
+                later = time.time_ns()
+                self.assertEqual(walker.unchanged("note.txt", index.entries, later), ("note.txt", row))
+                self.assertEqual(walker.unchanged("NOTE.TXT", index.entries, later), ("note.txt", row), "the name on disk")
+                for at in range(4):
+                    other = list(row)
+                    other[at] += 1
+                    self.assertIsNone(walker.unchanged("note.txt", {"note.txt": tuple(other)}, later), f"part {at}")
+                for ident in ((row[4][0] + 1, row[4][1]), (row[4][0], row[4][1] + 1)):
+                    self.assertIsNone(walker.unchanged("note.txt", {"note.txt": (*row[:4], ident, row[5])}, later))
+                self.assertIsNone(walker.unchanged("note.txt", index.entries, max(row[1], row[2])), "touched too recently")
+            finally:
+                walker.close()
+
+    def test_a_linked_objects_prefix_folder_never_counts_as_holding_a_blob(self):
+        self.one_file("keep me")
+        oid = cp._snapshot(self.root)[1]["note.txt"]
+        folder = cp._repo(self.root, create=False) / "objects" / oid[:2]
+        real = Path(self.temp.name) / "elsewhere"
+        folder.rename(real)
+        if not make_test_directory_link(folder, real):
+            self.skipTest("directory links not permitted here")
+        self.addCleanup(lambda: remove_test_directory_link(folder))
+        self.assertFalse(cp._blob_stored({}, str(folder.parent), oid))
+
     def test_a_directory_renamed_during_the_walk_is_reopened_by_name(self):
         for n in (1, 2, 3):
             self.one_file(f"old {n}", f"d/a{n}.txt")

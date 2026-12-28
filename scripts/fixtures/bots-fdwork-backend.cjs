@@ -17,6 +17,10 @@ module.exports = ({ state }) => {
       if (!state.botsLive || !lane()) return undefined;
       if (route === '/api/front-desk/work') return work();
       if (route === '/api/front-desk/watch') return { ...lane().watch };
+      // A task's report (routes/front_desk_work_routes.py /tasks/{id}/report): the task, its steps and what it made; seeded as reports[id].
+      const report = route.match(/^\/api\/front-desk\/tasks\/([^/]+)\/report$/);
+      if (report) { const task = lane().tasks.find(t => t.id === decodeURIComponent(report[1]));
+        return task ? { task: { ...task }, updates: [], resources: [], ...(lane().reports?.[task.id] || {}) } : { _status: 404, detail: 'Task not found' }; }
       return undefined;
     },
     mutate(route, method, body = {}) {

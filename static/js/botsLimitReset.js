@@ -2,9 +2,10 @@
 // Styled by static/css/bots-automations.css.
 //
 //   mount(host, ctx)             Phase 1's chat mounts this in the header and failed-turn slot. ctx:
-//                                {agentId, threadId, stoppedByLimit?: () => boolean, signal}.
+//                                {agentId, threadId, stoppedByLimit?: () => boolean, onlyStopped?: boolean, signal}.
 //                                Draws a pill ("Claude: 92% used, resets 3:40 PM"; click rechecks) when an account is
 //                                near its limit, and "Continue when my limit resets" after a turn a limit stopped.
+//                                `onlyStopped` draws nothing before that: the usage ring already shows the limit.
 //   mountWarnings(host, ctx)     The Automations page's banner: automations due before the reset, each with
 //                                "Move to after reset". ctx: {routines(): normalized routines, onChanged()}.
 //
@@ -69,7 +70,7 @@ export async function mount(host, ctx = {}) {
 
   function draw() {
     if (disposed) return;
-    const near = reading.endpoints.filter(nearLimit);
+    const near = ctx.onlyStopped && !ctx.stoppedByLimit?.() ? [] : reading.endpoints.filter(nearLimit);
     const nodes = near.map(e => {
       const pill = h('button', { type: 'button', class: 'bots-limit-pill', 'data-blocked': e.blocked ? '' : undefined, 'data-endpoint': e.endpoint_id,
         title: 'Check again', 'aria-label': `${limitPillText(e)}. Check again.` }, [icon('clock', { size: 14 }), h('span', { text: limitPillText(e) })]);
@@ -98,7 +99,7 @@ export async function mount(host, ctx = {}) {
   draw();
   const stop = () => { disposed = true; unsubscribe(); root.remove(); };
   ctx.signal?.addEventListener('abort', stop, { once: true });
-  return { dispose: stop, refresh: draw };
+  return { dispose: stop, refresh: draw, recheck: () => fetchReading(true) };
 }
 
 // -- The page banner --------------------------------------------------------------------------------------

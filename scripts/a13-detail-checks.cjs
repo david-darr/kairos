@@ -217,6 +217,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, reads, wri
     { id: 'roblox', name: 'Roblox', description: 'Build Roblox games.', skills: ['roblox-dev-skill'], installed: false, enabled: false },
     { id: 'blender', name: 'Blender', description: 'Make 3D models.', skills: ['blender-creation'], installed: true, enabled: true },
     { id: 'higgsfield', name: 'Higgsfield', description: 'Make video.', skills: ['higgsfield-creation'], installed: true, enabled: false },
+    { id: 'moved', name: 'Moved app', description: 'Make video.', skills: ['higgsfield-creation'], installed: true, enabled: true, connector: 'higgsfield' },
   ];
   demoState.recordedSkills = [
     { slug: 'my-notes', description: 'Mine.', version: '2.1', curation: { source: 'user', origin: null, scan: null, blocked_for_models: false, approved: false, lint: [] } },
@@ -275,8 +276,11 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, reads, wri
   eq(got(r), ['/api/skills/sync-helper'], 'View skill reads exactly the skill body');
   expect(await js("document.querySelector('.tool-store-skill-body').textContent.includes('Procedure')"), 'View skill shows the body');
   r = reads.length;
-  await js("[...document.querySelectorAll('.panel-dialog button')].find(b => b.textContent === 'Manage skill').click()");
+  const mouse = require('./mouse-press.cjs')({ js, win, delay });
+  await mouse.press("[...document.querySelectorAll('.panel-dialog button')].find(b => b.textContent === 'Manage skill')", 'Manage skill');
   await waitFor("!!document.querySelector('.tool-store-manager #skills-list [data-skill=sync-helper]')");
+  await waitFor("document.activeElement?.getAttribute('aria-label') === 'Edit skill' && document.activeElement.closest('[data-skill]')?.dataset.skill === 'sync-helper'");
+  await mouse.framed('the skill Manage was opened for');
   const managed = await js("(() => { const c = (slug) => document.querySelector('.tool-store-manager [data-skill=' + slug + ']')?.textContent || ''; return { sync: c('sync-helper'), writing: c('writing-partner'), weekly: c('weekly-review'), mine: c('my-notes'), pulled: c('pulled-one'), pulledApprove: [...document.querySelectorAll('[data-skill=pulled-one] button')].some(b => b.textContent === 'Approve for models'), approve: !!document.querySelector('[data-skill=sync-helper] button.danger') }; })()");
   expect(managed.pulled.includes('Turned off by the store') && !managed.pulled.includes('dangerous') && !managed.pulledApprove, 'A13-D5 Manage shows a pulled skill as turned off, with no Approve: ' + managed.pulled);
   console.log('REQUESTS Manage skill from View skill: ' + JSON.stringify(got(r)));
@@ -447,6 +451,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, reads, wri
   console.log(`REQUESTS per sheet open: ${openReads.length} GETs ${JSON.stringify(openReads)} and ${writes.length - before.writes} writes over 40 opens`);
   expect(!openReads.some(path => /skills|integrations|store|addons|tabs/.test(path)) && writes.length === before.writes, 'EFFICIENCY opening a detail sheet read or wrote Tool Store data: ' + JSON.stringify(openReads));
   expect(samples[Math.floor(samples.length * .95)] < 100, 'EFFICIENCY sheet open p95 over 100 ms');
+
+  // An add-on whose account is a connector now: its card says where, and Manage connection goes there instead of to a dialog of its own.
+  s = await toolState('Moved app');
+  expect(s.meta.includes('The Moved app account is in Settings > Connectors.'), 'the card says where the account is: ' + JSON.stringify(s.meta));
+  await js("window.__went = []; document.addEventListener('jarvis:navigate', event => window.__went.push(event.detail)); true");
+  await click('Manage connection');
+  await waitFor('window.__went.length');
+  eq(await js('window.__went'), [{ tab: 'settings', section: 'connections' }], 'Manage connection opens Settings > Connectors');
+  expect(!await js("!!document.querySelector('.creative-connection')"), 'no dialog of the add-on');
 
   // Cleanup so later modules see a normal fixture.
   for (const key of ['a13Catalog', 'a13Integrations', 'a13Addons', 'a13Outcome', 'recordedSkills', 'communityInstalls', 'tabs', 'isAdmin']) delete demoState[key];

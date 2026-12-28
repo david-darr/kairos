@@ -1,7 +1,7 @@
 /* Incoming call sheet (static/js/ringHost.js): a bot is ringing you. Top of the window on a computer, full width on a phone. */
 .ring-sheet { position: fixed; z-index: 2000; top: calc(var(--mobile-safe-top, env(safe-area-inset-top, 0px)) + 12px); left: 50%; transform: translateX(-50%);
   width: min(460px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 16px; background: var(--ui-surface, var(--bg-panel-solid)); color: var(--text); border: 1px solid var(--border-strong); border-radius: 16px;
+  padding: 14px 16px; background: var(--ui-surface, var(--bg-panel-solid)); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--k-r);
   box-shadow: var(--shadow-elevated); animation: ring-in var(--rd-dur-fade) var(--rd-ease); }
 .ring-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 180px; }
 .ring-title { font-size: 15px; }
@@ -20,7 +20,7 @@
   display: flex; flex-direction: column; gap: 10px; width: min(400px, calc(100vw - 32px)); pointer-events: none; }
 .outcall-panel { pointer-events: auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px;
   max-height: min(70vh, 560px); background: var(--ui-surface, var(--bg-panel-solid)); color: var(--text);
-  border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow-elevated); }
+  border: 1px solid var(--border-strong); border-radius: var(--k-r); box-shadow: var(--shadow-elevated); }
 .outcall-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .outcall-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .outcall-title { font-size: 15px; overflow-wrap: anywhere; }
@@ -34,7 +34,7 @@
 .outcall-text { overflow-wrap: anywhere; }
 .outcall-question .outcall-text, .outcall-line.outcall-question .outcall-text { font-weight: 600; }
 .outcall-line.outcall-note .outcall-text { color: var(--text-dim); font-style: italic; }
-.outcall-question { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: var(--accent-dim); }
+.outcall-question { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--k-r); background: var(--accent-dim); }
 .outcall-question-text { font-size: 13px; overflow-wrap: anywhere; }
 .outcall-answer { display: flex; gap: 8px; }
 .outcall-answer-input { flex: 1; min-width: 0; min-height: 40px; }
@@ -52,7 +52,7 @@
 .free-voice-status[data-tone="error"] { color: var(--danger); }
 .free-voice-status[data-tone="ok"] { color: var(--success); }
 .free-voice-dialog { width: min(520px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px; border: 1px solid var(--border-strong);
-  border-radius: 16px; background: var(--ui-surface, var(--bg-panel-solid)); color: var(--text); box-shadow: var(--shadow-lifted); }
+  border-radius: var(--k-r); background: var(--ui-surface, var(--bg-panel-solid)); color: var(--text); box-shadow: var(--shadow-lifted); }
 .free-voice-dialog::backdrop { background: var(--scrim); }
 .free-voice-dialog h2 { margin: 0 0 6px; font-size: 18px; }
 .free-voice-dialog .free-voice-setup { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }

@@ -36,7 +36,7 @@ const ALLOWED_PERMISSIONS = new Set(["notifications", "clipboard-sanitized-write
 
 function createRemoteWindows(deps) {
   const { app, BrowserWindow, session, ipcMain, shell, fs, safeStorage, windowOptions, textMenu,
-    getMainWindow, startLocal, isQuitting, onChange, testCert } = deps;
+    getMainWindow, startLocal, isQuitting, onChange, testCert, letGo = () => {} } = deps;
   const userData = app.getPath("userData");
   const io = { fs, safeStorage, userData };
   let store = accounts.readStore(fs, userData);
@@ -48,7 +48,16 @@ function createRemoteWindows(deps) {
   let signingIn = false;
   let firstChoice = null;         // resolves the first launch's question
 
-  const save = () => { store = accounts.writeStore(fs, userData, store); };
+  // A saved list that could not be read at the start is read again before anything uses it or saves; what was added
+  // meanwhile joins it. While it stays refused, nothing is written over it.
+  const readAgain = () => {
+    if (!store.unread) return;
+    const kept = accounts.readStore(fs, userData);
+    if (kept.unread) return;
+    store = { accounts: [...kept.accounts, ...store.accounts.filter((a) => !kept.accounts.some((k) => k.id === a.id))],
+      active: store.active === "local" ? kept.active : store.active, localOff: store.localOff || kept.localOff };
+  };
+  const save = () => { readAgain(); if (!store.unread) store = accounts.writeStore(fs, userData, store); };
   const account = (id) => store.accounts.find((a) => a.id === id) || null;
   const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
   const isShellPage = (url) => { try { const u = new URL(url); return u.protocol === "file:" && path.normalize(decodeURIComponent(u.pathname.replace(/^\/(?=[A-Za-z]:)/, ""))) === path.normalize(SHELL_PAGE); } catch { return false; } };
@@ -163,6 +172,7 @@ function createRemoteWindows(deps) {
 
   function showShell(win, screen) {
     shellScreens.set(win.webContents.id, screen);
+    letGo(win.webContents);   // signed out or out of reach: no call or unsaved file keeps that account's page here
     return win.loadFile(SHELL_PAGE).catch(() => {});
   }
 
@@ -216,6 +226,7 @@ function createRemoteWindows(deps) {
     learnAddresses(now, info.addresses);
     await maybeRotate(account(acct.id) || now, kept.token);
     shellScreens.delete(entry.win.webContents.id);
+    letGo(entry.win.webContents);
     return entry.win.loadURL((account(acct.id) || now).origin).catch(() => {});   // did-fail-load shows "Can't reach"
   }
 
@@ -397,6 +408,7 @@ function createRemoteWindows(deps) {
   // What a window may see. This computer's own pages (its window, the shell page) see every account; a host's page sees
   // only its own account, without its address.
   function list(who, trusted) {
+    readAgain();
     if (trusted) return { localOn: !store.localOff, active: who === "local" ? "local" : who, max: accounts.MAX_REMOTE_ACCOUNTS, full: true,
       accounts: store.accounts.map(publicAccount) };
     const own = account(who);
@@ -520,7 +532,7 @@ function createRemoteWindows(deps) {
     get localOff() { return store.localOff; },
     setLocalOn() { store.localOff = false; save(); },
     get front() { return front; },
-    accounts: () => store.accounts.map(publicAccount),
+    accounts: () => { readAgain(); return store.accounts.map(publicAccount); },
     reload() { store = accounts.readStore(fs, userData); },
     showShell,
     windowOf: (id) => windows.get(id)?.win || null,

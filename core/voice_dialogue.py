@@ -1,5 +1,6 @@
 """Small, tool-free streaming conversation requests, separate from agent work."""
 import json
+import re
 
 import httpx
 
@@ -75,6 +76,33 @@ def make_conversation(endpoint_id, model_override=None):
     return Conversation(endpoint_id, model_override)
 
 
+def _split_image(data_url):
+    """('image/jpeg', base64) from a data URL, or None."""
+    match = re.fullmatch(r'data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)', data_url or '')
+    return (match.group(1), match.group(2)) if match else None
+
+
+def with_images(messages, mode, ollama):
+    """A message may carry one `image` (a data URL, the still frame of a shared screen, call_screen_share): it goes to the model
+    in the shape the model's API takes, and never travels as an unknown key. A frame that is not a small JPEG, PNG or WebP
+    is dropped. Pure; the messages given are not changed."""
+    out = []
+    for message in messages:
+        image = message.get('image')
+        message = {k: v for k, v in message.items() if k != 'image'}
+        parts = _split_image(image) if isinstance(image, str) and len(image) < 3_000_000 else None
+        if not parts:
+            out.append(message); continue
+        media, data = parts
+        text = message.get('content') or ''
+        if ollama: message['images'] = [data]
+        elif mode == 'openai': message['content'] = [{'type': 'input_text', 'text': text}, {'type': 'input_image', 'image_url': image}]
+        elif mode == 'anthropic': message['content'] = [{'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': data}}, {'type': 'text', 'text': text}]
+        else: message['content'] = [{'type': 'text', 'text': text}, {'type': 'image_url', 'image_url': {'url': image}}]
+        out.append(message)
+    return out
+
+
 class Conversation:
     def __init__(self, endpoint_id, model_override=None):
         endpoint = model_endpoints.get_endpoint(endpoint_id)
@@ -104,6 +132,8 @@ class Conversation:
         mode = native_api.mode(self.base)
         headers = {'Authorization': f'Bearer {self.key}'} if self.key else {}
         ollama = ollama_client.is_ollama_url(self.base)
+        pictured = any(m.get('image') for m in messages)
+        if pictured and mode != 'anthropic': messages = with_images(messages, mode, ollama)
         if ollama:
             url = f'{ollama_client.native_root(self.base)}/api/chat'
             body = {'model': self.model, 'messages': messages, 'stream': True, 'think': False,
@@ -113,7 +143,12 @@ class Conversation:
             body = {'model': self.model, 'input': messages, 'stream': True, 'store': False, 'max_output_tokens': max_tokens}
         elif mode == 'anthropic':
             url = 'https://api.anthropic.com/v1/messages'
-            system, converted = native_api._anthropic_messages(messages)
+            system, converted = native_api._anthropic_messages([{k: v for k, v in m.items() if k != 'image'} for m in messages])
+            if pictured:
+                framed = with_images([m for m in messages if m.get('role') != 'system'], mode, False)
+                at = max((i for i, m in enumerate(framed) if isinstance(m.get('content'), list)), default=None)
+                last = next((i for i in range(len(converted) - 1, -1, -1) if converted[i].get('role') == 'user'), None)
+                if at is not None and last is not None: converted[last] = {**converted[last], 'content': framed[at]['content']}
             headers = {'x-api-key': self.key or '', 'anthropic-version': '2023-06-01'}
             body = {'model': self.model, 'system': system, 'messages': converted, 'max_tokens': max_tokens, 'stream': True}
         else:

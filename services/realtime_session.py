@@ -40,7 +40,7 @@ CONNECT = _connect                    # tests: a stand-in that talks to a local 
 CLOSE_SECONDS = 5                     # how long a close waits for the provider's final usage (GPT-Live's session.closed)
 RESUME_SECONDS = 20                   # how long a call whose socket dropped waits for the browser to reconnect (U3b)
 HELD_LIMIT = 200                      # events kept for a reconnecting socket (audio is never kept)
-DELEGATION_SETTLE = 0.6               # GPT-Live: let the transcript of the request arrive before reading it
+DELEGATION_SETTLE = 0.6               # let the transcript of the request arrive before reading it
 DELEGATION_QUIET = 1.2                # ...and send nothing before its own acknowledgement (any append cancels that)
 BARGE_GAP = 0.25                      # GPT-Live: no audio for this long while the person talks means it stopped for them
 
@@ -98,6 +98,11 @@ class RealtimeSession:
         self.item_started: Optional[float] = None
         self.assistant: Optional[dict] = None      # the open assistant message in call['messages']
         self.pending: Optional[dict] = None        # an interruption waiting for the client's "this much was played"
+        # Voice §2: every interruption starts a new generation. Audio the provider was already sending for an
+        # interrupted reply (it has not yet seen the cut) is stale: dropped here, never forwarded as if it were a new reply.
+        self.generation = 0
+        self.cancelled_items: list = []            # the newest interrupted reply ids
+        self.stale_dropped = 0
         self.truncations: list = []                # (item_id, played_ms) sent, for tests and diagnostics
         # GPT-Live: delegations (task id -> delegation id), where the last request ended, the provider's billed seconds
         self.delegations: dict = {}
@@ -125,6 +130,8 @@ class RealtimeSession:
         if self.call["id"] in SESSIONS:
             raise ValueError("This call already has a realtime session.")
         SESSIONS[self.call["id"]] = self
+        asked = self.call.get("realtime_asked", False)
+        self.call["realtime_asked"] = True         # from here the call names no other model (agent_calls.runs_on)
         try:
             self.socket = await CONNECT(self.adapter.url(self.model), additional_headers=self.adapter.headers(self._key),
                                         open_timeout=8, max_size=2 ** 22, proxy=None)
@@ -135,6 +142,7 @@ class RealtimeSession:
             if self.closed:
                 raise ValueError("Realtime voice closed during setup.")
         except BaseException:
+            self.call["realtime_asked"] = asked
             await self.close()
             raise
         self.ready_at = self.clock()
@@ -196,6 +204,11 @@ class RealtimeSession:
         self.detached_at, self.sink = None, sink
         self.pending = None                        # the interruption's "this much was played" went with the old socket
         return info
+
+    def _closing_after_drop(self):
+        """Close in the background after the provider socket dropped, held in `tasks` until it is done (field report:
+        an unheld task can be collected mid-close, "Task was destroyed but it is pending")."""
+        return self._spawn(self.close())
 
     def _spawn(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -275,7 +288,7 @@ class RealtimeSession:
             self._ready.set()
             with contextlib.suppress(Exception):
                 await self.sink({"type": "error", "message": "Realtime voice disconnected."})
-            asyncio.get_running_loop().create_task(self.close())
+            self._closing_after_drop()
 
     async def _handle(self, event: dict) -> None:
         kind = event["type"]
@@ -345,6 +358,9 @@ class RealtimeSession:
         pcm = event["pcm"]
         if not pcm:
             return
+        if event.get("item_id") and event["item_id"] in self.cancelled_items:
+            self.stale_dropped += 1                  # a late chunk of a reply the person already talked over
+            return
         if event.get("item_id") and event["item_id"] != self.item_id:
             self.item_id, self.item_ms, self.item_started = event["item_id"], 0.0, self.clock()
         elif self.item_started is None:
@@ -354,17 +370,20 @@ class RealtimeSession:
         self.responding = True
         self.item_ms += len(pcm) / 2 / self.adapter.rate_out * 1000
         await self.sink({"type": "audio", "data": base64.b64encode(pcm).decode(), "rate": self.adapter.rate_out,
-                         "item_id": self.item_id})
+                         "item_id": self.item_id, "generation": self.generation})
 
     async def _speech_started(self, event: dict) -> None:
         """The person started talking: the far end stops playing at once; the provider is told how much was heard."""
         item, total = self.item_id, self.item_ms
+        self.generation += 1
+        if item:
+            self.cancelled_items = (self.cancelled_items + [item])[-32:]
         message, self.assistant = self.assistant, None
         self.item_id, self.item_ms, self.item_started = None, 0.0, None
         self.responding = False
         if item or message:
             self.pending = {"item_id": item, "total_ms": total, "message": message, "since": self.clock()}
-        await self.sink({"type": "speech_started", "item_id": item, "sent_ms": round(total)})
+        await self.sink({"type": "speech_started", "item_id": item, "sent_ms": round(total), "generation": self.generation})
         if self.pending is None:
             return
         if self.grace <= 0:
@@ -491,6 +510,8 @@ class RealtimeSession:
             if not request:
                 output = "No task was given. Ask the person what they want done."
             else:
+                if not calls._theirs(self.call):        # their words may come after the tool call, as in _delegation
+                    await asyncio.sleep(DELEGATION_SETTLE)
                 try:
                     job = calls.delegate(self.call, title, request, "rt:" + event["call_id"])
                     output = (f"Work started as task {job['task_id']}. Do not claim it is complete: you will be told when it is "

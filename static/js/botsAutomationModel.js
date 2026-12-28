@@ -131,6 +131,17 @@ export function whenMid(ms, now = Date.now(), zone) {
   return whenText(ms, now, zone).replace(/^(Today|Tomorrow)\b/, m => m.toLowerCase());
 }
 
+// A routine's next run as its row says it: "Tomorrow 9:00 AM"; "Paused" while it is off.
+export function nextRunWord(routine, now = Date.now()) {
+  if (!routine.enabled) return 'Paused';
+  return routine.nextRunAt ? whenText(routine.nextRunAt, now) : '';
+}
+// The dot beside it, from its last run: green for one that worked, gold for one that did not, none before the first.
+export function lastRunDot(routine) {
+  const last = routine.lastRun?.status || routine.runs?.[0]?.status || '';
+  return last === 'completed' ? 'is-working' : last ? 'is-review' : '';
+}
+
 // -- Schedules --------------------------------------------------------------------------------------
 
 function weekdayList(value) {
@@ -220,6 +231,7 @@ export function normalizeRun(raw) {
     cause: text(raw.cause ?? raw.retry_cause ?? raw.error_cause),
     attention: !!raw.attention && !raw.seen && !raw.seen_at,
     seen: !!raw.seen || !!raw.seen_at,
+    modelPick: isObject(raw.model_pick) ? raw.model_pick : null,   // the model a bot picked for this run, and why
   };
 }
 
@@ -266,6 +278,10 @@ export function normalizeRoutine(raw) {
     warning: text(get('warning')),
     lastRun,
     runs,
+    // Only for a bot that picks its model for each job: its list, this routine's own model (null: the bot picks), a run that waits.
+    models: Array.isArray(r.models) ? r.models : null,
+    model: text(r.model) || null,
+    modelHold: isObject(r.model_hold) ? r.model_hold : null,
     waitingRunId: text(get('waiting_run_id', 'waitingRunId')) || (lastRun?.status === 'waiting' ? lastRun.id : '') || (runs.find(run => run.status === 'waiting')?.id || ''),
     runningRunId: text(get('running_run_id', 'runningRunId')) || (runs.find(run => run.status === 'running')?.id || ''),
   };
@@ -657,4 +673,16 @@ export function dueBeforeReset(routines, endpoints, now = Date.now()) {
     if (routine.nextRunAt > now && routine.nextRunAt < soonest.at) out.push({ routine, endpoint: soonest.endpoint, resetsAt: soonest.at });
   }
   return out.sort((a, b) => a.routine.nextRunAt - b.routine.nextRunAt);
+}
+
+// What Check again found, as the toast's words and tone. With its trigger off or deleted a routine is back, but nothing starts it.
+// Back on, it says when it runs next; a one-time task whose time went by while it waited runs now.
+export function checkedAgain(name, result, now = Date.now()) {
+  const left = (result?.problems || []).length;
+  if (result?.turned_on && !result.events_off) {
+    const next = result.task?.next_run_at ? Date.parse(result.task.next_run_at) : null;
+    if (result.task?.enabled === false || (next !== null && next <= now)) return [`${name} runs now`, 'success'];
+    return [`${name} is on again${next ? `, next run ${whenMid(next, now)}` : ''}`, 'success'];
+  }
+  return [left ? `Still ${left === 1 ? 'one thing' : `${left} things`} to fix` : 'Checked', 'info'];
 }

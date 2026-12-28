@@ -3,7 +3,7 @@
 is device enrollment and stays in notification_routes.py; this is a separate namespace."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from core import bot_attention_store as store
@@ -66,9 +66,44 @@ def inbox_reopen(ident: str, user: str = Depends(require_user)) -> dict:
 
 
 @router.post("/inbox/{ident}/respond")
-def inbox_respond(ident: str, body: Respond, user: str = Depends(require_user)) -> dict:
-    return bot_attention.respond(user, ident, action=body.action, text=body.text,
-                                 expected_revision=body.expected_revision, answers=body.answers)
+async def inbox_respond(ident: str, body: Respond, request: Request, user: str = Depends(require_user)) -> dict:
+    # Never a plain def: an answer starts a turn or a run, and only the app's own loop can (a def route has none).
+    return await bot_attention.respond_here(user, ident, action=body.action, text=body.text,
+                                            expected_revision=body.expected_revision, answers=body.answers, request=request)
+
+
+class Later(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    until: Optional[float] = None
+
+
+def _briefing():
+    from services import bots_briefing
+    if not bots_briefing.enabled():
+        raise HTTPException(404, "Not available on this Kairos.")
+    return bots_briefing
+
+
+@router.post("/inbox/{ident}/later")
+def inbox_later(ident: str, body: Later, user: str = Depends(require_user)) -> dict:
+    """Later on a needs-you row: out of the briefing until `until`, then back unread (bots_briefing)."""
+    return _briefing().later(user, ident, body.until)
+
+
+@router.get("/inbox/{ident}/picture")
+def inbox_picture(ident: str, user: str = Depends(require_user)):
+    """The picture a review's run made, from that run's own file checkpoint (bots_briefing)."""
+    from fastapi.responses import Response
+    data, media = _briefing().picture_bytes(user, ident)
+    return Response(data, media_type=media, headers={"Cache-Control": "private, max-age=300",
+                                                     "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/stop-all")
+async def stop_all(user: str = Depends(require_user)) -> dict:
+    """Stop all: every running turn and run of this person's bots (not the kill switch) (bots_briefing)."""
+    # Never a plain def: on the app's own loop a stop is noted at once and written again while another program holds the file.
+    return _briefing().stop_all(user)
 
 
 @router.get("/notifications")

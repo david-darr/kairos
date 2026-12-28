@@ -57,7 +57,7 @@
   .kairos-redesign .ms-mark svg { width: 100%; height: 100%; }
   .kairos-redesign .ms-intro h1 { margin: 0; font: 500 30px/1.1 var(--rd-font-title); }
   .kairos-redesign .ms-launch-bottom { position: relative; padding: 0 16px max(var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px)), 12px); }
-  .kairos-redesign .ms-launch-composer { position: relative; display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 28px; }
+  .kairos-redesign .ms-launch-composer { position: relative; display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: var(--k-r); }
   .kairos-redesign .ms-launch-composer button { border: 0; border-radius: 999px; background: transparent; padding: 0 10px; }
   .kairos-redesign .ms-launch-composer button:last-child { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign .ms-launch-composer textarea { flex: 1; width: 0; resize: none; max-height: 160px; border: 0; background: transparent; padding: 11px 2px; line-height: 22px; font-size: 16px; box-shadow: none; }
@@ -69,8 +69,8 @@
   .kairos-redesign .ms-blur-bottom i { top: calc(var(--step) * 12%); mask-image: linear-gradient(to top, var(--rd-ink), transparent); }
   .kairos-redesign .ms-history { display: flex; flex-direction: column; padding: 8px 16px max(var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px)), 12px); }
   .kairos-redesign .ms-history-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
-  .kairos-redesign .ms-history-row { position: relative; border-radius: 12px; overflow: hidden; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign .ms-history-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: calc(100% - 44px); gap: 6px; border: 0; border-radius: 12px; background: var(--rd-surface-solid); text-align: left; padding: 14px; transition: transform var(--rd-dur-tab) var(--rd-ease); }
+  .kairos-redesign .ms-history-row { position: relative; border-radius: var(--k-r); overflow: hidden; border-bottom: 1px solid var(--rd-line); }
+  .kairos-redesign .ms-history-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: calc(100% - 44px); gap: 6px; border: 0; border-radius: var(--k-r); background: var(--rd-surface-solid); text-align: left; padding: 14px; transition: transform var(--rd-dur-tab) var(--rd-ease); }
   .kairos-redesign .ms-history-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
   .kairos-redesign .ms-history-main small { grid-column: 1 / -1; font-size: 13px; color: var(--rd-ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kairos-redesign .ms-history-age { font-size: 13px; color: var(--rd-ink-dim); }
@@ -81,10 +81,10 @@
   .kairos-redesign .ms-actions-open .ms-history-main { width: 100%; transform: translateX(-136px); }
   .kairos-redesign .ms-actions-open .ms-row-more { display: none; }
   .kairos-redesign .ms-actions-open .ms-row-actions { visibility: visible; }
-  .kairos-redesign .ms-history-search { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 5px; border-radius: 26px; }
+  .kairos-redesign .ms-history-search { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 5px; border-radius: var(--k-r); }
   .kairos-redesign .ms-history-search input { min-width: 0; width: 100%; height: 50px; padding-inline: 14px; border: 0; background: transparent; font-size: 16px; }
   .kairos-redesign .ms-history-search > button { border: 0; background: transparent; padding-inline: 12px; }
-  .kairos-redesign .ms-history-filters { position: absolute; bottom: calc(100% + 8px); right: 0; padding: 8px; border-radius: 20px; display: flex; flex-direction: column; max-width: 100%; }
+  .kairos-redesign .ms-history-filters { position: absolute; bottom: calc(100% + 8px); right: 0; padding: 8px; border-radius: var(--k-r); display: flex; flex-direction: column; max-width: 100%; }
   .kairos-redesign .ms-history-filters select { max-width: 100%; padding: 0 8px; border: 0; background: transparent; font-size: 13px; }
   .kairos-redesign .ms-tab-sheet { position: fixed; inset: auto 0 calc(-1 * var(--ms-below-fold, 0px)); padding: 0; margin: 0; width: 100%; max-width: none; max-height: 85dvh; border: 1px solid var(--rd-line-strong); border-radius: 28px 28px 0 0; background: var(--rd-surface-solid); overflow: auto; box-sizing: border-box; }
   .kairos-redesign .ms-tab-sheet[open] { animation: ms-sheet-in var(--rd-dur-push) var(--rd-ease); }
@@ -94,7 +94,7 @@
   .kairos-redesign .ms-sheet-grab::after { content: ''; display: block; width: 36px; height: 4px; border-radius: 999px; background: var(--rd-line-strong); margin: auto; }
   .kairos-redesign .ms-sheet-heading { margin: 0 0 20px; font: 500 30px var(--rd-font-title); }
   .kairos-redesign .ms-tab-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .kairos-redesign .ms-tab-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 86px !important; border-radius: 20px; padding: 10px 4px; font-size: 13px !important; overflow-wrap: anywhere; }
+  .kairos-redesign .ms-tab-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 86px !important; border-radius: var(--k-r); padding: 10px 4px; font-size: 13px !important; overflow-wrap: anywhere; }
   .kairos-redesign .ms-tab-tile svg { width: 22px; height: 22px; }
   .kairos-redesign .ms-tab-tile[aria-current] { border-color: var(--rd-focus); background: var(--rd-surface-2); }
   .kairos-redesign .ms-tab-tile .nav-badge { position: absolute; right: 8px; top: 6px; }
@@ -183,12 +183,12 @@
   .kairos-redesign .ms-sheet .ms-model-menu.hidden { display: none !important; }
   .kairos-redesign .ms-model-menu :is(.model-version-search, .model-effort-row, .model-picker-heading:first-child) { display: none; }
   .kairos-redesign .ms-model-root > input { width: 100%; font-size: 16px; margin-bottom: 8px; }
-  .kairos-redesign .ms-model-root > button, .kairos-redesign .ms-model-options > button { width: 100%; border-radius: 16px; text-align: left; padding-inline: 14px; }
-  .kairos-redesign .ms-model-menu .model-picker-item { min-height: 52px; border-radius: 14px; white-space: normal; }
+  .kairos-redesign .ms-model-root > button, .kairos-redesign .ms-model-options > button { width: 100%; border-radius: var(--k-r); text-align: left; padding-inline: 14px; }
+  .kairos-redesign .ms-model-menu .model-picker-item { min-height: 52px; border-radius: var(--k-r); white-space: normal; }
   .kairos-redesign .ms-model-menu .model-picker-item.active::after { content: '✓'; margin-left: auto; color: var(--rd-ink); }
   .kairos-redesign .ms-provider-heading { font: 500 14px var(--rd-font-ui); color: var(--rd-ink-dim); margin: 20px 4px 8px; }
   .kairos-redesign .ms-default-badge { border: 1px solid var(--rd-line); border-radius: 999px; padding: 4px 8px; margin-left: 8px; font-size: 12px; }
-  .kairos-redesign .ms-account-card { background: var(--rd-surface-2); border: 1px solid var(--rd-line); border-radius: 22px; margin-top: 16px; padding: 16px; }
+  .kairos-redesign .ms-account-card { background: var(--rd-surface-2); border: 1px solid var(--rd-line); border-radius: var(--k-r); margin-top: 16px; padding: 16px; }
   .kairos-redesign .ms-account-card h3 { margin: 0 0 12px; }
   .kairos-redesign .ms-account-provider + .ms-account-provider { margin-top: 16px; border-top: 1px solid var(--rd-line); padding-top: 16px; }
   .kairos-redesign .ms-account-provider p { font-size: 14px; color: var(--rd-ink-dim); }
@@ -204,7 +204,7 @@
   .kairos-redesign .ms-phone-model-controls { display: none; }
   .kairos-redesign .ms-embedded-model-trigger { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .kairos-redesign .ms-composer { position: relative; min-height: 50px; margin-inline: 8px; padding: 2px 54px; border: 1px solid var(--rd-line-strong); border-radius: 25px; background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); transition: border-radius var(--rd-dur-push) var(--rd-ease), margin var(--rd-dur-push) var(--rd-ease), padding var(--rd-dur-push) var(--rd-ease); }
+  .kairos-redesign .ms-composer { position: relative; min-height: 50px; margin-inline: 8px; padding: 2px 54px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); transition: border-radius var(--rd-dur-push) var(--rd-ease), margin var(--rd-dur-push) var(--rd-ease), padding var(--rd-dur-push) var(--rd-ease); }
   .kairos-redesign .chat-input-bar.ms-composer, .kairos-redesign .forge-transcript-composer.ms-composer { display: block; }
   .kairos-redesign .ms-composer .ms-composer-context { display: block; padding: 0 12px; max-height: 0; opacity: 0; font-size: 12px; color: var(--rd-ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: max-height var(--rd-dur-push) var(--rd-ease), padding var(--rd-dur-push) var(--rd-ease), opacity var(--rd-dur-push) var(--rd-ease); }
   .kairos-redesign .ms-composer textarea { min-height: 44px; max-height: 160px; resize: none; overflow-y: auto; font-size: 16px; width: 100%; border: 0; background: transparent; padding: 10px 4px; box-shadow: none; transition: height var(--rd-dur-push) var(--rd-ease); }
@@ -213,7 +213,7 @@
   .kairos-redesign .ms-composer:not(.ms-composer-expanded) .overflow-wrapper:has(#overflow-plus-btn) { position: absolute; left: 3px; bottom: 3px; }
   .kairos-redesign .ms-composer:not(.ms-composer-expanded) #chat-mic { position: absolute; right: 3px; bottom: 3px; }
   .kairos-redesign .ms-composer:not(.ms-composer-expanded) :is(#chat-send, .chat-header-model, #workspace-pill-slot, .attach-strip, .forge-composer-context, .forge-composer-chips) { display: none; }
-  .kairos-redesign .ms-composer.ms-composer-expanded { border-radius: 24px; margin-inline: 0; padding: 4px 8px 6px; }
+  .kairos-redesign .ms-composer.ms-composer-expanded { border-radius: var(--k-r); margin-inline: 0; padding: 4px 8px 6px; }
   .kairos-redesign .ms-composer-expanded .ms-composer-context { max-height: 44px; opacity: 1; padding-block: 8px; }
   .kairos-redesign .ms-composer-expanded textarea { min-height: 64px; padding: 10px 12px; }
   .kairos-redesign .ms-composer-expanded .chat-input-bottom { display: flex; align-items: center; gap: 4px; padding: 2px 0 0; }
@@ -273,7 +273,7 @@
   .kairos-redesign .ms-live-chat .ms-launch-chat-open #chat-main { min-height: 0; height: 100%; }
 
   .kairos-redesign .settings-mobile-page .settings-nav { background: var(--rd-ground); padding: 16px; }
-  .kairos-redesign .settings-mobile-page .settings-nav-block, .kairos-redesign .settings-mobile-page .set-group { border: 1px solid var(--rd-line); border-radius: 22px; background: var(--rd-surface-solid); overflow: hidden; }
+  .kairos-redesign .settings-mobile-page .settings-nav-block, .kairos-redesign .settings-mobile-page .set-group { border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); overflow: hidden; }
   .kairos-redesign .settings-mobile-page .settings-nav-item { min-height: 52px; border: 0; border-radius: 0; padding: 8px 16px; color: var(--rd-ink); position: relative; }
   .kairos-redesign .settings-mobile-page .settings-nav-item + .settings-nav-item { border-top: 0; }
   .kairos-redesign .settings-mobile-page .settings-nav-item + .settings-nav-item::before { content: ''; position: absolute; top: 0; left: 52px; right: 16px; height: 1px; background: var(--rd-line); }
@@ -303,15 +303,16 @@
   .kairos-redesign .ms-history-row { border-radius: 0; border: 1px solid var(--rd-line-strong); border-bottom-width: 0; background: var(--rd-surface-solid); box-shadow: none; }
   .kairos-redesign .ms-history-row:first-child { border-radius: 22px 22px 0 0; }
   .kairos-redesign .ms-history-row:last-child { border-radius: 0 0 22px 22px; border-bottom-width: 1px; }
-  .kairos-redesign .ms-history-row:only-child { border-radius: 22px; }
+  .kairos-redesign .ms-history-row:only-child { border-radius: var(--k-r); }
   .kairos-redesign .ms-history-row + .ms-history-row::before { content: ''; position: absolute; z-index: 1; top: 0; left: 16px; right: 16px; height: 1px; background: var(--rd-line); pointer-events: none; }
   .kairos-redesign .ms-history-main { width: 100%; border-radius: 0; background: var(--rd-surface-solid); padding: 14px 52px 14px 16px; min-height: 68px; }
   .kairos-redesign .ms-row-more { right: 4px; top: 50%; height: 44px; width: 44px; border-radius: 999px; background: transparent; transform: translateY(-50%); color: var(--rd-ink-dim); font-size: 18px; letter-spacing: 1px; }
   .kairos-redesign .ms-history-row p, .kairos-redesign .ms-history-list > p { margin: 24px 16px; text-align: center; color: var(--rd-ink-dim); }
   .kairos-redesign .ms-history-filters { gap: 4px; min-width: 190px; }
-  .kairos-redesign .ms-history-filters select { appearance: none; -webkit-appearance: none; border-radius: 14px; background: var(--rd-surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23888' stroke-width='1.6'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center; padding: 0 34px 0 14px; font-size: 14px; border: 1px solid var(--rd-line); }
-  .kairos-redesign .ms-tab-sheet .ms-sheet-grab { border-radius: 22px; }
-  .kairos-redesign .ms-finished-deck > button { background: color-mix(in srgb, var(--rd-surface-solid) 70%, transparent); border: 1px solid var(--rd-line); border-radius: 999px; margin: 0 6px 6px 0; padding: 0 14px; }
+  .kairos-redesign .ms-history-filters select { appearance: none; -webkit-appearance: none; border-radius: var(--k-r); background: var(--rd-surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23888' stroke-width='1.6'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center; padding: 0 34px 0 14px; font-size: 14px; border: 1px solid var(--rd-line); }
+  .kairos-redesign .ms-tab-sheet .ms-sheet-grab { border-radius: var(--k-r); }
+  /* Solid: Home's cards scroll beneath these, and their words showed through. */
+  .kairos-redesign .ms-finished-deck > button { background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: 999px; margin: 0 6px 6px 0; padding: 0 14px; }
   .kairos-redesign:is(:has(.overflow-menu:not(.hidden)), :has(.artifact-panel), :has(.panel-dialog), :has(dialog[open])) .ms-activity-floating { display: none; }
   .kairos-redesign .ms-quota progress { appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--rd-line); color: var(--point); }
   .kairos-redesign .ms-quota progress::-webkit-progress-bar { background: var(--rd-line); border-radius: 999px; }
@@ -334,7 +335,7 @@
   .kairos-redesign .ms-activity-floating { display: none !important; }
   .kairos-redesign .ms-sheet-activity { margin-top: 20px; }
   .kairos-redesign .ms-sheet-activity h3 { margin: 0 0 8px; font: 600 13px var(--rd-font-ui); color: var(--rd-ink-dim); text-transform: uppercase; letter-spacing: .06em; }
-  .kairos-redesign .ms-sheet-activity-row { display: flex; gap: 8px; margin-bottom: 8px; border: 1px solid var(--rd-line-strong); border-radius: 22px; background: var(--rd-surface-solid); }
+  .kairos-redesign .ms-sheet-activity-row { display: flex; gap: 8px; margin-bottom: 8px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign .ms-sheet-activity-row.ms-needs-you { border-color: var(--warn); }
   .kairos-redesign .ms-sheet-activity-row button { border: 0; background: transparent; min-height: 48px; }
   .kairos-redesign .ms-sheet-activity-main { flex: 1; min-width: 0; text-align: left; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -400,6 +401,9 @@
   /* The shared control reset (font: inherit) outranks one-class rules, so the line box is pinned here. */
   .kairos-redesign .ms-composer.ms-composer.ms-composer textarea,
   .kairos-redesign .ms-composer #chat-input { line-height: 24px; font-size: 16px; padding-block: 10px; }
+  /* One line high until it is used: the hint stays on that line, or the tops of a second one show under it (320 px). */
+  .kairos-redesign .ms-composer:not(.ms-composer-expanded) #chat-input { text-overflow: ellipsis; }   /* the hint's "…" is the box's own */
+  .kairos-redesign .ms-composer:not(.ms-composer-expanded) #chat-input::placeholder { white-space: nowrap; overflow: hidden; }
   .kairos-redesign .ms-composer-expanded :is(.chat-input-bottom, .forge-transcript-footer, .chat-input-left, .chat-input-right) { align-items: center; }
 }
 
@@ -417,7 +421,7 @@
 /* Tool Store keeps its own sticky header; its title row sits under the safe area. */
 @media (max-width: 768px) {
   /* The search and filter card starts below the header row and scrolls with the page (2026-10-21: it ran off the top). */
-  .kairos-redesign .tool-store-view .tool-store-top { position: static; top: auto; margin: 0; padding: 6px 12px 6px; border: 1px solid var(--rd-line); border-radius: 20px; z-index: auto; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .kairos-redesign .tool-store-view .tool-store-top { position: static; top: auto; margin: 0; padding: 6px 12px 6px; border: 1px solid var(--rd-line); border-radius: var(--k-r); z-index: auto; -webkit-backdrop-filter: none; backdrop-filter: none; }
   /* The title moves to the top row, so "+" joins the search on the card's first row. */
   .kairos-redesign .tool-store-view .tool-store-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
   .kairos-redesign .tool-store-view .tool-store-top :is(.view-header, .view-header > div:first-child) { display: contents; }
@@ -507,7 +511,7 @@
   .kairos-redesign :is(.mf-overview, .mf-tool, .mf-commit, .mf-projects, .mf-session-actions, .mf-workspace-options) { min-width: 0; color: var(--rd-ink); font-family: var(--rd-font-ui); }
   .kairos-redesign :is(.mf-project, .mf-session, .mf-overview, .mf-tool, .mf-commit, .mf-projects, .mf-session-actions, .mf-workspace-options) :is(button, input, select, summary, textarea, .custom-select-btn) { box-sizing: border-box; min-height: 44px; min-width: 44px; }
   .kairos-redesign :is(.mf-projects, .mf-session-actions, .mf-workspace-options) { display: flex; flex-direction: column; gap: 10px; }
-  .kairos-redesign :is(.mf-projects, .mf-session-actions, .mf-workspace-options) button { border: 1px solid var(--rd-line); background: var(--rd-surface-2); border-radius: 18px; padding: 10px 14px; color: var(--rd-ink); text-align: left; }
+  .kairos-redesign :is(.mf-projects, .mf-session-actions, .mf-workspace-options) button { border: 1px solid var(--rd-line); background: var(--rd-surface-2); border-radius: var(--k-r); padding: 10px 14px; color: var(--rd-ink); text-align: left; }
   .kairos-redesign .mf-project-row { display: flex; gap: 8px; }
   .kairos-redesign .mf-project-row > button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .kairos-redesign .mf-session { display: flex; flex-direction: column; height: 100%; min-height: 0; animation: ms-chat-in var(--rd-dur-push) var(--rd-ease); }
@@ -527,7 +531,7 @@
   .kairos-redesign .mf-session .forge-transcript-composer:not(.ms-composer-expanded) .forge-composer-chips { display: none; }
   .kairos-redesign .mf-tool > .forge-sidebar-panel { display: block; height: 100%; overflow: auto; }
   .kairos-redesign .mf-tool .forge-git-content { min-width: 0; }
-  .kairos-redesign .mf-git .forge-git-files { border-radius: 26px; border: 1px solid var(--rd-line); background: var(--rd-surface-2); padding: 16px; margin: 12px 0; }
+  .kairos-redesign .mf-git .forge-git-files { border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-surface-2); padding: 16px; margin: 12px 0; }
   .kairos-redesign .mf-git .forge-git-file { display: flex; align-items: center; gap: 8px; padding-block: 6px; border-top: 1px solid var(--rd-line); }
   .kairos-redesign .mf-file-open { flex: 1; min-width: 0 !important; text-align: left; overflow-wrap: anywhere; border: 0; background: transparent; color: var(--rd-ink); }
   .kairos-redesign .mf-git-more { margin-block: 16px; }
@@ -535,7 +539,7 @@
   .kairos-redesign .mf-git-dock { position: sticky; bottom: max(8px, var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px))); display: flex; gap: 4px; padding: 5px; z-index: 2; }
   .kairos-redesign .mf-git-dock button { flex: 1; border: 0; border-radius: 999px; padding-inline: 12px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign .mf-commit { display: flex; flex-direction: column; gap: 12px; }
-  .kairos-redesign .mf-commit textarea { min-height: 104px; width: 100%; border-radius: 20px; padding: 16px; background: var(--rd-surface-2); color: var(--rd-ink); border: 1px solid var(--rd-line); }
+  .kairos-redesign .mf-commit textarea { min-height: 104px; width: 100%; border-radius: var(--k-r); padding: 16px; background: var(--rd-surface-2); color: var(--rd-ink); border: 1px solid var(--rd-line); }
   .kairos-redesign .mf-commit button { border-radius: 999px; padding-inline: 16px; }
   .kairos-redesign .mf-commit > .forge-small-button { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign :is(.mf-session, .mf-tool) :is(.forge-terminal-toolbar, .forge-preview-toolbar, .forge-editor-toolbar) { flex-wrap: wrap; }
@@ -594,7 +598,7 @@
 }
 
 @media (max-width: 768px) {
-  .kairos-redesign .ms-sheet-surface :is(.forge-app-suggestions button, .forge-folder-list button.forge-path) { display: block; width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 14px; border: 1px solid var(--rd-line); border-radius: 18px; background: var(--rd-surface-2); color: var(--rd-ink); text-align: left; overflow-wrap: anywhere; }
+  .kairos-redesign .ms-sheet-surface :is(.forge-app-suggestions button, .forge-folder-list button.forge-path) { display: block; width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 14px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-2); color: var(--rd-ink); text-align: left; overflow-wrap: anywhere; }
   .kairos-redesign .ms-sheet-surface .forge-folder-list { display: grid; gap: 8px; }
 }
 
@@ -687,10 +691,10 @@
 @media (max-width: 768px) {
   .kairos-redesign .ms-composer .composer-menu-options .chat-openmic-btn:not([hidden]) {
     display: flex !important; grid-template: none !important; place-items: initial; justify-content: flex-start !important; align-items: center !important;
-    width: 100% !important; height: 44px; min-height: 44px; gap: 10px !important; padding: 8px 10px !important; border-radius: 10px;
+    width: 100% !important; height: 44px; min-height: 44px; gap: 10px !important; padding: 8px 10px !important; border-radius: var(--k-r);
     font-size: 14px; line-height: 21px; color: inherit; text-align: left; aspect-ratio: auto;
   }
   .kairos-redesign .ms-composer .composer-menu-options .chat-openmic-btn > svg { width: 16px; height: 16px; flex: none; }
-  .kairos-redesign .ms-composer .composer-menu-options .chat-permission-control { padding: 0 6px 0 10px; gap: 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; font-size: 14px; }
+  .kairos-redesign .ms-composer .composer-menu-options .chat-permission-control { padding: 0 6px 0 10px; gap: 10px; border: 0; border-radius: var(--k-r); background: transparent; color: inherit; font-size: 14px; }
   .kairos-redesign .ms-composer .composer-menu-options #chat-permission-mode { background-color: transparent; font-size: 14px; }
 }

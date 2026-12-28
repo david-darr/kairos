@@ -52,11 +52,13 @@ def trusted_context(ctx) -> ChangeContext | str:
         from core.auth import SINGLE_USER
         owner = SINGLE_USER
     thread = (session or {}).get("thread") or {}
+    from core import runs
+    run_id = getattr(ctx, "assignment_run_id", None)    # every Codex turn has one, the chat's own too
     unattended = (bool((session or {}).get("agent_unattended")) or thread.get("opened_by") in ("routine", "handoff")
-                  or bool(getattr(ctx, "assignment_run_id", None)) or (not session_id and bool(getattr(ctx, "owner_user", None))))
+                  or bool(run_id) and not runs.is_chats_turn(session_id, run_id) or (not session_id and bool(getattr(ctx, "owner_user", None))))
     taint = getattr(ctx, "turn_taint", None)
     return ChangeContext(owner=owner, bot_id=agent_id, thread_id=session_id,
-                         run_id=thread.get("routine_run_id") or getattr(ctx, "assignment_run_id", None),
+                         run_id=thread.get("routine_run_id") or run_id,
                          invocation_id=getattr(ctx, "invocation_id", None),
                          tainted=bool(taint is not None and getattr(taint, "tainted", False)), unattended=unattended)
 

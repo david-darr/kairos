@@ -6,7 +6,7 @@ steps. Each step is an ordinary room turn; the coordinator ends every reply
 with the private control line the solo goals use, and can hand work to
 teammates with `coordinate_bots`, then end its turn and be woken with the
 results. The loop, its bounds (13 steps, the same step three times blocks it,
-one retry for a failed step) and the control line are the solo ones in
+one retry for a failed step that did nothing outside Kairos) and the control line are the solo ones in
 services/bot_goal_runs.py; this file only supplies the room's step runner.
 
 Rules this file keeps:
@@ -67,6 +67,7 @@ class RoomRunner:
         if result.get("turn_id"):
             run["current_turn_id"] = result["turn_id"]
             run["run_ids"].append(result["turn_id"])
+        run["step_runs"] = result.get("ran") or []
         outcome = result["outcome"]
         if run["cancelled"] or outcome == "cancelled":
             return "stopped", result.get("raw")

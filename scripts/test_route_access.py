@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 
 _DATA = tempfile.TemporaryDirectory(prefix="route-access-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -136,7 +137,17 @@ DESKTOP_ONLY_ROUTES = [
     # opening and browsing this computer's folders
     ("POST", "/api/notch/folder"), ("POST", "/api/bot-lifecycle/reports/open-folder"), ("GET", "/api/workspace/browse"),
     ("PUT", "/api/projects/p1/folder"), ("POST", "/api/vault/sync"),
-    ("POST", "/api/sessions/s1/workspace/app/start"),
+    ("POST", "/api/sessions/s1/workspace/app/start"), ("POST", "/api/sessions/s1/workspace/app/restart"),
+    ("POST", "/api/sessions/s1/workspace/app/stop"), ("POST", "/api/sessions/s1/workspace/app/show-window"),
+    ("POST", "/api/sessions/s1/workspace"), ("GET", "/api/sessions/s1/workspace/roots"), ("GET", "/api/sessions/s1/workspace/locate"),
+    ("POST", "/api/sessions/s1/workspace/terminals"), ("POST", "/api/sessions/s1/workspace/terminals/t1/input"),
+    # a chat's repository, folders and files: a commit runs the repository's hooks, which these routes could write
+    ("POST", "/api/sessions/s1/workspace/open"), ("DELETE", "/api/sessions/s1/workspace/open"),
+    ("POST", "/api/sessions/s1/workspace/reconnect"),
+    ("PUT", "/api/sessions/s1/workspace/file"), ("POST", "/api/sessions/s1/workspace/file"),
+    ("GET", "/api/sessions/s1/workspace/repo"), ("GET", "/api/sessions/s1/workspace/repo/diff"),
+    ("POST", "/api/sessions/s1/workspace/repo/commit"), ("POST", "/api/sessions/s1/workspace/repo/discard"),
+    ("POST", "/api/sessions/s1/workspace/repo/discard-all"),
     # machine administration, credentials and execution policy
     ("GET", "/api/system/diagnostics"), ("GET", "/api/system/logs"), ("POST", "/api/computer/o/input"),
     ("GET", "/api/browse/passwords"), ("POST", "/api/browse/passwords/x/reveal"),
@@ -150,13 +161,17 @@ REMOTE_ROUTES = [
     # chats, calls, Library, notes, calendar
     ("POST", "/api/chat/stream"), ("GET", "/api/sessions"), ("POST", "/api/sessions/s1/messages"),
     ("GET", "/api/sessions/s1/workspace/tree"), ("POST", "/api/agent-calls/c1/opening"),
+    # reading a chat's workspace, as the iPhone does
+    ("GET", "/api/sessions/s1/workspace/summary"), ("GET", "/api/sessions/s1/workspace/website"),
+    ("GET", "/api/sessions/s1/workspace/phone/file"), ("GET", "/api/sessions/s1/workspace/file"),
+    ("POST", "/api/sessions/s1/workspace/comments/anchor"), ("POST", "/api/sessions/s1/workspace/comments/check"),
     ("GET", "/api/library/x"), ("POST", "/api/library/share"), ("GET", "/api/notes"), ("POST", "/api/notes"), ("GET", "/api/calendar/events"),
     ("GET", "/api/google/calendar/events"), ("GET", "/api/google/status"), ("GET", "/api/vault/note"), ("GET", "/api/system/status"),
     ("GET", "/api/system/tabs"), ("GET", "/api/settings"), ("POST", "/api/settings/reply-style"),
     ("POST", "/api/integrations/caldav"), ("POST", "/api/integrations/carddav"), ("POST", "/api/integrations/ical"),
     ("POST", "/api/integrations/x/sync"), ("POST", "/api/integrations/sync-all"), ("GET", "/api/integrations/contacts"),
     ("GET", "/api/skills"), ("GET", "/api/hooks"), ("POST", "/api/hooks/pause"), ("POST", "/api/safety/kill-switch"),
-    ("GET", "/api/models/choices"), ("GET", "/api/models/quotas"), ("GET", "/api/models/usage"),
+    ("GET", "/api/models/choices"), ("GET", "/api/models/tasks-default"), ("GET", "/api/models/quotas"), ("GET", "/api/models/usage"),
     ("POST", "/api/permissions/r1/answer"), ("GET", "/api/rings/pending"),
     # the iPhone app
     ("GET", "/api/phone/session"), ("GET", "/api/phone/home"), ("GET", "/api/phone/tabs"),
@@ -185,6 +200,30 @@ class TheClassesAreRight(unittest.TestCase):
     def test_desktop_only_routes(self):
         for method, path in DESKTOP_ONLY_ROUTES:
             self.assertEqual(route_access.classify(path, method), DESKTOP_ONLY, f"{method} {path}")
+
+    def test_every_write_under_a_chats_workspace_is_desktop_only(self):
+        """One added later too. The three left out change nothing on the computer: two read a file for a line note, one
+        keeps the chat's own Follow choice."""
+        reads = {"comments/anchor", "comments/check", "follow"}
+        prefix = "/api/sessions/{session_id}/workspace"
+        writes = {(m, p) for m, p in served_routes() if p.startswith(prefix) and m not in ("GET", "WS")}
+        self.assertGreater(len(writes), 15)
+        opened = {(m, p) for m, p in writes if route_access.classify(sample(p), m) != DESKTOP_ONLY}
+        self.assertEqual({p.removeprefix(prefix + "/") for _, p in opened}, reads)
+        self.assertEqual(route_access.classify("/api/sessions/s1/workspace/repo/push", "POST"), DESKTOP_ONLY)
+        self.assertEqual(route_access.classify("/api/sessions/s1/workspace/something-new", "POST"), DESKTOP_ONLY)
+
+    def test_a_paired_phone_opens_none_of_a_chats_workspace_writes(self):
+        from core import phone_devices
+        for method, path in DESKTOP_ONLY_ROUTES:
+            if "/workspace" not in path or path == "/api/workspace/browse":
+                continue
+            self.assertFalse(phone_devices.device_may_open(path, method), f"{method} {path}")
+            self.assertFalse(phone_devices.device_may_admin(path, method), f"{method} {path}")
+            self.assertFalse(phone_devices.device_may_open(path.replace("/workspace", "//workspace") + "/", method), path)
+        for method, path in REMOTE_ROUTES:
+            if "/workspace/" in path:
+                self.assertTrue(phone_devices.device_may_open(path, method), f"{method} {path}")
 
     def test_remote_routes(self):
         for method, path in REMOTE_ROUTES:

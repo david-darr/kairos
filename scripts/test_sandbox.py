@@ -735,6 +735,8 @@ class ComputerContractLiveTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_a_five_field_form_fills_in_one_call_and_verify_reports_both_outcomes(self):
+        from core import host_features
+
         import re as regex
 
         async def check(manager, act):
@@ -746,12 +748,24 @@ class ComputerContractLiveTests(unittest.TestCase):
             values = {"First field": "Ada", "Last field": "Lovelace", "Email field": "ada@example.com",
                       "City field": "London", "Notes field": "Engines"}
             calls_before = len(manager._computers["chat:live-contract"].pending)
-            done = await act("steps", steps=[{"action": "type", "ref": refs[label], "text": value}
-                                              for label, value in values.items()])
+            steps = [{"action": "type", "ref": refs[label], "text": value} for label, value in values.items()]
+            enabled = host_features.enabled
+            with patch.object(host_features, "enabled", lambda name: name != "skip_exact_screenshots" and enabled(name)):
+                done = await act("steps", steps=steps)
             self.assertEqual(calls_before, 0)
             self.assertIn("Steps: 5 of 5 ran.", done["text"])
             self.assertIn("Changes since", done["text"])
             self.assertEqual(len(done["images"]), 1, "one observation at the end")
+            # skip_exact_screenshots: every step named its field by ref, so the text read answers without a picture.
+            again = await act("read", query="field")
+            refs = {label: ref for ref, label in regex.findall(r"\[(r\d+:\d+)\] input (\w+ field)", again["text"])}
+            self.assertEqual(len(refs), 5, again["text"])
+            with patch.object(host_features, "enabled", lambda name: name == "skip_exact_screenshots" or enabled(name)):
+                exact = await act("steps", steps=[{"action": "type", "ref": refs[label], "text": value + " 2"}
+                                                  for label, value in values.items()])
+            self.assertIn("Steps: 5 of 5 ran.", exact["text"])
+            self.assertIn("Changes since", exact["text"])
+            self.assertEqual(exact["images"], [], "no picture after a batch that pointed only by ref")
             met = await act("verify", expect={"text_present": "Form ready", "url_contains": "form.html"})
             self.assertTrue(met["met"], met["text"])
             self.assertIn("Verify: met.", met["text"])
@@ -1047,6 +1061,12 @@ class DesktopLiveTests(ComputerLiveTests):
                                          ("type", {"text": "/profile/Documents/desktop-check.txt"}), ("key", {"key": "Enter"})):
                         await manager.person_input(owner, kind, values)
                         await asyncio.sleep(0.3)
+                        if values.get("key") == "Control+s":  # the path is typed only once the save dialog has the focus
+                            for _ in range(100):
+                                dialog = (await manager._command(c, "focused_window"))["window"]
+                                if dialog["id"] != window["id"]: break
+                                await asyncio.sleep(0.1)
+                            else: self.fail("the save dialog did not open")
                     for _ in range(50):
                         saved = subprocess.run(["docker", "exec", c.name, "cat", "/profile/Documents/desktop-check.txt"],
                             capture_output=True, text=True, timeout=10)
@@ -1243,7 +1263,10 @@ class ChangeSetTests(unittest.TestCase):
         for c in pending:
             sandbox_changes.discard(c["id"])
         names = [s.name for s in tool_registry.specs(tool_registry.OPENAI, True) + tool_registry.specs(tool_registry.CLAUDE, True)]
-        self.assertFalse([n for n in names if "apply" in n or "change" in n], names)
+        # change_setting changes a setting (services/chat_settings.py); it is the only name allowed, and it knows no change set.
+        self.assertFalse([n for n in names if ("apply" in n or "change" in n) and n != "change_setting"], names)
+        for module in ("core/settings_tools.py", "services/chat_settings.py", "services/settings_catalog.py"):
+            self.assertNotIn("sandbox_changes", (Path(BASE_DIR) / module).read_text(encoding="utf-8"), module)
 
     def test_the_review_routes_are_admin_only(self):
         from fastapi.routing import APIRoute

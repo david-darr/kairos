@@ -20,17 +20,71 @@ from urllib.parse import urlsplit
 
 import psutil
 
-from core import accounts, permissions, session_manager_store
+from core import accounts, host_features, permissions, session_manager_store
 from services import chat_workspace, confined_files
 from services.forge_sessions import forge_sessions, confined
 
 ENV_KEYS = frozenset({'PATH', 'SYSTEMROOT', 'WINDIR', 'HOME', 'USERPROFILE',
                       'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP', 'TMPDIR', 'LANG'})
 URL_PATTERN = re.compile(r'http://(?:localhost|127\.0\.0\.1):(\d{1,5})(?=[/\s\x1b]|$)', re.I)
+# 2.4.0 Workspace §3 (host feature workspace_launch_recovery): a launch that fails says which way it failed, so the card
+# offers the right next step: a port clash (start again, the port is picked again), the network (check the connection
+# and start again) or a timeout (start it again; the card can show what it printed). Never one generic "failed".
+RECOVERY = {
+    'port_clash': 'Something else is using the app\'s port. Start it again and Kairos picks another one.',
+    'network': 'Check the connection, then start it again.',
+    'timeout': 'It may only be slow to start. Start it again to give it another try.',
+    'exited': 'The last lines it printed say why.',
+}
+_PORT_CLASH = re.compile(r'EADDRINUSE|address already in use|only one usage of each socket address|port \d+ is (?:already )?in use', re.I)
+_NETWORK = re.compile(r'ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|getaddrinfo|network is unreachable|ETIMEDOUT|offline', re.I)
+_SECRET_NAME = re.compile(r'(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH)[A-Z0-9_]*)(\s*[=:]\s*)("[^"]*"|\'[^\']*\'|\S+)')
+MIN_SECRET_VALUE = 8
+
+
+class LaunchError(ValueError):
+    """A launch that failed, with `kind` (port_clash, network, timeout or exited) and the matching `recovery` words."""
+    def __init__(self, message, kind):
+        super().__init__(message)
+        self.kind = kind
+        self.recovery = RECOVERY[kind]
+
+
+def _recovery_on():
+    try:
+        from core import host_features
+        return host_features.enabled('workspace_launch_recovery')
+    except Exception:
+        return False
+
+
+def redact(line, env=None):
+    """A log line with environment values hidden: NAME=value for any secret-looking name, and any value this app was
+    started with that is long enough to be one (paths, tokens). Names stay, so the log still reads."""
+    text = _SECRET_NAME.sub(lambda m: f'{m[1]}{m[2]}[hidden]', line)
+    for value in sorted({v for v in (env or {}).values() if isinstance(v, str) and len(v) >= MIN_SECRET_VALUE},
+                        key=len, reverse=True):
+        text = text.replace(value, '[env]')
+    return text
+
+
+def failure_kind(lines, *, timed_out=False):
+    """Why a launch failed, from the app's own output: the first matching of port clash, network; else timeout or exited."""
+    joined = '\n'.join(lines)
+    if _PORT_CLASH.search(joined):
+        return 'port_clash'
+    if _NETWORK.search(joined):
+        return 'network'
+    return 'timeout' if timed_out else 'exited'
+
+
 CHOICES = [{'id': 'once', 'label': 'Approve command', 'behavior': 'allow', 'scope': 'once'},
            {'id': 'reject', 'label': 'Cancel', 'behavior': 'deny', 'scope': 'once'}]
 STATIC_SERVER = Path(__file__).with_name('preview_static.py').resolve()
 STATIC_BUILD_DIRS = ('dist', 'build', 'public')
+# A package script that opens a desktop app (host feature workspace_desktop_app): Electron itself or its usual runners.
+DESKTOP_SCRIPT = re.compile(r'(?:^|[\s&;(])(?:npx\s+)?(?:electron|electron-forge|electron-vite)(?=\s|$)')
+DESKTOP_SETTLE = 1.5   # seconds the app must stay up before it counts as started (no port says so)
 log = logging.getLogger(__name__)
 
 
@@ -124,6 +178,43 @@ def resolve_command(args, env, windows=None, cwd=None):
             raise ValueError('This command shim needs a shell. Use the executable or Node entry point directly.')
         return [str(Path(node).resolve()), str(entry.resolve()), *args[1:]]
     return [str(path), *args[1:]]
+
+
+def _raise_windows(pids):
+    """Restore and raise the visible top-level windows of these processes. Returns how many."""
+    import ctypes
+    from ctypes import wintypes as w
+    user32 = ctypes.WinDLL('user32', use_last_error=True)
+    found = []
+    callback = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    user32.EnumWindows.argtypes = [callback, w.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+    user32.GetWindow.argtypes = [w.HWND, ctypes.c_uint]
+    user32.GetWindow.restype = w.HWND
+    user32.GetWindowTextLengthW.argtypes = [w.HWND]
+    for name in ('IsWindowVisible', 'IsIconic', 'SetForegroundWindow', 'BringWindowToTop'):
+        getattr(user32, name).argtypes = [w.HWND]
+    user32.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+    user32.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+
+    def visit(hwnd, _):
+        owner = w.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if (owner.value in pids and user32.IsWindowVisible(hwnd) and not user32.GetWindow(hwnd, 4)  # GW_OWNER
+                and user32.GetWindowTextLengthW(hwnd) > 0):
+            found.append(hwnd)
+        return True
+    user32.EnumWindows(callback(visit), 0)
+    flags = 0x0001 | 0x0002 | 0x0040   # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+    for hwnd in found:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)   # SW_RESTORE
+        # Windows may refuse focus to a background process; topmost and back still puts the window in front.
+        user32.SetWindowPos(hwnd, w.HWND(-1), 0, 0, 0, 0, flags)
+        user32.SetWindowPos(hwnd, w.HWND(-2), 0, 0, 0, 0, flags)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    return len(found)
 
 
 class WindowsJob:
@@ -252,8 +343,13 @@ class ForgeApps:
             if not isinstance(package, dict) or not isinstance(package.get('scripts', {}), dict):
                 raise ValueError('package.json must contain an object with a scripts object.')
             scripts = package.get('scripts') or {}
+            desktop = chat and self._electron_package(package)
+            if desktop:
+                # Its own window, never the card: the scripts that open it come first, as package.json names them.
+                suggestions.extend(f'{runner} run {name}' for name, text in scripts.items()
+                                   if isinstance(text, str) and DESKTOP_SCRIPT.search(text))
             for name in ('dev', 'start', 'preview'):
-                if isinstance(scripts.get(name), str):
+                if isinstance(scripts.get(name), str) and not (desktop and DESKTOP_SCRIPT.search(scripts[name])):
                     command = f'{runner} run {name}'
                     if re.search(r'\bvite\b', scripts[name]):
                         command += (' --' if runner == 'npm' else '') + ' --host 127.0.0.1 --port {port}'
@@ -282,6 +378,35 @@ class ForgeApps:
                 if exists(f'{module}.py') and re.search(r'(?m)^\s*app\s*=\s*(?:fastapi\.)?FastAPI\(', self.sessions._text(root, f'{module}.py')):
                     suggestions.append(f'python -m uvicorn {module}:app --host 127.0.0.1 --port {{port}}')
         return suggestions
+
+    @staticmethod
+    def _electron_package(package):
+        if not host_features.enabled('workspace_desktop_app') or not isinstance(package, dict):
+            return False
+        return any(isinstance(package.get(section), dict) and 'electron' in package[section]
+                   for section in ('dependencies', 'devDependencies'))
+
+    def _desktop_app(self, root, parsed):
+        """The app's name when this command opens a desktop app in its own window, else None."""
+        if not host_features.enabled('workspace_desktop_app'):
+            return None
+        try:
+            package = json.loads(confined_files.read_text(root, 'package.json'))
+        except (OSError, ValueError):
+            return None
+        if not self._electron_package(package):
+            return None
+        executable, args = Path(parsed[0]).stem.lower(), parsed[1:]
+        if executable in {'npm', 'pnpm', 'yarn', 'bun'} and args[:1] == ['run'] and len(args) > 1:
+            script = (package.get('scripts') or {}).get(args[1])
+            desktop = isinstance(script, str) and bool(DESKTOP_SCRIPT.search(script))
+        else:
+            entry = (args[0] if executable == 'node' and args else '').replace('\\', '/')
+            desktop = executable == 'electron' or entry.endswith('node_modules/electron/cli.js')
+        if not desktop:
+            return None
+        name = package.get('productName') or package.get('name') or Path(root).name
+        return str(name).strip()[:80] or 'Desktop app'
 
     def _chat_session(self, session_id, user):
         from core.auth import auth_manager
@@ -314,8 +439,19 @@ class ForgeApps:
                             if handle is not None:
                                 suggestions.append(f'"{sys.executable}" -I -S "{STATIC_SERVER}" {{port}} --directory {directory}')
                                 break
-            return dict(command=suggestions[0] if suggestions else '', suggestions=suggestions,
-                        static_only=static_path is not None, static_path=static_path)
+            result = dict(command=suggestions[0] if suggestions else '', suggestions=suggestions,
+                          static_only=static_path is not None, static_path=static_path)
+            if host_features.enabled('workspace_website'):
+                # The Website card's "Open a file instead": a plain page in the folder, also when a command was found.
+                page = static_path
+                for name in ([] if page else [*([path] if path else []), 'index.html', 'index.htm']):
+                    if Path(name).suffix.lower() in {'.html', '.htm'}:
+                        with folder.opened.open(name, False, allow_missing=True, policy=folder.policy) as (_, handle, _):
+                            if handle is not None:
+                                page = name
+                                break
+                result['page_path'] = page
+            return result
 
     def _auto_reload(self, root, parsed):
         """Recognize dev commands with built-in live reload."""
@@ -414,8 +550,10 @@ class ForgeApps:
                                 raise ValueError('The pinned folder changed during approval. Try again.')
                             if restart:
                                 self._stop(session_id)
+                            desktop = self._desktop_app(root, parsed)
                             record = self._spawn(session_id, args, env, cwd, port, project_id, exact,
-                                                 command, self._auto_reload(root, parsed))
+                                                 command, False if desktop else self._auto_reload(root, parsed),
+                                                 desktop=desktop)
                             record['folder_identity'] = identity
                     else:
                         with self.sessions.lock:
@@ -435,7 +573,7 @@ class ForgeApps:
                 raise
             return self.status(session_id, user=user)
 
-    def _spawn(self, session_id, args, env, root, port, project_id, exact, command, auto_reload=False):
+    def _spawn(self, session_id, args, env, root, port, project_id, exact, command, auto_reload=False, *, desktop=None):
         account_id = accounts.effective_account()
         job = WindowsJob() if os.name == 'nt' else None
         process = None
@@ -454,8 +592,12 @@ class ForgeApps:
             raise
         record = dict(session_id=session_id, project_id=project_id, account_id=account_id,
                       command=exact, command_template=command,
-                      process=process, job=job, port=port, ports={port}, ready=False, auto_reload=auto_reload,
-                      lines=deque(maxlen=2000), started_at=time.time())
+                      process=process, job=job, port=port, ports=set() if desktop else {port}, ready=False,
+                      auto_reload=auto_reload, lines=deque(maxlen=2000), started_at=time.time(),
+                      env_values=dict(env))
+        if desktop:
+            # Its own window: no port is previewed or allowed, so nothing it serves reaches the card's viewer.
+            record.update(desktop=True, app_name=desktop)
         self.records[session_id] = record
         reader = threading.Thread(target=self._read, args=(record,), daemon=True)
         record['reader'] = reader; reader.start()
@@ -496,15 +638,28 @@ class ForgeApps:
             # late reader on a stopped app would cancel a Restart's new start.
             with self.lock:
                 if self.records.get(record['session_id']) is record and not record.get('terminated'):
-                    self._stop(record['session_id'])
+                    self._stop(record['session_id'], ended=True)
 
     def _wait_ready(self, record):
         deadline = time.monotonic() + self.timeout
         chat = record['project_id'] is None
+        if record.get('desktop'):
+            settled = time.monotonic() + DESKTOP_SETTLE
+            while time.monotonic() < settled:
+                with self.lock:
+                    # An app that ended by itself is also stopped by its output reader: say why first.
+                    if record['process'].poll() is not None and not record.get('stopped_by_person'):
+                        raise ValueError('The app closed before its window opened. Check its output.')
+                    if self.records.get(record['session_id']) is not record or record.get('terminated'):
+                        raise ValueError('App start was cancelled.')
+                time.sleep(.05)
+            with self.lock:
+                record['ready'] = True
+            return
         while time.monotonic() < deadline:
             with self.lock:
                 if self.records.get(record['session_id']) is not record or record['process'].poll() is not None:
-                    raise ValueError('App exited before it was ready. Check its logs.')
+                    raise self._launch_failure(record, 'App exited before it was ready. Check its logs.', 'exited')
                 ports = sorted(record['ports'])
             for port in ports:
                 if port == self.forbidden_port():
@@ -523,13 +678,25 @@ class ForgeApps:
                         # Check even when IPv4 loopback cannot connect (for example, a LAN-only bind).
                         _chat_port_owned(record['process'].pid, port)
             time.sleep(.05)
-        raise ValueError('App did not become ready in time. Check its logs and port settings.')
+        raise self._launch_failure(record, 'App did not become ready in time. Check its logs and port settings.', 'timeout')
 
-    def _stop(self, session_id):
+    def _launch_failure(self, record, message, default):
+        """The error for a launch that failed. With host feature workspace_launch_recovery it is a LaunchError whose kind
+        comes from the app's own output (port clash, network), else the timeout or exit it was. Off: a plain ValueError."""
+        if not _recovery_on():
+            return ValueError(message)
+        with self.lock:
+            lines = list(record['lines'])
+        kind = failure_kind(lines, timed_out=default == 'timeout')
+        return LaunchError(message, kind)
+
+    def _stop(self, session_id, *, ended=False):
         self.epochs[session_id] = self.epochs.get(session_id, 0) + 1
         record = self.records.get(session_id)
         if not record:
             return
+        if not ended and not record.get('terminated'):
+            record['stopped_by_person'] = True   # not the app ending by itself (a desktop app's start says which)
         process = record['process']
         record['ready'] = False; record['ports'].clear()
         if record.get('terminated'):
@@ -596,23 +763,48 @@ class ForgeApps:
             if chat:
                 status['auto_reload'] = False
             return status
-        running = record['process'].poll() is None and bool(record['ports'])
+        desktop = chat and record.get('desktop')
+        running = record['process'].poll() is None and (bool(record['ports']) or bool(desktop and not record.get('terminated')))
         ready = running and record['ready']
         status = dict(session_id=session_id, command=record['command'], running=running, ready=ready,
                       port=record['port'], ports=sorted(record['ports']) if (ready if chat else running) else [],
-                      url=f"http://127.0.0.1:{record['port']}/" if running else None,
+                      url=f"http://127.0.0.1:{record['port']}/" if running and not desktop else None,
                       exit_code=record['process'].poll(), started_at=record['started_at'])
         if chat:
             status.update(command=record['command_template'], auto_reload=ready and record['auto_reload'])
+            if desktop:
+                status.update(desktop=True, app_name=record['app_name'], port=None, ports=[])
         else:
             status['project_id'] = record['project_id']
         return status
+
+    def show_window(self, session_id, *, user):
+        """Bring a running desktop app's window forward. Windows only; elsewhere it says so."""
+        with self.lock:
+            self._check_session(session_id, user)
+            record = self.records.get(session_id)
+            if not record or not record.get('desktop') or record['process'].poll() is not None or record.get('terminated'):
+                raise ValueError('The app is not running.')
+            pid = record['process'].pid
+        if os.name != 'nt':
+            return dict(session_id=session_id, shown=False, reason='Switch to the app to see its window.')
+        try:
+            process = psutil.Process(pid)
+            pids = {pid, *(child.pid for child in process.children(recursive=True))}
+        except psutil.Error:
+            pids = {pid}
+        shown = _raise_windows(pids)
+        return dict(session_id=session_id, shown=shown > 0,
+                    **({} if shown else {'reason': 'Its window is not open yet.'}))
 
     def logs(self, session_id, limit=200, *, user=None):
         with self.lock:
             self._check_session(session_id, user)
             record = self.records.get(session_id)
-            return dict(session_id=session_id, lines=list(record['lines'])[-max(1, min(2000, limit)):] if record else [])
+            lines = list(record['lines'])[-max(1, min(2000, limit)):] if record else []
+            if record and _recovery_on():
+                lines = [redact(line, record.get('env_values')) for line in lines]
+            return dict(session_id=session_id, lines=lines)
 
     def _background_record(self, session_id, account):
         record = self.records.get(session_id)
@@ -640,7 +832,8 @@ class ForgeApps:
             record = self._background_record(session_id, accounts.effective_account())
             if (record and (record['project_id'] is None) == chat_preview
                     and int(record['started_at']) == started):
-                return list(record['lines'])[-200:]
+                lines = list(record['lines'])[-200:]
+                return [redact(line, record.get('env_values')) for line in lines] if _recovery_on() else lines
             return []
 
     def running(self):

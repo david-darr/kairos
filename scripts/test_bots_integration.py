@@ -77,10 +77,62 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         result = await self.call("notebook_action", {"path": "MEMORY.md", "action": "append", "section": "Notes",
                                 "body": "Integration note", "expected_hash": before["hash"], "bot_id": "foreign"})
         self.assertNotIn("Not run:", result)
+        self.assertNotIn("Tool error:", result, "it saved the note and said that it had failed")
         self.assertIn("Integration note", bot_memory.read_file(self.bot["id"], "MEMORY.md")["text"])
         agent_service.update(self.bot["id"], memory_enabled=False)
         self.assertTrue((await self.call("recall_search", {"q": "Integration"})).startswith("Not allowed:"))
         self.assertTrue((await self.call("agent_remember", {"section": "Notes", "text": "Blocked"})).startswith("Not allowed:"))
+
+    async def test_every_notebook_and_connection_tool_answers(self):
+        """Each is run to its last line: a handler that breaks there comes back as "Tool error:"."""
+        from core import bot_tool_results, computer
+        from services import bot_highlevel, bot_turn_context, bot_x_research
+        said = json.loads(self.plain(await self.call("notebook_read", {"path": "MEMORY.md"})))
+        done = json.loads(await self.call("notebook_action", {"path": "MEMORY.md", "action": "append", "section": "Notes",
+                                                              "body": "The lantern is blue", "expected_hash": said["hash"]}))
+        self.assertIsInstance(done, dict)
+        self.assertIn("The lantern is blue", bot_memory.read_file(self.bot["id"], "MEMORY.md")["text"])
+        self.assertIsInstance(json.loads(self.plain(await self.call("recall_search", {"q": "lantern"})))["results"], list)
+        with patch.object(bot_turn_context, "read_message", return_value={"text": "It is blue."}):
+            self.assertEqual(json.loads(self.plain(await self.call("recall_read", {"message_ref": "m1"}))), {"text": "It is blue."})
+
+        async def direct(name, args):   # past the grants and the person's yes, which have tests of their own
+            return await tool_registry._REGISTRY[name].handler(args, self.ctx)
+        with patch.object(computer.manager, "fill_login", AsyncMock(return_value={"filled": True})) as fill:
+            self.assertEqual(json.loads(await direct("fill_login", {"login_id": "l1"})), {"filled": True})
+        self.assertEqual(fill.await_args.args[:3], (f"agent:{self.bot['id']}", self.bot["id"], "l1"))
+        with patch.object(bot_tool_results, "run_query_tool", return_value="found") as query:
+            self.assertEqual(await direct("query_tool_result", {"result_id": "r1", "query": "."}), "found")
+        self.assertEqual(query.call_args.args[:5], ("local", self.bot["id"], self.sid, "r1", "."))
+        for module in (bot_highlevel, bot_x_research):
+            with patch.object(module, "call", AsyncMock(return_value="ok")) as asked:
+                for name in module.TOOLS:
+                    self.assertEqual(await direct(name, {}), "ok")
+                    self.assertEqual(asked.await_args.args[0], name)
+
+    @staticmethod
+    def plain(wrapped):
+        return wrapped[wrapped.index("{"):wrapped.rindex("}") + 1]
+
+    def test_no_module_uses_a_name_it_never_defines(self):
+        """Python finds that only when the line runs."""
+        import builtins
+        import symtable
+        root = Path(__file__).resolve().parents[1]
+        given = {*dir(builtins), "__file__", "__name__", "__doc__", "__spec__", "__path__", "__package__"}
+        missing = []
+
+        def look(table, have, path):
+            missing.extend(f"{path}: {name.get_name()} in {table.get_name()}" for name in table.get_symbols()
+                           if name.is_referenced() and name.is_global() and name.get_name() not in have)
+            for child in table.get_children():
+                look(child, have, path)
+        files = [root / "app.py", *(p for folder in ("cli", "core", "mcp_servers", "routes", "services", "tabs") for p in (root / folder).rglob("*.py"))]
+        self.assertGreater(len(files), 500)
+        for path in files:
+            table = symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")
+            look(table, given | {n.get_name() for n in table.get_symbols() if n.is_assigned() or n.is_imported() or n.is_namespace()}, path.relative_to(root))
+        self.assertEqual(missing, [])
 
     async def test_real_routine_backend_and_undo(self):
         bot_automation_changes.set_backend("routine", None)

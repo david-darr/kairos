@@ -34,13 +34,13 @@ def videos_dir() -> str:
 
 
 ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
-KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story", "shot", "world")
+KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story", "shot", "world", "screen", "drawn")
 CAMERAS = ("still", "push", "pull", "pan", "shake")
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
 MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")   # cinematic: the score in core/video_sound.py
 ASSET = re.compile(r"assets/[a-f0-9]{64}\.(?:png|jpg|gif|webp)")
 FIELDS = {"id", "title", "look", "bpm", "fps", "aspects", "beats", "music", "narration", "cast", "palette", "style_pack", "chapters",
-          "renderer", "tracks", "style_preset"}
+          "renderer", "tracks", "style_preset", "direction", "samples", "asked"}
 # Sound files the person uploads for audio clips (Content Studio Editor step 3): decoded once by FFmpeg into 48 kHz
 # stereo WAV, named by that WAV's hash, so mixing needs no decoder and the same file always mixes the same.
 AUDIO_ASSET = re.compile(r"assets/[a-f0-9]{64}\.wav")
@@ -74,7 +74,6 @@ FPS_CHOICES = (30, 60)
 CAPTION_STYLES = ("line", "highlight", "box", "punch")
 SAY_LIMIT, CLAUSE_LIMIT = 400, 100
 DEFAULT_VOICE = "af_heart"
-VOICE_ID = re.compile(r"[a-z]{2}_[a-z0-9]{1,30}")
 META = {"owner", "chat_ids", "visible_to", "version", "created", "updated"}
 AccessError = design_store.AccessError
 chat_key = design_store.chat_key
@@ -116,11 +115,17 @@ def validate(project: dict) -> dict:
         if not isinstance(p["style_preset"], str) or p["style_preset"] not in SCENE_PRESETS or p.get("style_pack"):
             _error("style_preset", "choose one built-in scene preset on its own.")
     _text(p.get("title"), "title", 120, True)
+    from core import video_direction
+    video_direction.validate(p)
+    if "asked" in p:
+        video_direction.check_asked(p["asked"])
     _text(p.get("look"), "look", 60, True)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,59}", p["look"]):
         _error("look", "use a look id from creative_direction.")
     p.setdefault("bpm", 120)
     _number(p["bpm"], "bpm", 60, 180)
+    if p["bpm"] == int(p["bpm"]):
+        p["bpm"] = int(p["bpm"])    # one spelling: the page sends 120.0, a tool 120, and every shot's key names the tempo
     p.setdefault("fps", 30)
     if isinstance(p["fps"], bool) or p["fps"] not in FPS_CHOICES:
         _error("fps", "use 30 or 60 frames per second.")
@@ -137,10 +142,12 @@ def validate(project: dict) -> dict:
     most = CHAPTERED_MAX_BEATS if has_chapters and is_narrated else NARRATED_MAX_BEATS if is_narrated else MAX_BEATS
     if not isinstance(beats, list) or not 1 <= len(beats) <= most:
         _error("beats", f"give 1 to {most} beats.")
+    from core import video_drawn, video_screen
     ids = set()
+    may = {"screen": video_screen.allowed, "drawn": video_drawn.allowed}      # kinds that are there only with their feature on, or because the film has one
     allowed = {"id", "kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment",
                "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold", "sound", "shot",
-               "world"}
+               "world", "name", "direction", "push", "hold_title", "screen", "show", "drawn"}
     for i, b in enumerate(beats):
         path = f"beats[{i}]"
         if not isinstance(b, dict):
@@ -156,19 +163,22 @@ def validate(project: dict) -> dict:
         if b["id"] in ids:
             _error(path + ".id", "each beat needs a unique id.")
         ids.add(b["id"])
-        if b.get("kind") not in KINDS:
-            _error(path + ".kind", "choose " + ", ".join(KINDS) + ".")
+        if b.get("kind") not in KINDS or not may.get(b["kind"], bool)(b):
+            if not (b.get("kind") in may and held(p["id"], lambda film: any(x.get("id") == b["id"] and x.get("kind") == b["kind"] for x in film.get("beats") or []))):
+                _error(path + ".kind", "choose " + ", ".join(k for k in KINDS if k not in may or may[k]({})) + ".")
         if b["kind"] == "big-number" and str(b.get("number", "")).strip() == "":
             _error(path + ".number", 'a big-number beat needs its number, e.g. "312" or "30s"; or use kind statement.')
         if "say" in b:
             _say(b["say"], path + ".say")
             b.setdefault("bars", 1)   # a narrated beat lasts as long as its line; bars only matter without one
-        elif b.get("kind") in ("story", "shot"):
+        elif b.get("kind") in ("story", "shot", "screen", "drawn"):
             b.setdefault("bars", 1)   # a story shot without a line lasts its hold, a film shot its own seconds
         _number(b.get("bars"), path + ".bars", .5, 8)
         if b["bars"] * 2 != int(b["bars"] * 2):
             _error(path + ".bars", "use half-bar steps (0.5, 1, 1.5...).")
-        for field, limit in (("text", 140), ("sub", 100), ("treatment", 80)):
+        # 2.4.0 Studio Editor (Designs/Studio - Editor/spec.md): a shot's own name and direction, and its Push in
+        # (a share of the frame, 0 to 0.5) and Hold title (seconds the title holds, 0 to 4). Stored with the shot.
+        for field, limit in (("text", 140), ("sub", 100), ("treatment", 80), ("name", 60), ("direction", 300)):
             if field in b:
                 _text(b[field], path + "." + field, limit)
         if "number" in b:
@@ -181,6 +191,10 @@ def validate(project: dict) -> dict:
                 _error(path + ".items", "give at most 5 text items.")
             for j, item in enumerate(b["items"]):
                 _text(item, f"{path}.items[{j}]", 60)
+        if "push" in b:
+            _number(b["push"], path + ".push", 0, .5)
+        if "hold_title" in b:
+            _number(b["hold_title"], path + ".hold_title", 0, 4)
         if "image" in b and (not isinstance(b["image"], str) or not ASSET.fullmatch(b["image"])):
             _error(path + ".image", "use assets/<sha256>.png, .jpg, .gif or .webp from video_add_image.")
         for field, choices in (("camera", CAMERAS), ("transition", TRANSITIONS)):
@@ -204,6 +218,16 @@ def validate(project: dict) -> dict:
             _shot(b.get("shot"), path + ".shot")
         elif "shot" in b:
             _error(path + ".shot", "only a shot beat (the Cinematic film pack) has a shot; set kind to shot or remove it.")
+        if b["kind"] == "screen":
+            video_screen.validate(b, path + ".screen", p["id"])
+        elif "screen" in b:
+            _error(path + ".screen", "only a screen beat (a recording) has a screen; set kind to screen or remove it.")
+        if b["kind"] == "drawn":
+            video_drawn.validate(b, path + ".drawn", p["id"])
+        elif "drawn" in b:
+            _error(path + ".drawn", "only a drawn beat has a page; set kind to drawn or remove it.")
+        if "show" in b:
+            video_screen.validate_show(b, path + ".show", p)
         if b["kind"] == "world":
             # The 2.5D World pack (core/video_world.py): role figures in a 3D set, a moving camera, word-timed actions.
             from core import video_world
@@ -246,7 +270,11 @@ def validate(project: dict) -> dict:
     from core import video_media
     video_tracks.validate(p, _audio_lookup(p["id"]), video_media.lookup(p["id"]))
     if is_narrated or "narration" in p:
-        p["narration"] = _narration(p.get("narration"))
+        # A film with its own direction shows captions when someone asks for them (or for how they look), not because nobody did.
+        said = p.get("narration")
+        if p.get("direction") and (not said or isinstance(said, dict)):
+            said = {"captions": "caption_style" in (said or {}), **(said or {})}
+        p["narration"] = _narration(said)
     for i, b in enumerate(beats):
         _timing(b, p.get("narration"), f"beats[{i}]", beat_voice(p, b))
     if has_chapters:
@@ -272,6 +300,8 @@ def validate(project: dict) -> dict:
     if music.get("mood") not in MOODS:
         _error("music.mood", "choose " + ", ".join(MOODS) + ".")
     _number(music.get("volume"), "music.volume", 0, 1)
+    video_drawn.settle(p)
+    _name_samples(p)
     return p
 
 
@@ -1004,14 +1034,15 @@ def _say(value, path):
 
 
 def _narration(value):
+    from core import narrator_voices
     value = {"voice": DEFAULT_VOICE, "captions": True} if value is None else value
     if not isinstance(value, dict):
         _error("narration", "give voice and captions.")
     for key in value.keys() - {"voice", "captions", "caption_style", "speed"}:
         _error("narration." + key, "unknown narration field; use voice, captions, caption_style or speed.")
     out = {"voice": value.get("voice", DEFAULT_VOICE), "captions": value.get("captions", True)}
-    if not isinstance(out["voice"], str) or not VOICE_ID.fullmatch(out["voice"]):
-        _error("narration.voice", "use a Kokoro voice id such as af_heart or bm_george.")
+    if not narrator_voices.valid(out["voice"]):
+        _error("narration.voice", "use " + narrator_voices.expected() + ".")
     if not isinstance(out["captions"], bool):
         _error("narration.captions", "use true or false.")
     style = value.get("caption_style", "line")
@@ -1070,7 +1101,9 @@ def speech_key(voice, say):
     from core import pronunciations
     line = " ".join(say.split())
     said = pronunciations.signature(line)
-    return hashlib.sha256(f"kokoro|{voice}|{line}{'|' + said if said else ''}".encode("utf-8")).hexdigest()[:16]
+    from core import narrator_voices
+    engine = "kairos" if narrator_voices.is_kairos(voice.split("@")[0]) else "kokoro"
+    return hashlib.sha256(f"{engine}|{voice}|{line}{'|' + said if said else ''}".encode("utf-8")).hexdigest()[:16]
 
 
 def _timing(b, narration, path, voice=None):
@@ -1082,6 +1115,12 @@ def _timing(b, narration, path, voice=None):
             b["seconds"] = math.ceil(b["hold"] * 30 - 1e-6) / 30
         elif b["kind"] == "shot":
             b["seconds"] = math.ceil(b["shot"]["seconds"] * 30 - 1e-6) / 30    # a film shot lasts its own seconds, on a frame
+        elif b["kind"] == "screen":
+            from core import video_screen
+            b["seconds"] = video_screen.seconds(b["screen"])      # the part of the recording it shows, at its speed
+        elif b["kind"] == "drawn":
+            from core import video_drawn
+            b["seconds"] = video_drawn.seconds(b["drawn"])
         return
     LEAD = lead_of(b)
     spoken = b.get("spoken")
@@ -1124,6 +1163,9 @@ def _timing(b, narration, path, voice=None):
         b["seconds"] = math.ceil((LEAD + speech + b["gap"]) * 30 - 1e-6) / 30
         return
     b["seconds"] = math.ceil((LEAD + speech + TAIL) * 30 - 1e-6) / 30
+    if b["kind"] == "drawn":            # as long as it was made to be, and never shorter than its line
+        from core import video_drawn
+        b["seconds"] = max(b["seconds"], video_drawn.seconds(b["drawn"]))
 
 
 def estimate(say):
@@ -1256,7 +1298,7 @@ def _new_cast(beats, cast):
         if not isinstance(beat, dict):
             continue
         kind = beat.get("kind")
-        if kind not in ("scene", "stage", "voxel", "story"):
+        if kind not in ("scene", "stage", "voxel", "story", "world"):
             continue
         speaker = beat.get("speaker")
         if kind == "story" and isinstance(speaker, str) and speaker in local:
@@ -1270,6 +1312,15 @@ def _new_cast(beats, cast):
     return beats, cast
 
 
+class VersionConflict(ValueError):
+    """A save made from a version that is no longer the latest (2.4.0, Studio A). Still a ValueError, so a caller that
+    treated it as one still does; a route can tell it apart and answer 409 with the version the video is now."""
+
+    def __init__(self, current, expected):
+        self.current, self.expected = current, expected
+        super().__init__(f"The video changed since it was read (version {current}, not {expected}). Try again.")
+
+
 def save(video_id, project, expected_version=None):
     """Save a new revision. The video's own lock, then the account's content lock (core/content_lock.py), so its cast
     and style are checked and written where a delete sees them. expected_version: refuse when the video changed since."""
@@ -1277,7 +1328,7 @@ def save(video_id, project, expected_version=None):
     with _lock("video:" + video_id), content_lock.held():
         old = get(video_id)
         if expected_version is not None and old["version"] != expected_version:
-            raise ValueError(f"The video changed since it was read (version {old['version']}, not {expected_version}). Try again.")
+            raise VersionConflict(old["version"], expected_version)
         p = validate(project)
         if p["id"] != video_id:
             _error("id", "a saved video's id cannot change.")
@@ -1322,10 +1373,26 @@ def keep(video_id, version, why):
         write_json_atomic(str(_folder(video_id) / "kept.json"), data)
 
 
+def held(video_id, asks) -> bool:
+    """Is or was it so in this film: `asks` of what is stored, then of its older versions, newest first. What a film has held may stay
+    and come back when the feature that made it is off, so that the person can always edit, hear, undo and restore their film."""
+    try:
+        return asks(get(video_id)) or any(asks(p) for p in history(video_id))
+    except (LookupError, ValueError):
+        return False
+
+
 def history(video_id):
     get(video_id)
     return [read_json(str(p), {}) for p in sorted((_folder(video_id) / "history").glob("*.json"),
                                                 key=lambda p: int(p.stem), reverse=True)]
+
+
+def revision(video_id, version):
+    """One saved revision as it was, or None when it is no longer in history (the newest 30 are kept)."""
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        return None
+    return read_json(str(_folder(video_id) / "history" / f"{version}.json"), None)
 
 
 def restore(video_id, version):
@@ -1357,6 +1424,34 @@ def mark_rendered(video_id, version, file):
         data["versions"][str(int(version))] = list(dict.fromkeys(files + [str(file)]))[-20:]
         data["versions"] = dict(list(data["versions"].items())[-60:])
         write_json_atomic(str(path), data)
+
+
+def mark_workprint(video_id, version, file):
+    """The same record for a workprint, in a file of its own: only a master counts as a revision's finished render."""
+    with _lock("video:" + video_id):
+        renders = _folder(video_id) / "renders"
+        made = {n: v for n, v in workprint_versions(renders).items() if n != str(file)}
+        write_json_atomic(str(renders / "workprints.json"), dict(list({**made, str(file): int(version)}.items())[-60:]))
+
+
+def workprint_versions(renders) -> dict:
+    """{workprint name: the project version it shows}, from the record beside the files (mark_workprint)."""
+    made = read_json(str(Path(renders) / "workprints.json"), None)
+    return {n: v for n, v in made.items() if isinstance(v, int) and not isinstance(v, bool)} if isinstance(made, dict) else {}
+
+
+def rendered_versions(renders) -> dict:
+    """{MP4 name: the one project version it shows}, oldest first, from the record beside the files (mark_rendered). A
+    name used again for another version is left out: nothing says for certain which one the file shows now."""
+    data = read_json(str(Path(renders) / "rendered.json"), None)
+    versions = data.get("versions") if isinstance(data, dict) else None
+    out, twice = {}, set()
+    for version, files in versions.items() if isinstance(versions, dict) else ():
+        for name in files if isinstance(files, list) and str(version).isdigit() else ():
+            if isinstance(name, str):
+                twice |= {name} if name in out else set()
+                out[name] = int(version)
+    return {name: version for name, version in out.items() if name not in twice}
 
 
 def delete(video_id):
@@ -1497,6 +1592,34 @@ def add_credit(video_id, asset, credit):
         stored[asset] = {key: str(credit.get(key) or "")[:4000] for key in (
             "title", "creator", "license", "license_version", "license_url", "landing", "attribution")}
         write_json_atomic(str(_folder(video_id) / "credits.json"), dict(list(stored.items())[-200:]))
+
+
+def samples(video_id) -> list:
+    """The video's pictures that show Kairos with made-up data (a still of a recording of the demo, core/video_screen_takes.py)."""
+    stored = read_json(str(_folder(video_id) / "samples.json"), [])
+    return [a for a in stored if isinstance(a, str) and ASSET.fullmatch(a)] if isinstance(stored, list) else []
+
+
+def add_sample(video_id, asset):
+    with _lock("video:" + video_id):
+        write_json_atomic(str(_folder(video_id) / "samples.json"), list(dict.fromkeys([*samples(video_id), asset])))
+
+
+def _name_samples(p):
+    """`samples`: what of this film shows made-up data, for the player's small label. Always worked out here, from the video's own
+    record, so that no edit takes it off: its pictures by asset, a drawn shot that shows one by the names of its own pictures."""
+    p.pop("samples", None)
+    mine = set(samples(p["id"]))
+    if not mine:
+        return
+    from core import video_drawn
+    shown = {b.get("image") for b in p["beats"]} | {c.get("image") for t in p.get("tracks") or [] for c in t["clips"]}
+    shown &= mine
+    for b in p["beats"]:
+        if b["kind"] == "drawn" and b["drawn"].get("page") and any(a in video_drawn.read(p["id"], b["drawn"]["page"]) for a in mine):
+            shown |= set(b["drawn"]["made"].values())
+    if shown:
+        p["samples"] = sorted(shown)
 
 
 def asset_path(video_id, name):

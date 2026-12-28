@@ -36,7 +36,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import accounts, character_store, chat_makes, content_trash, design_store, style_pack_store
+from core import accounts, character_store, chat_makes, content_trash, design_store, host_features, style_pack_store
 from core.auth import auth_manager
 from core.middleware import phone_device, require_user
 
@@ -54,14 +54,14 @@ class Body(BaseModel):
 
 class AskBody(Body):
     action: Literal["delete", "restore", "purge", "switch"]
-    kind: Optional[Literal["character", "style_pack", "make", "design"]] = None
-    id: Optional[str] = Field(None, pattern="^[a-f0-9]{12}$")
+    kind: Optional[Literal["character", "style_pack", "make", "design", "channel"]] = None
+    id: Optional[str] = Field(None, pattern="^([a-f0-9]{12}|[1-9][0-9]{0,11})$")     # a channel's id is its number
     to: Optional[str] = Field(None, min_length=1, max_length=40)
 
 
 class ForeverBody(Body):
-    kind: Literal["make", "design"]
-    id: str = Field(pattern="^[a-f0-9]{12}$")
+    kind: Literal["make", "design", "character", "style_pack", "channel"]
+    id: str = Field(pattern="^([a-f0-9]{12}|[1-9][0-9]{0,11})$")
 
 
 class ActBody(Body):
@@ -121,7 +121,15 @@ def _call(fn, *args, **kwargs):
         raise HTTPException(422, str(error)) from None
 
 
+def _studio_kinds() -> tuple:
+    """Studio's Recently deleted: characters and styles, and channels while they can be deleted (studio_channel_delete)."""
+    extra = (content_trash.CHANNEL,) if host_features.enabled("studio_channel_delete") else ()
+    return content_trash.STUDIO_KINDS + extra
+
+
 def _item_name(kind, item_id) -> str:
+    if kind == content_trash.CHANNEL:
+        return content_trash.channel_name(content_trash.live_channel(item_id))
     if kind == "character":
         return character_store.get(item_id)["name"]
     if kind == "make":
@@ -153,7 +161,7 @@ def list_trash(area: Optional[Literal["studio", "makes"]] = None, user: str = De
         items = [{**i, "can_purge": i.get("owner") == user}          # Delete forever is the owner's alone
                  for i in content_trash.list_trash(kinds=content_trash.MAKE_KINDS) if admin or i.get("owner") == user]
         return {"items": items, "retention_days": content_trash.RETENTION_DAYS}
-    return {"items": content_trash.list_trash(), "retention_days": content_trash.RETENTION_DAYS}
+    return {"items": content_trash.list_trash(kinds=_studio_kinds()), "retention_days": content_trash.RETENTION_DAYS}
 
 
 @router.post("/ask", dependencies=[Depends(_from_the_app)])
@@ -164,13 +172,15 @@ def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
         raise HTTPException(422, "kind and id are needed.")
     if body.action == "switch" and (body.kind != "style_pack" or not body.to):
         raise HTTPException(422, "Switching is for a style, with the style to switch to.")
+    if body.kind is not None:
+        _call(content_trash._kind, body.kind)
     if body.kind in content_trash.MAKE_KINDS and body.action not in ("delete", "restore"):
         raise HTTPException(422, "A make or design can be deleted or restored.")
     if body.kind is not None and body.id is not None:
         _owned(body.kind, body.id, user)
     out = {"action": body.action, "kind": body.kind, "id": body.id}
     if body.action == "purge":
-        expired = [i for i in content_trash.list_trash() if i["days_left"] == 0]
+        expired = [i for i in content_trash.list_trash(kinds=_studio_kinds()) if i["days_left"] == 0]
         out.update(name="", expired=len(expired))
     elif body.action == "restore":
         item = next((i for i in content_trash.list_trash(kinds=content_trash.KINDS)
@@ -182,7 +192,8 @@ def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
         out.update(name=_call(_item_name, body.kind, body.id), uses=[], switchable=False)   # nothing else needs it
     else:
         name = _call(_item_name, body.kind, body.id)
-        uses = _call(content_trash.character_uses if body.kind == "character" else content_trash.style_pack_uses, body.id)
+        uses = _call({"character": content_trash.character_uses, "channel": content_trash.channel_uses}.get(
+            body.kind, content_trash.style_pack_uses), body.id)
         out.update(name=name, uses=uses, switchable=content_trash._switchable(body.kind, uses))
         if body.action == "switch":
             target = _call(content_trash._usable_target, body.to)
@@ -198,9 +209,13 @@ def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
 @router.post("/forever/ask", dependencies=[Depends(_from_the_app)])
 def ask_forever(body: ForeverBody, user: str = Depends(require_user)):
     """A code to delete one of the person's own makes or designs in Recently deleted forever, now. Anyone else, an admin
-    included, and anything not in the trash, gets 404."""
-    item = next((i for i in content_trash.list_trash(kinds=content_trash.MAKE_KINDS)
-                 if i["kind"] == body.kind and i["id"] == body.id and i.get("owner") == user), None)
+    included, and anything not in the trash, gets 404. A character or style (studio_delete_forever) is the account's,
+    and the act itself refuses one still in use."""
+    studio_kind = body.kind in _studio_kinds()
+    if (studio_kind or body.kind == content_trash.CHANNEL) and not host_features.enabled("studio_delete_forever"):
+        raise HTTPException(422, "Delete forever is for a make or a design.")
+    item = next((i for i in content_trash.list_trash(kinds=_studio_kinds() if studio_kind else content_trash.MAKE_KINDS)
+                 if i["kind"] == body.kind and i["id"] == body.id and (studio_kind or i.get("owner") == user)), None)
     if item is None:
         raise HTTPException(404, "No such item in Recently deleted.")
     out = {"action": "forever", "kind": body.kind, "id": body.id, "name": item["name"]}

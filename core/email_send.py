@@ -19,18 +19,22 @@ MAX_RECIPIENTS = 20
 def accounts(user: str) -> list[dict]:
     """The addresses this user may send from: their own accounts (one from before ownership only for an admin or the
     single local user, as the Email tab shows it), each with whether sending is on (2026-11-16: a per-account switch)."""
+    from core.accounts import older, own_accounts, since_first
     from core.email_read import _is_admin
     from services.email_service import email_service
 
-    def mine(owner) -> bool:
-        return owner == user or (owner is None and _is_admin(user))
+    shared = _is_admin(user)
     records = google._state().get("accounts") or {}
-    rows = []
+    rows = []       # core/accounts.py since_first
+
+    def add(item: dict, row: dict) -> None:
+        rows.append((older(item, user), row["email"], row))
     for account in google.status(user)["accounts"]:
-        if not mine((records.get(account["id"]) or {}).get("owner")):
+        record = records.get(account["id"]) or {}
+        if record.get("owner") is None and not shared:
             continue
         granted = (account.get("email_granted") or {}).get("send", account["can_send_email"])
-        rows.append({"email": account["email"], "via": "Google", "id": account["id"],
+        add(record, {"email": account["email"], "via": "Google", "id": account["id"],
                      "can_send": account["can_send_email"],
                      "note": "" if account["can_send_email"] else
                      "sending is turned off for it in Library" if granted else "reconnect it in Library to allow sending"})
@@ -40,18 +44,24 @@ def accounts(user: str) -> list[dict]:
             if not item.get("email"):
                 continue
             on, granted = microsoft_graph.allowed(item, "mail_send"), microsoft_graph.has(item, "mail_send")
-            rows.append({"email": item["email"], "via": "Microsoft", "id": item["id"], "can_send": on,
-                         "note": "" if on else "sending is turned off for it in Library" if granted
-                         else "turn on Send for it in Library > Microsoft 365"})
+            add(item, {"email": item["email"], "via": "Microsoft", "id": item["id"], "can_send": on,
+                       "note": "" if on else "sending is turned off for it in Library" if granted
+                       else "turn on Send for it in Library > Microsoft 365"})
     except Exception:   # noqa: BLE001 - no Microsoft setup is simply no Outlook senders
         pass
-    seen = {r["email"].lower() for r in rows if r["can_send"]}
-    for account in email_service.list_accounts():
-        if mine(account.get("owner")) and account["email"].lower() not in seen:
+    seen = {(old, email.lower()) for old, email, row in rows if row["can_send"]}
+    for account in own_accounts(email_service.list_accounts(), user, shared=shared):
+        if (older(account, user), account["email"].lower()) not in seen:
             off = bool(account.get("send_off"))
-            rows.append({"email": account["email"], "via": "Email tab", "id": account["id"], "can_send": not off,
-                         "note": "sending is turned off for it in the Email tab" if off else ""})
-    return rows
+            add(account, {"email": account["email"], "via": "Email tab", "id": account["id"], "can_send": not off,
+                          "note": "sending is turned off for it in the Email tab" if off else ""})
+    return since_first(rows)
+
+
+def left_out(user: str, named: str | None = None) -> str:
+    """Why a run of its own finds no address of this person's, when that is one from before sign-in (core/older_accounts.py)."""
+    from core import older_accounts
+    return older_accounts.left_out(user, lambda: accounts(user), named)
 
 
 def _addresses(value, label: str) -> list[str]:
@@ -89,11 +99,23 @@ def validate(args: dict, user: str) -> dict:
     wanted = sender.strip().lower()
     match = next((a for a in accounts(user) if a["email"].lower() == wanted), None)
     if match is None:
-        raise ValueError(f"{sender} is not a connected account. Use list_email_accounts")
+        raise ValueError(left_out(user, wanted) or f"{sender} is not a connected account. Use list_email_accounts")
     if not match["can_send"]:
         raise ValueError(f"{match['email']} cannot send yet: {match['note']}")
     return {"from": match["email"], "via": match["via"], "account_id": match["id"], "to": to, "cc": cc,
             "subject": subject[:300], "body": body, "in_reply_to": reply}
+
+
+class Unconfirmed(ValueError):
+    """The email was handed over and no answer came: it may have gone out, so nobody may take it for unsent."""
+
+
+class PartSent(Unconfirmed):
+    """A message in pieces that stopped on the way. `rest`: the pieces that surely did not go out, which alone may be sent
+    again; `unsure`: whether the piece before them got no answer."""
+    def __init__(self, why: str, rest: str, unsure: bool = False):
+        super().__init__(why)
+        self.rest, self.unsure = rest, unsure
 
 
 async def send(message: dict, user: str) -> dict:
@@ -106,7 +128,7 @@ async def send(message: dict, user: str) -> dict:
     # The switch may have been turned off while the approval waited (2026-11-16): checked again right before sending.
     current = next((a for a in accounts(user) if a["id"] == message["account_id"] and a["via"] == message["via"]), None)
     if current is None:   # removed, or no longer this user's, while the approval waited
-        raise ValueError(f"{message['from']} is not a connected account. Use list_email_accounts"
+        raise ValueError(left_out(user, message["from"]) or f"{message['from']} is not a connected account. Use list_email_accounts"
                          if message["via"] == "Google" else "That sending account is no longer available")
     if not current["can_send"]:
         raise ValueError(f"Sending is turned off for {message['from']}")
@@ -117,11 +139,18 @@ async def send(message: dict, user: str) -> dict:
                                                    message["body"], cc=message["cc"], in_reply_to=message["in_reply_to"],
                                                    attachments=message.get("attachments"))
         except microsoft_graph.MicrosoftError as problem:
-            raise ValueError(str(problem))
+            raise (Unconfirmed if problem.reason == "not_confirmed" else ValueError)(str(problem))
     if message["via"] == "Google":
-        return await google.send_gmail(message["account_id"], message["to"], message["subject"], message["body"],
-                                       cc=message["cc"], in_reply_to=message["in_reply_to"], user=user,
-                                       attachments=message.get("attachments"))
+        try:
+            with google.answer_within():
+                return await google.send_gmail(message["account_id"], message["to"], message["subject"], message["body"],
+                                               cc=message["cc"], in_reply_to=message["in_reply_to"], user=user,
+                                               attachments=message.get("attachments"))
+        except google.GoogleError as problem:
+            if problem.status == 504:
+                raise Unconfirmed("Google took too long to answer, so the email could not be confirmed. It may still have been sent: "
+                                  "look in Sent before trying again.") from problem
+            raise
     # Approval may have waited while the account was removed or changed.
     if not any(a["id"] == message["account_id"] and a["via"] == "Email tab"
                and a["email"] == message["from"] for a in accounts(user)):
@@ -139,7 +168,7 @@ async def send(message: dict, user: str) -> dict:
             try:   # the person hears it too, not only the bot
                 from services.agent_service import agent_service
                 item = agent_service.add_item(bot_id, "report", f"An email was not sent: {message['subject'][:80]}",
-                                              f"To {', '.join(message['to'])}. {problem}")
+                                              f"To {', '.join(message['to'])}. {problem}", problem=True)
                 agent_service.notify(item)
             except Exception:
                 pass

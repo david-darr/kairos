@@ -28,6 +28,7 @@ import secrets
 import time
 from typing import Optional
 
+from core.frame_style import FRAME_SCROLLBARS
 from core import design_formats, design_html, design_store, design_systems
 
 _SECRET = secrets.token_bytes(32)
@@ -260,7 +261,7 @@ def render_document(design_id: str, slug: str, *, version: Optional[int] = None,
     if width:  # Focus mode's Desktop / Tablet / Phone switch, for browser and custom frames.
         meta = {**meta, "w": max(320, min(4000, int(width)))}
     system = design_systems.get(system_id) or design_systems.builtin()
-    head = "\n".join([design_systems.font_faces(system["id"], font_base),
+    head = "\n".join([FRAME_SCROLLBARS, design_systems.font_faces(system["id"], font_base),
                       design_systems.tokens_css(system["tokens"], overrides),
                       RESET % {"w": int(meta["w"]), "h": int(meta["h"]), "min": _min_height(meta)},
                       print_rules(meta, design_systems.variables(system["tokens"], overrides),
@@ -314,7 +315,7 @@ def render_sample(system_id: str, *, font_base: str = "/api/design-fonts", rt: O
                 "guide": "Parchment grounds, bistre ink and a gold point. Warm, calm and precise.",
                 "shape": {"radius": "12px", "button": "pill", "border": "1px", "label_case": "none",
                           "label_tracking": "0.02em", "display_weight": "500", "display_style": "italic"}}
-    head = "\n".join([design_systems.font_faces(system["id"], font_base, system.get("fonts") if system.get("id", "").startswith("draft-") else None),
+    head = "\n".join([FRAME_SCROLLBARS, design_systems.font_faces(system["id"], font_base, system.get("fonts") if system.get("id", "").startswith("draft-") else None),
                       design_systems.tokens_css(system["tokens"]), RESET % {"w": 1200, "h": 800, "min": 800}])
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{html.escape(look["name"])}</title>'
             f'<meta name="viewport" content="width=1200"><style>{head}</style></head>'

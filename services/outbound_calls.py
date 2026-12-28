@@ -103,6 +103,19 @@ def _find(data: dict, call_id: str) -> Optional[dict]:
     return next((c for c in data["calls"] if c["id"] == call_id), None)
 
 
+def _line_model(record: dict) -> dict:
+    """The line's conversation model as a call keeps it: the one it was checked with, also when the line's changes later."""
+    return {k: record.get(k) for k in ("conversation_endpoint_id", "conversation_model")}
+
+
+def _runs_on(record: dict) -> Optional[dict]:
+    from services import bot_model_choice
+    if not record.get("conversation_model"):
+        return None
+    endpoint = bot_model_choice._endpoint(record["conversation_endpoint_id"])
+    return {"name": bot_model_choice.model_name(endpoint, record["conversation_model"]), "reason": ""}
+
+
 def _update(account: str, call_id: str, change) -> Optional[dict]:
     """Change one call record under the lock and save it. `change(call, data)` edits in place."""
     with _lock:
@@ -123,8 +136,10 @@ def get(account: str, call_id: str) -> Optional[dict]:
 def view(call: dict) -> dict:
     """What the person's screens show: everything about the call; there is nothing secret in a call record."""
     keys = ("id", "bot_id", "bot_name", "to", "who", "topic", "goal", "status", "created_at", "answered_at", "ended_at",
-            "end_reason", "summary", "summary_state", "transcript", "questions")
-    return {k: call.get(k) for k in keys}
+            "end_reason", "summary", "summary_state", "transcript", "questions", "runs_on")
+    from core import host_features
+    # model_line: the live panel shows runs_on only then, as the call screens do (services/agent_calls.py view)
+    return {**{k: call.get(k) for k in keys}, **({"model_line": True} if host_features.enabled("bot_model_choice") else {})}
 
 
 def listing(account: str) -> dict:
@@ -193,6 +208,10 @@ async def voice_problem(account: str, record: dict, bot: dict) -> str:
     from services import bot_voice
     if not (record.get("conversation_endpoint_id") and record.get("conversation_model")):
         return "Calls need a conversation model chosen in Settings > Connections > Phone lines."
+    from services import bot_model_choice, bot_model_turn
+    with accounts.as_account(account):   # a bot with its own list of models talks to other people only on one of them
+        if bot_model_choice.on(bot) and not bot_model_turn.may_use(bot["id"], record["conversation_endpoint_id"], record["conversation_model"]):
+            return phone_calls.OFF_LIST
     if not speech.engine_available() or not speech.installed_model():
         return "Calls need speech recognition set up in Settings > Models and voice > Speech and voice."
     with accounts.as_account(account):
@@ -277,7 +296,9 @@ async def place(account: str, bot_id: str, to, who, topic, goal, invocation_id: 
             "owner": phone_calls.owner_of(account), "to": number, "who": who, "topic": topic, "goal": goal,
             "caller_name": caller_name, "status": DIALING, "created_at": now, "answered_at": None, "ended_at": None,
             "end_reason": None, "provider_call_id": "", "transcript": [], "questions": [], "summary": "",
-            "summary_state": "none", "invocation_id": invocation_id}
+            "summary_state": "none", "invocation_id": invocation_id, "line_model": _line_model(record)}
+    with account_scope.as_account(account):
+        call["runs_on"] = _runs_on(record)
     with _lock:
         data = _load(account)
         data["calls"].append(call)
@@ -418,9 +439,9 @@ class OtherPipeline(phone_calls.LivePipeline):
     conversation (the brief, the person's answers) and a transcript the person watches live."""
 
     def __init__(self, account: str, owner: str, record: dict, bot: dict, call_id: str):
-        super().__init__(account, owner, record, bot, None)
-        self.call_id = call_id
         call = get(account, call_id) or {}
+        super().__init__(account, owner, {**record, **(call.get("line_model") or {})}, bot, None)
+        self.call_id = call_id
         self.caller_name, self.who, self.goal = call.get("caller_name") or "the person", call.get("who") or "them", call.get("goal") or ""
         self.messages: list = []
         self.conversation = None
@@ -539,6 +560,8 @@ class OtherPipeline(phone_calls.LivePipeline):
         if said:
             self.messages.append({"role": "assistant", "content": said})
             self._say_line("bot", said)
+
+    note_offered = None      # another person has no chat to read the rest in: they hear every word (voice_natural)
 
     def note_heard(self, sentences: list) -> None:
         if self._turn is not None:
@@ -806,10 +829,11 @@ async def summarize(account: str, call_id: str, conversation=None, record: Optio
         return
     lines = "\n".join(f"{line['who']}: {line['text']}" for line in call.get("transcript") or [])
     minutes = max(0.0, ((call.get("ended_at") or _now()) - (call.get("answered_at") or call["created_at"])) / 60)
-    head = f"**Call to {call['who']}** ({call['to']}, about {minutes:.0f} min)\n\n"
+    model = (call.get("runs_on") or {}).get("name")
+    head = f"**Call to {call['who']}** ({call['to']}, about {minutes:.0f} min{', ' + model if model else ''})\n\n"
     notes, state = "", "failed"
     try:
-        record = record or connection.get(account) or {}
+        record = {**(record or connection.get(account) or {}), **(call.get("line_model") or {})}
         if conversation is None:
             conversation = _conversation_class()(record["conversation_endpoint_id"], record["conversation_model"])
         parts = [chunk async for chunk in conversation.stream(

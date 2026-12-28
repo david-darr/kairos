@@ -486,7 +486,10 @@ class StudioToolTests(unittest.TestCase):
         self.assertEqual(delivery.deliver_findings(studio, warn_only, self.fake), [])
 
     def test_report_lands_in_the_inbox_as_the_producer(self):
-        out = call("content_studio_send_report", self.bots["Producer"])
+        from core.turn_taint import TurnTaint
+        ctx = ToolContext(agent_id=self.bots["Producer"], turn_taint=TurnTaint())
+        out = asyncio.run(tool_registry._REGISTRY["content_studio_send_report"].handler({}, ctx))
+        self.assertTrue(ctx.turn_taint.tainted, "its words are topics and titles read elsewhere, as in the other reads")
         self.assertIn("in the person's Inbox", out)
         [sent] = self.fake.sent
         self.assertEqual((sent["bot"], sent["urgent"], sent["title"]), (self.bots["Producer"], False, "Content Studio weekly report"))
@@ -843,6 +846,177 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn("approved by the Producer", call("content_studio_approve_plan", producer, post_id=post["id"], reason="Narration and sequence match the script."))
         self.assertEqual(video_plan.state(project)["status"], "approved")
 
+    def own_film(self, title, **more):
+        """A post of the test's channel and what the Editor's video_create says about it."""
+        from core import design_store, video_store
+        post = studio.create_post(self.channel["id"], title, **more)
+        beats = [{"kind": "statement", "text": title, "bars": 1}]
+        said = call("video_create", self.bots["Editor"], content_post_id=post["id"], title=title, beats=beats)
+        if "[Video:" not in said:
+            idea = {"way": "own", "idea": f"{title}: slow water, one blue line.", "colours": {"bg": "#001122", "text": "#FFFFFF"}}
+            made = call("video_create", self.bots["Editor"], content_post_id=post["id"], title=title, beats=beats, direction=idea)
+            self.assertIn("[Video:", made)
+        film, = [p for p in video_store.videos_for_chat(design_store.chat_key(None, self.bots["Editor"])) if p["title"] == title]
+        return studio.get_post(post["id"]), said, film
+
+    def free_direction(self, on=True):
+        from core import settings
+        was = settings.get_setting("host_features") or {}
+        settings.update_settings(host_features={**was, "studio_free_direction": on})
+        self.addCleanup(settings.update_settings, host_features=was)
+
+    def test_without_a_picked_style_a_channels_film_has_its_own_direction(self):
+        self.free_direction(False)
+        self.assertIsNone(studio.get_channel(self.channel["id"])["style_pack"])
+        post, _, film = self.own_film("Before the switch")
+        self.assertEqual((post["style_pack"], film["look"], film.get("direction")), ("motion-type", "nordic", None))
+        self.free_direction()
+        studio.edit_channel(self.channel["id"], voice="af_heart", aspect="16:9")
+        topic = studio.add_topic(self.niche["id"], "Why rivers bend", "https://example.org/r", 1700000000, "steady")
+        said = call("content_studio_pick_topic", self.bots["Evaluator"], channel_id=self.channel["id"], topic_id=topic["id"], reason="Steady interest")
+        self.assertIn("its own direction", said)
+        self.assertNotIn("motion-type", said)
+        post, said, film = self.own_film("Tides")
+        self.assertIn("Nobody picked a look", said)
+        self.assertEqual((post["style_pack"], film["look"], film["direction"]["way"], film.get("style_preset")), (None, "own", "own", None))
+        self.assertEqual((film["narration"]["voice"], film["aspects"]), ("af_heart", ["16:9"]), "the channel's own settings hold")
+        from core.bot_content_studio_tools import _pack_matches
+        _pack_matches(post, f"/api/videos/{film['id']}/renders/16-9-v1.mp4")
+        for args in ({"compact": True}, {}, {"post_id": post["id"]}):
+            said = call("content_studio_pipeline", self.bots["Editor"], **args)
+            self.assertIn("each film has its own direction", said)
+
+    def test_a_look_the_editor_chose_by_itself_is_no_picked_style(self):
+        self.free_direction()
+        post = studio.create_post(self.channel["id"], "Rivers")
+        said = call("video_create", self.bots["Editor"], content_post_id=post["id"], title="Rivers", look="nordic", beats=[{"kind": "statement", "text": "Rivers", "bars": 1}])
+        self.assertIn("Nobody picked a look", said)
+        self.assertNotIn("[Video:", said)
+
+    def test_the_last_films_direction_is_outside_text_in_the_not_made_yet_answer(self):
+        self.free_direction()
+        self.own_film("Tides")
+        _, said, _ = self.own_film("Glaciers")
+        before = said.split("Tides: slow water")[0]
+        self.assertIn("video content", before, "marked as text from outside, as in the post's brief")
+
+    def test_the_channels_last_own_direction_is_told_and_may_be_left(self):
+        self.free_direction()
+        _, said, _ = self.own_film("Tides")
+        self.assertNotIn("last film", said, "there is none yet")
+        post, said, _ = self.own_film("Glaciers")
+        brief = call("content_studio_pipeline", self.bots["Editor"], post_id=post["id"])
+        for told in (said, brief):
+            self.assertIn("Tides: slow water, one blue line.", told)
+            self.assertIn("or leave it", told)
+        self.assertIn("#001122", brief)
+        self.assertNotIn("Glaciers: slow water", brief, "a film is not told its own direction as the last one")
+        studio._update("posts", post["id"], state="rejected")
+        third = studio.create_post(self.channel["id"], "Deserts")
+        brief = call("content_studio_pipeline", self.bots["Editor"], post_id=third["id"])
+        self.assertIn("Tides: slow water", brief)
+        self.assertNotIn("Glaciers: slow water", brief, "the person turned that film down")
+
+    def older_store(self):
+        """This test's store as a version without the switch would have written it."""
+        self.free_direction(False)
+        wipe_studio()
+        self.niche = studio.create_niche("Weather")
+        self.channel = studio.create_channel(self.niche["id"], "youtube", "@weather")
+
+    def test_a_channel_with_films_from_before_keeps_motion_type_once(self):
+        """Its films do not change their look by themselves when the switch goes on; a channel without a finished film has its own direction.
+        An update, where the switch is on from the first start: test_content_studio.py."""
+        self.older_store()
+        from services.content_studio.store import Store
+        add = lambda handle: studio.create_channel(self.niche["id"], "youtube", handle)["id"]  # noqa: E731
+        styles = lambda store=studio: {c["handle"]: c["style_pack"] for c in store.list_channels()}  # noqa: E731
+        made, turned_down, drafted, looked = add("@made"), add("@down"), add("@draft"), add("@look")
+        studio.edit_channel(looked, look="sport")
+        for channel, state in ((made, "posted"), (turned_down, "rejected"), (looked, "posted")):
+            post = studio.create_post(channel, "Before")
+            studio._update("posts", post["id"], state=state, render_ref="/api/videos/000000000000/renders/9-16-v1.mp4", render_status="ok")
+        studio.create_post(drafted, "Not finished")
+        self.assertIsNone(styles()["@made"], "nothing is stored while the switch is off")
+        self.free_direction()
+        self.assertEqual(studio.get_channel(made)["style_pack"], "motion-type", "stored, so the channel's page shows it")
+        got = styles()
+        self.assertEqual([got[h] for h in ("@made", "@down", "@draft", "@look")], ["motion-type", None, None, None])
+        self.assertEqual(self.formats_style(made), "motion-type")
+        studio.edit_channel(made, style_pack="")
+        late = add("@late")
+        studio._update("posts", studio.create_post(late, "After")["id"], state="posted", render_ref="/api/videos/000000000000/renders/9-16-v1.mp4", render_status="ok")
+        again = Store(studio.path)
+        self.addCleanup(again.close)
+        for store in (studio, again):
+            got = styles(store)
+            self.assertEqual((got["@made"], got["@late"]), (None, None), "once only: the person's None holds, also in a second start")
+
+    def test_a_busy_store_leaves_the_old_look_for_the_next_read(self):
+        import sqlite3
+        self.older_store()
+        made = studio.create_channel(self.niche["id"], "youtube", "@busy")["id"]
+        studio._update("posts", studio.create_post(made, "Before")["id"], state="posted", render_ref="/api/videos/000000000000/renders/9-16-v1.mp4", render_status="ok")
+        studio.db.execute("PRAGMA busy_timeout = 50")
+        self.free_direction()
+        other = sqlite3.connect(studio.path)
+        self.addCleanup(other.close)
+        other.execute("BEGIN IMMEDIATE")
+        self.assertEqual(studio.get_channel(made)["handle"], "@busy", "reading a channel works while something else writes")
+        self.assertIn("@busy", [c["handle"] for c in studio.list_channels()])
+        other.rollback()
+        self.assertEqual(studio.get_channel(made)["style_pack"], "motion-type", "and the rule runs with the next read")
+
+    def test_two_starts_at_once_keep_the_old_look_once(self):
+        import threading
+        from services.content_studio.store import Store
+        self.older_store()
+        made = studio.create_channel(self.niche["id"], "youtube", "@twice")["id"]
+        studio._update("posts", studio.create_post(made, "Before")["id"], state="posted", render_ref="/api/videos/000000000000/renders/9-16-v1.mp4", render_status="ok")
+        stores, seen, failed = [Store(studio.path) for _ in range(4)], [], []
+        for store in stores:
+            self.addCleanup(store.close)
+        self.free_direction()
+
+        def read(store):
+            try:
+                seen.append(store.get_channel(made)["style_pack"])
+            except Exception as error:
+                failed.append(error)
+        threads = [threading.Thread(target=read, args=(s,)) for s in stores]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual((seen, failed), (["motion-type"] * 4, []))
+
+    def formats_style(self, channel_id):
+        from services.content_studio import formats
+        return formats.style_of(studio.get_channel(channel_id))
+
+    def test_a_picked_style_or_look_stays_picked(self):
+        self.free_direction()
+        for picked, style, look in (({"style_pack": "crayon-explainers"}, "crayon-explainers", None), ({"style_pack": "motion-type"}, "motion-type", "nordic"),
+                                    ({"style_pack": "", "look": "sport"}, "motion-type", "sport")):
+            with self.subTest(picked):
+                studio.edit_channel(self.channel["id"], **picked)
+                post, said, film = self.own_film("Picked " + "".join(picked.values()))
+                self.assertIn("[Video:", said)
+                self.assertNotIn("own direction", call("content_studio_pipeline", self.bots["Editor"], post_id=post["id"]))
+                self.assertEqual((post["style_pack"], film.get("direction")), (style, None))
+                if look:
+                    self.assertEqual(film["look"], look)
+        studio.edit_channel(self.channel["id"], look="")
+        post, said, film = self.own_film("Picked for this post", style_pack="motion-type")
+        self.assertEqual((post["style_pack"], film["look"]), ("motion-type", "nordic"), "a post's own style holds on a channel without one")
+
+    def test_the_team_is_told_not_to_pick_a_style_for_the_person(self):
+        described = lambda: next(json.dumps(video_tools.told(tool_registry._REGISTRY["content_studio_pick_topic"]).schema) for _ in "x")  # noqa: E731
+        from core import video_tools
+        for on in (False, True):
+            self.free_direction(on)
+            self.assertEqual("only when the person named" in described(), on)
+            for role in ("Evaluator", "Editor", "Script Writer"):
+                self.assertEqual("Nobody picks a style for the person" in studio_roles.authoring_guidance(self.bots[role]), on, role)
+
     def test_crayon_post_uses_its_preset_with_project_cast_and_paper_inserts(self):
         from core import character_store, design_store, style_packs, video_store
         from core.bot_content_studio_tools import _pack_matches
@@ -1005,7 +1179,19 @@ class FormatToolTests(unittest.TestCase):
         self.assertIn("Pick its episodes", call("content_studio_decide_port", b["Evaluator"], port_id=port["id"], verdict="accepted", reason="Fits."))
         self.assertIn('"ports_accepted": [{"id": %d' % port["id"], call("content_studio_pipeline", b["Evaluator"]))
 
+    def test_a_pick_keeps_a_ports_style_and_has_none_without_one(self):
+        """As a person has it who set nothing: the port was accepted in a style; a plain pick has its own direction."""
+        _, port = self.accepted_port()
+        for title, more in (("Owls hunting at night", {"port_id": port["id"]}), ("Why cats purr", {})):
+            topic = studio.add_topic(self.niche["id"], title, "https://t.example.test")
+            call("content_studio_pick_topic", self.bots["Evaluator"], channel_id=self.channel["id"], topic_id=topic["id"], reason="x", **more)
+        self.assertEqual({p["port_id"]: p["style_pack"] for p in studio.list_posts()}, {port["id"]: "motion-type", None: None})
+
     def test_a_ported_episode_is_picked_with_the_port_strategy_and_checked(self):
+        from core import settings
+        was = settings.get_setting("host_features") or {}
+        settings.update_settings(host_features={**was, "studio_free_direction": False})     # a plain pick is made in Motion type
+        self.addCleanup(settings.update_settings, host_features=was)
         b = self.bots
         card, port = self.accepted_port()
         strategies = {st["name"]: st["id"] for st in studio.list_strategies()}

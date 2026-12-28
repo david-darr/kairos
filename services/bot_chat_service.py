@@ -15,6 +15,7 @@ Rules this module keeps:
 - Stop names the turn it means. A late Stop never reaches the next turn.
 """
 import asyncio
+import contextvars
 import json
 import logging
 import threading
@@ -24,9 +25,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 
-from core import bot_chat_store as store, bot_message_tree as tree, events, session_manager_store as sstore
+from core import app_results, bot_chat_store as store, bot_message_tree as tree, events, quiet_steps, session_manager_store as sstore
 from core.session_manager import session_manager
-from services import chat_live, chat_service
+from services import bot_model_holds, chat_live, chat_service
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ PRESENCE_MIN_SECONDS = 55
 REASON_TEXT = {
     "busy": "This conversation is busy. Wait for the reply, or stop it first.",
     "capacity": "This bot is already working in as many conversations as it is allowed. Try again shortly.",
+    "model-hold": "This conversation is waiting for one of the bot's models. Connect one, or cancel the job first.",
     "queued-ahead": "Messages are already waiting in this conversation. Send or clear them first.",
 }
 
@@ -74,8 +76,9 @@ def _tasks_add(task) -> None:
 
 
 def _bot_of(sid: str):
+    from core import chat_bot
     header = sstore.get_session_header(sid)
-    return header[0].get("agent_id") if header else None
+    return chat_bot.answering(header[0]) if header else None   # an ordinary chat it answers in takes a place too
 
 
 def running_threads(bot_id: str, exclude: str | None = None) -> set[str]:
@@ -87,9 +90,11 @@ def running_threads(bot_id: str, exclude: str | None = None) -> set[str]:
 
 
 def _reason(sid: str, bot: dict, *, claimed: bool = False) -> str | None:
-    """Why a new message cannot start now: busy, queued-ahead, capacity; None when it can."""
+    """Why a new message cannot start now: busy, model-hold, queued-ahead, capacity; None when it can."""
     if sid in _HOLDS or chat_live.is_processing(sid) or (not claimed and chat_service.is_busy(sid)):
         return "busy"
+    if bot_model_holds.find(session_id=sid):
+        return "model-hold"
     if store.waiting_count(sid):
         return "queued-ahead"
     if len(running_threads(bot["id"], sid)) >= int(bot.get("thread_limit") or 3):
@@ -123,13 +128,23 @@ def _clean_payload(body: dict) -> dict:
     # A person sending from the desktop right now; only such a turn can have its push held (_quiet_reply).
     elif body.get("by_hand") is True:
         payload["by_hand"] = True
+    if any(body.get(key) is True for key in ("from_phone", "by_hand", "by_phone", "persons_job")):
+        payload["persons_job"] = True       # core/job_origin.py; the routes set these marks, never the request
+    from core import full_autonomy
+    if body.get("by_phone") is True and full_autonomy.enabled():
+        payload["by_phone"] = True      # typed on a paired phone through the Bots door: whose words they are, nothing else
+    if isinstance(body.get("pressed"), bool):
+        payload["pressed"] = body["pressed"]    # a suggested reply's button, or the prompt box (_admit)
     return payload
+
+
+_HOW_SENT = ("expected_leaf_id", "from_phone", "by_hand", "by_phone", "machine_text", "persons_job", "pressed")
 
 
 def _shown(payload: dict) -> dict:
     """What identifies a send for retry matching. The leaf the person saw is left out:
     a lost-response retry is the same message however far the thread has moved."""
-    return {key: value for key, value in payload.items() if key not in ("expected_leaf_id", "from_phone", "by_hand")}
+    return {key: value for key, value in payload.items() if key not in _HOW_SENT}
 
 
 def _row_by_id(sid: str, message_id: str) -> dict | None:
@@ -175,17 +190,21 @@ async def _context(owner: str, sid: str, references: list) -> str:
 
 # -- sending ---------------------------------------------------------------------
 
+def _within_budget(bot_id: str) -> None:
+    from services import bot_spend
+    try:
+        bot_spend.check(bot_id)
+    except bot_spend.SpendCap as cap:
+        raise HTTPException(409, cap.detail, headers={"X-Reason": cap.code}) from None
+
+
 async def send(owner: str, sid: str, body: dict) -> dict:
     """Accept a message from the person: start a turn, or queue it with a reason."""
     session, bot = require(owner, sid)
     payload = _clean_payload(body)
     _check_send(sid, payload)
     # The monthly spend cap (Bots Phase 6) stops a new turn at this door too, not only background work.
-    from services import bot_spend
-    try:
-        bot_spend.check(bot["id"])
-    except bot_spend.SpendCap as cap:
-        raise HTTPException(409, cap.detail, headers={"X-Reason": cap.code}) from None
+    _within_budget(bot["id"])
     context = await _context(owner, sid, payload["references"])
     context += _phase6_context(bot["id"], sid, payload)
     # A typed reply answers an open computer help request from this conversation (Phase 6 U1, "answer in chat").
@@ -194,22 +213,27 @@ async def send(owner: str, sid: str, body: dict) -> dict:
         bot_help.answer_in_chat(bot["id"], sid)
     except (KeyError, ValueError):
         pass  # already settled or replaced: the message still goes
-    return _admit(owner, sid, bot, payload, context)
+    return _admit(owner, sid, bot, payload, context, person_here=_sent_now(body))
+
+
+def _sent_now(body: dict) -> bool:
+    """The person sent it from the app or their phone: the routes set these marks (routes/bot_chat_routes.py)."""
+    return any(body.get(mark) is True for mark in ("by_hand", "from_phone", "by_phone"))
 
 
 def _phase6_context(bot_id: str, sid: str, payload: dict) -> str:
     """What the person was looking at, for the model's copy of this message only (Phase 6): the data result they
     have open, the parts of an app they pointed at, and a state an app in this conversation reported. All of it is
     fenced as untrusted data by the helpers that build it; none of it is saved into the transcript text."""
-    from services import bot_apps, bot_data
-    parts = [bot_data.data_context(bot_id, payload.get("data_context")),
+    from services import bot_apps, bot_data, parked_steps
+    parts = [parked_steps.details(bot_id, payload), bot_data.data_context(bot_id, payload.get("data_context")),
              bot_apps.pointed_note(payload.get("pointed")), bot_apps.pending_context_note(sid)]
     return "".join("\n\n" + part.strip() for part in parts if part)
 
 
 def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, direct_only: bool = False,
            claimed: bool = False, parent=store._UNSET, existing_message_id: str | None = None,
-           expected_revision: int | None = None, shown: dict | None = None) -> dict:
+           expected_revision: int | None = None, shown: dict | None = None, person_here: bool = False) -> dict:
     with _ADMISSION:
         shown = shown or _shown(payload)
         earlier = store.receipt(owner, sid, payload["send_id"], shown)
@@ -229,6 +253,14 @@ def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, dire
             except HTTPException:
                 reason = "busy"
         generation = uuid.uuid4().hex
+        from core import full_autonomy
+        pressed = payload.get("pressed")
+        payload = {key: value for key, value in payload.items() if key != "pressed"}
+        pressed = full_autonomy.suggested(sid, payload["text"], pressed)
+        if pressed:      # a yes to what a card offered, not words of the person's own
+            payload["machine_text"] = True
+        if full_autonomy.machine_text(sid, payload["text"]):     # kept also while full_autonomy is off: it may be on when this is read
+            payload = {**payload, "machine_text": True}
         try:
             result = store.accept(owner, sid, payload, reason, generation, parent_id=parent,
                                   existing_message_id=existing_message_id, expected_revision=expected_revision,
@@ -237,6 +269,8 @@ def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, dire
             if claimed:
                 chat_service.release_session(sid)
             raise
+        if person_here and not pressed and not direct_only:     # not a card's reply, nor a message changed in its own place
+            full_autonomy.sent_from_a_box(sid, payload["text"])
         if reason:
             if claimed:
                 chat_service.release_session(sid)
@@ -244,7 +278,7 @@ def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, dire
             return result
         try:
             _launch(owner, sid, bot, payload, result["message_index"], generation, context,
-                    by_hand=payload.get("by_hand") is True)
+                    by_hand=payload.get("by_hand") is True, person_here=person_here)
         except BaseException:
             chat_service.release_session(sid)
             store.fail_dispatch(sid, generation)
@@ -253,9 +287,10 @@ def _admit(owner: str, sid: str, bot: dict, payload: dict, context: str, *, dire
 
 
 def _launch(owner: str, sid: str, bot: dict, payload: dict, index: int, generation: str, context: str,
-            *, by_hand: bool = False) -> None:
+            *, by_hand: bool = False, person_here: bool = False) -> None:
     """Start the turn for a message that is saved and recorded. The session claim is held. `by_hand` is a turn a
-    person started from the desktop just now; a queued message drained later is not one."""
+    person started from the desktop just now; a queued message drained later is not one, nor is
+    the person there for it (`person_here`)."""
     from core import chat_references
     from services import bot_goal_runs
     note = _context_note(sid, payload)
@@ -267,8 +302,11 @@ def _launch(owner: str, sid: str, bot: dict, payload: dict, index: int, generati
     chat_live.start(sid, payload["text"], payload.get("attachment_ids") or [], True, context, references,
                     user=owner, turn_id=generation, accepted_index=index, claimed=True,
                     turn_note=note, chunk_filter=chunk_filter, from_phone=payload.get("from_phone") is True,
-                    by_hand=by_hand)
+                    by_hand=by_hand, model_key=payload.get("model_key"), persons_job=store.persons_job(payload),
+                    person_here=person_here)
     _runtime(sid, owner, bot["id"], "started", generation)
+    if bot_goal_runs.hold_over(sid, generation):
+        return   # the goal whose step had waited for a model carries on with this turn
     if payload.get("mode") == "goal":
         from core import session_manager_store
         row = session_manager_store.get_message(sid, index) or {}
@@ -349,11 +387,95 @@ def turn_ended(sid: str, run: dict) -> None:
     schedule_drain(bot_id)
 
 
-def schedule_drain(bot_id: str | None) -> None:
+# -- a message that waits for a model (services/bot_model_holds.py) --------------
+
+def hold_turn(sid: str, run: dict) -> None:
+    """The turn could not start on any model the bot may use. Its message is saved; keep what starts it again."""
+    from services.agent_service import agent_service
+    held, owner = run["_model_hold"], run.get("_owner")
+    bot = agent_service.get(run.get("_agent_id"))
+    if bot is None:
+        return
+    payload = store.payload_of(sid, run["turnId"])
+    if payload is None:   # a turn that did not come through this door: its words and files are in the saved message
+        row = sstore.get_message(sid, held["index"]) or {}
+        payload = {"send_id": f"held-{run['turnId']}", "text": row.get("content") or run["prompt"], "citations": [],
+                   "attachment_ids": [a["id"] for a in row.get("attachments") or []], "references": [], "mode": None}
+    row = sstore.get_message(sid, held["index"]) or {}
+    bot_model_holds.hold(bot, "chat", held["states"], owner=owner, session_id=sid,
+                         title=" ".join(payload["text"].split())[:120], payload=payload, index=held["index"],
+                         message_id=row.get("bot_message_id"))
+
+
+def resume_held(row: dict) -> bool:
+    """Start the message that was waiting for a model. False when the bot has no free slot just now."""
+    from services.agent_service import agent_service
+    sid, owner, payload = row["session_id"], row["owner"], row["payload"]
+    bot = agent_service.get(row["bot_id"])
+    if bot is None or sstore.get_message(sid, row["index"]) is None:
+        return True   # the conversation is gone, and so is the job
+    with _ADMISSION:
+        if sid in _HOLDS or chat_live.is_processing(sid) or \
+                len(running_threads(bot["id"], sid)) >= int(bot.get("thread_limit") or 3):
+            return False
+        try:
+            chat_service.claim_session(sid)
+        except HTTPException:
+            return False
+        try:
+            from core import chat_references
+            references = payload.get("references") or []
+            context = chat_references.resolve(sid, references, True, owner) if references else ""
+            _launch(owner, sid, bot, payload, row["index"], uuid.uuid4().hex, context + _phase6_context(bot["id"], sid, payload))
+        except BaseException:
+            chat_service.release_session(sid)
+            raise
+    return True
+
+
+def held_cancelled(row: dict) -> None:
+    """The person gave the waiting message up: it stays in the chat, and whatever was queued behind it goes on."""
+    sid = row["session_id"]
+    try:
+        session_manager.append_message(sid, "assistant", "You cancelled this.", extra={"display_only": True, "kind": "stopped"})
+    except KeyError:
+        return
+    from services import bot_goal_runs, bot_model_turn
+    bot_model_turn.once(sid, None)
+    bot_goal_runs.hold_over(sid, None)
+    _announce(sid, row["owner"], "turn-ended")
+    schedule_drain(row["bot_id"])
+
+
+def freed(sid: str) -> None:
+    """The claim on a conversation is over. When it was held for something that is no reply of its own (a compaction, an approved
+    step's turn, a change of its model), nothing else starts what was sent meanwhile, here or in a conversation of the same bot
+    that waited for the place. A reply moves the queue on itself, after it has written how it ended (turn_ended)."""
+    run = chat_live._runs.get(sid)
+    if run and not run.get("_settled"):
+        return
+    bot_id = _bot_of(sid)
+    if not bot_id:
+        return
+    if store.waiting_count(sid):
+        from core import safety_controls
+        owner = sstore.get_session_header(sid)[0].get("owner_user")
+        if safety_controls.halted(owner):      # Stop everything ended it: as after a stopped reply, the queue waits for Resume
+            store.pause(sid)
+            _announce(sid, owner, "stopped")
+    # What goes out is the person's own message: it takes the account along, and nothing of the work that just ended here
+    # (whose job that was, what it was allowed).
+    from core import accounts
+    alone = contextvars.Context()
+    alone.run(accounts._current.set, accounts._current.get())
+    schedule_drain(bot_id, alone)
+
+
+def schedule_drain(bot_id: str | None, context: contextvars.Context | None = None) -> None:
     if not bot_id:
         return
     try:
-        _tasks_add(asyncio.get_running_loop().create_task(drain(bot_id)))
+        _tasks_add(asyncio.get_running_loop().create_task(drain(bot_id), context=context))
     except RuntimeError:
         pass  # no event loop (a test calling turn_ended directly): the next drain picks it up
 
@@ -375,7 +497,7 @@ def _eligible_group(bot_id: str) -> list[dict] | None:
         if sid in seen:
             continue
         seen.add(sid)
-        if sid in _HOLDS or sid in running or chat_service.is_busy(sid):
+        if sid in _HOLDS or sid in running or chat_service.is_busy(sid) or bot_model_holds.find(session_id=sid):
             continue
         header = sstore.get_session_header(sid)
         if header is None or (header[0].get("thread") or {}).get("queue_paused"):
@@ -417,6 +539,14 @@ async def _dispatch_group(group: list[dict], *, ignore_hold: bool = False) -> tu
             _announce(sid, owner, "references-changed")
             return False, "references"
     context += _phase6_context(bot_id, sid, payload)
+    from services import bot_spend
+    over = bot_spend.refusal(bot_id, "What is queued here waits until you press Resume.")
+    if over:
+        # Queued before the cap was reached. As when a turn could not start: the queue waits for Resume, with the reason.
+        store.pause(sid)
+        session_manager.append_message(sid, "assistant", over, extra={"display_only": True, "kind": "stopped"})
+        _announce(sid, owner, "spend-cap")
+        return False, "spend"
     with _ADMISSION:
         bot = agent_service.get(bot_id)
         if bot is None:
@@ -433,7 +563,7 @@ async def _dispatch_group(group: list[dict], *, ignore_hold: bool = False) -> tu
         try:
             index, merged = store.dispatch(group, generation)
         except (store.Conflict, KeyError):
-            chat_service.release_session(sid)
+            chat_service.release_session(sid, moves_on=False)     # drain() looks again itself
             return False, "changed"
         try:
             _launch(owner, sid, bot, merged, index, generation, context)
@@ -508,18 +638,23 @@ def queue_cancel(owner: str, sid: str, qid: str) -> dict:
 
 
 def queue_edit(owner: str, sid: str, qid: str) -> dict:
-    """Take a queued message back into the draft: removed from the queue, payload returned."""
+    """Take a queued message back into the draft: removed from the queue, payload returned, its files with their names. Whose words
+    they were is kept."""
     require(owner, sid)
     try:
-        item = store.change(owner, sid, qid, "cancelled")
+        item = store.take_back(owner, sid, qid)
     except KeyError:
         raise HTTPException(404, "queued message not found")
     _announce(sid, owner, "edited", qid)
-    return {"queue_id": qid, "draft": _queue_item({**item, "state": "cancelled"}), **queue_view(owner, sid)}
+    draft = _queue_item({**item, "state": "cancelled"})
+    from core import attachments
+    draft["attachments"] = [{"id": found, "filename": (attachments.staged_file_info(found) or ("", ""))[1]} for found in draft["attachment_ids"]]
+    return {"queue_id": qid, "draft": draft, **queue_view(owner, sid)}
 
 
 async def queue_resume(owner: str, sid: str) -> dict:
     _session, bot = require(owner, sid)
+    _within_budget(bot["id"])
     recover(sid)
     moved = store.resume(owner, sid)
     _announce(sid, owner, "resumed")
@@ -533,6 +668,7 @@ async def queue_steer(owner: str, sid: str, qid: str, body: dict) -> dict:
     is the supported fallback: interrupt the named turn, wait for it to clean
     up, then start the steering text with the conversation as it stands."""
     _session, bot = require(owner, sid)
+    _within_budget(bot["id"])       # before the running reply is interrupted for it
     queue = store.queue(owner, sid)
     if body.get("queue_revision") != queue["revision"]:
         raise HTTPException(409, "The queue changed. Reload and try again.")
@@ -578,7 +714,7 @@ def interrupt(owner: str, sid: str, turn_id: str) -> dict:
 # -- reading ---------------------------------------------------------------------
 
 _HIDDEN_KEYS = ("tool_rounds", "sent", "image_attachment_ids")
-_TYPED_ROWS = ("handoff", "fd_card", "bot_created", "bot_team_draft")
+_TYPED_ROWS = ("handoff", "fd_card", "bot_created", "bot_team_draft", "bot_changes", "connector_grant", "setting_change")
 
 
 def _with_media_fields(items: list) -> list:
@@ -599,7 +735,7 @@ def _with_media_fields(items: list) -> list:
 
 
 def client_message(row: dict, owner: str, versions: dict | None = None) -> dict:
-    message = {key: value for key, value in row.items() if key not in _HIDDEN_KEYS}
+    message = {key: value for key, value in app_results.shown(quiet_steps.shown_message(row)).items() if key not in _HIDDEN_KEYS}
     # Rows other services post with a `type` (a handoff, a front-desk card, a bot made from the chat) draw as that kind.
     if not message.get("kind") and row.get("type") in _TYPED_ROWS:
         message["kind"] = row["type"]
@@ -627,7 +763,7 @@ def messages(owner: str, sid: str, limit: int = PAGE_DEFAULT, before: str | None
     """A page of the active branch, oldest first, with cursors. `around` centres
     on a message of the active branch; a message of another version is a 409
     that names the leaf to select first."""
-    session, _bot = require(owner, sid)
+    session, bot = require(owner, sid)
     recover(sid)
     session = tree.ensure(sid)
     limit = max(1, min(int(limit), PAGE_MAX))
@@ -657,7 +793,11 @@ def messages(owner: str, sid: str, limit: int = PAGE_DEFAULT, before: str | None
         start = max(0, end - limit)
     versions = tree.versions(session, path)
     thread = session["thread"]
-    return {"messages": [client_message(row, owner, versions) for row in path[start:end]],
+    rows = [client_message(row, owner, versions) for row in path[start:end]]
+    from services import bot_model_choice
+    if not bot_model_choice.on(bot):   # off shows no model line, on older replies too
+        rows = [{k: v for k, v in row.items() if k != "model_pick"} for row in rows]
+    return {"messages": rows,
             "has_before": start > 0, "has_after": end < len(ids), "first_id": ids[start] if ids[start:end] else None,
             "last_id": ids[end - 1] if ids[start:end] else None, "total": len(ids),
             "active_leaf_id": thread["active_leaf_id"], "branch_revision": thread["branch_revision"],
@@ -683,16 +823,32 @@ def state(owner: str, sid: str) -> dict:
             "queue": {"items": [_queue_item(i) for i in queue["items"]], "revision": queue["revision"],
                       "paused": queue["paused"], "consumed_queue_ids": queue["consumed_queue_ids"]},
             "goal": bot_goal_runs.current(sid),
+            **_model_choice_view(bot, session),
             "model": ({"label": " ".join(filter(None, [endpoint.get("name"), (endpoint.get("model") if override in (None, "") else override)])),
                        "endpoint_id": endpoint["id"], "name": endpoint.get("name"), "kind": endpoint["kind"],
                        "model": (endpoint.get("model") if override in (None, "") else override) or None,
+                       # The conversation's own choice (None: the connection's default), so a client changing only the
+                       # effort can send it back unchanged (the prompt bar's model button, 2026-12-16).
+                       "override": override if override not in (None, "") else None,
                        "effort": session.get("model_effort")} if endpoint else None),
             "capabilities": {"queue": True, "steer": "interrupt", "edit": True, "regenerate": True,
-                             "images": bool(endpoint and (endpoint["kind"] not in ("local", "api") or endpoint.get("supports_images"))),
+                             "images": chat_service.takes_pictures(sid),
                              "compact": True, "thread_limit": int(bot.get("thread_limit") or 3),
                              "steer_hint": "This stops the current reply, then sends your message."},
             "pinned_message_id": thread.get("pinned_message_id"),
             "last_read_message_id": thread.get("last_read_message_id")}
+
+
+def _model_choice_view(bot: dict, session: dict) -> dict:
+    """For a bot that picks its model: what the prompt bar and the waiting card show. Nothing while that is off."""
+    from services import bot_model_choice, bot_model_turn
+    hold = bot_model_holds.view(bot_model_holds.find(session_id=session["id"]))
+    if not bot_model_choice.on(bot):
+        return {"model_hold": hold} if hold else {}
+    # `pinned` is true or None and the key is on its own: the iPhone builds 45 to 47 read `pinned` as yes or no, and a text
+    # there keeps the whole conversation from opening.
+    key = bot_model_turn.picked_by_person(session, bot)
+    return {"model_hold": hold, "model_choice": {**bot_model_choice.label_for(bot), "pinned": True if key else None, "pinned_key": key}}
 
 
 def _context_view(session: dict, endpoint: dict | None = None) -> dict:
@@ -745,10 +901,13 @@ async def edit_message(owner: str, sid: str, message_id: str, body: dict) -> dic
     if row.get("role") != "user" or message_id not in {m["bot_message_id"] for m in tree.ancestry(session)}:
         raise HTTPException(409, "Only a question in the selected version can be edited")
     _check_send(sid, payload)
+    from core import full_autonomy, own_words
+    if row.get(full_autonomy.BY_PERSON) is not True and own_words.still_in(payload["text"], row.get("content"), any_word=True):
+        payload["machine_text"] = True      # words are left of a text that was not theirs; also while the feature is off, as in _admit
     context = await _context(owner, sid, payload["references"])
     await _quiet(sid)
     return _admit(owner, sid, bot, payload, context, direct_only=True, claimed=True, parent=row.get("parent_id"),
-                  expected_revision=body.get("expected_revision"), shown=shown)
+                  expected_revision=body.get("expected_revision"), shown=shown, person_here=_sent_now(body))
 
 
 async def regenerate(owner: str, sid: str, body: dict) -> dict:
@@ -770,12 +929,20 @@ async def regenerate(owner: str, sid: str, body: dict) -> dict:
                "attachment_ids": [a["id"] for a in question.get("attachments") or []],
                "reply_to_id": question.get("reply_to_id"), "citations": question.get("citations") or [],
                "references": [], "mode": None, "regenerate_of": path[-1]["bot_message_id"],
-               **({"by_hand": True} if body.get("by_hand") is True else {})}
-    chat_service.validate_image_attachments(sid, payload["attachment_ids"])
+               **({"by_hand": True} if body.get("by_hand") is True else {}),
+               **({"persons_job": True} if body.get("by_hand") is True or body.get("by_phone") is True else {})}
+    chat_service.validate_image_attachments(sid, payload["attachment_ids"], body.get("model_key"))
     await _quiet(sid)
+    if body.get("model_key"):   # "Run again with…": this answer only, and only a model on the bot's list
+        from services import bot_model_choice
+        if not bot_model_choice.on(bot) or not any(bot_model_choice.key(e) == body["model_key"]
+                                                   for e in bot_model_choice.allowed(bot)):
+            chat_service.release_session(sid)
+            raise HTTPException(409, f"That model is not on {bot['name']}'s list.")
+        payload["model_key"] = body["model_key"]   # goes with this message's turn, also when it waits (hold_turn)
     return _admit(owner, sid, bot, payload, "", direct_only=True, claimed=True,
                   existing_message_id=question["bot_message_id"], expected_revision=body.get("expected_revision"),
-                  shown=shown)
+                  shown=shown, person_here=_sent_now(body))
 
 
 async def select_branch(owner: str, sid: str, body: dict) -> dict:
@@ -881,7 +1048,8 @@ def export(owner: str, sid: str, fmt: str = "markdown") -> dict:
         rows.append({"id": row["bot_message_id"], "parent_id": row.get("parent_id"), "role": row["role"],
                      "ts": row.get("ts"), "status": row.get("status"),
                      "content": logs.scrub_credentials(row.get("content") or ""),
-                     "attachments": [a.get("filename") for a in row.get("attachments") or []]})
+                     "attachments": [a.get("filename") for a in row.get("attachments") or []],
+                     **({"apps": [logs.scrub_credentials(line) for line in app_results.words(row)]} if row.get("app_results") else {})})
     if fmt == "json":
         return {"format": "json", "bot": bot["name"], "title": session.get("title"), "messages": rows}
     lines = [f"# {session.get('title') or 'Conversation'}", ""]
@@ -891,6 +1059,8 @@ def export(owner: str, sid: str, fmt: str = "markdown") -> dict:
         lines += [f"**{who}** {when}".strip(), "", row["content"] or "(no text)", ""]
         if row["attachments"]:
             lines += ["Attachments: " + ", ".join(row["attachments"]), ""]
+        if row.get("apps"):
+            lines += ["Apps: " + "; ".join(row["apps"]), ""]
     return {"format": "markdown", "bot": bot["name"], "title": session.get("title"), "text": "\n".join(lines)}
 
 

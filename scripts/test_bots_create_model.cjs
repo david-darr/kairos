@@ -43,10 +43,10 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
     assert.deepEqual([...M.EXTRAS], A.EXTRAS);
     assert.deepEqual([...M.TEXTURES], A.TEXTURES);
     assert.deepEqual(M.look('d99a92', 'tall', 'spectacles'), { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'pill', glasses: 'round', extra: 'none', texture: 'flat' });
-    assert.deepEqual(M.look('d99a92', 'tall', 'none', { eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'grain' }),
-      { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'grain' });
-    assert.deepEqual(M.lookOf({ color: '#B5C7A5', shape: 'dome', eyes: 'bogus', glasses: 'half', extra: 'x', texture: 'engraved' }),
-      { version: 4, character: 'ajar', shape: 'dome', color: '#B5C7A5', eyes: 'pill', glasses: 'half', extra: 'none', texture: 'engraved' });
+    assert.deepEqual(M.look('d99a92', 'tall', 'none', { eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'paper' }),
+      { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'paper' });
+    assert.deepEqual(M.lookOf({ color: '#B5C7A5', shape: 'dome', eyes: 'bogus', glasses: 'half', extra: 'x', texture: 'retro' }),
+      { version: 4, character: 'ajar', shape: 'dome', color: '#B5C7A5', eyes: 'pill', glasses: 'half', extra: 'none', texture: 'retro' });
   });
 
   await check('validation names the first problem for each rule', () => {

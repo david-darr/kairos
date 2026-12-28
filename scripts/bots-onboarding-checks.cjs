@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, capture }) => {
   const q = JSON.stringify, originalSize = win.getContentSize();
-  const restore = await isolateBotsCheck({ js, demoState }, { botsChat: undefined,
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsChat: undefined,
     botsOnboarding: { welcome_seen: false, tour: { done: true, step: 0, variant: 'simple' }, hints_seen: [], notices: {}, log: [] } });
   const call = (path, method = 'GET', body) => js(`fetch(${q(path)},{method:${q(method)},headers:{'Content-Type':'application/json'},body:${body ? q(JSON.stringify(body)) : 'undefined'}}).then(r=>r.json())`);
   const clickText = (selector, text) => js(`(()=>{const n=[...document.querySelectorAll(${q(selector)})].find(n=>n.textContent.trim()===${q(text)});if(!n)throw new Error('Missing '+${q(text)});n.click();return true;})()`);

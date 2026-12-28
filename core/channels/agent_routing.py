@@ -51,9 +51,10 @@ def _owner_is_admin() -> bool:
 
 
 async def direct(agent: dict, rest: str, channel_key: str, channel_label: str,
-                 attachment_ids: Optional[list[str]] = None) -> str:
+                 attachment_ids: Optional[list[str]] = None, *, theirs: bool = False) -> str:
     """What the agent says back. "job: ..." becomes a Ready card for it;
-    anything else is a turn in the agent's own chat for this channel."""
+    anything else is a turn in the agent's own chat for this channel. `theirs`: the channel knows that its owner wrote this
+    themselves, alone with Kairos; then Kip does it without asking, as when they type it in Kairos (services/kip_full_access.py)."""
     job = _JOB.match(rest)
     if job:
         return _queue_job(agent, job.group(1).strip())
@@ -74,7 +75,8 @@ async def direct(agent: dict, rest: str, channel_key: str, channel_label: str,
     # addressed mention release a held member, and Monocode's pause applies
     # to habits, never to the conversation. A cap that silenced a chat would
     # also leave an agent mute mid-sentence.
-    return await chat_service.send_message(session_id, rest, attachment_ids or [], is_admin=_owner_is_admin())
+    return await chat_service.send_message(session_id, rest, attachment_ids or [], is_admin=_owner_is_admin(),
+                                           **({"owners_word": True} if theirs else {}))
 
 
 def _queue_job(agent: dict, text: str) -> str:
@@ -127,4 +129,4 @@ def answer_reply(notification_text: str, reply: str) -> Optional[str]:
             return f"{agent['name']}: {agent_service.review(target['id'], reply)}."
         return f"{agent['name']}: {agent_service.answer_item(target['id'], 'reply', reply)}."
     except (KeyError, ValueError) as e:
-        return f"Couldn't do that: {e}."
+        return f"Couldn't do that: {str(e).rstrip('.')}."

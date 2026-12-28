@@ -48,9 +48,11 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     };
     requestAnimationFrame(tick); })`);
   const startWrites = writes.length;
+  // The picker's list of makes comes from the real routes, in a helper that starts on the first request (makes-app-checks.cjs).
+  assert.equal(await js("fetch('/api/makes?chat=s2').then(r => r.status)"), 200, 'the makes helper answers');
   win.setContentSize(1920, 1080);
   await navigate('chat', { sessionId: 's1' }); await reset();
-  await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()"); await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+  await js("(async () => { const card = document.querySelector(':is(.artifact-card, .mr-doc-preview)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()"); await waitFor(`!!document.querySelector('${active} .artifact-document')`);
   await js(`window.retainedArtifact = document.querySelector('${active} .artifact-document'); document.querySelector('${active} .artifact-preview').scrollTop = 180`);
   await js("import('/static/js/views/chat.js').then(m => m.openSessionById('s2'))");
   assert.equal(await count(), 1);
@@ -101,7 +103,12 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   const restarted = await settledWidth();
   assert.ok(Math.abs(restarted - width) < 2, `Restart restores the chat width: ${restarted} vs ${width}`);
   assert.equal(await js(`document.querySelector('${active} [aria-label="Note for the chat"]').value`), 'Please revise the plan.');
-  assert.equal(reads.slice(readStart).filter(read => read.path === '/api/chat/artifacts/content' && read.query.url.endsWith('weekly-plan.md')).length, 0);
+  // The tab not on show has loaded nothing. A document in the chat itself draws its first page (mediaReply.js), one read each.
+  const hidden = await js(`[...document.querySelectorAll('.chat-layout .artifact-tab-panel[hidden]')].map(n => n.querySelectorAll('.artifact-document').length)`);
+  assert.deepEqual(hidden, [0], 'only the selected tab has a renderer after a restart');
+  const drawn = await js("document.querySelectorAll('#chat-messages .mr-doc[data-viewer-name=\"weekly-plan.md\"]').length");
+  const read = reads.slice(readStart).filter(read => read.path === '/api/chat/artifacts/content' && read.query.url.endsWith('weekly-plan.md')).length;
+  assert.ok(read <= drawn, `the hidden tab read its document: ${read} reads, ${drawn} on show in the chat`);
   await send();
   await waitFor(`document.querySelector('${active} .artifact-foreign-actions [role="status"]')?.textContent === 'Done'`);
   const sent = JSON.parse(writes.slice(startWrites).find(write => write.path === '/api/chat/live').body);
@@ -151,9 +158,13 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   }
   // Background opens preserve the selected document.
   await closeTab(1);
-  await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))");
+  await js("document.querySelector(':is(.artifact-card, .mr-doc-preview)').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))");
   assert.equal(await count(), 2);
   assert.equal(await js(`document.querySelector('${active} h2').textContent`), 'project-brief.md', 'Control-click keeps the selected tab');
+  await closeTab(1);
+  await js("document.querySelector(':is(.artifact-card, .mr-doc-preview)').dispatchEvent(new MouseEvent('auxclick', {button:1, bubbles:true, cancelable:true}))");
+  assert.equal(await count(), 2, 'a middle click opens it beside the chat too');
+  assert.equal(await js(`document.querySelector('${active} h2').textContent`), 'project-brief.md', 'and keeps the selected tab');
   // Replacing the visible pane only parks documents; the header restores it.
   await closeTab(1);
   await click('.chat-files-toggle'); await waitFor("!!document.querySelector('.chat-file-row')");
@@ -177,8 +188,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   await click('.chat-documents-toggle'); assert.equal(await count(), 2);
   win.setContentSize(1920, 1080); await delay(200);
   const stale = '/generated-files/012345abcdef_deleted.md'; demoState.staleArtifacts = [stale];
-  await js(`(() => { const saved = JSON.parse(localStorage.getItem('jarvis:artifact-pane')); saved.tabs.push({sessionId:'s1', url:${JSON.stringify(stale)}, name:'deleted.md'}); const foreign = saved.tabs.find(t => t.sessionId === 's1' && t.url !== ${JSON.stringify(stale)}); foreign.comments = [{kind:'artifact_comment', url: foreign.url, comment:'Queued before restart', label: foreign.name, picks:['text:line=1']}]; foreign.queued = true; localStorage.setItem('jarvis:artifact-pane', JSON.stringify(saved)); })()`);
-  await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')"); await navigate('chat', {sessionId:'s2'});
+  await js(`(() => { const saved = JSON.parse(localStorage.getItem('jarvis:artifact-pane:Alex')); saved.tabs.push({sessionId:'s1', url:${JSON.stringify(stale)}, name:'deleted.md'}); const foreign = saved.tabs.find(t => t.sessionId === 's1' && t.url !== ${JSON.stringify(stale)}); foreign.comments = [{kind:'artifact_comment', url: foreign.url, comment:'Queued before restart', label: foreign.name, picks:['text:line=1']}]; foreign.queued = true; localStorage.setItem('jarvis:artifact-pane:Alex', JSON.stringify(saved)); })()`);
+  await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')").catch(async error => { throw new Error(error.message + ' ' + await js("JSON.stringify({ path: location.pathname, view: document.documentElement.dataset.view, cards: [...document.querySelectorAll('.nc-cards .nc-card')].map(n => n.dataset.card + (n.querySelector('.skeleton') ? ' (loading)' : '')), dialogs: [...document.querySelectorAll('[role=dialog]')].filter(n => n.getClientRects().length).map(n => n.className) })")); }); await navigate('chat', {sessionId:'s2'});
   assert.equal(await count(), 2);
   // A send queued before a restart comes back as a draft and never fires on its own.
   const queuedWrites = writes.length;

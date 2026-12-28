@@ -68,6 +68,8 @@ const check = (name, fn) => { fn(); passed.push(name); };
       ['Ran', 'Ran a command', 'Edited', 'Wrote', 'Read', 'Read a file']);
     assert.deepEqual([verb('Grep', 'read', 'TODO'), verb('Glob', 'read', '*.md'), verb('LS', 'read', 'src'), verb('WebSearch', 'search', 'q'), verb('WebSearch', 'search', ''), verb('WebFetch', 'web', '')],
       ['Searched files for', 'Looked for', 'Listed', 'Searched for', 'Searched the web', 'Fetched a page']);
+    assert.deepEqual([verb('grep_search', 'read', 'TODO'), verb('find_by_name', 'read', '*.md'), verb('write_to_file', 'edit', 'x.py'), verb('view_file', 'read', 'a.md')],
+      ['Searched files for', 'Looked for', 'Wrote', 'Read'], "Antigravity's own tools");
     assert.deepEqual([verb('Skill', 'skills', 'docx'), verb('browser_open', 'browser', ''), verb('Task', 'agent', ''), verb('mcp__x__make_chart', 'other', ''), verb('', 'other', '')],
       ['Used a skill', 'Used the browser', 'Worked with an agent', 'Used make chart', 'Used a tool']);
     assert.deepEqual([verb('Bash', 'terminal', 'npm test', true), verb('Edit', 'edit', '', true), verb('Skill', 'skills', '', true)], ['Running', 'Editing a file', 'Using a skill']);

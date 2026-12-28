@@ -84,7 +84,7 @@ class GroupCalls(unittest.IsolatedAsyncioTestCase):
     async def test_the_named_member_answers_and_later_turns_stay_with_the_last_speaker(self):
         call = self.start()
         events = await self.say(call, f"{self.bo['name']}, what do you think?")
-        self.assertEqual(events[0], {'type': 'speaker', 'id': self.bo['id'], 'name': self.bo['name']}, 'the speaker comes first')
+        self.assertEqual({k: v for k, v in events[0].items() if k != 'generation'}, {'type': 'speaker', 'id': self.bo['id'], 'name': self.bo['name']}, 'the speaker comes first')
         self.assertEqual(call['messages'][-1]['speaker'], self.bo['id'])
         events = await self.say(call, 'And the timeline?')
         self.assertEqual(events[0]['id'], self.bo['id'], 'nobody named: the last speaker keeps the floor')

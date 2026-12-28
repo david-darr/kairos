@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/bot-chat", tags=["bot-chat"])
 
 def _by_hand(request: Request) -> dict:
     """A send from the desktop marks a turn a person started there (core/mobile_activity.py _quiet_reply)."""
-    return {} if phone_device(request) is not None else {"by_hand": True}
+    return {"by_phone": True} if phone_device(request) is not None else {"by_hand": True}
 
 
 class Body(BaseModel):
@@ -38,6 +38,9 @@ class SendBody(Body):
     # Phase 6: the data result the person has open ({cardId, draftSql}) and up to five app parts they pointed at.
     data_context: dict | None = None
     pointed: list[dict] = Field(default_factory=list, max_length=5)
+    # True from the button of a suggested reply, False from the prompt box, left out by an app that does not say
+    # (core/full_autonomy.py suggested).
+    pressed: bool | None = None
 
 
 class EditBody(Body):
@@ -55,6 +58,7 @@ class RegenerateBody(Body):
     send_id: str = Field(min_length=8, max_length=80)
     expected_leaf_id: str | None = Field(default=None, max_length=80)
     expected_revision: int = Field(ge=0)
+    model_key: str | None = Field(default=None, max_length=400)   # "Run again with…": a model on the bot's list
 
 
 class BranchBody(Body):

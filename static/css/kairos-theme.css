@@ -28,7 +28,7 @@
   --k-ink-faint:   #7A6553;  /* meta, timestamps */
   --k-gold:        #B8893B;  /* the point, hairlines, icons; never text */
   --k-gold-hi:     #D9B260;  /* gilded highlight */
-  --k-gold-text:   #83601F;  /* gold when it must be text, a link or focus */
+  --k-gold-text:   #83601F;  /* gold when it must be text, a link or focus; Night has its own (below) */
   --k-rose:        #D99A92;  /* illustration and states; never text */
   --k-powder:      #B9D2E3;  /* illustration and info; never text */
   --k-danger:      #A8432F;
@@ -45,13 +45,17 @@
      sidebar rows about 8 px, tiles about 11, cards about 18, the page's container about 32. Soft, even corners, never a
      capsule on a button. redesign.css's corner roles (--rd-r-*, --rd-radius-*) point here, so every part that uses a
      role follows; a part with its own number does not. */
-  --k-r-control: 10px;  /* buttons, fields, chips, rows, menu items, the open tab's corners */
-  --k-r-tile:    12px;  /* icon tiles, small cards, thumbnails */
-  --k-r-field:   12px;  /* text fields and the search box */
-  --k-r-card:    16px;  /* cards */
-  --k-r-group:   18px;  /* grouped lists */
-  --k-r-panel:   22px;  /* panels, sheets, popovers */
-  --k-r-frame:   24px;  /* the page's container under the window's top bar */
+  /* 2.4.0 (Codex's Neutral design notes, David 2026-12-15 "same rounded corners"): one 12 px corner for cards, fields,
+     buttons, tabs and sheets. The roles stay so a part keeps saying what it is. Circles stay with characters, usage rings
+     and the playhead. */
+  --k-r:         12px;
+  --k-r-control: var(--k-r);  /* buttons, fields, chips, rows, menu items, the open tab's corners */
+  --k-r-tile:    var(--k-r);  /* icon tiles, small cards, thumbnails */
+  --k-r-field:   var(--k-r);  /* text fields and the search box */
+  --k-r-card:    var(--k-r);  /* cards */
+  --k-r-group:   var(--k-r);  /* grouped lists */
+  --k-r-panel:   var(--k-r);  /* panels, sheets, popovers */
+  --k-r-frame:   var(--k-r);  /* the page's container under the window's top bar */
 }
 
 /* The mascot's body colours (Kairos Mascot build spec, 2026-10-22): the six
@@ -60,6 +64,21 @@
    village, these are illustration colours and stay fixed across Appearance;
    Kairos's own body is ink and follows the theme (css/mascot.css). */
 :root {
+  --m-art-0: #282431;
+  --m-art-1: #fff;
+  --m-art-2: #965246;
+  --m-art-3: #a35447;
+  --m-art-4: #8274aa;
+  --m-art-5: #e6ae48;
+  --m-art-6: #b85254;
+  --m-art-7: #a84f53;
+  --m-art-8: #628276;
+  --m-art-9: #efbd60;
+  --m-art-10: #513c30;
+  --m-art-11: #cd6856;
+  --m-art-12: #e6e4df;
+  --m-art-13: #292929;
+  --m-art-14: #201e30;
   --m-body-d9b260: #D9B260;  /* gold */
   --m-body-b9d2e3: #B9D2E3;  /* powder */
   --m-body-e8c39e: #E8C39E;  /* sand */
@@ -302,6 +321,7 @@
   --sidebar-accent: var(--k-night-gold);
   --accent: var(--k-night-gold);
   --accent-rgb: 226, 177, 84;
+  --on-accent: var(--k-on-gold);  /* text on an accent fill (2.4.0) */
   --text: var(--k-night-ink);
   --text-dim: var(--k-night-ink-dim);
   --text-faint: var(--k-night-ink-faint);
@@ -318,6 +338,8 @@
   --hairline-soft: var(--k-night-hairline-soft);
   --wash-rgb: 27, 22, 18;
   --point: var(--k-night-gold);
+  /* Gold as text (F110): Parchment's #83601F is 2.7:1 on Night's cards. The approved Night boards write it in #EDC274. */
+  --k-gold-text: var(--k-night-gold-hi);
 }
 
 /* The app marks (2026-11-17; static/js/appMarks.js, css/app-marks.css): Forge's gold Hex with its flame and
@@ -360,4 +382,83 @@
 :root {
   --rd-page-head-top: 44px;
   --rd-page-title-size: 44px;
+}
+
+/* -- The drawn screens' own values (2.4.0 boards) ----------------------------------------------------------------
+   Parchment and Night as drawn. Each screen's stylesheet falls back to the app's tokens for any other colour theme. */
+:root {
+  --k-shadow-loupe: 0 6px 20px rgba(0, 0, 0, .18);
+  --k-shadow-page: 0 6px 24px rgba(0, 0, 0, .18);   /* a page of paper on a card */
+  --ds-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 40px rgba(0, 0, 0, .5);
+}
+
+/* Shared know-how (know-how.css): any look from its own tokens, then Parchment and Night as drawn. */
+:root {
+  --kh-card: var(--surface-2);
+  --kh-field: var(--bg-panel-solid);
+  --kh-pop: var(--bg-panel-solid);
+  --kh-line: rgba(var(--ink-rgb), .10);
+  --kh-edge: rgba(var(--ink-rgb), .20);
+  --kh-pick: rgba(var(--ink-rgb), .12);
+  --kh-row-on: rgba(var(--ink-rgb), .06);
+  --kh-faint: var(--text-faint);
+  --kh-card-faint: var(--text-dim);
+  --kh-row-on-text: var(--text);
+  --kh-good: var(--success);
+  --kh-gold-text: var(--k-gold-text);
+  --kh-gold-wash: color-mix(in srgb, var(--point) 16%, transparent);
+  --kh-gold-edge: var(--point);
+  --kh-mark-eye: var(--bg);
+  --kh-on-gold: var(--k-on-gold);
+  --kh-shadow: 0 1px 2px rgba(var(--shade-rgb), .16), 0 14px 40px rgba(var(--shade-rgb), .3);
+}
+:root:not([data-appearance]), :root[data-appearance="default"], :root[data-appearance="night"] { --kh-on-gold: #2A1F14; }
+:root:not([data-appearance]), :root[data-appearance="default"] {
+  --kh-faint: #7A6553;
+  --kh-card-faint: #6B5646;
+  --kh-row-on-text: #54422F;
+  --kh-good: #4F6E4A;
+  --kh-gold-text: #83601F;
+  --kh-gold-wash: rgba(184, 137, 59, .16);
+  --kh-gold-edge: #B8893B;
+  --kh-mark-eye: #F3EADB;
+  --kh-shadow: 0 1px 2px rgba(58, 42, 32, .12), 0 14px 40px rgba(58, 42, 32, .22);
+}
+:root[data-appearance="night"] {
+  --kh-card: #16120F;
+  --kh-pop: #332A23;
+  --kh-edge: rgba(242, 232, 216, .18);
+  --kh-row-on: rgba(242, 232, 216, .07);
+  --kh-faint: #A8998A;
+  --kh-card-faint: #A8998A;
+  --kh-row-on-text: #C9BBA8;
+  --kh-good: #8FBF8A;
+  --kh-gold-text: #EDC274;
+  --kh-gold-wash: rgba(226, 177, 84, .12);
+  --kh-gold-edge: rgba(226, 177, 84, .55);
+  --kh-mark-eye: #2A1F14;
+  --kh-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 40px rgba(0, 0, 0, .5);
+}
+
+/* Restart to update and the other undrawn screens (drawn-states.css) */
+:root:not([data-appearance]), :root[data-appearance="default"] {
+  --ds-card: #EDE2D0; --ds-raised: #FBF6EE; --ds-page: #F3EADB; --ds-ink: #3A2A20; --ds-dim: #6B5646; --ds-note: #6B5646;
+  --ds-gold: #B8893B; --ds-on-gold: #2A1F14; --ds-gold-ink: #83601F; --ds-gold-tint: rgba(184, 137, 59, .16); --ds-gold-line: #B8893B;
+  --ds-good: #48663F; --ds-bad: #A8432F; --ds-bad-tint: rgba(168, 67, 47, .10);
+}
+:root[data-appearance="night"] {
+  --ds-card: #16120F; --ds-raised: #2A221C; --ds-page: #1B1612; --ds-ink: #F2E8D8; --ds-dim: #C9BBA8; --ds-note: #A8998A;
+  --ds-gold: #E2B154; --ds-on-gold: #2A1F14; --ds-gold-ink: #EDC274; --ds-gold-tint: rgba(226, 177, 84, .12); --ds-gold-line: rgba(226, 177, 84, .55);
+  --ds-good: #8FBF8A; --ds-bad: #E8836E; --ds-bad-tint: rgba(232, 131, 110, .12);
+}
+
+/* A bot's shared skill (bots-skill-share.css) */
+:root:not([data-appearance]), :root[data-appearance="default"] {
+  --bss-card: #EDE2D0; --bss-well: #F3EADB; --bss-ink: #3A2A20; --bss-dim: #6B5646; --bss-faint: #7A6553;
+  --bss-gold: #B8893B; --bss-gold-text: #83601F; --bss-on-gold: #2A1F14; --bss-gold-wash: rgba(184, 137, 59, .16); --bss-gold-edge: #B8893B; --bss-good: #48663F; --bss-bad: #A8432F;
+}
+:root[data-appearance="night"] {
+  --bss-card: #16120F; --bss-well: #1B1612; --bss-ink: #F2E8D8; --bss-dim: #C9BBA8; --bss-faint: #A8998A;
+  --bss-line: rgba(242, 232, 216, .12); --bss-edge: rgba(242, 232, 216, .18); --bss-hover: rgba(242, 232, 216, .07);
+  --bss-gold: #E2B154; --bss-gold-text: #EDC274; --bss-on-gold: #2A1F14; --bss-gold-wash: rgba(226, 177, 84, .12); --bss-gold-edge: rgba(226, 177, 84, .55); --bss-good: #8FBF8A; --bss-bad: #E8836E;
 }

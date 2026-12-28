@@ -19,6 +19,7 @@ import { normalizeBotsTarget } from '../botsNavigation.js';
 import { GlassSwitch } from '../botsPageParts.js';
 import { rememberFace } from '../botsFaceZoom.js';
 import { openNewBot, openArchived } from '../botsPanelHost.js';
+import { botsRedesignReady } from '../botsRedesign.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
 const PAGE_CSS = '/static/css/bots-page.css';
@@ -91,7 +92,12 @@ function teamRow(team, at, arrive) {
   return node;
 }
 
+// Loaded once and kept: an import of a file that is already here still lets a frame pass, and that frame was an empty page.
+let briefing = null;
+const loadBriefing = async () => (briefing = await import('../botsBriefing.js'));
 export async function render(container) {
+  // 2.4.0 (host feature bots_redesign): Bots home is the briefing drawn in Designs/Bots (botsBriefing.js); a phone gets it in one column.
+  if (await botsRedesignReady()) return (briefing || await loadBriefing()).renderBriefing(container);
   await Promise.all([loadBotsCss(SHELL_CSS), loadBotsCss(PAGE_CSS)]);
   applyBotsInterface();
   container.classList.add('bots-home-view');

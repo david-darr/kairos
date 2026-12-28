@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,7 +22,7 @@ os.environ["JARVIS_DATA_DIR"] = fixture.name
 from PIL import Image, ImageDraw
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from core import (design_render_bridge as bridge, ffmpeg_tools, tab_api, tool_registry, video_delivery, video_export, video_render,
+from core import (design_render_bridge as bridge, ffmpeg_tools, tab_api, tool_registry, video_audio, video_checks, video_delivery, video_export, video_render,
                   video_store, video_tools)
 from core.middleware import require_user
 from routes import video_routes
@@ -121,6 +122,41 @@ class DeliveryChecks(unittest.TestCase):
         checks = by_id(video_delivery.deliver(silent, seconds=2.0, frames=60, fps=30))
         self.assertEqual(checks["av_length"]["message"], "The file has no sound.")
         self.assertFalse(checks["loudness"]["ok"])
+
+    def test_a_film_with_nothing_to_hear_is_not_a_sound_problem(self):
+        quiet = clip("quiet.mp4", 2.0, extra=["-af", "volume=0"])
+        meant = by_id(video_delivery.deliver(quiet, seconds=2.0, frames=60, fps=30, silent=True))
+        self.assertTrue(meant["loudness"]["ok"] and meant["true_peak"]["ok"] and meant["av_length"]["ok"], meant)
+        self.assertIn("no music, voice or sounds", meant["loudness"]["message"])
+        lost = by_id(video_delivery.deliver(quiet, seconds=2.0, frames=60, fps=30))
+        self.assertFalse(lost["loudness"]["ok"], "a film that should be heard and is not stays a problem")
+        heard = by_id(video_delivery.deliver(clip("heard.mp4", 12.0, loud=False), seconds=12.0, frames=360, fps=30, silent=True))
+        self.assertFalse(heard["loudness"]["ok"], "sound that is there is measured")
+
+    def test_a_short_silent_film_can_be_encoded(self):
+        frame = io.BytesIO()
+        Image.new("RGB", (320, 180), "#123456").save(frame, "JPEG")
+        for value, name in ((b"\0\0", "still"), (b"\0\x20", "heard")):
+            sound = WORK / f"{name}.wav"
+            with wave.open(str(sound), "wb") as w:
+                w.setnchannels(2), w.setsampwidth(2), w.setframerate(48000)
+                w.writeframes(value * 96000)
+            encoder = ffmpeg_tools.Encoder(WORK / f"{name}.mp4", sound)
+            for _ in range(30):
+                encoder.write(frame.getvalue())
+            self.assertAlmostEqual(ffmpeg_tools.probe(encoder.finish())["audio"]["seconds"], 1, delta=.05)
+
+    def test_which_films_have_nothing_to_hear(self):
+        base = {"bpm": 120, "music": {"mood": "calm", "volume": 0}, "beats": [{"id": "a", "kind": "title", "text": "x", "bars": 1}]}
+        clips = lambda **more: [{"kind": "audio", "hidden": False, "clips": [{"audio": "assets/x.wav"}], **more}]
+        self.assertTrue(video_audio.silent(base))
+        self.assertTrue(video_audio.silent({**base, "tracks": clips(hidden=True)}))
+        for more in ({"music": {"mood": "calm", "volume": .3}}, {"tracks": clips()}, {"beats": [{**base["beats"][0], "say": "Hello."}]},
+                     {"beats": [{**base["beats"][0], "sound": {}}]}, {"beats": [{"id": "a", "kind": "world"}]}, {"beats": [{"id": "a", "kind": "story"}]}, {"music": {}}):
+            self.assertFalse(video_audio.silent({**base, **more}), more)
+        off = {"input_i": float("-inf"), "input_tp": float("-inf")}
+        self.assertEqual(video_checks.check(base, "16:9", [], [], off), [])
+        self.assertEqual(len(video_checks.check({**base, "music": {"mood": "calm", "volume": .3}}, "16:9", [], [], off)), 2)
 
     def test_a_wrong_duration_fails_length_and_frame_count(self):
         wrong = clip("wrong-length.mp4", 3.0)
@@ -252,6 +288,29 @@ class PublishGate(unittest.TestCase):
         later = video_delivery.load(good)["checked_at"] + 60
         os.utime(good, (later, later))
         self.assertEqual(video_delivery.publish_block(good), video_delivery.UNCHECKED, "the file changed after its checks")
+
+    def test_bound_reports_certify_the_bytes_and_older_reports_are_bound_on_first_use(self):
+        """2.4.0 Studio F (host feature delivery_digest)."""
+        from core import host_features
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "delivery_digest"):
+            good = clip("gate-bytes.mp4", 2.0)
+            report = video_delivery.deliver(good, seconds=2.0, frames=60, fps=30)
+            self.assertEqual(report["bytes"], good.stat().st_size)
+            self.assertIsNone(video_delivery.publish_block(good))
+            stamp = good.stat().st_mtime
+            with open(good, "r+b") as handle:          # same size, same time, different bytes
+                handle.seek(good.stat().st_size // 2); byte = handle.read(1); handle.seek(-1, 1)
+                handle.write(bytes([byte[0] ^ 0xFF]))
+            os.utime(good, (stamp, stamp))
+            self.assertEqual(video_delivery.publish_block(good, fresh=True), video_delivery.UNCHECKED, "changed bytes, old time")
+        old = clip("gate-legacy.mp4", 2.0)
+        with patch.object(host_features, "_overrides", return_value={"delivery_digest": False}):
+            video_delivery.deliver(old, seconds=2.0, frames=60, fps=30)             # written while the feature was off
+        self.assertNotIn("sha256", video_delivery.load(old))
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "delivery_digest"):
+            self.assertIsNone(video_delivery.publish_block(old))
+            self.assertTrue(video_delivery.load(old)["sha256"], "bound on its first use")
+            self.assertTrue(video_delivery.load(old)["bound_later"])
 
     def test_check_this_file_checks_an_old_render_against_its_timeline(self):
         project = make()                                   # two half-bar beats at 120 bpm: 2 s, 60 frames, one join
@@ -401,6 +460,46 @@ class WorkprintThenMaster(unittest.IsolatedAsyncioTestCase):
                 return False     # the render gave this job up (its encoder failed)
             self.assertTrue(taken)
         self.assertTrue(await bridge.complete_video(packet["id"], json.dumps({"frames": total}).encode()))
+
+    async def test_pictures_that_cannot_be_written_are_a_note(self):
+        """The film is there and checked by then, so the render is ready and says what is missing."""
+        p = make()
+        with patch.object(bridge, "available", return_value=True), patch.object(video_render, "save_pictures", side_effect=OSError(28, "No space left on device")):
+            work = asyncio.create_task(self.worker([]))
+            state = await video_render.render(p["id"], "16:9")
+            await work
+        self.assertEqual(state["status"], "ready", state)
+        self.assertTrue(any("thumbnail" in n for n in state["notes"]), state["notes"])
+        self.assertTrue(state["delivery"], "and it was checked")
+
+    async def test_a_master_that_cannot_take_its_place_leaves_the_last_ones_pictures(self):
+        """The thumbnail and the sheet belong to a format, not to a file: they change only once the new film is there."""
+        p = make()
+        folder = video_store._folder(p["id"]) / "renders"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("thumb-16-9.png", "sheet-16-9.png"):
+            (folder / name).write_bytes(b"of the film before")
+        real = Path.replace
+
+        def refuse(path, target):
+            if str(target).endswith("16-9-v1.mp4"):
+                raise PermissionError("the film is open in another program")
+            return real(path, target)
+        with patch.object(bridge, "available", return_value=True), patch.object(Path, "replace", refuse):
+            work = asyncio.create_task(self.worker([]))
+            state = await video_render.render(p["id"], "16:9")
+            await work
+        self.assertTrue(state["status"].startswith("failed: "), state["status"])
+        for name in ("thumb-16-9.png", "sheet-16-9.png"):
+            self.assertEqual((folder / name).read_bytes(), b"of the film before", name)
+        with patch.object(bridge, "available", return_value=True):
+            work = asyncio.create_task(self.worker([]))
+            state = await video_render.render(p["id"], "16:9")
+            await work
+        self.assertEqual(state["status"], "ready", state)
+        for name in ("thumb-16-9.png", "sheet-16-9.png"):
+            self.assertGreaterEqual((folder / name).stat().st_mtime_ns, (folder / state["file"]).stat().st_mtime_ns, name)
+            self.assertEqual((folder / name).read_bytes()[:4], b"\x89PNG", name)
 
     async def test_workprint_then_master(self):
         p = make()

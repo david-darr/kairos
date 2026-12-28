@@ -101,11 +101,12 @@ export function viewRange(view, anchorMs, zone) {
 
 export function stepAnchor(view, anchorMs, direction, zone) { return addDays(anchorMs, (view === 'day' ? 1 : 7) * direction, zone); }
 
-// Weeks (Monday-first) of a month for the mini-month rail: arrays of seven {ms, day, inMonth}.
-export function monthGrid(anchorMs, zone) {
+// Weeks of a month: arrays of seven {ms, day, inMonth}. Monday-first for the mini-month rail; { sundayFirst: true } for a
+// month drawn Sunday to Saturday (a bot's Routines). The letters over it must start on the same day.
+export function monthGrid(anchorMs, zone, { sundayFirst = false } = {}) {
   const p = zonedParts(anchorMs, zone);
   const firstOfMonth = zonedWallToMs(p.year, p.month, 1, 0, 0, zone);
-  let cursor = weekStart(firstOfMonth, zone);
+  let cursor = sundayFirst ? addDays(firstOfMonth, -((zonedParts(firstOfMonth, zone).weekday + 1) % 7), zone) : weekStart(firstOfMonth, zone);
   const weeks = [];
   for (let w = 0; w < 6; w++) {
     const week = [];
@@ -301,7 +302,7 @@ export function mountCalendar(host, ctx) {
       ? new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: zone }).format(first)
       : `Week of ${new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: zone }).format(first)}`;
     const step = direction => () => { state.anchor = stepAnchor(state.view, state.anchor, direction, zone); load(); };
-    bar.replaceChildren(
+    bar.replaceChildren(...[
       h('div', { class: 'bots-cal-nav' }, [
         h('button', { type: 'button', class: 'bots-btn', text: 'Today', onclick: () => { state.anchor = Date.now(); load(); } }),
         h('button', { type: 'button', class: 'bots-icon-btn', 'aria-label': state.view === 'day' ? 'Previous day' : 'Previous week', onclick: step(-1) }, [icon('chevron-left', { size: 18 })]),
@@ -311,7 +312,7 @@ export function mountCalendar(host, ctx) {
       isPhone() ? null : h('div', { class: 'bots-segmented', role: 'radiogroup', 'aria-label': 'Calendar view' }, ['week', 'day'].map(value => h('button', {
         type: 'button', role: 'radio', 'aria-checked': state.view === value ? 'true' : 'false', 'data-view': value, text: value === 'week' ? 'Week' : 'Day',
         onclick: () => { state.view = value; root.dataset.view = value; load(); } }))),
-    );
+    ].filter(Boolean));
   }
 
   // ---- rail

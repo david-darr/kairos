@@ -15,7 +15,7 @@ import uuid
 
 import httpx
 
-from core import accounts, addons, atomic_io, mcp_client, mcp_oauth, permissions
+from core import accounts, addons, app_results, app_views, atomic_io, connector_products, mcp_client, mcp_oauth, permissions
 from core.constants import DATA_DIR
 from core.secret_storage import encrypt, decrypt
 from core.session_manager import session_manager
@@ -64,7 +64,7 @@ def catalog(user):
     result = []
     for provider, name, description in [("blender", "Blender", "Model, refine, materialize and export in your native Blender app."),
         ("higgsfield", "Higgsfield", "Create visual assets with your connected Higgsfield account.")]:
-        if not addons.enabled(provider): continue
+        if not addons.offered(provider): continue
         row = _account(user, provider)
         result.append({"id": provider, "name": name, "description": description, "transport": "managed-creative",
                        "added": bool(row), "connected": bool(row.get("token") if provider == "blender" else (row.get("oauth") or {}).get("tokens")),
@@ -98,7 +98,7 @@ def choices(user, sid=None, agent_id=None):
     elif session_owner(sid) != user:
         raise ValueError("Private creative accounts can only be connected to their owner's chat")
     current = _load()["bindings"].get(binding_key(sid, agent_id), {})
-    return {"connections": catalog(user), "selected": [p for p in current.get("providers", []) if addons.enabled(p)] if current.get("owner") == user else []}
+    return {"connections": catalog(user), "selected": [p for p in current.get("providers", []) if addons.offered(p)] if current.get("owner") == user else []}
 
 
 def select(user, providers, sid=None, agent_id=None):
@@ -121,7 +121,7 @@ def principal(sid=None, agent_id=None):
         # ownerless admin-only chat. Never infer a private owner for other chats.
         if agent_id and session.get("agent_id") == agent_id and not session.get("owner_user"):
             current = _load()["bindings"].get(binding_key(agent_id=agent_id), {})
-            return current.get("owner"), [p for p in current.get("providers", []) if addons.enabled(p)]
+            return current.get("owner"), [p for p in current.get("providers", []) if addons.offered(p)]
         user = session_owner(sid)
         current = _load()["bindings"].get(binding_key(sid), {})
         # A bot chat may inherit only the explicitly assigned bot connection.
@@ -133,7 +133,7 @@ def principal(sid=None, agent_id=None):
         user = current.get("owner")
     if not user or current.get("owner") != user:
         return user, []
-    return user, [p for p in current.get("providers", []) if addons.enabled(p)]
+    return user, [p for p in current.get("providers", []) if addons.offered(p)]
 
 
 def connect_blender(user, port, token):
@@ -291,15 +291,26 @@ async def check(user, provider, accept=False):
         return catalog(user)
     if provider != "higgsfield": raise ValueError("Unknown creative provider")
     async with mcp_client._client(await _config(user), 25) as client:
-        result = await client.list_tools()
+        found = await mcp_client.every_tool(client)      # a long list comes in pages: none is left out without a word
+    # What each tool declares of its own page is kept beside the pinned tools, never in what a pin is made from.
+    declared = {t.name: app_views.tool_ui(getattr(t, "meta", None)) for t in found} if app_views.enabled() else {}
     tools = [{"name": t.name, "description": t.description or "", "schema": t.input_schema or {},
-              "read_only": bool(t.annotations and t.annotations.read_only_hint)} for t in result.tools]
+              "read_only": bool(t.annotations and t.annotations.read_only_hint)} for t in found
+             if app_views.for_model(declared.get(t.name))]
     row = _account(user, provider); pins = row.get("pins")
     current = {t["name"]: hashlib.sha256(json.dumps(t, sort_keys=True).encode()).hexdigest() for t in tools}
     held = [t["name"] for t in tools if pins is not None and pins.get(t["name"]) != current[t["name"]]]
     if pins is None or accept: pins = current; held = []
-    _update(user, provider, expected_epoch=epoch, tools=tools, pins=pins, held_tools=held, status="Tools need review" if held else "Connected")
+    _update(user, provider, expected_epoch=epoch, tools=tools, pins=pins, held_tools=held, app_only=[t.name for t in found if _app_only(t)],
+            pages={name: ui["uri"] for name, ui in declared.items() if ui and ui["uri"]}, status="Tools need review" if held else "Connected")
     return catalog(user)
+
+
+def _app_only(tool):
+    """Does the service keep this tool for its own screens (MCP Apps: _meta.ui.visibility)?"""
+    ui = (getattr(tool, "meta", None) or {}).get("ui")
+    seen = ui.get("visibility") if isinstance(ui, dict) else None
+    return isinstance(seen, list) and "model" not in seen
 
 
 def jobs(user):
@@ -330,6 +341,26 @@ def resolve_job(user, job_id):
         if not row or row["state"] not in {"pending", "uncertain"}: raise ValueError("Uncertain request not found")
         if (user, row["provider"]) in _busy: raise ValueError("The request is still executing")
         row["state"] = "reviewed"; _save(data)
+
+
+def _record(ctx, user, name, args, read_only):
+    """The chat's record of a Higgsfield call (core/app_results.py), or None. The approval and the job come first, as ever."""
+    chip = {"product": "higgsfield", "name": "Higgsfield", "mark": "higgsfield", "color": "", "account": None, "kind": "builtin",
+            "action": connector_products.action_label(name)}
+    return None if ctx.helper else app_results.begin(ctx.session_id, "creative_tools", args, server="", name=name, read=read_only,
+                                                     admin=ctx.is_admin, chip=chip)
+
+
+def _page(user, name):
+    """Finds the page Higgsfield's tool names, for the record. It is shown; its buttons cannot call (no way past _job)."""
+    uri = _account(user, "higgsfield").get("pages", {}).get(name) if app_views.enabled() else None
+    if not uri: return None
+
+    async def found():
+        async def read(address):
+            return await mcp_client.read_resource(await _config(user), address)
+        return uri, read, False
+    return found
 
 
 async def tool(ctx, action, provider="", name="", arguments=None):
@@ -364,7 +395,7 @@ async def tool(ctx, action, provider="", name="", arguments=None):
     with _lock:
         if lock_key in _busy: raise ValueError("This creative connection is busy")
         _busy.add(lock_key)
-    job_id = None
+    job_id = record = None
     try:
         if not read_only:
             decision = await permissions.decide(surface=ctx.permission_surface, tool="creative_tools", arguments={"account_owner": user, "provider": provider, "name": name, "arguments": args},
@@ -372,7 +403,7 @@ async def tool(ctx, action, provider="", name="", arguments=None):
                 description=("Runs Python on the Kairos host in " + row.get("blend_file", "the selected .blend file")
                     if provider == "blender" else "Review the model, references and credit cost before submitting. This request will not be retried automatically."),
                 is_admin=ctx.is_admin, force_prompt=True, choices=[{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"},
-                    {"id": "deny", "label": "Reject", "behavior": "deny", "scope": "once"}])
+                    {"id": "reject", "label": "Reject", "behavior": "deny", "scope": "once"}])
             if decision.behavior != "allow": return {"text": "Not run: " + decision.reason, "images": []}
         current_user, current_selected = principal(ctx.session_id, ctx.agent_id)
         addons.require(provider)
@@ -388,13 +419,23 @@ async def tool(ctx, action, provider="", name="", arguments=None):
             answer = {"text": json.dumps({k:v for k,v in result.items() if k != "image"}, ensure_ascii=False),
                       "images": [base64.b64decode(result["image"], validate=True)] if result.get("image") else []}
         else:
-            async with mcp_client._client(await _config(user), 120) as client:
-                result = await client.call_tool(name, args)
+            record = _record(ctx, user, name, args, read_only)
+            if record and job_id: record.job(job_id, "pending")
+            sink = mcp_client.Sink(before=record.went_out, progress=record.progress) if record else None
+            with mcp_client.capture(sink):
+                async with mcp_client._client(await _config(user), 120) as client:
+                    result = await mcp_client._call(client, name, args)
             answer = {"text": mcp_client._tool_text(result), "images": [base64.b64decode(b.data, validate=True) for b in result.content if getattr(b,"type","") == "image"]}
         if job_id: _job(user, provider, name, args, "completed", job_id)
+        if record:
+            if job_id: record.job(job_id, "completed")
+            record.finished(sink.result, view=None if sink.result.get("isError") else _page(user, name))
         return answer
-    except BaseException:
+    except BaseException as error:
         if job_id: _job(user, provider, name, args, "uncertain", job_id)
+        if record:
+            if job_id: record.job(job_id, "uncertain")
+            record.failed(str(error), uncertain=bool(job_id))
         raise
     finally:
         with _lock: _busy.discard(lock_key)

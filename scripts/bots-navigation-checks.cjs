@@ -38,7 +38,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await js(`${menuRow(label)}.click()`);
   };
 
-  const restore = await isolateBotsCheck({ js, demoState }, { botsNavigation: { sessions: {} } });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsNavigation: { sessions: {} } });
   const savedPrefs = await js("Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-sidebar:')).map(k => [k, localStorage.getItem(k)]))");
   let botId = null;
   try {

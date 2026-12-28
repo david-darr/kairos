@@ -4,7 +4,8 @@
 // follows routes/bot_memory_routes.py and services/bot_memory.py closely enough for the Memory section:
 // hashes, expected-hash 409s, 413 on a big topic, read-only logs, entries, the change history with diffs, guarded
 // Undo, settings, tidy and the loopback-only open. A bot must exist in the core fixture (state.botsCore).
-// Switches a check may set on state.botsMemory: failOverview (a count of overview failures), remote (opens are refused).
+// Switches a check may set on state.botsMemory: failOverview (a count of overview failures), remote (opens are refused),
+// waitsForKey (the name of the API key the background work waits for).
 const crypto = require('node:crypto');
 const core = require('./bots-core-backend.cjs');
 
@@ -118,7 +119,7 @@ module.exports = ({ state, data, now }) => {
     const settings = { enabled: b.enabled, upkeep: !!agent.memory_upkeep, room_capture: b.room_capture };
     return { bot_id: id, bot_name: agent.name, settings, enabled: b.enabled,
       index: { path: INDEX, text, hash: sha(b.files[INDEX] ?? null), exists: INDEX in b.files, ...clip(text), notes: publicNotes(text) },
-      files: listFiles(b), maintenance: { upkeep: !!agent.memory_upkeep, changes: b.journal.length, last: last ? { id: last.id, time: last.time, actor: last.actor, summary: last.summary } : null } };
+      files: listFiles(b), maintenance: { upkeep: !!agent.memory_upkeep, changes: b.journal.length, last: last ? { id: last.id, time: last.time, actor: last.actor, summary: last.summary } : null, waits_for_key: state.botsMemory?.waitsForKey || null } };
   };
 
   function appendEntry(text, section, body, source, until) {

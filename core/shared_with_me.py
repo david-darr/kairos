@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from core import accounts, secret_storage
-from core.atomic_io import write_json_atomic
+from core.atomic_io import read_store, write_json_atomic
 
 FILE = "shared_with_me.json"
 FOLDER = "shared_with_me"
@@ -87,13 +87,7 @@ def _folder(item_id: str) -> Path:
 
 
 def _load() -> dict:
-    try:
-        with open(_path(), encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        data = {}
-    except (OSError, ValueError):
-        data = {}
+    data = read_store(_path(), {})      # StoreBusy while another program holds it: install_id() saves what it reads
     data.setdefault("items", {})
     data.setdefault("pending", {})
     if not isinstance(data.get("install"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", data["install"]):

@@ -340,7 +340,15 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
             self.requests.clear()
             with patch.object(google_chat_tools.permissions, "decide", AsyncMock(return_value=SimpleNamespace(behavior="deny", reason="Denied"))):
                 self.assertIn("Not run", await google_chat_tools.execute("calendar", args, ctx))
-            self.assertFalse(self.requests)
+            # A change or a deletion first looks whether the event has guests; nothing else is asked of Google, and nothing changes.
+            self.assertEqual([r.method for r in self.requests], ["GET"] if action in ("update", "delete") else [])
+
+    async def test_the_calendar_page_never_invites_and_never_drops_a_guest_in_silence(self):
+        response = await self.web("/api/google/calendar/action", "POST", {
+            "action": "create", "calendar_id": CALENDAR["id"], "event": {**EVENT, "attendees": ["ann@x.example"]}})
+        self.assertGreaterEqual(response.status_code, 400)
+        self.assertIn("Nobody was invited", response.text)
+        self.assertFalse([r for r in self.requests if r.method == "POST" and "/calendar/v3/" in r.url.path])
 
     async def test_calendar_chat_reads_taint_and_are_registered_for_every_surface(self):
         for action in ("list_calendars", "list_events"):
@@ -364,6 +372,23 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
             ctx = tool_registry.ToolContext(turn_taint=TurnTaint())
             self.assertIn("Nothing upcoming", await tool_registry._list_upcoming_events({}, ctx))
             self.assertFalse(ctx.turn_taint.tainted)
+
+    async def test_a_synced_calendars_events_are_fenced_and_mark_the_turn_and_the_persons_own_do_not(self):
+        own = {"id": "own", "title": "Dentist", "start": START, "sync_id": None}
+        feed = {"id": "feed", "title": "Team lunch at noon", "start": END, "sync_id": "calendar-feed"}
+
+        async def upcoming(events):
+            ctx = tool_registry.ToolContext(turn_taint=TurnTaint())
+            with patch.object(tool_registry.memory_tools, "list_upcoming_events", return_value=events):
+                return await tool_registry._list_upcoming_events({}, ctx), ctx.turn_taint
+        text, taint = await upcoming([own])
+        self.assertEqual((text, taint.tainted), (f"- [own] Dentist ({START})", False), "a turn with only their own stays clean")
+        text, taint = await upcoming([feed, own])
+        self.assertTrue(taint.tainted)
+        before, fenced = text.split("<<<UNTRUSTED-", 1)
+        self.assertIn("[own] Dentist", before)
+        self.assertNotIn("Team lunch", before)
+        self.assertIn("[feed] Team lunch at noon", fenced)
 
     async def test_drive_sections_and_search_are_bounded_queries(self):
         queries = {"my_drive": "'root' in parents", "shared": "sharedWithMe = true", "starred": "starred = true", "trash": "trashed = true"}

@@ -89,6 +89,8 @@ export async function duplicateBot(agent) {
 
 // -- the Archived panel ---------------------------------------------------------------------------------
 export async function openArchivedBots({ onChange } = {}) {
+  // 2.4.0 as drawn (bots_redesign): Archived is a page.
+  if (document.documentElement?.classList?.contains('bots-v24')) { document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsArchived' } })); return null; }
   await loadBotsCss(CSS);
   const list = el('div', { class: 'bots-archived-list' });
   const restoreAll = Button({ label: 'Restore all', iconName: 'archive-restore' });

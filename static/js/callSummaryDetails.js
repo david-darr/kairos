@@ -21,6 +21,13 @@ export function callLength(seconds) {
   return minutes ? `${minutes} min${rest ? ` ${rest} s` : ''}` : `${rest} s`;
 }
 
+// The model a call talks on, in the words of the line under a reply: "Opus 5.6 · default", or the name alone when the person set
+// it (services/agent_calls.py runs_on). '' when it is not known. Set it as text only: a reason can come from a model.
+export const callModelText = model => (model?.name ? [model.name, model.reason].filter(Boolean).join(' · ') : '');
+// The same as the line on a call screen, from the call's record: only while the server says `model_line` (host feature
+// bot_model_choice). Without it the screens stay as the boards draw them.
+export const callModelLine = record => (record?.model_line ? callModelText(record.runs_on) : '');
+
 // The fold under the summary, or null when there is nothing to open. `render(node, markdown)` draws the transcript with
 // the chat's own markdown renderer.
 export function callDetailsNode(details, render, doc = document) {
@@ -29,6 +36,8 @@ export function callDetailsNode(details, render, doc = document) {
   const lines = [];
   const length = callLength(details.seconds);
   if (length) lines.push(make('p', 'call-summary-line', `Length: ${length}.`));
+  const model = callModelText(details.model);
+  if (model) lines.push(make('p', 'call-summary-line', `Model: ${model}`));
   if (details.latency) lines.push(make('p', 'call-summary-line', String(details.latency)));
   if (details.note) lines.push(make('p', 'call-summary-line', String(details.note)));
   const work = Array.isArray(details.work) ? details.work.filter(job => job && job.title) : [];

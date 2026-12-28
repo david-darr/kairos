@@ -12,6 +12,19 @@ export function stateLine(s) {
   return 'Every post waits for your OK.';
 }
 
+// The two switches on their own, for the 2.4.0 Team page (studioContentV2.js): the same calls and the same confirm.
+export const readHandsOff = () => api(`${BASE}/hands-off`, { toast: false });
+export async function setHandsOff(on) {
+  if (on) {
+    const ok = await confirmDialog({ title: 'Turn on hands-off posting?', confirmLabel: 'Turn on',
+      message: 'The Producer will approve the team\'s posts and Kairos will post them to YouTube and Instagram on schedule, at most the niche\'s slots a day per channel. TikTok still waits for your tap. You get the weekly report and alerts for platform warnings, spend near the cap, repeated failures, retirements and TikTok taps. The AI label, the monthly cap and Pause team always apply.' });
+    if (!ok) return false;
+  }
+  await api(`${BASE}/hands-off`, { method: 'PUT', body: JSON.stringify({ on }), toast: false });
+  return true;
+}
+export const setTeamPause = on => api(`${BASE}/team-pause`, { method: 'PUT', body: JSON.stringify({ on }), toast: false });
+
 export function mountHandsOff(host, { onChanged } = {}) {
   if (!document.querySelector('link[href="/static/css/studio-handsoff.css"]')) document.head.append(el('link', { rel: 'stylesheet', href: '/static/css/studio-handsoff.css' }));
   const box = el('section', { class: 'sc-handsoff', 'aria-label': 'Team posting' });
@@ -22,17 +35,12 @@ export function mountHandsOff(host, { onChanged } = {}) {
     const status = el('p', { class: 'sc-handsoff-text', role: 'status', text: stateLine(s) });
     const toggle = el('button', { type: 'button', class: 'sc-handsoff-btn', 'data-action': 'hands-off', text: s.on ? 'Turn hands-off posting off' : 'Turn on hands-off posting' });
     toggle.addEventListener('click', async () => {
-      if (!s.on) {
-        const ok = await confirmDialog({ title: 'Turn on hands-off posting?', confirmLabel: 'Turn on',
-          message: 'The Producer will approve the team\'s posts and Kairos will post them to YouTube and Instagram on schedule, at most the niche\'s slots a day per channel. TikTok still waits for your tap. You get the weekly report and alerts for platform warnings, spend near the cap, repeated failures, retirements and TikTok taps. The AI label, the monthly cap and Pause team always apply.' });
-        if (!ok) return;
-      }
-      await api(`${BASE}/hands-off`, { method: 'PUT', body: JSON.stringify({ on: !s.on }), toast: false });
+      if (!await setHandsOff(!s.on)) return;
       await load(); onChanged?.();
     });
     const pause = el('button', { type: 'button', class: `sc-handsoff-btn sc-handsoff-pause${s.paused ? ' is-paused' : ''}`, 'data-action': 'pause-team', text: s.paused ? 'Resume team' : 'Pause team' });
     pause.addEventListener('click', async () => {
-      await api(`${BASE}/team-pause`, { method: 'PUT', body: JSON.stringify({ on: !s.paused }), toast: false });
+      await setTeamPause(!s.paused);
       await load(); onChanged?.();
     });
     box.dataset.state = s.paused ? 'paused' : s.on ? 'on' : 'off';

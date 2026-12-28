@@ -434,7 +434,8 @@ class Surface {
   const noButton = sidebarSource.match(/const NO_BUTTON = \[([\s\S]*?)\]\.join/)[1];
   // Pushed pages keep their own Back and full-screen views their own way out; neither shows the menu button.
   assert.deepEqual([...noButton.matchAll(/'([^']+)'/g)].map(m => m[1]), ['.ms-conversation:not(.ms-launch-chat)', '.ms-live-chat', '.mf-session', '.settings-mobile-page', '.library-editor',
-    '.vault-phone-detail', '.bots-shell', '.design-focus', '#chat-sessions.open', '.agent-conversations-home.is-open', '#view-content .artifact-panel', '.bots-panel-aside', '.bots-attn:not([hidden])']);
+    '.vault-phone-detail', '.bots-shell', '.design-focus', '#chat-sessions.open', '.agent-conversations-home.is-open', '#view-content .artifact-panel', '.bots-panel-aside', '.bots-attn:not([hidden])',
+    '.bv-page-back', '#content > .bl-card.is-over']);
   assert.match(sidebarSource, /registerMobileDrawer\(\{ panel: drawer, backdrop: scrim/);
   assert.match(sidebarSource, /keyboardLift\(innerHeight, window\.visualViewport\) > 0/, 'The keyboard hides the menu button');
   for (const label of ['Home', 'Chats', 'Forge', 'Bots']) assert.match(sidebarSource, new RegExp(`label: '${label}'`), label + ' is a sidebar row');

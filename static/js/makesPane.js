@@ -25,9 +25,10 @@ const ICON = {
   fullscreen: `<svg ${S}><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>`,
   prev: `<svg ${S}><path d="m14.5 6-6 6 6 6"/></svg>`,
   next: `<svg ${S}><path d="m9.5 6 6 6-6 6"/></svg>`,
-  chevron: `<svg ${S}><path d="m7 10 5 5 5-5"/></svg>`,
   stack: `<svg ${S}><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/></svg>`,
   close: `<svg ${S}><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>`,
+  message: `<svg ${S}><path d="M5 5h14v11H10l-5 4z"/></svg>`,
+  play: `<svg ${S}><path d="m8 6 9 6-9 6z"/></svg>`,
   comment: `<svg ${S}><path d="M12 4.5c4.4 0 8 3.1 8 7s-3.6 7-8 7H5.5a1.5 1.5 0 0 1-1.5-1.5v-5.5c0-3.9 3.6-7 8-7z"/></svg>`,
   more: `<svg ${S}><circle cx="5.5" cy="12" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="18.5" cy="12" r="1.1"/></svg>`,
   eye: `<svg ${S}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>`,
@@ -50,13 +51,12 @@ export function fadeIn(node) {
  * The shared header controls. Everything is built once and handed to whichever make is showing.
  * Handlers: onPicker(button), onView('preview'|'code'), onStep(-1|1), onCopy(), onExport(button), onMaximize(), onFullscreen(), onClose().
  */
-export function createMakesControls({ onPicker, onView, onStep, onCopy, onExport, onMaximize, onFullscreen, onClose, onTab, onTabClose }) {
+export function createMakesControls({ onPicker, onView, onStep, onCopy, onExport, onMaximize, onFullscreen, onClose, onTab, onTabClose, onMessage, onRun, onWidth }) {
   const pickerCount = el('span', { class: 'makes-picker-count', text: '0' });
   const picker = el('button', { type: 'button', class: 'makes-picker-btn rd-press rd-press-row', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
     title: 'Switch between what this chat made', 'aria-label': 'Makes in this chat', onclick: () => onPicker?.(picker) });
   picker.insertAdjacentHTML('afterbegin', ICON.stack);
   picker.append(el('span', { class: 'makes-picker-text', text: 'Makes' }), pickerCount);
-  picker.insertAdjacentHTML('beforeend', ICON.chevron);
 
   // Preview / Code: the shared glass switch (redesign-parts.css .rd-segmented); its thumb slides on the snappy spring.
   const modes = [['preview', 'Preview'], ['code', 'Code']];
@@ -88,9 +88,19 @@ export function createMakesControls({ onPicker, onView, onStep, onCopy, onExport
   const fullscreen = iconButton({ label: 'Full screen', icon: ICON.fullscreen, className: 'makes-fullscreen-btn', pressed: false, onclick: () => onFullscreen?.() });
   const close = iconButton({ label: 'Close Makes', icon: ICON.close, className: 'makes-close', onclick: () => onClose?.() });
   copy.hidden = true;
+  // Only in the side card as drawn (setSided): the message that made it, and for an app its width, its sandbox and Run.
+  const message = iconButton({ label: 'Go to the message that made it', icon: ICON.message, className: 'msc-go', onclick: () => onMessage?.() });
+  message.hidden = true;
+  const widths = ['Desktop', 'Phone'].map(text => el('button', { type: 'button', class: 'msc-width', text, 'aria-pressed': String(text === 'Desktop'),
+    onclick: event => { widths.forEach(each => each.setAttribute('aria-pressed', String(each === event.currentTarget))); onWidth?.(text.toLowerCase()); } }));
+  const run = el('button', { type: 'button', class: 'msc-run', onclick: () => onRun?.() });
+  const sandbox = el('span', { class: 'msc-sandbox' });
+  sandbox.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg><span>Runs in its own sandbox</span>';
+  const app = el('div', { class: 'msc-app', hidden: true }, [sandbox,
+    el('span', { class: 'msc-widths', role: 'group', 'aria-label': 'Width' }, widths), run]);
 
-  const bar = el('div', { class: 'makes-bar' }, [picker, switchNode, stepper]);
-  const actions = el('div', { class: 'makes-actions' }, [copy, download, exportBtn, maximize, fullscreen, close]);
+  const bar = el('div', { class: 'makes-bar' }, [picker, switchNode, stepper, app]);
+  const actions = el('div', { class: 'makes-actions' }, [message, copy, download, exportBtn, maximize, fullscreen, close]);
 
   // The open makes as tabs (2026-12-09; David: "add the tab functionality of switching between opened documents instead of always
   // clicking the dropdown menu"). One tab per open make, the showing one highlighted. A click switches; the x, a middle click or Delete
@@ -155,6 +165,7 @@ export function createMakesControls({ onPicker, onView, onStep, onCopy, onExport
     // views: null hides the switch; otherwise the current mode.
     setView(mode) {
       switchNode.hidden = !mode;
+      root.classList.toggle('is-source', mode === 'code');
       if (!mode) return;
       const index = mode === 'code' ? 1 : 0;
       switchNode.style.setProperty('--rd-selected', String(index));
@@ -167,6 +178,21 @@ export function createMakesControls({ onPicker, onView, onStep, onCopy, onExport
       stepLabel.textContent = version.label;
       prev.disabled = !version.canPrev; next.disabled = !version.canNext;
     },
+    /** The side card as drawn: null for the pane's own header; else { app: the version an app runs as, or null; width }. */
+    setSided(sided) {
+      root.classList.toggle('is-sided', !!sided);
+      if (sided && stepper.parentNode !== actions) actions.prepend(stepper);
+      else if (!sided && stepper.parentNode !== bar) app.before(stepper);
+      message.hidden = !sided;
+      app.hidden = !sided?.app;
+      if (sided?.app) {
+        run.textContent = `Run ${sided.app}`; run.insertAdjacentHTML('beforeend', ICON.play);
+        widths.forEach((each, index) => each.setAttribute('aria-pressed', String((sided.width === 'phone') === (index === 1))));
+      }
+      buttons[1].textContent = sided ? 'Source' : 'Code'; buttons[1].setAttribute('aria-label', sided ? 'Source' : 'Code');
+      const fill = fullscreen.getAttribute('aria-pressed') === 'true' ? 'Leave full screen' : sided ? 'Fill the window' : 'Full screen';
+      fullscreen.title = fill; fullscreen.setAttribute('aria-label', fill);
+    },
     setCopy(on) { copy.hidden = !on; },
     // download: null, { href, filename } for a file, or 'export' for a design.
     setDownload(value) {
@@ -177,7 +203,7 @@ export function createMakesControls({ onPicker, onView, onStep, onCopy, onExport
     setMaximized(on, label) { maximize.setAttribute('aria-pressed', String(on)); maximize.title = label; maximize.setAttribute('aria-label', label); },
     setFullscreen(on) {
       fullscreen.setAttribute('aria-pressed', String(on));
-      const label = on ? 'Leave full screen' : 'Full screen';
+      const label = on ? 'Leave full screen' : root.classList.contains('is-sided') ? 'Fill the window' : 'Full screen';
       fullscreen.title = label; fullscreen.setAttribute('aria-label', label);
     },
   };
@@ -275,7 +301,6 @@ export function createMakesPhoneBar({ picker = true, onClose, onComments, onShar
     ? el('button', { type: 'button', class: 'makes-phone-title rd-press rd-press-row', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': 'Makes in this chat',
       onclick: () => onPicker?.(title) }, [name, badge])
     : el('div', { class: 'makes-phone-title' }, [name, badge]);
-  if (picker) title.insertAdjacentHTML('beforeend', ICON.chevron);
   const version = el('button', { type: 'button', class: 'makes-phone-version rd-press rd-press-row', 'aria-haspopup': 'dialog', hidden: true, onclick: () => onVersions?.(version) });
   let mode = null;
   const view = press('Show the code', ICON.code, 'view', () => onView?.(mode === 'code' ? 'preview' : 'code'));

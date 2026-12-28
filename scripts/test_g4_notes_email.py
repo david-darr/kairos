@@ -500,14 +500,10 @@ class TriageTests(EmailBase):
     def run_triage(self, listing, reply="NONE"):
         self.add("a@x.com"); self.add("b@x.com")
         prompts = []
-        async def complete(brain, prompt, task, surface):
+        async def answer(task, prompt, job):
             prompts.append(prompt); return reply
-        brain = MagicMock(); brain.connect = AsyncMock(); brain.disconnect = AsyncMock()
-        class Ctx:
-            async def __aenter__(self): return None
-            async def __aexit__(self, *a): return False
-        with patch.object(self.svc, "list_messages", listing), patch("core.brain.Brain", return_value=brain), \
-             patch("core.task_scheduler.complete", complete), patch("core.file_checkpoints.around_turn", lambda *_: Ctx()):
+        with patch.object(self.svc, "list_messages", listing), patch("core.task_scheduler._tool_free_builtin", answer), \
+             patch("core.default_model.for_tasks", return_value={"id": None, "kind": "claude_cli"}):
             summary = asyncio.run(builtin_tasks._run_triage_email())
         return summary, prompts
 

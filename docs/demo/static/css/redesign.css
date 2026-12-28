@@ -21,9 +21,9 @@
   --rd-line-strong: var(--hairline);
   --rd-focus: var(--accent);
   /* Shape and depth */
-  --rd-radius-card: 26px;
-  --rd-radius-field: 14px;
-  --rd-radius-pill: 999px;
+  --rd-radius-card: var(--k-r);
+  --rd-radius-field: var(--k-r);
+  --rd-radius-pill: var(--k-r);
   --rd-shadow: 0 1px 2px rgba(var(--shade-rgb), .04), 0 10px 28px rgba(var(--shade-rgb), .07);
   /* Pill buttons: ink fill with surface text, and a hairline secondary */
   --rd-primary-bg: var(--rd-ink);
@@ -35,14 +35,19 @@
   --rd-label-size: 11px;
   --rd-label-tracking: .14em;
   /* How much of the halftone sky shows on non-chat tabs, and the wash over it */
-  --rd-backdrop-strength: .55;
-  --rd-backdrop-veil: .1;
+  /* Every tab but Home shows the same background as a chat (David, 2026-12-18): the chat's backdrop as a chat draws it
+     (interface.css .chat-layout > .chat-backdrop at .42, the sky's wash over it, below), with no veil of its own. */
+  --rd-backdrop-strength: .42;
+  --rd-backdrop-veil: 0;
 
   /* The iPhone app's language on the desktop (iOS design audit, 2026-11-16). Decided by David:
      Night default, rounded corners, a gold primary, glass chrome, the whole app. */
   /* Gold: a fill with dark text on it (the primary button, your own message); still never body text. */
   --rd-gold: var(--point);
   --rd-gold-hi: var(--k-gold-hi);
+  /* Gold as words or a small mark, a little deeper than --k-gold-text: it also stands on a gold card and a raised part, at 4.5:1
+     or better. --rd-gold-hi is the bright end of a fill. */
+  --rd-gold-ink: color-mix(in srgb, var(--k-gold-text) 82%, var(--rd-ink));
   --rd-gold-deep: var(--k-gold-deep);
   --rd-on-gold: var(--k-on-gold);
   /* Parchment's fill ends on the brand gold, not gold-deep: dark text on #9C7430 is 4.2:1, under AA
@@ -57,11 +62,11 @@
   --rd-glass-blur: blur(22px) saturate(1.35);
   /* Corners by role, not by number (iPhone kCard 20, groups 22, sheets 28). Desktop uses the brand's
      corner scale instead (below). */
-  --rd-r-tile: 14px;
-  --rd-r-field: 18px;
-  --rd-r-card: 20px;
-  --rd-r-group: 22px;
-  --rd-r-panel: 28px;
+  --rd-r-tile: var(--k-r);   /* 2.4.0: one 12 px corner on phones too */
+  --rd-r-field: var(--k-r);
+  --rd-r-card: var(--k-r);
+  --rd-r-group: var(--k-r);
+  --rd-r-panel: var(--k-r);
   /* Elevation: cards are flat (fill and hairline); only floating things cast a shadow. */
   --rd-elev-float: 0 8px 14px -6px rgba(var(--shade-rgb), .3);
   --rd-elev-panel: 0 24px 60px -20px rgba(var(--shade-rgb), .45);
@@ -69,6 +74,7 @@
 /* Night's own gold, blue and glow (kairos-theme.css). */
 .kairos-redesign[data-appearance="night"] {
   --rd-gold-hi: var(--k-night-gold-hi);
+  --rd-gold-ink: var(--k-night-gold-hi);
   --rd-gold-deep: var(--k-night-gold-deep);
   --rd-gold-end: var(--k-night-gold-deep);
   --rd-working: var(--k-night-working);
@@ -173,11 +179,9 @@
   .kairos-redesign .set-title { font-size: 28px; }
 }
 
-/* Backdrop refinements: the chat's own sky wash is dropped here so the cloud
-   shapes read, and titles sitting directly on the sky get a soft local halo
-   in the base color instead of a weaker sky. */
-.kairos-redesign .kairos-redesign-backdrop .chat-backdrop::before,
-.kairos-redesign .kairos-redesign-backdrop .chat-backdrop::after { opacity: 0; }
+/* Backdrop refinements: titles sitting directly on the sky get a soft local halo in the base color. The tabs' backdrop
+   keeps the chat's own washes (style.css: the sky's ::after, the figure's ::before), so every tab but Home looks like a
+   chat (David, 2026-12-18). */
 .kairos-redesign #content > .view .view-header h2,
 .kairos-redesign #content > .view .view-header .sub {
   text-shadow: 0 0 10px rgba(var(--wash-rgb), .95), 0 0 22px rgba(var(--wash-rgb), .8), 0 0 2px rgba(var(--wash-rgb), .9);

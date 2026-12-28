@@ -19,7 +19,7 @@
 }
 .kairos-redesign .onboarding-card {
   flex-shrink: 0; box-sizing: border-box; width: 420px; max-width: 100%; max-height: none;
-  overflow: visible; padding: 28px 30px; border-radius: 22px;
+  overflow: visible; padding: 28px 30px; border-radius: var(--k-r);
   background: color-mix(in srgb, var(--rd-surface-solid) 96%, transparent);
   border: 1px solid var(--rd-line-strong); box-shadow: 0 24px 70px rgba(var(--shade-rgb), .18);
 }
@@ -37,11 +37,14 @@
 .kairos-redesign .welcome-field-label[hidden] {
   display: block; font-size: 12px; line-height: 1.5; color: var(--rd-ink-dim); margin: 12px 0 4px;
 }
-.kairos-redesign .welcome-field-label:has(+ input[style*='display:none']) { display: none; }
+/* A field that is not asked for yet (the 2FA code): its label waits with it. A class, never the input's style attribute
+   (2026-12-16): `[style]` inside :has() made every inline style write anywhere in the app a reason to work out the whole
+   page's styles again, once a :has() on the root had been looked at (the Chats list docking), up to 9 ms a write. */
+.kairos-redesign .welcome-field-label:has(+ input.welcome-field-off) { display: none; }
 .kairos-redesign .onboarding-card input:not([type='checkbox']),
 .kairos-redesign .onboarding-card textarea {
   box-sizing: border-box; width: 100%; min-width: 0; min-height: 42px; padding: 9px 12px;
-  border: 1px solid var(--rd-line-strong); border-radius: 10px;
+  border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
   background: var(--rd-ground); font: 14px var(--rd-font-ui); color: var(--rd-ink);
 }
 .kairos-redesign .welcome-auth-card input::placeholder { color: transparent; }
@@ -71,10 +74,10 @@
 .kairos-redesign .welcome-wizard-card h2 { font-size: 34px; }
 .kairos-redesign .welcome-wizard-card:is([data-step='welcome'], [data-step='finish']) h2 { text-align: center; font-size: 44px; }
 .kairos-redesign .welcome-wizard-card:is([data-step='welcome'], [data-step='finish']) .sub { text-align: center; font-size: 15px; }
-.kairos-redesign .welcome-wizard-card[data-step='vault'] .meta { padding: 10px 12px; border-radius: 12px; background: var(--rd-ground); }
+.kairos-redesign .welcome-wizard-card[data-step='vault'] .meta { padding: 10px 12px; border-radius: var(--k-r); background: var(--rd-ground); }
 .kairos-redesign .welcome-wizard-card[data-step='vault'] div:has(> .btn):not(.onboarding-actions) { flex-wrap: wrap; }
 .kairos-redesign .welcome-wizard-card[data-step='vault'] label { font-size: 13px; color: var(--rd-ink-dim); min-height: 30px; }
-.kairos-redesign .welcome-wizard-card[data-step='remote'] .meta { padding: 12px 14px; background: var(--rd-ground); border-radius: 12px; }
+.kairos-redesign .welcome-wizard-card[data-step='remote'] .meta { padding: 12px 14px; background: var(--rd-ground); border-radius: var(--k-r); }
 .kairos-redesign .welcome-wizard-card[data-step='discord'] input { margin: 0 !important; }
 @media (max-width: 600px) {
   .kairos-redesign .onboarding-overlay { padding: 30px 16px 24px; gap: 16px; }
@@ -85,3 +88,10 @@
   .kairos-redesign .onboarding-actions { flex-wrap: wrap; }
   .kairos-redesign .onboarding-card .onboarding-actions .btn { padding-inline: 14px; }
 }
+/* The remote step's two ways (a Kairos web address, Tailscale), each a small card with what is true for it. */
+.kairos-redesign .welcome-wizard-card[data-step='remote'] { width: 520px; }
+.kairos-redesign .welcome-way { margin: 0 0 12px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-ground); }
+.kairos-redesign .welcome-way h3 { margin: 0 0 4px; font: 500 15px/1.4 var(--rd-font-ui); color: var(--rd-ink); }
+.kairos-redesign .welcome-way p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: var(--rd-ink-dim); }
+.kairos-redesign .welcome-wizard-card .welcome-way .meta[role='status'] { margin: 0 0 10px; padding: 0; border: 0; background: none; min-height: 0; }
+.kairos-redesign .welcome-way .btn[aria-pressed='true'] { border-color: var(--rd-primary-bg); }

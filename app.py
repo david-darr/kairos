@@ -17,6 +17,21 @@ if (sys.pycache_prefix is None and os.environ.get("JARVIS_DATA_DIR")
     os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
 # --- end bytecode ---
 
+# --- numpy's memory (F154) ---
+# When numpy loads, its maths library sets memory aside for every thread it may use: about 740 MB on a computer with 24
+# or more, for a backend that multiplies only small matrices. One thread here, for this process alone: the setting is
+# gone again before anything else starts, so FFmpeg, Blender and code run through Kairos keep theirs. A person's own
+# setting stays. Must come before any import that may load numpy (scripts/test_backend_maths_threads.py).
+if not any(name in os.environ for name in ("OPENBLAS_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS")):
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        pass            # whoever needs it says so
+    finally:
+        del os.environ["OPENBLAS_NUM_THREADS"]
+# --- end numpy ---
+
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -29,11 +44,16 @@ from core import account_migration as _account_migration
 # Either can take minutes on a large profile, and uvicorn only opens the port after this file and the
 # start-up below: until then the port answers with the progress (core/startup_progress.py), from the first second.
 from core import startup_progress as _startup_progress
+# A store another program holds is waited for, and named in the start window: Kairos never starts without it.
+from core import start_stores as _start_stores
+_start_stores.wait_until_free()
+_start_stores.begin()       # and one that is taken after that look, before it is loaded
 _startup_progress.serve_if_needed(_backup.pending_restore_file() is not None, _account_migration.pending())
 _RESTORED = _backup.apply_pending_restore()
 # Then personal data moves into account folders, still before anything opens it (core/account_migration.py).
 from core import accounts as _accounts_module
 _LAYOUT = _account_migration.run()
+_start_stores.wait_until_free()      # again: a restore or the move has just written them, and a scanner looks at new files
 _startup_progress.update("starting", "Starting Kairos")
 
 from core.constants import STATIC_DIR
@@ -144,6 +164,7 @@ logging.getLogger("asyncio").addFilter(_ProactorResetNoiseFilter())
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     from services import agent_calls
+    _start_stores.begin()
 
     # Replaces the deprecated @app.on_event("startup"/"shutdown") pair —
     # FastAPI's own docs mark those deprecated in favor of this single
@@ -170,6 +191,26 @@ async def lifespan(_app: FastAPI):
                 chat_trash.purge_expired()         # chats in Recently deleted for 30 days or more
             except Exception:
                 logging.getLogger(__name__).exception("chat trash: the startup sweep failed")
+            try:
+                from core import style_compare
+                style_compare.sweep(ttl=-1)        # Studio's temporary reference frames from before this start
+            except Exception:
+                logging.getLogger(__name__).exception("studio references: the startup sweep failed")
+            try:
+                from core import creative_move
+                creative_move.carry_over(restored=bool(_RESTORED and _RESTORED.get("ok")))   # Higgsfield as a connector, once; or back
+            except Exception:
+                logging.getLogger(__name__).exception("Higgsfield: carrying the connection over failed")
+            try:
+                from core import app_spend
+                app_spend.after_a_stop()           # a paid request to an app that was out when Kairos closed: said in its chat, never sent again
+            except Exception:
+                logging.getLogger(__name__).exception("connected apps: the startup check of paid requests failed")
+    try:
+        from core import antigravity_frames
+        antigravity_frames.clear_left()            # messages of text-only runs that ended with the last Kairos
+    except Exception:
+        logging.getLogger(__name__).exception("antigravity folders: the startup sweep failed")
     vault_sync.sync_on_startup()
     if _RESTORED:  # a backup swapped in before the imports (core/backup.py)
         from core import events
@@ -197,6 +238,8 @@ async def lifespan(_app: FastAPI):
     # resurrect something the user turned off.
     autoenable_builtins()
     await tab_hooks.reconcile()
+    # Studio jobs (host feature studio_jobs): a job that was running when Kairos stopped is interrupted, with its last verified step.
+    from core import studio_job_bridge; studio_job_bridge.interrupt_on_start()
     # Turns off pulled community installs (services/store_catalog.py).
     start_store_watch()
     from services import background_tasks; background_tasks.start()
@@ -204,10 +247,19 @@ async def lifespan(_app: FastAPI):
     from core import price_feeds; price_feeds.start()
     # Deleted characters and styles: removed for good after 30 days in the trash, swept daily (core/content_trash.py).
     from core import content_trash as _content_trash; _content_trash.start()
+    # A delegator's review that was refused or cut off before Kairos closed is tried again, its waiting time from now.
+    try:
+        from services import agent_handoff; agent_handoff.forget_waits()
+    except Exception:
+        logging.getLogger(__name__).exception("bots: the waiting reviews could not be brought up to date")
     # Bot conversations: reconcile uncertain dispatches and restart waiting queues.
     from services import bot_chat_service; await bot_chat_service.startup()
     # Nested chats: a child's report that was waiting for its parent when Kairos stopped is delivered now.
     from services import chat_family; await chat_family.resume_pending()
+    # Chats that were to be archived when their reply ended, which the restart ended.
+    from core import chat_archive; chat_archive.settle_all_accounts()
+    # Who answers in an ordinary chat: a change, or a message for a busy bot, that waited for a reply the restart ended.
+    from services import chat_bot_service; await chat_bot_service.startup()
     from services import bot_skill_library
     # A one-time copy of the old global skills; it records what it finished and retries the rest next start. A
     # failure here costs that copy, never the whole backend (CI run 48451451020: one bad path stopped startup).
@@ -232,6 +284,7 @@ async def lifespan(_app: FastAPI):
         front_desk.ensure_all()
     except Exception:
         logging.getLogger(__name__).exception("the front desk could not be set up; Bots home offers to bring it back")
+    from services import kip_full_access; kip_full_access.first_start()   # before the first tick tells anybody
     front_desk_tick.start()
     bot_keep_warm.start()
     bot_sweeps.start()
@@ -244,6 +297,8 @@ async def lifespan(_app: FastAPI):
     remove_card_listener = bot_cards.store().add_listener(publish_bot_resource)
     remove_change_listener = bot_automation_changes.store().add_listener(publish_bot_resource)
     from core.channels import channel_made; channel_made.first_start()   # before a task runs or a channel listens
+    from services import routine_access; routine_access.first_start()
+    from services import bot_push; bot_push.start()     # it only listens: the scheduler tells at once what Kairos was closed in
     task_scheduler.start()
     # Tool-result search text for old chats: batched in a daemon thread so it never holds the
     # store lock against startup (core/session_manager_store.py).
@@ -265,7 +320,7 @@ async def lifespan(_app: FastAPI):
     checkpoint_stop = threading.Event()
     # Its own thread: it runs for the life of the backend and must not take a slot of the shared executor.
     checkpoint_maintenance = threading.Thread(
-        target=file_checkpoints.maintain, args=(checkpoint_stop, file_checkpoints.claim_source_warmup()),
+        target=file_checkpoints.maintain, args=(checkpoint_stop, file_checkpoints.claim_source_warmup(), True),
         name="checkpoint-maintenance", daemon=True)
     checkpoint_maintenance.start()
     try:
@@ -273,14 +328,14 @@ async def lifespan(_app: FastAPI):
         from core import mobile_activity
         mobile_activity.recover()
         mobile_notifications.start()
-        from services import bot_push
-        bot_push.start()
         await agent_calls.recover()
         # Start-up is done: the progress answer (if one was open) gives uvicorn its port.
+        _start_stores.end()
         from core import startup_progress
         startup_progress.stop()
         yield
     finally:
+        task_scheduler.closing()   # before anything is cancelled: a run cut off now is not the person's stop
         checkpoint_stop.set()
         remove_card_listener()
         remove_change_listener()
@@ -289,7 +344,11 @@ async def lifespan(_app: FastAPI):
         try:
             forge_apps.shutdown()
         finally:
-            forge_terminals.shutdown()
+            try:
+                forge_terminals.shutdown()
+            finally:
+                from services.chat_terminals import chat_terminals
+                chat_terminals.shutdown()
         await stop_store_watch()
         try:
             await swarm_service.shutdown(_app)
@@ -347,10 +406,23 @@ async def _no_account(request, exc):
     from fastapi.responses import JSONResponse
     return JSONResponse({"detail": "authentication required"}, status_code=401)
 
+
+
+from core.atomic_io import StoreBusy
+
+
+@app.exception_handler(StoreBusy)
+async def _store_busy(request, exc):
+    # A file another program holds: nothing was changed, and the person is told which one.
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": str(exc)}, status_code=503, headers={"Retry-After": "1"})
+
+
 app.include_router(auth_routes.router)
 app.include_router(session_routes.router)
 from routes import chat_workspace_routes; app.include_router(chat_workspace_routes.router)  # a chat's read-only workspace
 app.include_router(chat_routes.router)
+from routes import chat_media_routes; app.include_router(chat_media_routes.router)  # replies with pictures, the viewer's tools
 from routes import background_task_routes; app.include_router(background_task_routes.router)
 app.include_router(skills_routes.router)
 app.include_router(notes_routes.router)
@@ -391,6 +463,7 @@ app.include_router(project_routes.router)
 app.include_router(swarm_routes.router)
 app.include_router(permission_routes.router)
 from routes import desktop_shell_routes; app.include_router(desktop_shell_routes.router)  # the Mac's Quit question
+from routes import remote_update_routes; app.include_router(remote_update_routes.router)  # Restart to update, remotely
 from routes import notch_routes; app.include_router(notch_routes.router)
 from routes import browse_routes; app.include_router(browse_routes.router)
 app.include_router(sandbox_routes.router)
@@ -414,6 +487,9 @@ for _bots_extra_name in ("routes.bot_voice_routes", "routes.bot_onboarding_route
 # Bots Phase 2 resources (memory, skills, grants, connections) beneath /api/bots, one aggregate router.
 from routes import bot_resources_routes; app.include_router(bot_resources_routes.router)
 from routes import bot_teams_routes; app.include_router(bot_teams_routes.router)
+from routes import bot_gaps_routes; app.include_router(bot_gaps_routes.router)  # 2.4.0 audit gaps: every route behind its own host feature
+from routes import bot_model_routes; app.include_router(bot_model_routes.router)  # a bot picks its model for each job
+from routes import know_how_routes; app.include_router(know_how_routes.router)  # Shared know-how cards (specs/know-how.md), behind host feature know_how
 # Bots Phase 5 front desk and Phase 6 workbench, data, widgets, usage and lifecycle: each mounted once.
 from routes import (front_desk_routes, front_desk_make_routes, front_desk_watch_routes, front_desk_work_routes,
                     bot_data_routes, bot_widget_routes, bot_workbench_routes, bot_usage_routes, bot_lifecycle_routes)
@@ -425,10 +501,12 @@ app.include_router(image_routes.router)
 app.include_router(computer_routes.router)
 app.include_router(connector_routes.router)
 app.include_router(connectors_page_routes.router)
+from routes import phone_chats_routes; app.include_router(phone_chats_routes.router)  # the iPhone Chats screens' reads (flagged)
 app.include_router(trigger_routes.router)
 app.include_router(hook_routes.router)
 app.include_router(tool_routes.router)
 app.include_router(run_routes.router)
+from routes import usage_screens_routes; app.include_router(usage_screens_routes.router)  # which Token and Context screens are on
 app.include_router(notification_routes.router)
 app.include_router(cli_routes.router)
 app.include_router(cli_routes.files_router)
@@ -444,16 +522,26 @@ from routes import style_pack_routes  # user-made style packs: brief, duplicate,
 app.include_router(style_pack_routes.router)
 from routes import content_trash_routes  # deleting, restoring and purging characters and styles: the person's own act
 app.include_router(content_trash_routes.router)
+from routes import chat_archive_routes  # archived chats: archive, list, restore, undo, a proposed list's presses
+app.include_router(chat_archive_routes.router)
+from routes import chat_bot_routes  # a bot that answers in an ordinary chat: the pick list, its access, the change, Undo
+app.include_router(chat_bot_routes.router)
 from routes import chat_trash_routes  # Recently deleted chats: list, restore, the ask for Delete forever
 app.include_router(chat_trash_routes.router)
 app.include_router(design_routes.router)
 app.include_router(design_routes.systems_router)
 app.include_router(design_routes.render_router)
 from routes import make_routes; app.include_router(make_routes.router)  # Makes: a chat's apps, documents, diagrams and code (unit B)
+from routes import app_result_routes; app.include_router(app_result_routes.router)  # what connected apps returned, and their pages
 from routes import share_manage_routes; app.include_router(share_manage_routes.router)  # the sharer's controls: people and links (core/share_service.py)
 from routes import shared_with_me_routes; app.include_router(shared_with_me_routes.router)  # Library > Makes > Shared with you (core/shared_with_me.py)
 from routes import share_routes; app.include_router(share_routes.router)  # /s/: shared makes and designs for people with a token or key (core/share_store.py)
 from routes import library_routes; app.include_router(library_routes.router)  # shared library (Multi-Account phase 5)
+from routes import connector_grant_routes; app.include_router(connector_grant_routes.router); app.include_router(connector_grant_routes.phone_router)  # 2.4.0 field runs: connector grants from chat
+from routes import bot_manage_routes; app.include_router(bot_manage_routes.router)  # 2.4.0 field runs: managing bots from chat
+from routes import chat_settings_routes; app.include_router(chat_settings_routes.router)  # settings changed by asking in a chat
+from routes import watchdog_routes; app.include_router(watchdog_routes.router)  # 2.4.0 field runs: the watchdog's status route and its tokens
+from routes import field_report_routes; app.include_router(field_report_routes.router)  # 2.4.0 field reports: standing rules, scheduled emails, connection chips
 from routes import content_studio_routes; app.include_router(content_studio_routes.router)  # Content Studio team: scoring record, pipeline, approvals
 app.include_router(content_studio_routes.worker_router)  # the desktop app's page-read worker (per-launch render token)
 app.include_router(content_studio_routes.social_router)  # TikTok and Instagram sign-in return (state-checked, no session)
@@ -490,13 +578,8 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 def _generated_file_response(folder, name):
     """Serve one file from the current account's generated folder: a strict name (no .., drive, absolute path,
     backslash, colon or NUL), and the real path must stay inside the folder, else 404."""
-    parts = name.split("/")
-    if (not name or any(c in name for c in ("\\", ":", "\x00")) or name.startswith("/")
-            or any(part in ("", ".", "..") for part in parts)):
-        raise HTTPException(404, "Not Found")
-    root = os.path.realpath(folder)
-    target = os.path.realpath(os.path.join(root, *parts))
-    if os.path.commonpath([root, target]) != root or not os.path.isfile(target):
+    target = image_gen.served_file(folder, name)
+    if not target:
         raise HTTPException(404, "Not Found")
     return FileResponse(target)
 
@@ -554,3 +637,4 @@ async def health() -> dict:
     return {"status": "ok"}
 
 
+_start_stores.end()     # everything above is loaded; the start-up itself (lifespan) begins it again

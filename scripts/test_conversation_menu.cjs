@@ -52,6 +52,9 @@ const context = vm.createContext({
 // The chat lists' nesting (chatFamilyTree.js) is shared by both files below; loaded as it is.
 // "Open in new tab" (chatTabOpen.js) shows only with window tabs on; here they are off, so the menu is the one these lines test.
 vm.runInContext('var chatTabsOn = () => false, sessionRoute = () => null, openSessionInTab = () => null;', context);
+// Archive (chatArchive.js) shows only where chats can be archived: off for these lines, and checked once with it on.
+let archiving = false, archived;
+Object.assign(context, { archiveIsOn: () => archiving, ARCHIVE_ICONS: {}, archiveChats: chats => { archived = chats.map(chat => chat.id); } });
 vm.runInContext(read('static/js/chatFamilyTree.js').replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
 const source = read('static/js/redesignConversations.js').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 vm.runInContext(source, context);
@@ -108,6 +111,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   list.children[1].dispatch('contextmenu'); assert(labels().includes('Unstar')); key('Escape');
   window.jarvis = undefined; list.children[0].dispatch('contextmenu'); assert(!labels().includes('Open in new window')); key('Escape');
   window.jarvis = {}; list.children[0].dispatch('contextmenu'); assert(!labels().includes('Open in new window')); key('Escape');
+  assert(!archived); archiving = true; list.children[0].dispatch('contextmenu'); menu().children.find(node => node.textContent === 'Archive').click(); await tick(); archiving = false;
+  assert.deepEqual([...archived], [id], 'Archive takes the row it was opened on');
   assert(!document.dispatch('contextmenu').prevented, 'default context menu outside rows is untouched');
   desktop = false; assert(!list.children[0].dispatch('keydown', { key: 'ContextMenu' }).prevented); assert.equal(menu(), undefined);
   list.children[0].dispatch('contextmenu', { clientX: 12, clientY: 24 });

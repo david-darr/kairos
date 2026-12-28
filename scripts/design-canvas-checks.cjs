@@ -269,7 +269,7 @@ function addIds(html) {
   return html.replace(/<(main|section|header|footer|div|h1|h3|p|button|strong|span)(?![^>]*data-kd=)/g, (all, tag) => `<${tag} data-kd="${tag[0]}${++n}"`);
 }
 
-async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, overflow, liveRuns, liveFinish, writes }) {
+async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, overflow, liveRuns, liveFinish, writes, demoState }) {
   // The newest frame showing that board (Focus opens after the canvas's own).
   const frameJs = async (slug, code, design = null) => {
     const frames = win.webContents.mainFrame.framesInSubtree.filter(frame => frame !== win.webContents.mainFrame && frame.url.includes(`/boards/${slug}/render`) && (!design || frame.url.includes(design)));
@@ -372,14 +372,24 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   for (const name of ['Add board', 'Tokens', 'Comments', 'Versions', 'Export', 'Share']) assert.ok(frame.tools.some(t => t.startsWith(name)), `the header has ${name}: ${frame.tools}`);
   // The footer reads as one line (David, 2026-12-12: the zoom number and the model line sat loose): the zoom number is centred on
   // the zoom select, and the chat's model sits on the same row as "Sends to" and Open chat.
-  const foot = await js(`(() => { const r = document.querySelector('.lib-design-foot'); const mid = n => { const b = n.getBoundingClientRect(); return b.top + b.height / 2; };
-    const z = r.querySelector('.lib-design-zoom'), status = r.querySelector('.design-composer-status');
-    return { zoom: Math.abs(mid(z) - mid(r.querySelector('.lib-make-zoom'))), zoomHeight: z.getBoundingClientRect().height,
-      model: Math.abs(mid(r.querySelector('.design-model-host')) - mid(r.querySelector('.design-composer-meta'))), statusCut: status ? status.scrollWidth > status.clientWidth + 1 : false }; })()`);
-  assert.ok(foot.zoom <= 3, 'the zoom number is centred on the zoom select: ' + JSON.stringify(foot));
-  assert.ok(foot.zoomHeight <= 20, 'the zoom number box is its text, not a tall box with the number at its top: ' + JSON.stringify(foot));
-  assert.ok(!foot.statusCut, 'Sends to {chat} is not cut off at 1440px: ' + JSON.stringify(foot));
-  assert.ok(foot.model <= 3, 'the model sits on one row with Sends to and Open chat: ' + JSON.stringify(foot));
+  const footer = async when => {
+    const foot = await js(`(() => { const r = document.querySelector('.lib-design-foot'); const mid = n => { const b = n.getBoundingClientRect(); return b.top + b.height / 2; };
+      const z = r.querySelector('.lib-design-zoom'), status = r.querySelector('.design-composer-status'), input = r.querySelector('.design-composer-input'), hint = r.querySelector('.lib-make-pan-help');
+      return { zoom: Math.abs(mid(z) - mid(r.querySelector('.lib-make-zoom'))), zoomHeight: z.getBoundingClientRect().height,
+        model: Math.abs(mid(r.querySelector('.design-model-host')) - mid(r.querySelector('.design-composer-meta'))), statusCut: status ? status.scrollWidth > status.clientWidth + 1 : false,
+        prompt: input.clientWidth, hintLines: Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight) || 1) }; })()`);
+    assert.ok(foot.zoom <= 3, `${when}: the zoom number is centred on the zoom select: ` + JSON.stringify(foot));
+    assert.ok(foot.zoomHeight <= 20, `${when}: the zoom number box is its text, not a tall box with the number at its top: ` + JSON.stringify(foot));
+    assert.ok(!foot.statusCut, `${when}: Sends to {chat} is not cut off at 1440px: ` + JSON.stringify(foot));
+    assert.ok(foot.model <= 3, `${when}: the model sits on one row with Sends to and Open chat: ` + JSON.stringify(foot));
+    assert.ok(foot.prompt >= 200 && foot.hintLines <= 1, `${when}: the prompt has room for its words and the hint is one line: ` + JSON.stringify(foot));
+  };
+  // With the Bots list open beside the page (it stays open over any tab, 2026-12-18) and with it closed; left as it was found.
+  const listOpen = () => js("import('/static/js/botsPopout.js').then(m => m.isBotsPopoutOpen())");
+  const list = async open => { await js(`import('/static/js/botsPopout.js').then(m => { ${open ? 'm.openBotsPopout()' : 'm.closeBotsPopout()'}; return true; })`); await waitFor(`!!document.querySelector('#rd-bots-popout') === ${open}`); await delay(500); };
+  const wasOpen = await listOpen(), said = open => `the Bots list ${open ? 'open' : 'closed'}`;
+  await footer(said(wasOpen));
+  await list(!wasOpen); await capture(`design-foot-list-${wasOpen ? 'closed' : 'open'}`); await footer(said(!wasOpen)); await list(wasOpen);
   assert.equal(frame.ownToolbar, 'none', 'the canvas\'s own toolbar is not drawn in the Library frame'); assert.ok(frame.surface, 'the make\'s dotted surface');
   // Select from the header: the same picking as the canvas's own button, and the header follows the canvas's mode.
   await js("[...document.querySelectorAll('.lib-design .lib-make-tools .design-mode')].find(b => b.textContent === 'Select').click()");
@@ -529,6 +539,8 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
           ok = pinned?.board === slug && pinned.element_ids.length === 1 && Math.abs(pinned.point.x - spot.x) < 0.01 && Math.abs(pinned.point.y - spot.y) < 0.01;
           // The pin sits on the board exactly where it was dropped, at any size of board.
           const b = designs[MID].boards[slug];
+          // The pin is drawn once its post has answered: until then the newest one on screen is the board's before.
+          await waitFor(`(() => { const p = [...document.querySelectorAll('.design-pin')].at(-1); return !!p && Math.abs(parseFloat(p.style.left) - ${b.x + spot.x * b.w}) < 3 && Math.abs(parseFloat(p.style.top) - ${b.y + spot.y * b.h}) < 3; })()`, 3000).catch(() => {});
           const pin = await js("(() => { const p = [...document.querySelectorAll('.design-pin')].at(-1); return p ? { x: parseFloat(p.style.left), y: parseFloat(p.style.top) } : null; })()");
           ok = ok && pin && Math.abs(pin.x - (b.x + spot.x * b.w)) < 3 && Math.abs(pin.y - (b.y + spot.y * b.h)) < 3;
           if (!ok) results.push(`comment ${slug} detail: ${JSON.stringify({ pinned, spot, pin, b: { x: b.x, y: b.y, w: b.w, h: b.h } })}`);
@@ -676,7 +688,37 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     for (let i = 0; i < 40; i++) { if (await frameJs('home', BOARD_MODE_PROBE, PID).catch(() => null) === mode) break; await delay(50); }
     const posts = state.posts.length;
     await frameJs('home', `(() => { const t = document.querySelector('h1'), r = t.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window }; t.dispatchEvent(new MouseEvent('click', o)); ${mode === 'text' ? "t.dispatchEvent(new MouseEvent('dblclick', o));" : ''} return 1; })()`, PID);
-    if (mode === 'select') await waitFor("!!document.querySelector('.chat-reference-chip')");
+    const box = () => js("(() => { const b = document.querySelector('.makes-pane .msc-box'); return b && !b.hidden ? [b.querySelector('.msc-note-words').textContent, b.querySelector('.msc-input').placeholder] : null; })()");
+    if (mode === 'select') {
+      await waitFor("!!document.querySelector('.chat-reference-chip')");
+      // One layer selected (chat_scoped_edits): the box at the pane's foot says that only it changes, and sends it with the words.
+      const id = await frameJs('home', "document.querySelector('h1').dataset.kd", PID), words = /\d/.test(id) ? '' : id.replace(/-/g, ' ');
+      assert.deepEqual(await box(), words ? [`Only the ${words} layer changes`, `Change the ${words}…`] : ['Only this layer changes', 'Change this layer…']);
+      await capture('design-pane-layer');
+      await js("(() => { const n = document.querySelector('#chat-input'); n.value = 'Also'; n.dispatchEvent(new Event('input', { bubbles: true })); const i = document.querySelector('.makes-pane .msc-input'); i.value = 'Make it calmer'; document.querySelector('.makes-pane .msc-send').click(); })()");
+      await waitFor("document.querySelector('#chat-input').value === 'Also\\n\\nMake it calmer'");
+      assert.equal(await js("document.querySelectorAll('.chat-reference-chip').length"), 1, 'the selection is sent once, not twice');
+      await js("(() => { const n = document.querySelector('#chat-input'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      // No words, but a file's chip beside the layer's: that message is the person's, so the change joins it and is not sent.
+      const sentTo = () => writes.filter(w => w.path === '/api/chat/live').length, sentBefore = sentTo();
+      await js("import('/static/js/artifactReview.js').then(m => m.reviewComposer().add({ kind: 'file', id: 'notes.txt', label: 'notes.txt' }))");
+      await js("(() => { const i = document.querySelector('.makes-pane .msc-input'); i.value = 'Make it bolder'; document.querySelector('.makes-pane .msc-send').click(); })()");
+      await waitFor("document.querySelector('#chat-input').value === 'Make it bolder'"); await delay(300);
+      assert.equal(sentTo(), sentBefore, 'nothing was sent'); assert.equal(await js("document.querySelectorAll('.chat-reference-chip').length"), 2, 'both chips stay');
+      await js("(() => { document.querySelector('[aria-label=\"Remove notes.txt\"]').click(); const n = document.querySelector('#chat-input'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      // No words and no other chip, but a picture attached with the paperclip: it is the person's too, so nothing is sent.
+      demoState.replyMedia = true;
+      await js("(() => { const data = new DataTransfer(); data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'picture.png', { type: 'image/png' })); const f = document.querySelector('.composer input[type=\"file\"][multiple], input[type=\"file\"][multiple]'); f.files = data.files; f.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await waitFor("document.querySelector('#attach-strip').childElementCount === 1");
+      await js("(() => { const i = document.querySelector('.makes-pane .msc-input'); i.value = 'Make it wider'; document.querySelector('.makes-pane .msc-send').click(); })()");
+      await waitFor("document.querySelector('#chat-input').value === 'Make it wider'"); await delay(300);
+      assert.equal(sentTo(), sentBefore, 'the attached picture is not sent for the person'); assert.equal(await js("document.querySelector('#attach-strip').childElementCount"), 1, 'and it stays');
+      demoState.replyMedia = false;
+      await js("(() => { document.querySelector('#attach-strip button[title=\"Remove\"]').click(); const n = document.querySelector('#chat-input'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await js(`${C}.setMode('pan')`);
+      assert.equal(await box(), null, 'nothing selected: no limit is offered');
+      await js(`${C}.setMode('select')`);
+    }
     else if (mode === 'comment') {
       await waitFor("!document.querySelector('.makes-pane .design-popover').hidden");
       await js("(() => { const p = document.querySelector('.makes-pane .design-popover'); p.querySelector('textarea').value = 'Pane comment'; [...p.querySelectorAll('button')].find(b => b.textContent === 'Pin comment').click(); })()");
@@ -698,7 +740,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   await capture('design-pane-editable-560');
   // Makes unit A (2026-11-25): a document opens in the same pane as the design (one Makes pane, two makes); Background tasks
   // join it as a second pane, split by an adjustable divider.
-  await js("(async () => { const card = document.querySelector('#chat-messages .artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+  await js("(async () => { const card = document.querySelector('#chat-messages :is(.artifact-card, .mr-doc-preview)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
   await waitFor("document.querySelector('.makes-pane')?.dataset.count === '2'");
   assert.equal(await js("document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane').length"), 1, 'the design and the document share one pane');
   assert.equal(await js("document.querySelectorAll('.makes-pane .design-canvas').length"), 1, 'the design is still in it');

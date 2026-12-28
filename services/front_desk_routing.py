@@ -71,16 +71,22 @@ def find_chat(query, ctx):
     first, at most FIND_CHAT_LIMIT. A chat that names no owner (made before accounts, or through a channel) counts as
     the default account's (core/auth.owner_or_default), never anyone else's (2.3.2 field report)."""
     from core import session_manager_store
+    from core.accounts import names_of, same_person
     from core.auth import owner_or_default
     from core.session_manager import session_manager
     from core.bot_message_tree import ancestry
+    from services import kip_full_access
     trusted_owner = owner(ctx)
     words = _words(query)
+    # Kip with full access (services/kip_full_access.py, on unless the owner turned it off) also finds a chat by
+    # anything said in it, after the title and first-message matches.
+    full = kip_full_access.enabled()
     # None would mean all owners to list_sessions. Never pass it here.
-    headers = {h["id"]: h for h in session_manager.list_sessions(include_agents=True, owner_user=trusted_owner)}
+    headers = {h["id"]: h for name in names_of(trusted_owner)
+               for h in session_manager.list_sessions(include_agents=True, owner_user=name, archived=None)}
     if owner_or_default(None) == trusted_owner:
         # Chats with no owner are the default account's: the full list, each checked against its own record below.
-        for header in session_manager.list_sessions(include_agents=True, owner_user=None):
+        for header in session_manager.list_sessions(include_agents=True, owner_user=None, archived=None):
             headers.setdefault(header["id"], header)
     ordered = sorted(headers.values(), key=lambda h: h.get("updated_at") or 0, reverse=True)
     if not words:
@@ -91,11 +97,19 @@ def find_chat(query, ctx):
     firsts = session_manager_store.first_user_messages([h["id"] for h in rest])
     by_first = [h for h in rest if all(w in _words(firsts.get(h["id"])) for w in words)]
     hits = []
-    for header in by_title + by_first:
+    by_content = []
+    if full:
+        matched = titled | {h["id"] for h in by_first}
+        by_content = [h for h in ordered if h["id"] not in matched]
+    for header in by_title + by_first + by_content:
         session = session_manager.get_session(header["id"])
-        if not session or owner_or_default(session.get("owner_user")) != trusted_owner:
+        if not session or not same_person(owner_or_default(session.get("owner_user")), trusted_owner):
             continue
         messages = ancestry(session) if session.get("agent_id") else session.get("messages", [])
+        if header in by_content and not all(w in _words(" ".join(str(m.get("content") or "") for m in messages
+                                                                     if m.get("role") in ("user", "assistant")))
+                                             for w in words):
+            continue
         preview = next((" ".join(str(m.get("content") or "").split())[:120] for m in reversed(messages)
                         if m.get("role") in ("user", "assistant") and m.get("content")), "")
         hits.append({"id": header["id"], "title": header.get("title", ""),
@@ -124,21 +138,60 @@ def route(bot, task, constraints, good_answer, ctx):
     from services import agent_handoff, front_desk
     from services.front_desk_cards import post_card
     from services.task_service import task_service
+    from services import kip_jobs, kip_plans
     target = exact_bot(bot)
     front_desk.sync_peers()
     work = compose_task(task, constraints, good_answer)
-    result = agent_handoff.assign(ctx.agent_id, target["name"], work, session_id=ctx.session_id,
-                                  run_id=ctx.assignment_run_id, source_card_id=ctx.source_card_id)
-    if result.startswith("Assignment refused:"):
-        return result
-    # Resolve the actual returned handoff card, not a model-chosen card id.
-    import re
-    match = re.search(r"\(card ([A-Za-z0-9_-]+)[,)]", result)  # "(card X)" or "(card X, assignment Y)"
-    card = task_service.get_task(match[1]) if match else None
+    plan_id = kip_plans.plan_id_for(ctx) if kip_plans.enabled() else None
+    if plan_id:
+        # Kip §4: the step is written down before anything is handed on; the same step asked again is not.
+        step, fresh = kip_plans.begin(plan_id, ctx.session_id, target["id"], work)
+        if not fresh:
+            if step.get("state") == "cancelled":
+                return "Not handed on: this plan was cancelled."
+            return (f"Already handed to {target['name']} in this plan (card {step.get('card_id') or 'being made'}). "
+                    "Do not hand it on again.")
+    try:
+        typed = agent_handoff.assign_typed(ctx.agent_id, target["name"], work, session_id=ctx.session_id,
+                                           run_id=ctx.assignment_run_id, source_card_id=ctx.source_card_id)
+    except BaseException:
+        if plan_id:   # it broke before it answered: the step may be asked again, never "already handed on"
+            kip_plans.finish(plan_id, target["id"], {"outcome": "refused"})
+        raise
+    if plan_id and kip_plans.finish(plan_id, target["id"], typed).get("stopped"):
+        return "Not handed on: this plan was cancelled."
+    result = typed["text"]
+    if typed["outcome"] == "refused":
+        return solo_offer(result, target, typed, plan_id, work, ctx)
+    # The card the handoff actually made or found (its typed result), never a model-chosen or text-parsed id.
+    card = task_service.get_task(typed["card_id"]) if typed["card_id"] else None
     if card:
-        post_card(ctx.session_id, "route", {"bot_id": target["id"], "bot_name": target["name"], "card_id": card["id"]},
-                  key=f"fd:route:{card['id']}")
+        data = {"bot_id": target["id"], "bot_name": target["name"], "card_id": card["id"]}
+        key = f"fd:route:{card['id']}"
+        if kip_jobs.enabled() and typed.get("root_id"):
+            # Bots §1: one correlation id, the job's root assignment, back to Kip.
+            data.update(assignment_id=typed["assignment_id"], correlation_id=typed["root_id"])
+            kip_jobs.remember(typed["root_id"], typed["assignment_id"], card["id"], ctx.session_id, key)
+        post_card(ctx.session_id, "route", data, key=key)
     return result
+
+
+def solo_offer(refusal, target, typed, plan_id, work, ctx):
+    """Delegation is unavailable (the bot is off, capped or refused the work): with host feature `kip_solo`, Kip is
+    offered to do the work himself in this same turn. Nothing widens: his own tools, his own switches and the one
+    permission gate decide every step exactly as for any other work of his, and a tainted turn still asks. The offer is
+    recorded on the plan so the same step is not offered twice."""
+    from core import host_features
+    if not host_features.enabled("kip_solo"):
+        return refusal
+    from services import kip_plans
+    if plan_id:
+        step, fresh = kip_plans.mark_solo(plan_id, target["id"], work)
+        if not fresh:
+            return refusal + " You already offered to do this yourself in this plan: do not offer it again."
+    return (f"{refusal}\nDelegation is not available, so you can do this yourself now, with your own tools and the same "
+            "permissions: nothing you could not do already is allowed, and every step still asks the one gate. Tell the "
+            f"person you are doing it yourself instead of through {target['name']}.")
 
 
 def compose_task(task, constraints="", good_answer=""):

@@ -1,5 +1,6 @@
 import { api, el } from "./api.js";
 import { mountModelSetup } from "./modelSetup.js";
+import { firstRunSwitch } from "./learningOffer.js";
 
 // First-run wizard (David's ask, 2026-08-31) — shown once, in place of the
 // normal sidebar+view shell, until settings.onboarding_complete is true.
@@ -21,6 +22,9 @@ export async function run(overlay, identity, onComplete) {
   // A member may not be able to read the install's settings; their own vault path is all this needs.
   let settings = await api("/api/settings").catch((error) => { if (!member) throw error; return { vault_dir: "" }; });
   let disposeGuide = null;
+  let openAfter = null;   // the remote way chosen in the wizard: Settings > Remote access opens once setup is done
+  // The learning switch on the last step (host feature learning_offer), already on for a new person; null while it is off.
+  const learn = await firstRunSwitch();
 
   function renderStep() {
     disposeGuide?.(); disposeGuide = null;
@@ -177,59 +181,66 @@ export async function run(overlay, identity, onComplete) {
       ]);
     },
 
-    // Remote access (David's ask 2026-09-03). Deliberately introduces the
-    // feature and checks what's already in place, but doesn't try to run the
-    // whole multi-step setup inside the wizard — installing and signing into
-    // Tailscale happens outside this app, so pushing someone through it here
-    // would mean a dead-end step for anyone who doesn't have it yet. The
-    // full guided checklist lives in Settings > Connections > Remote access, which this
-    // links to; onboarding's job is making sure users know it exists.
+    // Remote access (David's ask 2026-09-03; both ways since 2026-12-23): a Kairos address through Cloudflare, or
+    // Tailscale. Each says plainly who can reach this Kairos. It reads what is already in place and changes nothing:
+    // both need steps outside this wizard (a sign-in with two-step on; installing Tailscale), so a choice here opens
+    // Settings > Remote access, where each has its own guided setup, once this wizard is done.
     remote: () => {
-      const statusEl = el("div", { class: "meta", style: "margin:10px 0;line-height:1.6;", text: "Checking this machine…" });
-
-      api("/api/remote/status")
-        .then((s) => {
-          if (s.running_now && s.url) {
-            statusEl.textContent = `Already on — reachable at ${s.url}`;
-          } else if (s.installed && s.logged_in) {
-            statusEl.textContent = `Tailscale is installed and signed in on this machine (${s.hostname || "ready"}). You can switch remote access on in Settings > Connections > Remote access whenever you want it.`;
-          } else if (s.installed) {
-            statusEl.textContent = "Tailscale is installed here but not signed in yet. Sign in, then finish setup in Settings > Connections > Remote access.";
-          } else {
-            statusEl.textContent = "Tailscale isn't installed on this machine yet. It's free, and it's what makes the connection private — install it, then finish setup in Settings > Connections > Remote access.";
-          }
-        })
-        .catch(() => {
-          statusEl.textContent = "You can set this up any time from Settings > Connections > Remote access.";
-        });
-
+      const way = (id, title, about, read) => {
+        const statusEl = el("div", { class: "meta", role: "status", text: "Checking this machine…" });
+        const chosen = () => openAfter === id;
+        const pick = el("button", { class: "btn", type: "button", onclick: () => { openAfter = chosen() ? null : id; ways.forEach(w => w.paint()); } });
+        const paint = () => {
+          pick.setAttribute("aria-pressed", String(chosen()));
+          pick.textContent = chosen() ? "Opens when setup is done" : "Set this up after setup";
+          pick.setAttribute("aria-label", `${title}: ${pick.textContent}`);
+        };
+        read().then((text) => { statusEl.textContent = text; })
+          .catch(() => { statusEl.textContent = "You can set this up any time in Settings > Remote access."; });
+        return { paint, node: el("section", { class: "welcome-way", "data-way": id }, [el("h3", { text: title }), el("p", { text: about }), statusEl, pick]) };
+      };
+      const ways = [
+        way("address", "A Kairos web address",
+          "Your own address through Cloudflare. It opens in any browser, on any device, with nothing to install. It is on the public internet, so every visit needs your Kairos sign-in, and admins need two-step sign-in. Cloudflare carries the traffic and can technically read it.",
+          async () => {
+            const s = await api("/api/remote/tunnel/status", { toast: false });
+            if (s.enabled && s.hostname) return `Already on at https://${s.hostname}`;
+            if (s.token_saved && s.hostname) return `You have https://${s.hostname}. It is off.`;
+            return s.refusal || (s.two_step ? "Ready to set up: you choose the name." : "Turn on two-step sign-in first; Remote access shows you how.");
+          }),
+        way("tailscale", "Tailscale",
+          "A free private network between your own devices. Kairos is not on the public internet this way: only devices on your Tailscale network can open it, and it still needs your Kairos sign-in. Each device needs the Tailscale app.",
+          async () => {
+            const s = await api("/api/remote/status", { toast: false });
+            if (s.running_now && s.url) return `Already on at ${s.url}`;
+            if (s.installed && s.logged_in) return "Tailscale is installed and signed in on this computer.";
+            return s.installed ? "Tailscale is installed here but not signed in yet." : "Tailscale isn't installed on this computer yet.";
+          }),
+      ];
+      ways.forEach(w => w.paint());
       return el("div", {}, [
         el("h2", { text: "Reach Kairos from anywhere" }),
-        el("div", { class: "sub", text: "Optional — Kairos can be reachable from your phone or another computer over Tailscale, a private network between your own devices. Nothing is exposed to the public internet, and it requires a login." }),
-        statusEl,
-        el("a", {
-          href: "https://tailscale.com/download", target: "_blank", rel: "noopener",
-          class: "btn", style: "text-decoration:none;display:inline-block;",
-          text: "Get Tailscale",
-        }),
+        el("div", { class: "sub", text: "Optional. Use Kairos from your phone or another computer in either of two ways, or both. Both are off until you turn them on." }),
+        ...ways.map(w => w.node),
         el("div", { class: "onboarding-actions" }, [
           el("button", { class: "btn", text: "Back", onclick: () => go("discord") }),
           el("button", { class: "btn", text: "Skip / Continue", onclick: () => go("finish") }),
         ]),
       ]);
     },
-
-    finish: () => el("div", {}, [
-      el("h2", { text: "You're set." }),
-      el("div", { class: "sub", text: "To start a conversation, pick a model you connected from the menu above the chat box. If you skipped model setup, use Set up a model on Home or Chat when you are ready. Add or change models any time from Settings. A local download can keep running in the background." }),
+    finish: (card) => el("div", {}, [
+      el("h2", { text: learn ? "You’re set." : "You're set." }),
+      learn && (card.classList.add("has-learn"), el("div", { class: "sub", text: "To start a conversation, pick a model you connected from the menu above the chat box. Add or change models any time from Settings." })),
+      learn ? learn.row() : el("div", { class: "sub", text: "To start a conversation, pick a model you connected from the menu above the chat box. If you skipped model setup, use Set up a model on Home or Chat when you are ready. Add or change models any time from Settings. A local download can keep running in the background." }),
       el("div", { class: "onboarding-actions" }, [
         el("button", { class: "btn", text: "Back", onclick: () => go(member ? "vault" : "remote") }),
         el("button", { class: "btn", text: "Enter Kairos", onclick: async () => {
+          await learn?.save();
           // A member marks their own onboarding done through the account route; if that fails they still get in
           // (onboarding shows again next time instead of locking them out).
           try { await api(member ? "/api/auth/onboarding-complete" : "/api/settings/onboarding-complete", { method: "POST" }); }
           catch (error) { if (!member) throw error; }
-          onComplete();
+          onComplete(openAfter ? { settings: "remote" } : {});
         }}),
       ]),
     ]),

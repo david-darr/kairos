@@ -23,14 +23,19 @@ are resolved, so Browse, Map and the phone page never guess:
   before the write so they show in History and can be restored.
 """
 import hashlib
+import logging
 import os
 import re
-import tempfile
+import shutil
 import threading
+import time
 from datetime import datetime
 from typing import Optional
 
+from core.atomic_io import StoreBusy, temp_beside
 from core.vault import resolve_vault_dir
+
+logger = logging.getLogger(__name__)
 
 _WIKILINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]+?)\]\]")
 _FENCE_RE = re.compile(r"^(```|~~~)[^\n]*\n.*?^\1[^\n]*$", re.M | re.S)
@@ -50,6 +55,14 @@ _LIST_MAX = 10
 _cache_lock = threading.Lock()
 _cache: dict = {"key": None, "graph": None}
 _write_lock = threading.Lock()
+
+
+class NoteRefused(StoreBusy):
+    """The note could not be written and is as it was. Its text is for the person."""
+
+    def __init__(self, path: str, text: str):
+        super().__init__(path)
+        self.args = (text,)
 
 
 class VersionConflict(Exception):
@@ -326,11 +339,29 @@ def read_vault_note_full(rel_path: str) -> Optional[dict]:
     if not real or not real.lower().endswith(".md") or not os.path.isfile(real):
         return None
     try:
-        with open(real, "rb") as f:
-            raw = f.read()
-        stat = os.stat(real)
+        return _as_read(rel_path, real, _whole(real, "opened"))
+    except NoteRefused:
+        raise
     except OSError:
         return None
+
+
+def _whole(real: str, wish: str) -> bytes:
+    """The note's bytes, waited for while another program lets nobody else read it (about half a second), then
+    NoteRefused with the note's name."""
+    for attempt in range(10):
+        try:
+            with open(real, "rb") as f:
+                return f.read()
+        except PermissionError as problem:
+            if attempt == 9:
+                raise NoteRefused(real, f"{os.path.basename(real)} is in use by another program, so it was not {wish}. "
+                                        "Try again in a moment.") from problem
+            time.sleep(0.05)
+
+
+def _as_read(rel_path: str, real: str, raw: bytes) -> dict:
+    stat = os.stat(real)
     body = raw[3:] if raw.startswith(_BOM) else raw
     try:
         text, editable = body.decode("utf-8"), True
@@ -350,15 +381,84 @@ def _encode_like(raw: bytes, content: str) -> bytes:
     return (_BOM if raw.startswith(_BOM) else b"") + text.encode("utf-8")
 
 
-def _atomic_write(path: str, data: bytes) -> None:
-    folder = os.path.dirname(path)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".kairos-save-", suffix=".tmp")
+def _keep_creation_date(temp: str, handle: int, path: str) -> None:
+    """The new file takes the note's creation date: people sort by it, and Obsidian shows it. Not worth failing a save."""
     try:
-        with os.fdopen(fd, "wb") as f:
+        born = os.stat(path)
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+            since_1601 = born.st_birthtime_ns // 100 + 116444736000000000
+            ctypes.windll.kernel32.SetFileTime(ctypes.c_void_p(msvcrt.get_osfhandle(handle)),
+                                               ctypes.byref(ctypes.c_uint64(since_1601)), None, None)
+        elif hasattr(born, "st_birthtime"):   # macOS moves it back to a change date before it
+            os.utime(temp, (born.st_birthtime, born.st_birthtime))
+            os.utime(temp)
+    except Exception:
+        logger.warning("a note's creation date could not be kept", exc_info=True)
+
+
+def _keep_rights(temp: str, path: str) -> None:
+    """Rights set on the note itself (Windows): the new file has its folder's. Not worth failing a save."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        api = ctypes.WinDLL("advapi32", use_last_error=True)
+
+        def rights(name):
+            needed = wintypes.DWORD()
+            api.GetFileSecurityW(name, 4, None, 0, ctypes.byref(needed))   # 4: who may do what
+            held = ctypes.create_string_buffer(needed.value)
+            if not api.GetFileSecurityW(name, 4, held, needed, ctypes.byref(needed)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return held
+        own = rights(path)
+        if own.raw != rights(temp).raw and not api.SetFileSecurityW(temp, 4, own):
+            raise ctypes.WinError(ctypes.get_last_error())
+    except Exception:
+        logger.warning("a note's own rights could not be kept", exc_info=True)
+
+
+def _atomic_write(path: str, data: bytes, was: bytes) -> None:
+    """Replace the note that holds `was`, whole or not at all: never written straight over, so a full disk leaves it as it
+    was, and a program that watches the vault (Obsidian, a sync program) reads the old text or the new one, never half.
+    Not Windows's own ReplaceFile: measured, it lets others see the note gone for a moment, which a sync program may
+    pass on as a deletion. Windows refuses while another program holds the note: tried again for about half a second,
+    then NoteRefused. What that program saved meanwhile wins (VersionConflict).
+
+    The new file takes the note's creation date, marks (hidden), rights and, on Windows, its extra streams. It cannot
+    take a hard link (the note's other name keeps the old text) or, on a Mac, Finder tags."""
+    name = os.path.basename(path)
+    if not os.access(path, os.W_OK):   # a replace would pass over the mark on Mac and Linux
+        raise NoteRefused(path, f"{name} is read-only, so it was not saved.")
+    try:
+        handle, tmp = temp_beside(path, ".kairos-save-", ".tmp")
+        os.close(handle)
+    except OSError as problem:
+        raise NoteRefused(path, f"{name} was not saved: its folder does not accept new files.") from problem
+    try:
+        shutil.copy2(path, tmp)
+        _keep_rights(tmp, path)
+        with open(tmp, "r+b") as f:   # "wb" is refused for a hidden file
+            f.truncate()
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+            _keep_creation_date(tmp, f.fileno(), path)
+        for attempt in range(10):
+            try:
+                with open(path, "rb") as f:   # as close to the replace as possible
+                    if f.read() != was:
+                        raise VersionConflict(None)
+                os.replace(tmp, path)
+                break
+            except PermissionError as problem:
+                if attempt == 9:
+                    raise NoteRefused(path, f"{name} is in use by another program, so it was not saved. "
+                                            "Try again in a moment.") from problem
+                time.sleep(0.05)
     except BaseException:
         try:
             os.remove(tmp)
@@ -380,8 +480,7 @@ def save_vault_note(rel_path: str, content: str, version: str, user: str,
     if not isinstance(content, str) or not isinstance(version, str):
         raise ValueError("content and version are required")
     with _write_lock:
-        with open(real, "rb") as f:
-            raw = f.read()
+        raw = _whole(real, "saved")
         if _version(raw) != version:
             raise VersionConflict(_version(raw))
         try:
@@ -393,20 +492,15 @@ def save_vault_note(rel_path: str, content: str, version: str, user: str,
         data = _encode_like(raw, content)
         if data != raw:
             def write():
-                # A last look, as close to the replace as possible: an editor
-                # that saved in the meantime wins, and this save is refused.
-                with open(real, "rb") as f:
-                    if _version(f.read()) != version:
-                        raise VersionConflict(None)
-                _atomic_write(real, data)
+                # An editor that saved in the meantime wins, and this save is refused.
+                _atomic_write(real, data, raw)
             vault_root = os.path.realpath(resolve_vault_dir())
             name = os.path.relpath(real, vault_root).replace(os.sep, "/")
             try:
                 file_checkpoints.record_file_write(f"library:{user}", vault_root, name, raw, data, write)
             except VersionConflict:
-                with open(real, "rb") as f:
-                    raise VersionConflict(_version(f.read()))
-    return read_vault_note_full(rel_path)
+                raise VersionConflict(_version(_whole(real, "saved")))
+    return _as_read(rel_path, real, data)   # not read again: it is saved, whoever holds it now
 
 
 def write_vault_note(rel_path: str, content: str) -> bool:
@@ -416,9 +510,8 @@ def write_vault_note(rel_path: str, content: str) -> bool:
     if not real or not real.lower().endswith(".md") or not os.path.isfile(real):
         return False
     with _write_lock:
-        with open(real, "rb") as f:
-            raw = f.read()
-        _atomic_write(real, _encode_like(raw, content))
+        raw = _whole(real, "saved")
+        _atomic_write(real, _encode_like(raw, content), raw)
     return True
 
 
@@ -478,8 +571,7 @@ def create_daily_note(template_path: str, folder: str, today: datetime, user: st
     real = _vault_real_path(rel)
     if not real:
         raise ValueError("Invalid daily note path")
-    with open(template_real, "rb") as f:
-        raw = f.read()
+    raw = _whole(template_real, "opened")
     text = (raw[3:] if raw.startswith(_BOM) else raw).decode("utf-8")
     data = _encode_like(raw, fill_template(text.replace("\r\n", "\n"), today))
     from core import file_checkpoints
@@ -507,7 +599,10 @@ def index_proposal(folder: str, note_path: str) -> Optional[dict]:
     (`<Folder Name>.md`), for the Library to show as a diff and apply only
     on a click. None when there is no index or it already links the note."""
     index_path = f"{folder.strip('/')}/{folder.strip('/').rsplit('/', 1)[-1]}.md"
-    index = read_vault_note_full(index_path)
+    try:
+        index = read_vault_note_full(index_path)
+    except NoteRefused:   # today's note is made all the same
+        return None
     if not index or not index["editable"]:
         return None
     stem = note_path.rsplit("/", 1)[-1][:-3]

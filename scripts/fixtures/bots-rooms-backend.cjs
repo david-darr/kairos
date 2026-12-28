@@ -33,7 +33,7 @@ module.exports = ({ state, now }) => {
   const room = id => ensure().rooms.find(r => r.id === id);
   const threadOf = (r, id) => (id == null ? r.threads[0] : r.threads.find(t => t.id === id));
   const isWorking = r => Object.keys(ensure().working).some(k => k.startsWith(r.id + ':'));
-  const visible = r => ({ ...r, members: r.member_ids.map(id => { const b = bot(id); return { bot_id: id, name: b ? b.name : id, held: !!r.held[id], working: Object.values(ensure().working).some(w => w.roomId === r.id && w.bot === id), waiting: false, seat_session_id: `seat-${r.id}-${id}`, last_seen_seq: 0 }; }),
+  const visible = r => ({ ...r, members: r.member_ids.map(id => { const b = bot(id); return { bot_id: id, name: b ? b.name : id, ...(b?.picks_model ? { picks_model: true } : {}), held: !!r.held[id], working: Object.values(ensure().working).some(w => w.roomId === r.id && w.bot === id), waiting: false, seat_session_id: `seat-${r.id}-${id}`, last_seen_seq: 0 }; }),
     working: isWorking(r), unread: r.messages_unread || 0, last_seq: (ensure().messages[r.id] || []).length, member_ids: undefined, held: undefined, messages_unread: undefined });
   const infos = r => r.member_ids.filter(id => bot(id)).map(id => ({ bot_id: id, name: bot(id).name, held: !!r.held[id] }));
 
@@ -177,6 +177,8 @@ module.exports = ({ state, now }) => {
       if (!state.botsLive || !store() || !route.startsWith('/api/bot-rooms')) return undefined;
       ensure();
       let m;
+      // The Bots list (botsList.js) reads its rooms from the team map; answered only when the check asks (store().listRooms).
+      if (route === '/api/bot-team/map' && store().listRooms) return { rooms: ensure().rooms.filter(r => !r.archived_at).map(visible), departments: [], links: [] };
       if (route === '/api/bot-rooms') return { rooms: ensure().rooms.filter(r => !r.archived_at || query.include_archived === 'true').map(visible) };
       if (route === '/api/bot-rooms/_frames') {
         const s = ensure(), after = Number(query.after || 0), oldest = s.frames.length ? s.frames[0].id : s.cursor + 1;
@@ -263,7 +265,9 @@ module.exports = ({ state, now }) => {
       }
       if (sub === '/read' && method === 'POST') { r.messages_unread = 0; return { unread: 0 }; }
       if (sub === '/messages' && method === 'POST') {
-        if (typeof body.text !== 'string' || !body.text.trim()) return refuse(422, 'Write a message');
+        const fileIds = body.attachment_ids || [];
+        if (fileIds.length && !state.hostOn?.('bot_room_files')) return refuse(422, 'This Kairos cannot take files in a room.');
+        if (typeof body.text !== 'string' || (!body.text.trim() && !fileIds.length)) return refuse(422, 'Write a message');
         if (typeof body.send_id !== 'string' || body.send_id.length < 8 || body.send_id.length > 80) return refuse(422, 'A send id is needed');
         if (r.archived_at) return refuse(404, 'room not found');
         if (r.setup_state === 'pending') return refuse(409, 'Finish setting up this room first.');
@@ -275,6 +279,10 @@ module.exports = ({ state, now }) => {
         const earlier = s.sends[`${r.id}:${body.send_id}`];
         if (earlier) return { _status: 202, message: earlier, queued: false, queue_id: null, replayed: true };
         const message = add(r, thread.id, 'person', body.text.trim(), { send_id: body.send_id, reply_to_id: body.reply_to_id || null, meta: { mode } });
+        if (fileIds.length) {   // the shape of services/bot_room_files.py shown()
+          message.meta.attachments = fileIds.map(id => ({ id, filename: state.botsChat?.uploaded?.[id]?.name || 'file.txt', size: 2048 }));
+          message.attachments = message.meta.attachments.map(f => ({ ...f, name: f.filename, ...(/\.png$/.test(f.filename) ? { mime: 'image/png' } : {}), url: `/api/bot-rooms/${r.id}/files/${f.id}` }));
+        }
         s.sends[`${r.id}:${body.send_id}`] = message;
         const plain = body.text.toLowerCase().replace(/[^\w\s]/g, '').trim();
         if (PERSON_STOP.includes(plain)) { const out = this.mutate(`/api/bot-rooms/${r.id}/stop`, 'POST', { thread_id: thread.id }); return { _status: 202, message, queued: false, queue_id: null, stopped: out.stopped }; }

@@ -21,7 +21,11 @@
 /* Questions, approvals and a new bot's setup sit after the last message, in the message column (2026-11-02). */
 [data-app-mode="bots"] .bots-inline-cards { display: grid; gap: 12px; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 16px 16px; box-sizing: border-box; }
 [data-app-mode="bots"] .bots-inline-cards > :empty, [data-app-mode="bots"] .bots-inline-cards > [hidden] { display: none; }
-[data-app-mode="bots"] .bots-card-transcript { width: 100%; max-width: 760px; margin: 0 auto; padding: 0 16px; box-sizing: border-box; }
+[data-app-mode="bots"] .bots-inline-cards > .bots-limit-host:not(:has(.bots-limit:not([hidden]))) { display: none; }
+[data-app-mode="bots"] .bots-inline-cards > .bots-context-pill { justify-self: start; }
+/* Settled requests are part of the conversation, never a strip over the prompt bar (David, 2026-12-21). */
+[data-app-mode="bots"] .bots-inline-cards > .bots-card-transcript { width: 100%; min-width: 0; padding: 0; box-sizing: border-box; }
+[data-app-mode="bots"] .bots-inline-cards > .bots-card-transcript:not(:has(.bots-card-row, .bots-change-card)) { display: none; }
 [data-app-mode="bots"] .bots-waiting-line { display: flex; align-items: center; gap: 8px; align-self: center; width: fit-content; max-width: calc(100% - 32px); min-height: 36px; margin: 0 auto 6px; padding: 0 14px;
   border: 1px solid var(--bots-accent-border); border-radius: var(--bots-radius-pill); background: var(--bots-card); color: var(--bots-ink); font: 500 var(--bots-text-hint-lg) var(--bots-font-sans); cursor: pointer; }
 [data-app-mode="bots"] .bots-waiting-line[hidden] { display: none; }
@@ -104,11 +108,11 @@
 [data-app-mode="bots"] .bots-versions .bots-msg-act { min-width: 24px; height: 24px; }
 [data-app-mode="bots"] .bots-versions-count { font-variant-numeric: tabular-nums; }
 
-[data-app-mode="bots"] .bots-reply-quote { display: flex; flex-direction: column; gap: 1px; max-width: 100%; padding: 4px 10px; text-align: left; font: inherit; background: var(--bots-raised); border: 0; border-left: 3px solid var(--bots-accent); border-radius: 8px; cursor: pointer; }
+[data-app-mode="bots"] .bots-reply-quote { display: flex; flex-direction: column; gap: 1px; max-width: 100%; padding: 4px 10px; text-align: left; font: inherit; background: var(--bots-raised); border: 0; border-left: 3px solid var(--bots-accent); border-radius: var(--k-r); cursor: pointer; }
 [data-app-mode="bots"] .bots-reply-author { font-size: var(--bots-text-hint); font-weight: 600; color: var(--bots-ink); }
 [data-app-mode="bots"] .bots-reply-snippet { font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-citations { display: flex; flex-direction: column; gap: 4px; max-width: 100%; }
-[data-app-mode="bots"] .bots-citation { padding: 6px 10px; background: var(--bots-raised); border-radius: 8px; font-size: var(--bots-text-hint-lg); }
+[data-app-mode="bots"] .bots-citation { padding: 6px 10px; background: var(--bots-raised); border-radius: var(--k-r); font-size: var(--bots-text-hint-lg); }
 [data-app-mode="bots"] .bots-citation blockquote { margin: 0; padding-left: 8px; border-left: 2px solid var(--bots-accent); color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-citation-comment { margin: 4px 0 0; }
 
@@ -123,7 +127,7 @@
 
 /* The inline editor for one of your messages. */
 [data-app-mode="bots"] .bots-editor { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 70vw); }
-[data-app-mode="bots"] .bots-bubble-editor { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; font: 400 var(--bots-text-bubble)/1.5 var(--bots-font-prose); color: var(--bots-ink); background: var(--bots-card); border: 1px solid var(--bots-control-line); border-radius: 12px; }
+[data-app-mode="bots"] .bots-bubble-editor { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; font: 400 var(--bots-text-bubble)/1.5 var(--bots-font-prose); color: var(--bots-ink); background: var(--bots-card); border: 1px solid var(--bots-control-line); border-radius: var(--k-r); }
 [data-app-mode="bots"] .bots-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* -- The live reply ------------------------------------------------------------------- */
@@ -138,7 +142,7 @@
 [data-app-mode="bots"] .bots-now-steps li::before { content: "\2022"; margin-right: 8px; }
 [data-app-mode="bots"] .bots-now-steps li.done::before { content: "\2713"; color: var(--bots-success); }
 [data-app-mode="bots"] .bots-now-steps li.failed::before { content: "\00D7"; color: var(--bots-danger); }
-[data-app-mode="bots"] .bots-now-tail { margin: 4px 0 0; padding: 8px 10px; max-height: 5.5em; overflow: auto; font: 12px/1.45 var(--bots-font-mono); color: var(--bots-ink-secondary); background: var(--bots-inset); border-radius: 8px; white-space: pre-wrap; }
+[data-app-mode="bots"] .bots-now-tail { margin: 4px 0 0; padding: 8px 10px; max-height: 5.5em; overflow: auto; font: 12px/1.45 var(--bots-font-mono); color: var(--bots-ink-secondary); background: var(--bots-inset); border-radius: var(--k-r); white-space: pre-wrap; }
 [data-app-mode="bots"] .bots-now-tail[hidden] { display: none; }
 [data-app-mode="bots"] .bots-live .msg-cursor { display: inline-block; width: 7px; height: 1em; vertical-align: text-bottom; background: var(--bots-ink-secondary); animation: bots-caret 1s steps(2, start) infinite; }
 @keyframes bots-caret { to { visibility: hidden; } }
@@ -153,7 +157,7 @@
 /* -- Attachments -------------------------------------------------------------------------------- */
 
 [data-app-mode="bots"] .bots-gallery { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
-[data-app-mode="bots"] .bots-gallery-image { width: 160px; max-width: 100%; aspect-ratio: 4 / 3; padding: 0; overflow: hidden; background: var(--bots-inset); border: 1px solid var(--bots-hairline); border-radius: 12px; cursor: zoom-in; }
+[data-app-mode="bots"] .bots-gallery-image { width: 160px; max-width: 100%; aspect-ratio: 4 / 3; padding: 0; overflow: hidden; background: var(--bots-inset); border: 1px solid var(--bots-hairline); border-radius: var(--k-r); cursor: zoom-in; }
 [data-app-mode="bots"] .bots-gallery-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
 [data-app-mode="bots"] .bots-gallery-image:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
 [data-app-mode="bots"] .bots-gallery-media video, [data-app-mode="bots"] .bots-gallery-media audio { max-width: 100%; }
@@ -170,7 +174,7 @@
 [data-app-mode="bots"] .bots-goal-card.completed { border-left-color: var(--bots-success); }
 [data-app-mode="bots"] .bots-goal-card.needs-input { border-left-color: var(--bots-warning); }
 [data-app-mode="bots"] .bots-goal-card:is(.blocked, .failed, .limit-reached) { border-left-color: var(--bots-danger); }
-[data-app-mode="bots"] .bots-goal-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--bots-raised); }
+[data-app-mode="bots"] .bots-goal-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--k-r); background: var(--bots-raised); }
 [data-app-mode="bots"] .bots-goal-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--bots-text-hint-lg); }
 [data-app-mode="bots"] .bots-goal-title { font-size: var(--bots-text-row); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-goal-status, [data-app-mode="bots"] .bots-goal-foot { color: var(--bots-ink-tertiary); }
@@ -178,13 +182,13 @@
 [data-app-mode="bots"] .bots-cite-pill { position: fixed; z-index: 60; min-height: 28px; padding: 0 12px; font: 500 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-accent-ink); background: var(--bots-ink); border: 0; border-radius: var(--bots-radius-pill); cursor: pointer; }
 [data-app-mode="bots"] .bots-cite-pill[hidden], [data-app-mode="bots"] .bots-cite-box[hidden] { display: none; }
 [data-app-mode="bots"] .bots-cite-box { position: fixed; z-index: 61; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bots-menu); border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-menu); box-shadow: var(--bots-shadow-float); }
-[data-app-mode="bots"] .bots-cite-box textarea { width: 100%; box-sizing: border-box; font: inherit; color: var(--bots-ink); background: var(--bots-card); border: 1px solid var(--bots-control-line); border-radius: 8px; padding: 6px 8px; }
+[data-app-mode="bots"] .bots-cite-box textarea { width: 100%; box-sizing: border-box; font: inherit; color: var(--bots-ink); background: var(--bots-card); border: 1px solid var(--bots-control-line); border-radius: var(--k-r); padding: 6px 8px; }
 [data-app-mode="bots"] .bots-support { position: absolute; inset: 40px 16px auto; z-index: 40; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--bots-menu); border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-card); box-shadow: var(--bots-shadow-float); }
 [data-app-mode="bots"] .bots-support h2 { margin: 0; font: 600 var(--bots-text-row)/1.3 var(--bots-font-sans); }
-[data-app-mode="bots"] .bots-support-text { width: 100%; box-sizing: border-box; font: 400 var(--bots-text-hint-lg)/1.5 var(--bots-font-mono); color: var(--bots-ink); background: var(--bots-card); border: 1px solid var(--bots-control-line); border-radius: 8px; padding: 8px; }
+[data-app-mode="bots"] .bots-support-text { width: 100%; box-sizing: border-box; font: 400 var(--bots-text-hint-lg)/1.5 var(--bots-font-mono); color: var(--bots-ink); background: var(--bots-card); border: 1px solid var(--bots-control-line); border-radius: var(--k-r); padding: 8px; }
 
 @media (max-width: 768px) {
-  [data-app-mode="bots"] :is(.bots-inline-cards, .bots-card-transcript) { padding-left: 12px; padding-right: 12px; }
+  [data-app-mode="bots"] .bots-inline-cards { padding-left: 12px; padding-right: 12px; }
   [data-app-mode="bots"] .bots-log { padding: 8px 12px 12px; }
   [data-app-mode="bots"] .bots-msg.user { max-width: calc(100% - 48px); }
   [data-app-mode="bots"] .bots-find { margin: 4px 12px; }

@@ -162,11 +162,10 @@ def connect() -> None:
         return
     _connected = True
     try:
-        from services import bot_assignments
-        if callable(getattr(bot_assignments, "register_sink", None)):
-            bot_assignments.register_sink("room", post_report)
+        from core import bot_assignments
+        bot_assignments.register_sink("room", post_report)
     except Exception:
-        logger.debug("assignment sink not available yet", exc_info=True)
+        logger.exception("the results of a room's handed-out work will not reach the room")
     service = _agents()
     hook = getattr(service, "on_delete", None)
     if callable(hook):
@@ -179,6 +178,7 @@ def connect() -> None:
 # -- the room's public shape -----------------------------------------------------
 
 def member_views(room_id: str) -> list[dict]:
+    from services import bot_model_choice
     running = _turns().running_bots(room_id)
     waiting = _turns().waiting_bots(room_id)
     rows = []
@@ -186,7 +186,9 @@ def member_views(room_id: str) -> list[dict]:
         bot = _agents().get(item["bot_id"])
         if bot is None:
             continue
+        # picks_model, only when so: a group call then takes a model from its list (bot_model_turn.py call_models).
         rows.append({"bot_id": item["bot_id"], "name": bot["name"], "held": bool(item["held_at"]),
+                     **({"picks_model": True} if bot_model_choice.on(bot) else {}),
                      "working": item["bot_id"] in running, "waiting": item["bot_id"] in waiting,
                      "seat_session_id": item["seat_session_id"], "last_seen_seq": item["last_seen_seq"]})
     return rows
@@ -205,8 +207,25 @@ def public(room: dict) -> dict:
 
 
 def message_view(message: dict) -> dict:
-    return {key: message[key] for key in ("id", "room_id", "thread_id", "seq", "role", "bot_id", "text", "kind",
+    view = {key: message[key] for key in ("id", "room_id", "thread_id", "seq", "role", "bot_id", "text", "kind",
                                           "reply_to_id", "send_id", "run_id", "turn_id", "meta", "created_at")}
+    if (message.get("meta") or {}).get("attachments"):
+        from services import bot_room_files
+        view["attachments"] = bot_room_files.shown(message)
+    if message["role"] == "bot":
+        view.update(_app_results(message["meta"] or {}))
+    return view
+
+
+def _app_results(meta: dict) -> dict:
+    """What a member's connected apps returned in this turn (core/app_results.py). The records stay in the member's own
+    chat, the one place a check or a saved copy changes them, and `app_results_chat` names it for the routes."""
+    kept = meta.get("app_results") or {}
+    if not kept.get("ids") or not kept.get("chat"):
+        return {}
+    from core import app_results
+    rows = [row for row in (app_results.find(kept["chat"], one) for one in kept["ids"]) if row]
+    return {"app_results": rows, "app_results_chat": kept["chat"]} if rows else {}
 
 
 def announce(room_id: str) -> None:
@@ -285,6 +304,8 @@ def update(owner: str, room_id: str, fields: dict, expected_revision: int | None
             seats = {m["bot_id"]: m["seat_session_id"] for m in store.members(room_id)}
             store.set_members(room_id, new_members)
             for bot_id in set(current) - set(new_members):
+                from services import bot_access_revoke
+                bot_access_revoke.on_removed(room_id, bot_id)   # removal_revokes_queued; nothing while off
                 _drop_seat(room_id, bot_id, seats.get(bot_id))
     except store.Stale as error:
         raise HTTPException(409, str(error))
@@ -481,6 +502,14 @@ def add_row(room_id: str, thread_id: str, role: str, text: str, *, kind: str = "
             send_id: str | None = None, reply_to_id: str | None = None, run_id: str | None = None,
             turn_id: str | None = None, meta: dict | None = None) -> tuple[dict, bool]:
     """Store one row and tell every open screen."""
+    if role == "bot" and kind == "text":
+        from services import bot_private_copy_guard as private
+        room = store.get_room(room_id)
+        if private.enabled() and room and private.copied(room["owner"], text):
+            # Never copy a private message into a room (room_private_copy_guard): the post is held, with its reason.
+            text, kind, role = private.REASON, "chip", "system"
+            meta = {**(meta or {}), "kind_hint": "private_copy_held", "held_bot_id": bot_id}
+            bot_id = None
     message, created = store.add_message(room_id, thread_id, role, text, bot_id=bot_id, kind=kind, send_id=send_id,
                                          reply_to_id=reply_to_id, run_id=run_id, turn_id=turn_id, meta=meta)
     if created:
@@ -517,12 +546,17 @@ def messages(owner: str, room_id: str, *, thread_id: str | None = None, limit: i
 
 # -- work from elsewhere lands here ------------------------------------------------
 
+REPORT_NEWS_SECONDS = 86400     # work that ended longer ago than this is not news to a room
+
+
 def post_report(assignment: dict) -> bool:
-    """A lane's result, posted back into the room it was asked from as a card from the bot that did it.
+    """A lane's result, posted back into the room it was asked from as a card from the bot that did it, once.
     False when the room cannot take it (the caller keeps the result where it was)."""
     requester = assignment.get("requester") or {}
     room_id, bot_id = requester.get("room_id"), assignment.get("assignee_bot_id")
-    if not room_id or not bot_id:
+    if not room_id or not bot_id or assignment.get("mode") == "notify":
+        return False
+    if time.time() - (assignment.get("updated_at") or time.time()) > REPORT_NEWS_SECONDS:
         return False
     if not can_speak(bot_id, room_id):
         return False
@@ -534,7 +568,13 @@ def post_report(assignment: dict) -> bool:
     result = (assignment.get("result") or "").strip()
     lead = f"{bot['name']} finished: {title}" if outcome in (None, "done") and status == "completed" else \
         f"{bot['name']} could not finish: {title}" + (f" ({outcome})" if outcome else "")
+    if result:
+        # The card stands under this bot's own name, so its next turn here reads it as its own words, and the work may
+        # quote what it read outside.
+        from core.session_manager import session_manager
+        session_manager.set_untrusted_context(ensure_seat(room_id, bot_id), "the result of work it did")
     add_row(room_id, thread["id"], "bot", (lead + ("\n\n" + result[:4000] if result else "")), kind="card", bot_id=bot_id,
+            send_id=f"assignment:{assignment['id']}" if assignment.get("id") else None,
             meta={"assignment_id": assignment.get("id"), "title": title, "status": status, "outcome": outcome,
                   "evidence": assignment.get("evidence")})
     feed.publish("room", room_id, {"room": public(room)}, room["owner"])
@@ -629,7 +669,7 @@ def ensure_seat(room_id: str, bot_id: str) -> str:
     session = session_manager.create_session(f"{room['name']} (room)", owner_user=room["owner"])
     endpoint_id = _agents().chat_endpoint(bot)
     if endpoint_id:
-        session_manager.set_model_endpoint(session["id"], endpoint_id)
+        session_manager.set_model_endpoint(session["id"], endpoint_id, by_default=not bot.get("endpoint_id"))
     _agents().make_agent_chat(session["id"], bot, attended=False)
     session_manager.set_thread(session["id"], opened_by="room")
     if room["cwd"]:

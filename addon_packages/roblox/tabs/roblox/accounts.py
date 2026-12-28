@@ -85,7 +85,8 @@ def start(user):
             if _pending[old]["expires"] < time.time() or _pending[old]["user"] == user:
                 _pending.pop(old)
         _pending[state] = {"user": user, "verifier": verifier, "expires": time.time() + 600,
-                           "config": cfg, "epoch": epoch, "config_epoch": _config_epoch}
+                           "config": cfg, "epoch": epoch, "config_epoch": _config_epoch,
+                           "account": tab_api.current_account()}
     return AUTH + "authorize?" + urlencode(dict(client_id=cfg["client_id"], redirect_uri=cfg["redirect_uri"],
         response_type="code", scope="openid profile universe:read", state=state,
         code_challenge=challenge, code_challenge_method="S256"))
@@ -149,7 +150,9 @@ async def callback(state, code, error=None):
         if not pending:
             raise ValueError("This sign-in has expired. Start again in Kairos.")
         user = pending["user"]
-    return await finish(user, state, code, error)
+    # Nobody is signed in on this request: the tokens belong to the account that started.
+    with tab_api.as_account(pending["account"]):
+        return await finish(user, state, code, error)
 
 
 async def access(user):

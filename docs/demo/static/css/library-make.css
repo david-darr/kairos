@@ -183,6 +183,11 @@
   .kairos-redesign .lib-design-foot { grid-template-columns: auto 1fr; grid-template-areas: ". chips" "zoom ask" "side side"; }
   .kairos-redesign .lib-design-side { justify-content: flex-start; }
 }
+/* The same two rows while a list (Chats' or the Bots') is open beside the sidebar: it takes about 300 px of the page. */
+@media (min-width: 1101px) and (max-width: 1560px) {
+  .kairos-redesign.rd-history-docked .lib-design-foot { grid-template-columns: auto 1fr; grid-template-areas: ". chips" "zoom ask" "side side"; }
+  .kairos-redesign.rd-history-docked .lib-design-side { justify-content: flex-start; }
+}
 
 /* -- Share sheet -------------------------------------------------------------------------------------------------- */
 .lib-make-share-dialog { width: min(560px, calc(100vw - 32px)); }

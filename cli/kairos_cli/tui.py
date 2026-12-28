@@ -1665,8 +1665,9 @@ class KairosApp:
             self.say(f"Mode: {mode}", "success")
         elif name == "compact":
             self.say("Compacting…")
-            await self.conn.post("/api/chat/compact", {"session_id": sid})
-            self.say("Compacted.", "success")
+            done = await self.conn.post("/api/chat/compact", {"session_id": sid})
+            waits = isinstance(done, dict) and done.get("waits_for")
+            self.say("Compacted." + (" It takes effect when the work still running in this chat is done." if waits else ""), "success")
         elif name == "rewind":
             await self.reload_active()
             messages = self.view.session.get("messages") or []

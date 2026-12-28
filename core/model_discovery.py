@@ -285,6 +285,22 @@ async def list_for_endpoint(endpoint: dict, *, force: bool = False) -> list[dict
         if kind == "claude_cli":
             # Alias rows preserve CLI-default-to-latest choices and SDK effort
             # levels, while exact live IDs are account-scoped provider data.
+            # The provider's list carries no effort levels, so a live row would
+            # hide the effort control (David 2026-12-16: "claude models aren't
+            # properly showing the effort levels"). Each live row takes the
+            # curated row's levels, alias and context size; a model the curated
+            # list doesn't name takes the SDK's levels, which Claude offers on
+            # every model (model_catalog._claude_catalog).
+            curated = {m["id"]: m for m in fallback}
+            sdk_levels = fallback[0]["supported_efforts"] if fallback else []
+            for entry in live:
+                known = curated.get(entry["id"])
+                if not entry.get("supported_efforts"):
+                    entry["supported_efforts"] = [dict(e) for e in (known or {}).get("supported_efforts", sdk_levels)]
+                if known:
+                    entry["alias"] = entry.get("alias") or known.get("alias")
+                    entry["context_window"] = entry.get("context_window") or known.get("context_window")
+                    entry["description"] = entry.get("description") or known.get("description") or ""
             ids = {m["id"] for m in live}
             live.extend(m for m in fallback if m["id"] not in ids)
         _cache[cache_key] = (time.monotonic(), live)

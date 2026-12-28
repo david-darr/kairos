@@ -188,6 +188,12 @@ module.exports = ({ state }) => {
       validateSchedule(schedule);
       return { sentence: sentence(schedule), next: nextTimes(schedule, 3).map(iso), warnings: [] };
     }
+    // Kip's "Before you turn it on" (host feature kip_routine_preview): the routine in words, nothing created.
+    if (route === '/api/front-desk/routine-preview' && method === 'POST') {
+      return { name: body.name, does: body.instructions, rule: sentence(body.schedule), sources: [{ id: 'calendar', label: 'Calendar' }], time_zone: 'UTC',
+        limits: { daily_runs: 12, minutes: body.duration_minutes || 30 }, expires_note: 'No end date: it keeps running until you pause or delete it.',
+        next_runs: nextTimes(body.schedule, 3).map(iso), enabled: false, note: 'Nothing is saved or running yet. Turn the routine on yourself once this looks right.' };
+    }
     if (route === '/api/bot-routines' && method === 'POST') {
       const name = String(body.name || '').trim(), prompt = String(body.instructions ?? body.prompt ?? '').trim();
       if (!name) throw bad('A routine needs a name.'); if (!prompt) throw bad('A routine needs instructions.');

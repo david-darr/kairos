@@ -38,6 +38,8 @@ module.exports = ({ state }) => {
     if (route === '/api/bot-departments') return { departments: departments() };
     if (route === '/api/bot-team/incidents') return { incidents: lane().incidents };
     if (route === '/api/bot-team/changes') return { changes: lane().changes };
+    // Host feature removal_revokes_queued is off, as on a real install: the setup card asks and gets the 404 it tolerates.
+    if (/^\/api\/bot-team\/changes\/[^/]+\/undo-scopes$/.test(route)) return { _status: 404, detail: 'Not available on this Kairos.' };
     if ((m = route.match(/^\/api\/bot-setup\/([^/]+)\/request$/))) {
       const row = lane().setup[m[1]];
       return row ? { state: row.state || 'none', ...row, eligible: row.state !== 'sent' && row.state !== 'closed' && !!row.eligible } : { state: 'none', eligible: false };

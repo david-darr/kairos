@@ -63,13 +63,19 @@ const vm = require('node:vm');
   // Execute the real wrapper with a navigation spy to verify timing and Cancel.
   let guarded = false, navigations = 0, release;
   const options = { section: 'vault' };
+  const held = [];   // opened before the page is ready: kept for later (app.js openOnceReady), nothing switches yet
   const context = vm.createContext({
+    appReady: false,
+    openOnceReady: (tab, received) => { held.push([tab, received]); return 'held'; },
     hasLeaveGuard: () => guarded,
     businessHidesTab: () => false,
     canLeaveView: () => new Promise(resolve => { release = resolve; }),
     switchTabNow: (tab, received) => { navigations++; assert.equal(tab, 'library'); assert.equal(received, options); return 'landed'; },
   });
   vm.runInContext(wrapper.replace('export ', ''), context);
+  assert.equal(context.switchTab('library', options), 'held', 'Before the page is ready the open waits');
+  assert.equal(navigations, 0); assert.deepEqual(held, [['library', options]]);
+  context.appReady = true;
   assert.equal(context.switchTab('library', options), 'landed', 'No-guard navigation stays synchronous');
   guarded = true;
   const cancelled = context.switchTab('library', options);

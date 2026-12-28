@@ -48,7 +48,9 @@ module.exports = ({ state, now }) => {
       kind, status: 'pending', revision: 1, title: body.title || 'Needs you', details: body.details || { summary: '', lines: [], target: '', tool: '' },
       choices: [], questions: null, persistent: !!body.persistent, source_key: null, resume: body.resume || null,
       created_at: clock() + store.counter, expires_at: clock() + 3600, settled_at: null, outcome: null };
-    if (kind === 'approval') base.choices = body.choices || [
+    // A step set aside while the rest of the work went on (services/parked_steps.as_card): yes once or no, nothing remembered.
+    if (body.parked) Object.assign(base, { parked: true, expires_at: null, ...(body.only_no ? { only_no: true } : {}) });
+    if (kind === 'approval' && !body.parked) base.choices = body.choices || [
       { id: 'once', label: 'Allow once', behavior: 'allow', scope: 'once' },
       { id: 'forever', label: `Always allow ${base.details.target || 'this'}`, behavior: 'allow', scope: 'forever' },
       { id: 'reject', label: 'Reject', behavior: 'deny', scope: 'once' }];
@@ -63,6 +65,11 @@ module.exports = ({ state, now }) => {
     const action = body.action;
     if (c.kind === 'approval') {
       if (!['allow', 'deny'].includes(action)) throw new Refusal(400, 'Choose Allow or Deny.');
+      if (c.parked) {
+        if (body.remember && body.remember !== 'once') throw new Refusal(422, 'This step can be allowed once or denied.');
+        settle(c, action === 'allow' ? 'allowed' : 'denied', action === 'allow' ? { scope: 'once' } : {});
+        return { ok: true, card: publicCard(c), message: '' };
+      }
       let choice;
       if (action === 'deny') choice = c.choices.find(x => x.behavior === 'deny');
       else {

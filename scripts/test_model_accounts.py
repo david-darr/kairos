@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 from scripts.tab_test_support import TemporaryDirectory  # noqa: E402
 
 _DATA = TemporaryDirectory(prefix="kairos-model-accounts-", dir=tempfile.gettempdir())
@@ -259,7 +260,7 @@ class ModelAccounts(unittest.TestCase):
             self.assertEqual(chat_service._build_brain(endpoints[2], session_id=None).cli_account.sign_in, codex["id"])
             self.assertIsNone(chat_service._build_brain(first, session_id=None).cli_account, "the first: unchanged")
             with patch.object(chat_summary, "ClaudeSDKClient", FakeClient), \
-                 patch.object(chat_summary.shutil, "which", return_value="codex"), \
+                 patch("core.codex_cli.find_codex", return_value="codex"), \
                  patch.object(chat_summary.asyncio, "create_subprocess_exec", fake_exec):
                 asyncio.run(both(endpoints))
         with accounts.as_account(self.bea):

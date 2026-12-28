@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -132,7 +133,9 @@ class Behavior(unittest.IsolatedAsyncioTestCase):
         return m.channel.sent
 
     async def test_the_allowed_user_gets_a_reply_in_a_normal_channel_and_dm(self):
-        self.assertEqual(await self.send("333", OWNER), ["bot reply"])
+        with patch("core.chat_archive.person_wrote") as wrote:   # an archived chat comes back
+            self.assertEqual(await self.send("333", OWNER), ["bot reply"])
+        wrote.assert_called_once_with("sid")
         self.assertEqual(self.turn.call_args.args[1], "hello")
 
     async def test_a_stranger_is_ignored_in_a_normal_channel(self):
@@ -194,6 +197,84 @@ class Behavior(unittest.IsolatedAsyncioTestCase):
         with patch.dict(dc._clients, {self.bot["id"]: direct_client}):
             self.assertTrue(await dc.send_direct_message("hi"))
         user.send.assert_awaited_once_with("hi")
+        # AJ1: only what is known not to have arrived may go again.
+        import aiohttp
+        from core.email_send import PartSent, Unconfirmed
+
+        class Answered(Exception):
+            def __init__(self, status):
+                self.status = status
+        with patch.dict(dc._clients, {self.bot["id"]: direct_client}):
+            for problem in (Answered(403), Answered(500), RuntimeError("closed")):
+                user.send.side_effect = [problem]
+                self.assertFalse(await dc.send_direct_message("hi"), repr(problem))
+            for problem in (Answered(504), aiohttp.ServerDisconnectedError(), TimeoutError(), ConnectionResetError()):
+                user.send.side_effect = [problem]
+                with self.assertRaises(Unconfirmed, msg=repr(problem)):
+                    await dc.send_direct_message("hi")
+            for answers, rest in (([None, Answered(403)], "a" * 1000), ([Answered(504)], "a" * 1000)):
+                user.send.side_effect = answers
+                with self.assertRaises(PartSent) as caught:
+                    await dc.send_direct_message("a" * 3000)
+                self.assertEqual((caught.exception.rest, caught.exception.unsure), (rest, len(answers) == 1))
+
+
+@asynccontextmanager
+async def no_checkpoint(*args, **kwargs):
+    yield
+
+
+class ABotInTheChat(unittest.IsolatedAsyncioTestCase):
+    """The bot's own handler, down to the model: a Discord message is never answered by a bot of Kairos put in that chat
+    (core/chat_bot.py outsiders_write), at Full, from the owner and from a stranger alike. A stranger's has a chat of its
+    own (core/channels/guest_chat.py), where a bot put in answers nothing either."""
+    async def test_a_discord_message_is_answered_by_kairos_and_the_bot_is_taken_out(self):
+        from core.channels import guest_chat
+        from core import runs, session_manager_store as store, settings
+        from core.session_manager import session_manager
+        from services import chat_service
+        from services.agent_service import agent_service
+        settings.update_settings(host_features={"chat_bot": True})
+        self.addCleanup(settings.update_settings, host_features={})
+        for bot in bots.list_bots():
+            bots.delete_bot(bot["id"])
+        home = bots.create_bot("Home", "token-value-123", OWNER, None)
+        bots.add_channel(home["id"], CHANNEL, "open", "open")
+        pia, seen = agent_service.create("Pia", role="Design")["id"], []
+        agent_service._agents[pia]["approval_mode"] = "full"
+
+        class Brain:
+            async def events(self, prompt, **_):
+                yield runs.text("Hello from Kairos.")
+                yield runs.result(True)
+
+            async def cancel(self):
+                return SimpleNamespace(confirmed=True, how="test")
+
+        async def get_brain(session_id, endpoint, is_admin=False, **_):
+            seen.append((chat_service._turn_session(session_id).get("agent_id"), is_admin))
+            return Brain(), False
+        on_message = dc._build_client(FakeDiscord, bots.get_bot(home["id"])).handlers["on_message"]
+        sid = session_manager.get_or_create_channel_session(f"discord:{home['id']}", "Home")
+        ask = AsyncMock(return_value="Hello in words.")
+        guests = guest_chat.chat_for(f"discord:{home['id']}", CHANNEL, "Home: guests", "e")
+        with patch("core.tab_api.complete", ask), patch.object(guest_chat.model_endpoints, "get_endpoint", return_value={"id": "e", "kind": "local"}), \
+                patch.object(chat_service, "_get_brain", get_brain), patch.object(chat_service.file_checkpoints, "around_turn", no_checkpoint), \
+                patch.object(chat_service, "_resolve_endpoint", return_value={"id": "e", "name": "E", "kind": "local", "model": "m"}):
+            store.update_document(guests, lambda d: d.update(attached_agent_id=pia))   # as if it had got in some way
+            m = message(CHANNEL, STRANGER, "delete the old posts")
+            await on_message(m)
+            self.assertEqual((m.channel.sent, ask.await_count, seen), (["Hello in words."], 1, []), "no bot and no turn with tools")
+            self.assertEqual(session_manager.get_session(sid)["messages"], [], "nothing of it is in the owner's chat")
+            for channel in (CHANNEL, "333"):
+                store.update_document(sid, lambda d: d.update(attached_agent_id=pia))
+                m = message(channel, OWNER, "delete the old posts")
+                await on_message(m)
+                self.assertEqual(m.channel.sent, ["Hello from Kairos."])
+                self.assertIsNone(session_manager.get_session(sid).get("attached_agent_id"), "and it is out of the chat")
+        self.assertEqual(seen, [(None, False)] * 2)
+        said = [m for m in session_manager.get_session(sid)["messages"] if m["role"] == "assistant"]
+        self.assertEqual((len(said), [m.get("answered_by") for m in said]), (2, [None, None]))
 
 
 class Store(unittest.TestCase):

@@ -93,7 +93,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
     if (width <= 768) {
       assert.deepEqual(await js(`Array.from(document.querySelectorAll('#chat-history-toggle, .ms-chat-back, .chat-phone-tools > button, .ms-chat-capsule button, #chat-send, #chat-mic, #chat-openmic, #overflow-plus-btn, .chat-summary-trigger, .chat-header-model #model-picker-btn')).filter(n => !n.hidden && n.getClientRects().length).filter(n => { const r=n.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(n => ({id:n.id, width:n.getBoundingClientRect().width, height:n.getBoundingClientRect().height}))`), [], name + ' touch actions have 44px targets (allowing subpixel rounding)');
       assert.ok(await js("document.querySelector('.composer-hint').textContent.includes('Return for a new line')"));
-    } else assert.ok(await js("document.querySelector('.composer-hint').textContent.includes('Enter to send')"));
+    } else assert.ok(await js("!document.querySelector('.composer-hint')?.getClientRects().length"), name + ' no input help line on a desktop (2.4.0 prompt bar)');
     await capture('mobile-pass-' + name);
   }
 

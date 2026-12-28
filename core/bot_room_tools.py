@@ -47,7 +47,7 @@ def _room_for(ctx, name: str | None) -> tuple[dict | None, bool, str]:
 )
 async def _post_to_room(args, ctx):
     from core import bot_rooms_store as store, runs
-    from services import bot_room_guard as guard, bot_room_holds as holds, bot_rooms as rooms
+    from services import bot_room_guard as guard, bot_room_holds as holds, bot_rooms as rooms, chat_settings
     text = str(args.get("text") or "").strip()
     if not text:
         return "Not posted: say what to post."
@@ -65,12 +65,19 @@ async def _post_to_room(args, ctx):
     turn_id = (context.run_id if context else None) or getattr(ctx, "assignment_run_id", None) or getattr(ctx, "session_id", None)
     infos = [{"bot_id": m["bot_id"], "name": m["name"]} for m in rooms.members(room["id"])]
     targets = holds.find_mentions(text, infos)["ids"]
-    check = guard.check(room["id"], ctx.agent_id, text, targets=targets, now=time.time(), turn_id=turn_id, per_turn=True)
+    from services import bot_room_quiet, bot_room_takeover
+    if bot_room_takeover.active(room["id"]):
+        return "Not posted: the person has taken this room over. Wait until they hand it back."
+    if bot_room_quiet.enabled():   # room_guard_split: every decision kept, a held post's state left in the inbox
+        check = bot_room_quiet.check(room["id"], ctx.agent_id, text, targets=targets, now=time.time(), turn_id=turn_id,
+                                     per_turn=True)
+    else:
+        check = guard.check(room["id"], ctx.agent_id, text, targets=targets, now=time.time(), turn_id=turn_id, per_turn=True)
     if not check:
         return "Not posted: " + check.message
     thread = store.threads(room["id"])[0]
     rooms.add_row(room["id"], thread["id"], "bot", text, bot_id=ctx.agent_id, kind="text",
-                  meta={"posted_from": "post_to_room"})
+                  meta={"posted_from": "post_to_room", "outside": chat_settings.tainted(ctx)})   # for the bot's own next turn there
     if getattr(ctx, "session_id", None):
         from core.session_manager import session_manager
         try:

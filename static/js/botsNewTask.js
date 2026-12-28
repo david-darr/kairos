@@ -1,5 +1,6 @@
 import { api as sharedApi, el as h } from './api.js';
 import { loadBotsCss } from './botsUi.js';
+import { calledKip } from './kipCompanion.js';
 import { STARTERS, starterSelection, validAsk, sendId } from './botsWorkModel.js';
 
 // A native dialog supplies a keyboard focus trap and Escape, including when
@@ -12,7 +13,7 @@ export function openNewTask(host, ctx = {}) {
   const controller = new AbortController();
   const id = sendId(); // Keep across a lost-response retry.
   const dialog = h('dialog', { class: 'bots-work-sheet bots-new-task', 'aria-label': ctx.makeKind ? 'New make task' : 'New task' });
-  const title = h('h2', { text: ctx.makeKind ? 'What should Kip make?' : 'What should Kip do?' });
+  const title = h('h2', { text: `What should ${calledKip()} ${ctx.makeKind ? 'make' : 'do'}?` });
   const close = () => {
     if (closed) return;
     closed = true; controller.abort(); dialog.close(); dialog.remove();

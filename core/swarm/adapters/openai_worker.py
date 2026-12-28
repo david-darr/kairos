@@ -27,6 +27,7 @@ import uuid
 import httpx
 
 from core import ollama_client
+from core.providers.openai_compatible import refuses_tools
 
 from . import MAX_TOOL_ROUNDS, role_prompt, task_prompt
 from ..models import EventKind, WorkerEvent
@@ -80,7 +81,7 @@ class OpenAIWorker:
                     if endpoint.get("num_ctx"):
                         body["num_ctx"] = endpoint["num_ctx"]
                     response = await self.client.post(f"{base_url}/chat/completions", headers=headers, json=body)
-                if response.status_code in (400, 422):
+                if refuses_tools(response):
                     raise UnsupportedEndpoint(
                         "This connection rejected structured tool calls, so it cannot take actions. "
                         "Give this agent a connection that supports function calling.")

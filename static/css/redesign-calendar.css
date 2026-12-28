@@ -84,7 +84,7 @@
 
 /* -- Month grid ---------------------------------------------------------------------- */
 .kairos-redesign .cal-grid {
-  background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: 16px; box-shadow: var(--rd-shadow);
+  background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--k-r); box-shadow: var(--rd-shadow);
   gap: 0; overflow: hidden;
 }
 .kairos-redesign .cal-grid:not(.cal-week-grid) { grid-template-rows: auto repeat(6, minmax(92px, 1fr)); }
@@ -149,7 +149,7 @@
   background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 41px, var(--rdc-line-soft) 41px, var(--rdc-line-soft) 42px);
 }
 .kairos-redesign .cal-week-day.is-today { background-color: var(--rdc-today); }
-.kairos-redesign .cal-week-event { padding: 3px 8px; border-radius: 8px; font-size: 12px; line-height: 1.35; cursor: pointer; }
+.kairos-redesign .cal-week-event { padding: 3px 8px; border-radius: var(--k-r); font-size: 12px; line-height: 1.35; cursor: pointer; }
 .kairos-redesign .cal-week-event:hover { filter: brightness(.97); }
 .kairos-redesign .cal-week-event:focus-visible,
 .kairos-redesign .cal-week-heading .cal-event-pill:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
@@ -192,7 +192,7 @@
 /* -- Dialogs: event editor, delete, Google calendars, archive ---------------------------------- */
 .kairos-redesign .modal-backdrop:has(> :is(.cal-event-dialog, .cal-calendars-dialog, .cal-delete-dialog, .cal-archive-panel)) { background: rgba(var(--shade-rgb), .32); }
 .kairos-redesign :is(.cal-event-dialog, .cal-calendars-dialog, .cal-delete-dialog, .cal-archive-panel) {
-  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: 20px; box-shadow: 0 24px 70px rgba(var(--shade-rgb), .28);
+  background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); box-shadow: 0 24px 70px rgba(var(--shade-rgb), .28);
   color: var(--rd-ink);
 }
 .kairos-redesign .cal-event-dialog { padding: 22px 24px; }
@@ -205,7 +205,7 @@
   font-family: var(--rd-font-title); font-style: italic; font-weight: 500; font-size: 28px; line-height: 1.15; color: var(--rd-ink);
 }
 .kairos-redesign :is(.cal-delete-dialog, .cal-calendars-dialog, .cal-archive-panel) .modal-close-btn {
-  width: 36px; height: 36px; display: grid; place-items: center; flex: none; font-size: 20px; line-height: 1; border-radius: 10px; color: var(--rd-ink-dim);
+  width: 36px; height: 36px; display: grid; place-items: center; flex: none; font-size: 20px; line-height: 1; border-radius: var(--k-r); color: var(--rd-ink-dim);
 }
 .kairos-redesign :is(.cal-delete-dialog, .cal-calendars-dialog, .cal-archive-panel) .modal-close-btn:hover { background: var(--rd-surface-2); color: var(--rd-ink); }
 .kairos-redesign :is(.cal-delete-dialog, .cal-calendars-dialog, .cal-archive-panel) .modal-close-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
@@ -224,11 +224,11 @@
 .kairos-redesign .cal-event-dialog [role=status]:not(:empty) { margin-top: 10px; color: var(--danger); }
 .kairos-redesign .cal-event-dialog .btn { min-height: 40px; padding: 0 18px; font-size: 14px; }
 .kairos-redesign .cal-event-dialog .btn.quiet { background: transparent; border-color: transparent; color: var(--rd-ink-dim); }
-.kairos-redesign .cal-delete-dialog .btn.danger { background: var(--danger); border-color: transparent; color: var(--rd-surface-solid); }
+.kairos-redesign .cal-delete-dialog .btn.danger { background: var(--danger); border-color: transparent; color: var(--bg-panel-opaque, var(--bg-panel-solid)); }
 .kairos-redesign .cal-delete-dialog .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, var(--rd-ink)); border-color: transparent; }
 .kairos-redesign .cal-delete-dialog [role=status]:not(:empty) { color: var(--danger); }
 .kairos-redesign .cal-calendars-dialog .cal-calendar-choice {
-  border: 1px solid var(--rd-line); border-radius: 12px; background: var(--rd-surface-solid);
+  border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid);
 }
 .kairos-redesign .cal-calendar-choice.cal-google-event { border-left: 4px solid var(--calendar-color); }
 .kairos-redesign .cal-calendars-dialog .cal-calendar-choice input { accent-color: var(--rd-focus); }
@@ -269,7 +269,7 @@
   .kairos-redesign .cal-day-panel .btn, .kairos-redesign .cal-day-panel .row-action-btn { min-height: 44px !important; min-width: 44px; }
   .kairos-redesign .cal-week-heading .btn { min-height: 44px !important; }
   .kairos-redesign .cal-calendars-dialog .btn { min-height: 44px !important; }
-  .kairos-redesign .panel-dialog.cal-calendars-dialog, .kairos-redesign .panel-dialog.cal-delete-dialog { border-radius: 20px; }
+  .kairos-redesign .panel-dialog.cal-calendars-dialog, .kairos-redesign .panel-dialog.cal-delete-dialog { border-radius: var(--k-r); }
   .kairos-redesign :is(.cal-delete-dialog, .cal-calendars-dialog, .cal-archive-panel) .modal-close-btn { width: 44px; height: 44px; }
   .kairos-redesign .cal-event-dialog .modal-close-btn { min-width: 44px; min-height: 44px !important; }
 }

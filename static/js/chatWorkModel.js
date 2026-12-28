@@ -16,6 +16,7 @@ export function stepsFromLive(packets = []) {
       if (packet.connector) step.chip = packet.connector;
     } else if (packet.phase === 'finished') {
       step.running = false; step.ok = packet.ok; step.seconds = packet.seconds ?? null;
+      if (packet.output) step.output = String(packet.output);
       if (!step.target && packet.summary) step.target = packet.summary;
       step.textAt = Math.max(step.textAt, packet.text_at ?? 0);
     }
@@ -42,7 +43,7 @@ const PRESENT = { terminal: 'Running', edit: 'Editing', read: 'Reading', search:
 const PRESENT_BARE = { terminal: 'Running a command', edit: 'Editing a file', read: 'Reading a file', search: 'Searching the web', web: 'Fetching a page', browser: 'Using the browser',
   computer: 'Using the computer', memory: 'Using memory', skills: 'Using a skill', agent: 'Working with an agent' };
 // A read that is really a look around: Grep searches, Glob finds, ls lists.
-const LOOKS = [[/^(grep|search_files)$/i, 'Searched files for', 'Searching files for'], [/^(glob|find_files)$/i, 'Looked for', 'Looking for'], [/^(ls|list_dir|list_files|list_directory)$/i, 'Listed', 'Listing']];
+const LOOKS = [[/^(grep|search_files|grep_search)$/i, 'Searched files for', 'Searching files for'], [/^(glob|find_files|find_by_name)$/i, 'Looked for', 'Looking for'], [/^(ls|list_dir|list_files|list_directory)$/i, 'Listed', 'Listing']];
 /** A tool's name in plain words: "mcp__server__make_chart" is "make chart". */
 export function toolName(name) {
   const text = String(name || '');
@@ -54,7 +55,7 @@ export function toolName(name) {
 export function stepVerb(step, { running = false } = {}) {
   if (step.kind === 'connector' && step.chip) return running ? `Using ${step.chip.name}` : [step.chip.name, step.chip.account, step.chip.action].filter(Boolean).join(' · ');
   const has = !!step.target;
-  if (step.kind === 'edit' && /^write$/i.test(step.name) && has) return running ? 'Writing' : 'Wrote';
+  if (step.kind === 'edit' && /^write(_to_file)?$/i.test(step.name) && has) return running ? 'Writing' : 'Wrote';
   const look = step.kind === 'read' && has && LOOKS.find(([test]) => test.test(step.name));
   if (look) return look[running ? 2 : 1];
   const words = (has && (running ? PRESENT : PAST)[step.kind]) || (running ? PRESENT_BARE : PAST_BARE)[step.kind];
@@ -125,6 +126,15 @@ export function stepGroups(steps) {
     return { ...group, label: text.charAt(0).toUpperCase() + text.slice(1), running: list.some(s => s.running), failed: list.filter(s => s.ok === false).length };
   });
 }
+
+/** A turn of hundreds of steps lists its newest `last` lines; the ones before fold into one line. { earlier, shown }. */
+export const MOST_LINES = 30, LAST_LINES = 20;
+export function foldEarlier(groups, { most = MOST_LINES, last = LAST_LINES } = {}) {
+  return groups.length > most ? { earlier: groups.slice(0, -last), shown: groups.slice(-last) } : { earlier: [], shown: groups };
+}
+
+/** More files than this under a reply are one card, "284 files changed · View", as on a phone. */
+export const MOST_CARDS = 12;
 
 /**
  * The strip's one line. Over, it is what the reply did in plain words, each kind once ("Read 3 files, edited App.jsx").

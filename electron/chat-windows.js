@@ -60,6 +60,6 @@ function installChatWindows({ ipcMain, BrowserWindow, app, screen, fs, path, bac
     return { ok: true };
   });
   const windowFor = event => [...windows.values()].find(win => !win.isDestroyed() && event.sender === win.webContents);
-  return { owns, windowFor, browserFor: event => owns(event) ? browsers.get(windowFor(event)) : null };
+  return { owns, windowFor, all: () => [...windows.values()], browserFor: event => owns(event) ? browsers.get(windowFor(event)) : null };
 }
 module.exports = { validSessionId, chatWindowAddress, installChatWindows };

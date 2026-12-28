@@ -50,18 +50,19 @@
 .work-step-dur { margin-left: auto; flex: none; padding-left: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
 /* A folded run of repeats, open: its steps sit under its label, clear of the icon column. */
 .work-group-steps { padding-left: 26px; }
-.work-step-detail { margin: 2px 0 8px 26px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 5%, transparent); max-height: 220px; overflow: auto; color: var(--rd-ink-dim, var(--text-dim)); }
+.work-step-detail { margin: 2px 0 8px 26px; padding: 6px 10px; border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-ink, var(--text)) 5%, transparent); max-height: 220px; overflow: auto; color: var(--rd-ink-dim, var(--text-dim)); }
 .work-group-steps .work-step-detail { margin-left: 0; }
 .work-step-detail .run-step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The files a reply wrote: small cards under the answer. */
 .work-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
-.work-file, .work-files-summary { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; box-sizing: border-box; padding: 4px 12px 4px 6px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: 12px;
+.work-file, .work-files-summary { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; box-sizing: border-box; padding: 4px 12px 4px 6px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: var(--k-r);
   background: var(--rd-surface, var(--bg-panel)); color: var(--rd-ink, var(--text)); font: inherit; font-size: 12.5px; cursor: pointer; }
 .work-file:hover, .work-files-summary:hover { border-color: var(--rd-line-strong, var(--hairline)); }
 .work-file-name { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-files-host:empty { display: none; }
 /* On a phone one card stands for the files ("3 files changed · View", chat P1); elsewhere each file has its own. */
 .work-files-summary { display: none; }
+.work-files.is-many > .work-files-summary { display: inline-flex; }
 .work-files-summary .work-file-name { font-family: inherit; font-size: 13px; }
 .work-files-view { color: var(--rd-accent, var(--accent)); font-weight: 600; }
 .work-files-summary:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }

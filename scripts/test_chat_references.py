@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import chat_references
 from services import chat_service
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 
 class FakeSessions:
@@ -27,7 +30,7 @@ class FakeSessions:
     def get_session(self, session_id):
         return self.sessions.get(session_id)
 
-    def list_sessions(self, owner_user=None):
+    def list_sessions(self, owner_user=None, archived=False):
         # owner_user: the reference picker now scopes members to their own chats (batch 2 ownership fix).
         return [{"id": item["id"], "title": item["title"]} for item in self.sessions.values()
                 if owner_user is None or item.get("owner_user") == owner_user]

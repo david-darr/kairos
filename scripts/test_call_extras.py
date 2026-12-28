@@ -92,7 +92,7 @@ class AskByCall(Base):
                 patch.object(bot_attention_store, "DB_FILE", os.path.join(_DATA.name, f"att-{uuid.uuid4().hex}.sqlite3")),
                 patch.object(push, "DB_FILE", os.path.join(_DATA.name, f"push-{uuid.uuid4().hex}.db")),
                 patch.object(reach_me, "_bot", lambda account, bot_id, strict=True: dict(BOT)),
-                patch.object(reach_settings, "quiet_until", lambda account=None, now=None: None),
+                patch.object(reach_settings, "quiet_until", lambda account=None, now=None, kind=None: None),
                 patch.object(reach_settings, "refuse_if_paused", lambda account, error: None),
                 patch.object(agent_calls.chat_live, "require_session", lambda parent, user: {"agent_id": "bot-kip"}),
                 patch.object(agent_calls, "Conversation", lambda endpoint, model: self.conversation),

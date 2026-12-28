@@ -19,12 +19,28 @@ from core.constants import repo_code_grants
 from core.custom_tabs import USER_TABS_DIR, ensure_user_tab_dirs
 from core.middleware import local_api_base
 from core.session_manager import sent_text, session_manager
+from core.turn_taint import carry_on, take_input_mark
 
 logger = logging.getLogger(__name__)
 
 APPROVAL_NOTICE = ('Antigravity could not approve a native tool in print mode. '
     'Its stream does not support approval replies. Allow the specific tool in the '
     'Antigravity app/CLI and retry, or continue in Plan mode. Kairos tool approvals still appear here.')
+
+
+# agy's own names for what every reader of a step knows as path, command, url... (core/runs.py, services/chat_service.py).
+_FIELDS = {'TargetFile': 'path', 'AbsolutePath': 'path', 'DirectoryPath': 'path', 'Path': 'path', 'CommandLine': 'command',
+           'Url': 'url', 'Query': 'query', 'Pattern': 'pattern'}
+
+
+def known_fields(given) -> dict:
+    """A step's parameters under the names Kairos reads. Renamed, not added: what is hidden from one is not left in the other."""
+    given = given if isinstance(given, dict) else {}
+    out = {}
+    for key, value in given.items():
+        name = _FIELDS.get(key, key)
+        out[key if name in out or (name != key and name in given) else name] = value
+    return out
 
 
 async def kill_tree(proc):
@@ -111,6 +127,9 @@ class AntigravityBrain(CodexBrain):
             integration_ids=self.integration_ids, reply_style=self.reply_style,
             chat_id=self.session_id).replace('Codex', 'Antigravity')
         prompt += projects.project_addendum(self.project_id) + '\n' + self.agent_prompt
+        if self.session_id:   # the owner's standing rules and corrections (services/standing_rules.py)
+            from services import standing_rules
+            prompt += standing_rules.for_session(self.session_id)
         prior = session_manager.effective_messages(self.session_id, exclude_last=True)
         if prior:
             prompt += '\n[Earlier conversation:]\n' + '\n\n'.join(f'{m["role"]}: {sent_text(m)}' for m in prior)
@@ -125,11 +144,21 @@ class AntigravityBrain(CodexBrain):
             raise RuntimeError('Antigravity CLI (agy) was not found. Install it, sign in, and recheck Settings > Models and voice > Models and connections.')
         args = self._build_args(executable)
         prompt = self._prompt(user_text)
-        token = tool_access.issue(self.session_id, self.is_admin, self.agent_id, self.model,
-                                 integration_ids=self.integration_ids, read_only=self.read_only)
+        token = self._tool_token = tool_access.issue(self.session_id, self.is_admin, self.agent_id, self.model,
+                                 integration_ids=self.integration_ids, read_only=self.read_only, opens_pictures_with='view_file or read_file')
+        # This turn's screenshots, and no other's: it refuses to open what lies outside the folders given here.
+        screens = tool_access.safe_screenshot_dir(tool_access.resolve(token))
+        taint = tool_access.resolve(token).turn_taint
+        take_input_mark(self, taint)
         stderr_task = None
         proc = None
         try:
+            if screens is not None:
+                try:
+                    screens.mkdir(parents=True, exist_ok=True)
+                    args += ['--add-dir', str(screens)]
+                except OSError:     # a full disk: the turn goes on, without pictures of the screen
+                    logger.warning('no folder for this turn\'s screenshots', exc_info=True)
             proc = await asyncio.create_subprocess_exec(*args, cwd=self.cwd,
                 env={**os.environ, 'JARVIS_TOOL_TOKEN': token, 'JARVIS_API_BASE': local_api_base()},
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -147,6 +176,7 @@ class AntigravityBrain(CodexBrain):
                 yield event
         finally:
             from core import chat_tasks
+            carry_on(self, taint)
             chat_tasks.end_source(self.session_id, 'antigravity', 'Ended with the Antigravity turn')
             tool_access.revoke(token)
             if proc:
@@ -203,9 +233,11 @@ class AntigravityBrain(CodexBrain):
                 if name and index not in finished:
                     if index not in opened:
                         opened.add(index)
-                        yield runs.tool_started(index, name, tool.get('parameters') or {})
+                        tool_access.own_tool_ran(self._tool_token, name, tool.get('parameters'))
+                        yield runs.tool_started(index, name, known_fields(tool.get('parameters')))
                     if step.get('state') == 'DONE':
                         finished.add(index)
+                        tool_access.own_tool_ran(self._tool_token, name, tool.get('parameters'))
                         yield runs.tool_finished(index, not bool(tool.get('error')), tool.get('error') or tool.get('output') or '')
                 if self.session_id and step.get('subagent_info'):
                     from core import chat_tasks

@@ -237,6 +237,8 @@ class TriggerService:
         del self._triggers[trigger_id]
         self._pending = {k: p for k, p in self._pending.items() if p["trigger_id"] != trigger_id}
         self._save()
+        from services import bot_routines
+        bot_routines.drop_events(f"webhook:{trigger_id}")
 
     def for_agent(self, agent_id: str) -> list[dict]:
         from services.task_service import task_service

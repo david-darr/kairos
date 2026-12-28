@@ -88,12 +88,20 @@ def submit(video_id, by: str, post_id=None) -> dict:
     return data
 
 
-def decide(video_id, approve: bool, by: str, reason: str = "", *, expected_hash=None) -> dict:
-    """Record a decision. A Producer review must match the exact submitted plan."""
+class PlanChanged(ValueError):
+    """The person decided on a plan that is no longer the video's plan (2.4.0, R3): it changed after they read it."""
+
+
+def decide(video_id, approve: bool, by: str, reason: str = "", *, expected_hash=None, seen_hash=None) -> dict:
+    """Record a decision. A Producer review must match the exact submitted plan (expected_hash). A person's decision
+    names the plan they read (seen_hash, the `current_hash` GET /plan gave): if the video's plan is different now,
+    nothing is recorded, so an approval never covers shots the person did not see."""
     with video_store._lock("video:" + video_id):
         project = video_store.get(video_id)
         if not video_store.chaptered(project):
             raise ValueError("chapters: this video has no chapters, so it has no plan to approve.")
+        if seen_hash is not None and plan_hash(project) != seen_hash:
+            raise PlanChanged("The shot plan changed since you opened it. Read the current plan, then decide again.")
         old = record(video_id)
         if expected_hash is not None and (old.get("status") != "awaiting_approval" or
                                          old.get("hash") != expected_hash or plan_hash(project) != expected_hash):
@@ -121,7 +129,8 @@ def problems(project) -> list[str]:
 
 
 def waiting() -> list[dict]:
-    """This account's long videos whose plan waits for the person, newest first."""
+    """This account's long videos whose plan waits for the person, newest first. `hash` is the plan as shown (a waiting
+    plan is always the video's plan as it is now): a decision sends it back as expected_hash (2.4.0, R3)."""
     out = []
     for project in video_store._list():
         if not video_store.chaptered(project):
@@ -129,7 +138,7 @@ def waiting() -> list[dict]:
         current = state(project)
         if current["status"] == "awaiting_approval":
             out.append({"video_id": project["id"], "title": project["title"], **{k: current.get(k) for k in (
-                "text", "seconds", "chapters", "submitted_by", "submitted_at", "post_id", "version")}})
+                "text", "seconds", "chapters", "submitted_by", "submitted_at", "post_id", "version", "hash")}})
     return out
 
 

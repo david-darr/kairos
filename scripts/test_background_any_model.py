@@ -320,7 +320,9 @@ async def check(app):
                     if sum(i['kind'] == 'helper' and i['status'] == 'running' for i in items) == 2 and any(i['kind'] == 'scheduled' for i in items):
                         break
                     await asyncio.sleep(.02)
-            await asyncio.wait_for(chat_live._tasks[sid], 5)
+            turn = chat_live._tasks.get(sid)      # gone already when the turn ended first
+            if turn:
+                await asyncio.wait_for(turn, 5)
             items = (await client.get('/api/chat/background/' + sid)).json()['items']
             if sys.argv[-1] == 'api':
                 assert any(i['kind'] == 'agent' for i in items), items

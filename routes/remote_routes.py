@@ -5,10 +5,13 @@ Admin-gated: turning this on exposes the app to every device on the user's
 tailnet, and the status response reveals this machine's Tailscale hostname
 and IP.
 """
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from core import remote_access, settings as settings_store
+from core.atomic_io import why_not_saved
 from core.auth import SESSION_COOKIE_NAME, SINGLE_USER, auth_enabled, auth_manager
 from core.middleware import require_admin
 
@@ -17,7 +20,8 @@ router = APIRouter(prefix="/api/remote", tags=["remote"])
 
 @router.get("/status")
 async def status(user: str = Depends(require_admin)) -> dict:
-    return remote_access.detect()
+    # Tailscale and Windows Firewall are asked through their own programs, which takes seconds: never on the server's loop.
+    return await asyncio.to_thread(remote_access.detect)
 
 
 @router.get("/download-url")
@@ -61,9 +65,11 @@ async def create_account(body: EnableAccountRequest, user: str = Depends(require
         settings_store.update_settings(auth_enabled=True)
         return {"ok": True, "auth_enabled": True, "existing_account": True}
     try:  # the one password policy lives in AuthManager
-        auth_manager.create_user(body.username.strip(), body.password, is_admin=True)
+        auth_manager.create_user(body.username.strip(), body.password, is_admin=True, first=True)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=f"The account was not made. {why_not_saved(e)}")
     settings_store.update_settings(auth_enabled=True)
     return {"ok": True, "auth_enabled": auth_enabled()}
 

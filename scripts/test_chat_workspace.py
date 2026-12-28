@@ -19,6 +19,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 fixture_path = ROOT / "data" / f"test-chat-workspace-{os.getpid()}"
+shutil.rmtree(fixture_path, ignore_errors=True)   # of an ended run whose process number came round again
 fixture_path.mkdir(parents=True, exist_ok=True)
 os.environ["JARVIS_DATA_DIR"] = str(fixture_path)
 os.environ.pop("AUTH_ENABLED", None)
@@ -61,7 +62,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         ws._meta.clear()
         ws._touched.clear()
         self.addCleanup(store.delete_all_sessions)
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000")   # at the Kairos computer
         self.addAsyncCleanup(self.client.aclose)
         self.addCleanup(app.dependency_overrides.clear)
 
@@ -140,6 +141,47 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         pic = (await self.get(sid, "file", path="pic.bin")).json()
         self.assertEqual((pic["binary"], pic["content"], pic["name"]), (True, "", "pic.bin"))
         self.assertTrue((await self.get(sid, "file", path="latin.txt")).json()["binary"])
+
+    async def test_a_large_file_reads_as_ranges_of_lines_while_on(self):
+        # 2.4.0, Chat §2 (workspace_line_ranges): a file too large to read whole opens as 2,000 lines at a time.
+        from core import settings
+        lines = [f"line {n} " + "y" * 600 for n in range(1, 4502)]
+        (self.folder / "big.log").write_text("\n".join(lines) + "\n", newline="\n")
+        (self.folder / "one.min.js").write_text("z" * (ws.RANGE_BYTES * 3))
+        (self.folder / "blob.dat").write_bytes(b"a\n" * 10 + b"\0" * (confined_files.TEXT_CAP + 10))
+        sid = self.chat(pinned=True)
+        settings.update_settings(host_features={"workspace_line_ranges": False})
+        self.addCleanup(settings.update_settings, host_features={})
+        self.assertEqual((await self.get(sid, "file/lines", path="big.log")).status_code, 404, "not while it is off")
+        settings.update_settings(host_features={})      # as a new Kairos has it
+        self.assertTrue((await self.get(sid, "file", path="big.log")).json()["too_large"])
+        first = (await self.get(sid, "file/lines", path="big.log")).json()
+        self.assertEqual(first["range"], {"start": 1, "end": 2000 if 2000 * 607 < ws.RANGE_BYTES else first["range"]["end"],
+                                          "more": True, "total": 4501}, "the file's lines are counted, for \"of N\"")
+        shown = first["content"].split("\n")
+        self.assertEqual(shown[0], lines[0])
+        self.assertEqual(len(shown), first["range"]["end"])
+        self.assertEqual(shown[-1], lines[first["range"]["end"] - 1], "whole lines only")
+        self.assertLessEqual(len(first["content"].encode()), ws.RANGE_BYTES)
+        self.assertFalse(first["cut"])
+        following = (await self.get(sid, "file/lines", path="big.log", start=first["range"]["end"] + 1)).json()
+        self.assertEqual(following["content"].split("\n")[0], lines[first["range"]["end"]], "the next range starts where it ended")
+        last = (await self.get(sid, "file/lines", path="big.log", start=4401)).json()
+        self.assertEqual(last["range"], {"start": 4401, "end": 4501, "more": False, "total": 4501})
+        self.assertEqual(last["content"].split("\n")[-1], lines[-1])
+        self.assertEqual((await self.get(sid, "file/lines", path="big.log", start=4502)).status_code, 400, "past the end")
+        long_line = (await self.get(sid, "file/lines", path="one.min.js")).json()
+        self.assertEqual((long_line["cut"], long_line["range"]["more"], long_line["range"]["end"]), (True, True, 1))
+        self.assertEqual(len(long_line["content"]), ws.RANGE_BYTES, "a line longer than a range shows its start")
+        self.assertEqual(long_line["range"]["total"], 1, "one line with no newline at the end")
+        from unittest.mock import patch
+        with patch.object(ws, "RANGE_SCAN_BYTES", 600_000):
+            far = (await self.get(sid, "file/lines", path="big.log")).json()
+        self.assertEqual((far["range"]["more"], far["range"]["total"]), (True, None), "past the scan limit the total is unknown")
+        self.assertTrue((await self.get(sid, "file/lines", path="blob.dat")).json()["binary"])
+        self.assertEqual((await self.get(sid, "file/lines", path="../outside.txt")).status_code, 400)
+        app.dependency_overrides[require_user] = lambda: "someone-else"
+        self.assertEqual((await self.get(sid, "file/lines", path="big.log")).status_code, 404, "owner only")
 
     async def test_preview_serves_local_images_with_a_restrictive_policy(self):
         assets = self.folder / "site" / "assets"
@@ -392,6 +434,145 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["outside"], [])
         self.assertFalse(body["running"])
 
+    # -- 2.4.0, Chat §2: one turn's changes and line comments (host features) ---------------------
+    def features(self, **on):
+        from core import host_features
+        return patch.object(host_features, "enabled", side_effect=lambda name: on.get(name, False))
+
+    async def test_one_turns_changes_with_blob_ids_and_the_packet_names_its_checkpoint(self):
+        sid = self.chat(pinned=True)
+        pin = str(self.folder)
+        first = self.turn(sid, pin, lambda: (self.folder / "a.py").write_bytes(b"one\n"), "a.py")
+        second = self.turn(sid, pin, lambda: ((self.folder / "a.py").write_bytes(b"one\ntwo\n"),
+                                              (self.folder / "b.md").write_text("# B\n")), "a.py", "b.md")
+        with self.features():
+            self.assertEqual((await self.get(sid, "changes", turn=first["id"])).status_code, 404, "not while it is off")
+        self.assertEqual((await self.get(sid, "changes", turn=first["id"])).status_code, 200, "a new Kairos has it")
+        with self.features(workspace_turn_changes=True):
+            body = (await self.get(sid, "changes", turn=first["id"])).json()
+            later = (await self.get(sid, "changes", turn=second["id"])).json()
+            missing = (await self.get(sid, "changes", turn="no-such-turn")).json()
+        self.assertTrue(body["found"])
+        self.assertEqual([f["path"] for f in body["turn"]["files"]], ["a.py"])
+        row = body["turn"]["files"][0]
+        self.assertEqual((row["before"], row["after"]), (None, cp.blob_oid(b"one\n")))
+        a2 = next(f for f in later["turn"]["files"] if f["path"] == "a.py")
+        self.assertEqual((a2["before"], a2["after"]), (cp.blob_oid(b"one\n"), cp.blob_oid(b"one\ntwo\n")))
+        self.assertEqual(later["totals"]["files"], 2)
+        self.assertEqual(missing, {"root": body["root"], "found": False, "turn": None, "running": False})
+        event = cp._start(f"chat:{sid}", pin)
+        (self.folder / "c.txt").write_bytes(b"c\n")
+        with self.features():
+            plain = ws.note_write(sid, "t9", ["c.txt"], checkpoint_id=event["id"])
+        self.assertNotIn("checkpoint", plain)
+        self.assertNotIn("revision", plain["paths"][0])
+        (self.folder / "c.txt").write_bytes(b"c2\n")
+        with self.features(workspace_turn_changes=True):
+            packet = ws.note_write(sid, "t9", ["c.txt"], checkpoint_id=event["id"])
+        cp._finish(event)
+        self.assertEqual(packet["checkpoint"], event["id"])
+        self.assertEqual(packet["paths"][0]["revision"], cp.blob_oid(b"c2\n"))
+
+    async def test_changes_since_a_cursor_in_at_most_six_areas(self):
+        """Token §3: a changed-since cursor (host feature workspace_changes_cursor)."""
+        sid = self.chat(pinned=True)
+        pin = str(self.folder)
+        first = self.turn(sid, pin, lambda: (self.folder / "a.py").write_bytes(b"one\n"), "a.py")
+        self.assertEqual((await self.get(sid, "changes", since="none")).status_code, 404, "off by default")
+        with self.features(workspace_changes_cursor=True, workspace_turn_changes=True):
+            start = (await self.get(sid, "changes", since="none")).json()
+            self.assertEqual((start["cursor"], start["reset"], [f["path"] for f in start["files"]]),
+                             (first["id"], False, ["a.py"]))
+            self.assertNotIn("patch", start["files"][0])
+            with patch.object(ws, "changes", side_effect=AssertionError("an unchanged chat reads no diff")):
+                same = (await self.get(sid, "changes", since=first["id"])).json()
+            self.assertEqual((same["cursor"], same["files"], same["areas"], same["reset"]), (first["id"], [], [], False))
+
+            def many():
+                for folder in ("api", "web", "docs", "ops", "lib", "cli", "db"):
+                    (self.folder / folder).mkdir()
+                    (self.folder / folder / "x.txt").write_text(folder)
+                (self.folder / "api" / "y.txt").write_text("y")
+                (self.folder / "top.txt").write_text("t")
+            names = [f"{f}/x.txt" for f in ("api", "web", "docs", "ops", "lib", "cli", "db")] + ["api/y.txt", "top.txt"]
+            second = self.turn(sid, pin, many, *names)
+            later = (await self.get(sid, "changes", since=first["id"])).json()
+            self.assertEqual(later["cursor"], second["id"])
+            self.assertEqual(sorted(f["path"] for f in later["files"]), sorted(names), "only what changed since")
+            self.assertNotIn("a.py", [f["path"] for f in later["files"]])
+            self.assertEqual(len(later["areas"]), 6)
+            self.assertEqual((later["areas"][0]["area"], later["areas"][0]["files"]), ("api", 2))
+            self.assertEqual(later["areas"][-1]["area"], "other")
+            self.assertEqual(sum(a["files"] for a in later["areas"]), 9)
+            self.assertEqual({f["area"] for f in later["files"]}, {a["area"] for a in later["areas"]})
+            self.assertEqual(next(f for f in later["files"] if f["path"] == "top.txt")["area"], ".")
+            self.assertTrue(all(f["turn"] == second["id"] for f in later["files"]))
+
+            lost = (await self.get(sid, "changes", since="gone-turn")).json()
+            self.assertTrue(lost["reset"], "a cursor this chat does not hold answers with everything, marked")
+            self.assertEqual(len(lost["files"]), 10)
+            self.assertEqual((await self.get(sid, "changes", since=first["id"], turn=first["id"])).status_code, 422)
+
+            event = cp._start(f"chat:{sid}", pin)       # a turn in progress shows as live, the cursor stays
+            (self.folder / "a.py").write_bytes(b"one\nlive\n")
+            ws.note_write(sid, "t-live", ["a.py"], checkpoint_id=event["id"])
+            with patch.object(ws, "_processing", return_value=True):
+                live = (await self.get(sid, "changes", since=second["id"])).json()
+            cp._finish(event)
+            ws.forget(sid)
+            self.assertEqual((live["cursor"], [(f["path"], f["live"]) for f in live["files"]]),
+                             (second["id"], [("a.py", True)]))
+            app.dependency_overrides[require_user] = lambda: "someone-else"
+            other = await self.get(sid, "changes", since="none")
+        self.assertEqual(other.status_code, 404, "another person's chat is not found")
+
+    async def test_line_comments_follow_moved_lines_and_never_guess(self):
+        (self.folder / "f.py").write_text("a\nb\nc\nd\ne\nf\ng\n")
+        sid = self.chat(pinned=True)
+        url = f"/api/sessions/{sid}/workspace/comments"
+        with self.features():
+            self.assertEqual((await self.client.post(url + "/anchor", json={"path": "f.py", "start": 3, "end": 4})).status_code, 404)
+        with self.features(line_comment_anchors=True):
+            made = await self.client.post(url + "/anchor", json={"path": "f.py", "start": 3, "end": 4})
+            self.assertEqual(made.status_code, 200)
+            found = made.json()
+            self.assertEqual((found["selected"], found["before"], found["after"]), (["c", "d"], ["a", "b"], ["e", "f", "g"]))
+            check = lambda: self.client.post(url + "/check", json={"anchors": [found]})
+            self.assertEqual((await check()).json()["results"][0], {"status": "same", "start": 3, "end": 4})
+            (self.folder / "f.py").write_text("new\nlines\na\nb\nc\nd\ne\nf\ng\n")
+            self.assertEqual((await check()).json()["results"][0], {"status": "moved", "start": 5, "end": 6})
+            (self.folder / "f.py").write_text("a\nb\nC\nd\ne\nf\ng\n")
+            self.assertEqual((await check()).json()["results"][0]["status"], "changed")
+            (self.folder / "f.py").write_text("a\nb\nc\nd\ne\nf\ng\nx\na\nb\nc\nd\ne\nf\ng\n")
+            twice = (await check()).json()["results"][0]
+            self.assertEqual((twice["status"], twice["reason"]), ("changed", "more than one place matches"))
+            (self.folder / "f.py").unlink()
+            self.assertEqual((await check()).json()["results"][0], {"status": "changed", "reason": "the file is gone"})
+            self.assertEqual((await self.client.post(url + "/anchor", json={"path": "../x", "start": 1, "end": 1})).status_code, 400)
+            self.assertEqual((await self.client.post(url + "/anchor", json={"path": "f.py", "start": 1, "end": 1})).status_code, 400)
+            # Another folder under the same id, with the same file: a note of the first one is neither made nor checked there.
+            (self.folder / "f.py").write_text("a\nb\nc\nd\ne\nf\ng\n")
+            shown = (await self.get(sid, "file", path="f.py")).json()["folder"]
+            other = Path(self.temp.name) / "another"
+            shutil.copytree(self.folder, other)
+            at = {"path": "f.py", "start": 3, "end": 4}
+            for folder, code in ((shown, 200), (str(other), 409)):
+                self.assertEqual((await self.client.post(url + "/anchor", json={**at, "folder": folder})).status_code, code)
+                self.assertEqual((await self.client.post(url + "/check", json={"anchors": [found], "folder": folder})).status_code, code)
+            session = session_manager.get_session(sid)
+            session["workspace_dir"] = str(other)
+            store.save_session(session)
+            self.assertEqual((await self.client.post(url + "/anchor", json={**at, "folder": shown})).status_code, 409)
+            self.assertEqual((await self.client.post(url + "/check", json={"anchors": [found], "folder": shown})).status_code, 409)
+            (other / "f.py").unlink()
+            self.assertEqual((await self.client.post(url + "/check", json={"anchors": [found], "folder": shown})).status_code, 409)
+            for bad in ({**found, "selected": [], "end": found["start"] - 1}, {**found, "end": found["end"] + 1},
+                        {**found, "selected": ["x" * 5000, "d"]}):
+                self.assertEqual((await self.client.post(url + "/check", json={"anchors": [bad]})).status_code, 422)
+            app.dependency_overrides[require_user] = lambda: "someone-else"
+            other = await self.client.post(url + "/check", json={"anchors": [found]})
+        self.assertEqual(other.status_code, 404, "another person's chat is not found")
+
     async def test_a_file_that_ends_where_it_began_or_was_made_and_removed_is_not_a_change(self):
         (self.folder / "same.txt").write_text("original\n")
         sid = self.chat(pinned=True)
@@ -485,10 +666,15 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                     await chat_live._tasks[sid]
                 self.assertEqual(chat_live.current_turn(sid)["status"], "done")
                 packets = [call.args[0] for call in emit.call_args_list]
-                self.assertEqual([p.get("finished", False) for p in packets],
+                changed = [p for p in packets if p["type"] == "workspace_changed"]
+                self.assertEqual([p.get("finished", False) for p in changed],
                                  {"structured": [False, True], "shell": [True]}.get(prompt, []))
+                # chat_file_status: a write step says writing, then saved, or unchanged when the disk already had it.
+                status = [p for p in packets if p["type"] == "file_status"]
+                self.assertEqual([row["status"] for p in status for row in p["files"]],
+                                 {"structured": ["writing", "saved"], "same contents": ["writing", "unchanged"]}.get(prompt, []))
+                self.assertEqual(len(changed) + len(status), len(packets), "and nothing else goes to the owner")
                 for packet in packets:
-                    self.assertEqual(packet["type"], "workspace_changed")
                     self.assertEqual(chat_live.visible_packet(packet, "amy"), packet)
                     with patch("core.auth.auth_manager.is_admin", return_value=True):
                         self.assertIsNone(chat_live.visible_packet(packet, "bea"))
@@ -556,11 +742,17 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             event = runs.tool_started("t1", tool, arguments)
             return ws.note_write(sid, "turn1", event.data.get("write_paths", []))
 
-        packet = note("Write", {"file_path": str(self.folder / "src" / "new.py"), "content": "SECRET OUTPUT"})
-        self.assertEqual(packet, {"type": "workspace_changed", "sessionId": sid, "turnId": "turn1",
-                                  "paths": [{"root": "folder", "path": "src/new.py"}], "outside": []})
-        relative = note("Edit", {"file_path": "notes.md"})
-        self.assertEqual(relative["paths"], [{"root": "folder", "path": "notes.md"}])
+        new = {"file_path": str(self.folder / "src" / "new.py"), "content": "SECRET OUTPUT"}
+        with self.features():
+            packet = note("Write", new)
+            self.assertEqual(packet, {"type": "workspace_changed", "sessionId": sid, "turnId": "turn1",
+                                      "paths": [{"root": "folder", "path": "src/new.py"}], "outside": []})
+            relative = note("Edit", {"file_path": "notes.md"})
+            self.assertEqual(relative["paths"], [{"root": "folder", "path": "notes.md"}])
+        # As a new Kairos has it (workspace_turn_changes): the revision and checkpoint too, none for a file not on disk.
+        packet = note("Write", new)
+        self.assertEqual(packet, {"type": "workspace_changed", "sessionId": sid, "turnId": "turn1", "checkpoint": None,
+                                  "paths": [{"root": "folder", "path": "src/new.py", "revision": None}], "outside": []})
         many = note("apply_patch", {"changes": [{"path": "a.py"}, {"path": "b.py"}]})
         self.assertEqual([p["path"] for p in many["paths"]], ["a.py", "b.py"])
         far = note("Write", {"path": str(self.vault / "far.md")})
@@ -629,6 +821,68 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         sid = self.chat(pinned=True)
         self.assertEqual((await self.get(sid, "roots")).status_code, 200)
 
+    async def test_a_save_names_the_folder_its_text_was_read_from(self):
+        """AR41: "folder" and "vault" are ids of a role. The same file in another folder takes no text from the first."""
+        base = Path(self.temp.name)
+        one, two, first, second = base / "one", base / "two", base / "vault one", base / "vault two"
+        for item in (one, first, second):
+            (item / "src").mkdir(parents=True)
+            (item / "src" / "a.txt").write_bytes(b"same\n")
+        def git(folder, *args):
+            subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *args],
+                           cwd=folder, check=True, capture_output=True)
+        git(one, "init", "-q"), git(one, "add", "."), git(one, "commit", "-qm", "one"), git(one, "worktree", "add", "-q", str(two))
+        copy = base / "copy"
+        shutil.copytree(one / "src", copy / "src")
+        name = "src/a.txt"
+
+        async def save(sid, root, text, base_id, **more):
+            return await self.client.put(f"/api/sessions/{sid}/workspace/file", params={"root": root},
+                                         json={"path": name, "text": text, "base": base_id, **more})
+
+        for other in (two, copy):   # another worktree of the same repository, then a plain copy
+            (one / name).write_bytes(b"same\n")
+            sid = self.chat(workspace_dir=str(one))
+            read = (await self.get(sid, "file", path=name)).json()
+            self.assertEqual(read["folder"], (await self.get(sid, "roots")).json()["roots"][0]["path"])
+            session = session_manager.get_session(sid)
+            session["workspace_dir"] = str(other)
+            store.save_session(session)
+            refused = await save(sid, "folder", "typed in one\n", read["base"], folder=read["folder"])
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertNotIn(str(other), refused.text)
+            self.assertEqual((other / name).read_bytes(), b"same\n")
+            self.assertEqual((one / name).read_bytes(), b"same\n", "the name is compared, it never chooses a file")
+            now = (await self.get(sid, "file", path=name)).json()
+            self.assertEqual((await save(sid, "folder", "typed in it\n", now["base"], folder=now["folder"])).status_code, 200)
+            self.assertEqual((other / name).read_bytes(), b"typed in it\n")
+            # A page from before this names no folder: the version alone decides, as it did.
+            self.assertEqual((await save(sid, "folder", "older page\n", now["base"])).status_code, 409)
+            now = (await self.get(sid, "file", path=name)).json()
+            self.assertEqual((await save(sid, "folder", "older page\n", now["base"])).status_code, 200)
+
+        # The vault, after another one was chosen; and two accounts, each with its own vault and the same file in it.
+        vaults = {"amy": first, "bea": second}
+        app.dependency_overrides[require_user] = lambda: self.who
+        with patch.object(ws, "chosen_vault_dir", side_effect=lambda account=None: str(vaults[self.who])), \
+                patch.object(accounts, "effective_account", side_effect=lambda *a, **k: self.who), \
+                patch.object(accounts, "has_machine_access", return_value=True):
+            self.who = "amy"
+            hers = self.chat(owner="amy")
+            read = (await self.get(hers, "file", path=name)).json()
+            self.who = "bea"
+            theirs = self.chat(owner="bea")
+            self.assertEqual((await save(hers, "vault", "x\n", read["base"], folder=read["folder"])).status_code, 404)
+            self.assertEqual((await save(theirs, "vault", "x\n", read["base"], folder=read["folder"])).status_code, 409)
+            self.assertEqual((second / name).read_bytes(), b"same\n")
+            self.who = "amy"
+            vaults["amy"] = second
+            self.assertEqual((await save(hers, "vault", "x\n", read["base"], folder=read["folder"])).status_code, 409)
+            self.assertEqual([(v / name).read_bytes() for v in (first, second)], [b"same\n"] * 2)
+            vaults["amy"] = first
+            self.assertEqual((await save(hers, "vault", "x\n", read["base"], folder=read["folder"])).status_code, 200)
+            self.assertEqual([(v / name).read_bytes() for v in (first, second)], [b"x\n", b"same\n"])
+
     async def test_nothing_here_writes(self):
         (self.folder / "a.txt").write_text("keep\n")
         sid = self.chat(pinned=True)
@@ -640,10 +894,18 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         for what, params in (("roots", {}), ("tree", {}), ("file", {"path": "a.txt"}), ("changes", {})):
             await self.get(sid, what, **params)
         self.assertEqual(listing(), before)
-        for method in ("post", "put", "delete", "patch"):
-            for what in ("roots", "tree", "file", "changes"):
-                reply = await getattr(self.client, method)(f"/api/sessions/{sid}/workspace/{what}")
-                self.assertEqual(reply.status_code, 405, f"{method} {what}")
+        async def refuse(file):
+            for method in ("post", "put", "delete", "patch"):
+                for what in ("roots", "tree", "file", "changes"):
+                    reply = await getattr(self.client, method)(f"/api/sessions/{sid}/workspace/{what}")
+                    self.assertEqual(reply.status_code, file if what == "file" and method in ("post", "put") else 405,
+                                     f"{method} {what}")
+        # Saving and creating a file are the repository actions (workspace_repo_actions; scripts/test_workspace_repo.py):
+        # they need a body that names the file, and are not there at all while the feature is off.
+        await refuse(file=422)
+        with self.features():
+            await refuse(file=404)
+        self.assertEqual(listing(), before)
 
     async def test_pin_requires_current_machine_grant_and_excludes_private_storage(self):
         sid = self.chat(pinned=True)

@@ -91,7 +91,7 @@ export async function mount(host, ctx = {}) {
     const title = h('div', { class: 'bots-data-title' }, [h('span', { class: 'bots-data-title-text', text: card?.title || 'Data' }),
       st.result && !st.result.running && !st.result.error && st.result.row_count !== undefined && st.result.row_count !== null
         ? h('span', { class: 'bots-data-count', text: M.rowCountLabel(st.result.row_count) }) : null]);
-    const history = h('button', { type: 'button', class: 'bots-btn', 'aria-haspopup': 'menu', disabled: st.cards.length ? undefined : true }, ['History', icon('chevron-down', { size: 14 })]);
+    const history = h('button', { type: 'button', class: 'bots-btn', 'aria-haspopup': 'menu', disabled: st.cards.length ? undefined : true }, ['History']);
     history.addEventListener('click', () => openMenu(history, [
       { heading: 'Saved results' },
       ...M.historyItems(st.cards, card?.id).slice(0, 40).map(item => ({ label: item.label, iconName: item.pinned ? 'pin' : undefined, checked: item.current, onSelect: () => openCard(st.cards.find(c => c.id === item.id)) })),

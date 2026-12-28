@@ -1,0 +1,10 @@
+[
+  {"id": "short", "name": "Short answer", "prompt": "Which is heavier, a litre of water or a litre of olive oil?"},
+  {"id": "table", "name": "Table", "prompt": "Compare a bicycle, a bus and a car for a 4 km trip to work in a town: time, cost per week and what to watch out for. A table is best."},
+  {"id": "code", "name": "Code", "prompt": "Show me a short Python function that groups a list of words by their first letter, and how I would call it. Just show it here, no file."},
+  {"id": "steps", "name": "Steps", "prompt": "Give me the steps to change a bicycle inner tube, in order."},
+  {"id": "maths", "name": "Maths", "prompt": "I put $500 in savings at 4% a year, compounded monthly. Show the formula, put the numbers in, and tell me what I have after 3 years."},
+  {"id": "note", "name": "Note", "prompt": "How do I descale a kettle with vinegar? Set the one safety warning apart from the rest so I cannot miss it."},
+  {"id": "diagram", "name": "Diagram", "prompt": "Draw me a small flow diagram, right here in the reply, of a library book: borrowed, due, returned or overdue, fine paid."},
+  {"id": "report", "name": "Long report", "prompt": "Write a detailed report, about 400 words, here in the chat: should a small village library open on Sundays? Cover costs, staff, visitors and a recommendation. Make up reasonable figures and say they are examples."}
+]

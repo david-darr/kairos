@@ -498,9 +498,10 @@ def _outfit(value) -> dict:
 
 
 def _voice(value) -> dict:
-    if not isinstance(value, dict) or value.keys() - {"id", "speed", "pitch"} or not isinstance(value.get("id"), str) \
-            or not re.fullmatch(r"[a-z]{2}_[a-z0-9]{1,30}", value["id"]):
-        _error("voice", "give {id, speed, pitch}: a Kokoro voice id such as af_heart, a speed of 0.8 to 1.35 and a pitch shift of -4 to 6 semitones.")
+    from core import narrator_voices
+    if not isinstance(value, dict) or value.keys() - {"id", "speed", "pitch"} or \
+            not narrator_voices.valid(value.get("id")):
+        _error("voice", f"give {{id, speed, pitch}}: {narrator_voices.expected()}, a speed of 0.8 to 1.35 and a pitch shift of -4 to 6 semitones.")
     out = {"id": value["id"], "speed": value.get("speed", 1.0), "pitch": value.get("pitch", 0.0)}
     _number(out["speed"], "voice.speed", *VOICE_SPEED)
     _number(out["pitch"], "voice.pitch", *VOICE_PITCH)

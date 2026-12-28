@@ -43,6 +43,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ui_line_coverage  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -88,7 +91,7 @@ UI_FLAGS = {"design": "--design-only", "google": "--google-only", "g3": "--g3-on
             "g6": "--g6-only", "a13-detail": "--a13-detail-only", "g7": "--g7-only", "a14-settings": "--a14-settings-only",
             "mobile": "--mobile-only", "mobile-shell": "--mobile-shell-only", "g2": "--g2-only",
             "chat-references": "--chat-references-only", "desktop-layout": "--desktop-layout-only", "home": "--home-only",
-            "media-viewer": "--media-viewer-only", "makes": "--makes-only",
+            "media-viewer": "--media-viewer-only", "media-reply": "--media-reply-only", "makes": "--makes-only",
             "settings-desk": "--settings-desk-only", "composer-voice": "--composer-voice-only",
             "text-controls": "--text-controls-only"}
 # Plain-language words for the units named after Part 2 groups, so file names can match them.
@@ -98,6 +101,7 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "a13-detail": "toolstore tool store", "a14-settings": "settings", "interface": "interface composer drawers",
               "interface-details": "interface", "mobile-chrome": "mobile", "desktop-layout": "notes vault tasks",
               "media-viewer": "chat media viewer images video audio attachments artifact",
+              "media-reply": "chat reply replies media viewer pictures video document tools",
               "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime gallery library remix duplicate trash restore storage export draft drafts stream streaming",
               "settings-desk": "settings desk sections connections integrations account",
               "composer-voice": "composer voice dictate dictation open mic send forge bots chat mobiledictation",
@@ -106,7 +110,7 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "makes-gallery": "makes gallery library remix duplicate trash restore export",
               "makes-stream": "makes stream streaming draft drafts", "browse": "browse browser",
               "chrome-shell": "chrome shell window titlebar backdrop", "shell": "shell switcher sidebar rail marks",
-              "shell-speed": "shell speed switch", "settings-patch": "settings", "settings-integrations": "settings integrations connections",
+              "shell-speed": "shell speed switch", "layout-jank": "layout jank sidebar tabs strip history popout bots top bar smooth has", "settings-patch": "settings", "settings-integrations": "settings integrations connections",
               "home-tab-cards": "home cards tabs",
               "chat-trash": "chat chats trash restore recently deleted delete history drawer popout"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
@@ -114,7 +118,7 @@ SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbo
 
 # The other Electron suites (run-electron-test.cjs names) and the files they exercise.
 ELECTRON_SUITES = {
-    "chat-smoke": ["static/js/views/chat.js", "static/js/chat*.js", "static/css/chat.css", "static/css/redesign-chat.css", "static/js/artifact*.js",
+    "chat-smoke": ["static/js/views/chat.js", "static/js/chat*.js", "static/css/chat.css", "static/css/redesign-chat.css", "static/js/modelEffort*.js", "static/css/prompt-bar.css", "static/js/artifact*.js",
                    "static/js/makes*.js", "static/css/makes-pane.css", "static/css/makes-gallery.css"],
     "chat-scroll-checks": ["static/js/views/chat.js", "static/js/chatScrollAnchor.js", "static/js/chatTimeline.js", "static/js/forgeTranscript.js",
                            "static/js/sessionChat.js", "static/js/sideChat.js", "static/css/chat.css", "scripts/cli_backend_fixture.py"],
@@ -128,6 +132,9 @@ ELECTRON_SUITES = {
                                "static/js/agentHandoff.js", "static/js/botsRowKinds.js", "scripts/cli_backend_fixture.py",
                                "scripts/chat-team-maker-checks.cjs"],
     "mobile-tabs-checks": ["static/js/mobile*.js", "static/css/mobile*.css", "static/css/redesign-mobile.css", "scripts/mobile-tabs-checks.cjs"],
+    "remote-update-checks": ["static/js/remoteUpdate.js", "static/css/settings.css", "scripts/remote-update-checks.cjs"],
+    "site-demo-checks": ["demo/*", "scripts/build_site_demo.py", "scripts/fixtures/bots-*-backend.cjs", "scripts/site-demo-checks.cjs"],
+    "usage-screens-width-checks": ["static/js/usageScreens*.js", "static/css/usage-screens.css", "scripts/usage-screens-width-checks.cjs"],
     "ask-user-checks": ["static/js/*question*.js", "static/js/*askUser*.js", "static/css/question-prompt.css", "scripts/ask-user-checks.cjs"],
     "browser-smoke": ["electron/browser.js", "electron/studio-prepare.js", "electron/studio-pages.js", "static/js/browserPane.js",
                       "scripts/browser-smoke.cjs", "scripts/fixtures/studio-mock/*"],
@@ -138,16 +145,38 @@ ELECTRON_SUITES = {
     "bg-tasks-smoke": ["static/js/backgroundTasks.js", "static/css/background-tasks.css", "routes/background_task_routes.py", "scripts/bg-tasks-smoke.cjs"],
     "crm-smoke": ["tabs/crm/*", "scripts/crm-smoke.cjs"],
     "school-smoke": ["tabs/school/*", "scripts/school-smoke.cjs"],
-    "usage-overlay-smoke": ["electron/usage-overlay*", "static/js/usage-overlay*.js", "static/css/usage-overlay*", "scripts/usage-overlay-smoke.cjs"],
+    "swarm-smoke": ["static/js/swarm*.js", "static/js/views/swarm.js", "static/css/swarm.css", "scripts/swarm-smoke.cjs"],
+    "usage-overlay-smoke": ["electron/usage-overlay*", "static/js/usage-overlay*.js", "static/js/notch*.js", "static/css/usage-overlay*", "static/css/notch-v2.css", "scripts/usage-overlay-smoke.cjs"],
+    # The notch redesign (host feature notch_redesign): every state beside its board, dark and light.
+    "notch-redesign-checks": ["static/js/notch*.js", "static/js/callNotchSetting.js", "electron/call-float.js", "static/css/notch-v2.css", "static/usage-overlay.html", "routes/notch_routes.py",
+                              "electron/usage-overlay-preload.js", "scripts/notch-redesign-checks.cjs"],
     "roblox-smoke": ["tabs/roblox/*", "static/js/roblox*.js", "scripts/roblox-smoke.cjs"],
     # The web capture's checked proxy and request rules (design-quality follow-up 24, security fix pass 2026-12-06).
     "web-capture-checks": ["electron/webCaptureProxy.js", "electron/designRender.js", "scripts/web-capture-checks.cjs"],
+    # Screen recordings for a film: the closed window, its clock and the backend that judges each field.
+    "screen-recorder-checks": ["electron/screenRecorder.js", "electron/screenClock.js", "electron/makesFrameGuard.js", "core/video_screen_*.py", "core/video_recordings.py", "core/video_drawn.py",
+                               "scripts/screen_recorder_smoke.py", "scripts/screen-recorder-checks.cjs"],
+    # Three films of a second each, really rendered: a player file, font or picture the render window does not let through is red.
+    "tiny-film-checks": ["electron/designRender.js", "static/motion/*", "core/video_render.py", "core/video_direction.py", "core/video_drawn.py", "core/three_vendor.py",
+                         "core/middleware.py", "routes/video_routes.py", "scripts/screen_recorder_smoke.py", "scripts/tiny-film-checks.cjs"],
     "video-render-smoke": ["electron/designRender.js", "static/motion/*", "core/video_*.py", "core/ffmpeg_tools.py",
                            "core/design_render_bridge.py", "routes/video_routes.py", "scripts/video_render_smoke.py",
                            "scripts/video-render-smoke.cjs"],
     "studio-checks": ["tabs/studio/*", "static/motion/*", "static/js/studioEditor*.js", "static/js/studioShotList*.js", "static/js/studioTimeline.js", "static/js/studioSceneForm.js",
-                      "static/css/studio-editor.css", "scripts/studio-checks.cjs"],
-    "studio-content-checks": ["static/js/studioContent*.js", "static/css/studio-content.css", "static/css/studio-editor.css", "scripts/studio-content-checks.cjs"],
+                      "static/css/studio-editor.css", "static/css/studio-video.css", "static/js/studioGaps.js", "scripts/studio-checks.cjs",
+                      # Studio 2.4's pages (Create, Library, Shot plan, Delivery check, Compare cuts), all opened by these checks.
+                      "static/js/studioPages.js", "static/js/studioCreate.js", "static/js/studioShotPlan.js",
+                      "static/js/studioDelivery.js", "static/js/studioCompare.js", "static/css/studio-pages.css",
+                      # The model button and its effort popup on the Studio home (2.4.0 prompt bar).
+                      "static/js/modelEffort*.js", "static/css/prompt-bar.css"],
+    "studio-content-checks": ["static/js/studioContent*.js", "static/css/studio-content.css", "static/css/studio-content-v2.css", "static/css/studio-editor.css", "scripts/studio-content-checks.cjs",
+                              # Content is reached from Create through the Library (Studio 2.4).
+                              "tabs/studio/view.js", "static/js/studioPages.js", "static/js/studioCreate.js", "static/css/studio-pages.css"],
+    # A recording of an app as a shot: every state of the board in the real editor.
+    "studio-screen-checks": ["static/js/studioScreen*.js", "static/js/studioShotOffers.js", "static/js/studioShotKinds.js", "static/js/studioTimeline.js", "static/js/studioVideo.js", "static/js/studioModelCard.js", "static/css/studio-video.css",
+                             "static/motion/screen.js", "static/motion/bookends.js", "tabs/studio/view.js", "scripts/studio-screen-checks.cjs"],
+    # The prebuilt tabs' screenshots against a mocked backend (run-electron-test.cjs had it, this map did not).
+    "custom-tab-shots": ["scripts/custom-tab-shots.cjs"],
     "motion-engine-checks": ["static/motion/*", "scripts/motion-engine-checks.cjs"],
     # Real backend, real Chromium (2026-12-02: run-electron-test.cjs had them, this map did not).
     "account-switcher-checks": ["static/js/accountSwitcher.js", "static/css/account-switcher.css", "routes/auth_routes.py",
@@ -162,9 +191,12 @@ ELECTRON_SUITES = {
     "routes-electron-checks": ["electron/lastAddress.js", "electron/chat-windows.js", "static/js/router.js", "static/js/routes.js",
                                "static/js/tabSwitcher.js", "static/js/windowTabs.js", "static/reserved-paths.json",
                                "scripts/routes-electron-checks.cjs"],
+    "call-float-electron-checks": ["electron/call-float*.js", "electron/usage-overlay-focus.js", "electron/preload.js", "static/call-float.html",
+                                   "static/js/callFloatWindow.js", "static/js/chatCallFloat.js", "static/js/chatCallDevices.js", "static/css/chat-call.css",
+                                   "scripts/call-float-electron-checks.cjs"],
     "load-cut-off-checks": ["electron/load-errors.js", "electron/main.js", "scripts/load-cut-off-checks.cjs"],
     "electron-main-checks": ["electron/main.js", "electron/backend-wait.js", "electron/preload.js", "electron/instance.js", "electron/launch-flags.js",
-                             "scripts/electron-main-checks.cjs"],
+                             "scripts/electron-main-checks.cjs", "scripts/notch-account-checks.cjs"],
     "side-browser-native-checks": ["electron/browser.js", "electron/browser-*.js", "electron/preload.js", "static/js/browserPane.js",
                                    "scripts/side-browser-native-checks.cjs"],
     "phone-header-checks": ["static/js/mobile*.js", "static/js/phoneRowDetails.js", "static/css/redesign-mobile.css",
@@ -216,7 +248,10 @@ def script_users():
         _USERS = {}
         scripts = [p for p in [*SCRIPTS.rglob("*.cjs"), *SCRIPTS.rglob("*.js"), *SCRIPTS.rglob("*.mjs")] if "node_modules" not in p.parts]
         helpers = [p.relative_to(ROOT).as_posix() for p in [*SCRIPTS.rglob("*.py"), *scripts]
-                   if "__pycache__" not in p.parts and not p.name.startswith(("test_", "test-"))]
+                   if "__pycache__" not in p.parts and not p.name.startswith(("test_", "test-"))
+                   and not any(part.startswith(".tab-test-") for part in p.parts)]
+        # Both launch patterns need the literal stem, so skip the regexes for helpers a script cannot name.
+        candidates = [(p, Path(p).stem) for p in helpers if len(Path(p).stem) > 6]
         for path in scripts:
             rel = path.relative_to(ROOT).as_posix()
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -226,8 +261,8 @@ def script_users():
                     if candidate.is_file() and candidate.is_relative_to(ROOT):
                         _USERS.setdefault(candidate.relative_to(ROOT).as_posix(), set()).add(rel)
                         break
-            for helper in helpers:
-                if helper != rel and launches(text, helper, quoted=True):
+            for helper, stem in candidates:
+                if helper != rel and stem in text and launches(text, helper, quoted=True):
                     _USERS.setdefault(helper, set()).add(rel)
     return _USERS
 
@@ -256,7 +291,8 @@ def python_modules():
     mods = {}
     for folder in ("core", "services", "routes", "mcp_servers", "scripts", "tabs"):
         for path in (ROOT / folder).rglob("*.py"):
-            if any(part in ("__pycache__", "node_modules") for part in path.parts):
+            # A suite running beside this one keeps its data in scripts/.tab-test-*, and deletes it when it ends.
+            if any(part in ("__pycache__", "node_modules") or part.startswith(".tab-test-") for part in path.parts):
                 continue
             rel = path.relative_to(ROOT).with_suffix("")
             name = ".".join(rel.parts[:-1] if rel.name == "__init__" else rel.parts)
@@ -265,9 +301,9 @@ def python_modules():
     return mods
 
 
-def imports_of(path, mods):
+def imports_of(path, mods, source=None):
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        tree = ast.parse(source if source is not None else path.read_text(encoding="utf-8", errors="replace"))
     except SyntaxError:
         return set(), set()
     top, lazy = set(), set()
@@ -323,9 +359,10 @@ def reach(start, top, lazy, hubs):
     return seen
 
 
-def python_tests(changed):
+def python_tests(changed, dependency_index=None):
     mods = python_modules()
-    edges = {name: imports_of(path, mods) for name, path in mods.items()}
+    edges = (dependency_index(mods) if dependency_index else
+             {name: imports_of(path, mods) for name, path in mods.items()})
     top = {n: e[0] for n, e in edges.items()}
     lazy = {n: e[1] for n, e in edges.items()}
     changed_mods = {name for name, path in mods.items() if path.relative_to(ROOT).as_posix() in changed}
@@ -394,7 +431,7 @@ def js_graph():
 # (2026-12-02: nothing ran them, so a change to them or to what they load picked nothing).
 # library-controls-checks.cjs: the Library's custom controls (Library Redesign, phase 1); it names its files,
 # so a change to the Library parts, their stylesheet or the components page selects it.
-NODE_CHECKS = ["artifact-foreign-state-checks.cjs", "ecosystem-model-checks.cjs", "library-controls-checks.cjs",
+NODE_CHECKS = ["artifact-foreign-state-checks.cjs", "css-root-has-checks.cjs", "ecosystem-model-checks.cjs", "library-controls-checks.cjs",
                "mobile-notification-checks.cjs", "speech-segments-checks.cjs"]
 
 
@@ -427,6 +464,7 @@ def node_tests(changed):
         why = sorted(set(changed) & seen)
         why += [f + " (it loads or reads it)" for f in changed if f.startswith("scripts/") and f not in why
                 and f"scripts/{test.name}" in script_dependents(f)]
+        if test.name == "test_ui_empty_children.cjs": why += [f + " (it reads every UI file)" for f in changed if re.fullmatch(r"static/js/(?!vendor/).+\.m?js", f)]
         if f"scripts/{test.name}" in changed:
             why.append("the test itself")
         if why:
@@ -446,12 +484,12 @@ STALE = {}
 # the release gate then covers every area. A new unit is flag-only until it is listed here, so the gate errs toward
 # running more, never less.
 IN_DEFAULT_RUN = {"design", "google", "mascot", "agents-layout", "agents-birth", "agents-phone", "agents-profile",
-                  "agents-appearance", "app-shell", "g4-calendar", "home", "media-viewer", "chat-references", "mobile-shell", "makes",
+                  "agents-appearance", "app-shell", "g4-calendar", "home", "media-viewer", "media-reply", "chat-references", "mobile-shell", "makes",
                   "chat-popups", "makes-gallery", "makes-stream", "browse", "settings-patch", "settings-integrations", "shell-speed",
                   "home-tab-cards"}
 SMOKE = SCRIPTS / "ui-smoke.cjs"
 # The full run's parts (ui-smoke-parts.cjs): a check module no --<area>-only flag runs is checked by its part.
-PART_UNITS = {"part-1": "--part=1", "part-2": "--part=2", "part-3": "--part=3"}
+PART_UNITS = {"part-1": "--part=1", "part-2": "--part=2", "part-3": "--part=3", "part-4": "--part=4"}
 
 
 def smoke_flags(text=None):
@@ -686,6 +724,12 @@ def ui_selection(changed, units, coverage, base=None, commit=None):
         users = [u for u, files in coverage.items() if u in units and f in files]
         near = [u for u in units if words(Path(f).stem) & unit_words(u)]
         if f in boot:
+            # What each unit used of it (ui_line_coverage.py, 2026-12-16): the rules or lines this change touches.
+            narrowed, why = ui_line_coverage.resolve(f, diff_base(base), commit, units) if coverage else (None, "")
+            if narrowed is not None:
+                for u in sorted(narrowed) or ["boot"]:
+                    add(u, f + (f" ({why})" if narrowed else f" ({why}: no unit's pages could match it; the boot check only)"))
+                continue
             for u in near or [u for u in CORE_UNITS if u in units]:
                 add(u, f + (" (loaded at start; by name)" if near else " (loaded at start: the core screens)"))
         elif users:
@@ -794,7 +838,7 @@ def lock_owner(slot=1):
 
 def lock_is_stale(slot=1):
     """The same rule as electron-slots.cjs: the owner process is gone, or (no owner.json) the slot is older than
-    staleMinutes (35)."""
+    staleMinutes (45)."""
     owner = lock_owner(slot)
     if owner:
         return not pid_alive(int(owner["pid"]))
@@ -890,7 +934,23 @@ def failure_tail(name, out):
     return (out or "")[-1500:] + f"\n(whole output: {log.relative_to(ROOT)})"
 
 
-def electron(args, timeout=2400):
+def smoke_limit(args):
+    """Seconds for a ui-smoke run in parts, from the parts' own limits (ui-smoke-parts.cjs), or None for any other run.
+    The runner ends a part at its limit and says which one it was, so this script's own limit comes after it: three
+    minutes per part for its start and end."""
+    if args[0] != "ui-smoke":
+        return None
+    said = subprocess.run(["node", "-e", "const { PARTS, isFullRun, partOf } = require('./scripts/ui-smoke-parts.cjs'), args = JSON.parse(process.argv[1]), part = partOf(args);"
+                           "console.log(JSON.stringify(PARTS.filter(p => part ? p.part === part : isFullRun(args)).map(p => p.limit)))",
+                           json.dumps(args[1:])], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    if said.returncode:
+        raise RuntimeError("ui-smoke-parts.cjs gave no limits: " + said.stderr.strip()[-400:])
+    limits = json.loads(said.stdout)
+    return sum((limit + 3) * 60 for limit in limits) or None
+
+
+def electron(args, timeout=None):
+    timeout = timeout or smoke_limit(args) or 2400
     # 2026-11-10: this script already holds the lock, so the runner must not wait on it.
     # Without this flag every Electron run here waited forever on its own parent's lock.
     os.environ["JARVIS_ELECTRON_LOCK_HELD"] = "1"
@@ -940,6 +1000,7 @@ def refresh_coverage(units, only=None):
     out = json.loads(COVERAGE.read_text(encoding="utf-8")) if only and COVERAGE.exists() else {}
     tmp = ROOT / "data" / "ui-coverage"
     tmp.mkdir(parents=True, exist_ok=True)
+    details = {}
     take_lock(suite="test_changed.py --refresh-coverage")
     try:
         for name, flag in [("_boot", "--boot-only"), *units.items()]:
@@ -947,15 +1008,61 @@ def refresh_coverage(units, only=None):
                 continue
             file = tmp / f"{name}.json"
             file.unlink(missing_ok=True)
+            file.with_name(file.name + ".detail.json").unlink(missing_ok=True)
             code, text, secs = electron(["ui-smoke", flag, f"--record-coverage={file}"])
             files = json.loads(file.read_text(encoding="utf-8")) if file.exists() else []
             out[name] = files
+            extra = file.with_name(file.name + ".detail.json")
+            if name != "_boot" and extra.exists():
+                details[name] = json.loads(extra.read_text(encoding="utf-8"))
+                # A failed unit may have stopped short, and a window whose start-up ran before recording began left
+                # lines out: either way the unit is always chosen.
+                details[name]["incomplete"] = code != 0 or bool(details[name].get("incomplete"))
             print(f"{'ok  ' if code == 0 else 'FAIL'} {name:24} {secs:6}s {len(files):4} files", flush=True)
     finally:
         release_lock()
     out["_files"] = sorted(f for f in git("ls-files", "static", "tabs", "demo", "docs").split() if not f.startswith("docs/demo/"))
     COVERAGE.write_text(json.dumps(out, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print("wrote", COVERAGE.relative_to(ROOT))
+    write_detail(details, set(out.get("_boot", [])), keep=bool(only))
+
+
+def write_detail(details, boot, keep):
+    """scripts/fixtures/ui-unit-detail.json: per unit, the start-up script lines that ran and the DOM tokens its pages
+    showed (ui_line_coverage.py). Each start-up script is stored with the git blob the lines belong to (written to
+    the object store, so the text stays readable). A partial re-record drops a file whose text has changed since the
+    rest was recorded: the other units' lines would no longer line up, so that file falls back to the old choice."""
+    path = ui_line_coverage.DETAIL
+    old = json.loads(path.read_text(encoding="utf-8")) if keep and path.exists() else {"tokens": [], "units": {}, "files": {}}
+    scripts = sorted(f for f in boot if f.endswith((".js", ".mjs")))
+    blobs = {f: git("hash-object", "-w", f).strip() for f in scripts if (ROOT / f).exists()}
+    tokens = list(old["tokens"])
+    index = {t: i for i, t in enumerate(tokens)}
+    units = {u: {"tokens": [tokens[i] for i in v["tokens"]], "js": v["js"], "incomplete": v.get("incomplete", False)}
+             for u, v in old["units"].items()}
+    for name, d in details.items():
+        units[name] = {"tokens": d.get("tokens", []), "js": {f: r for f, r in d.get("js", {}).items() if f in blobs},
+                       "incomplete": bool(d.get("incomplete"))}
+    files = {}
+    for f, blob in blobs.items():
+        before = old["files"].get(f, {}).get("blob")
+        if keep and before and before != blob and set(units) - set(details):
+            continue  # recorded against another text for the units not re-recorded now
+        files[f] = {"blob": blob}
+    final = {}
+    for name, v in sorted(units.items()):
+        ids = []
+        for t in v["tokens"]:
+            if t not in index:
+                index[t] = len(tokens)
+                tokens.append(t)
+            ids.append(index[t])
+        final[name] = {"tokens": sorted(ids), "js": {f: r for f, r in sorted(v["js"].items()) if f in files}}
+        if v["incomplete"]:
+            final[name]["incomplete"] = True
+    path.write_text(json.dumps({"tokens": tokens, "units": final, "files": files}, separators=(",", ":")) + "\n",
+                    encoding="utf-8")
+    print("wrote", path.relative_to(ROOT), f"({len(final)} units, {len(files)} start-up scripts, {len(tokens)} tokens)")
 
 
 def main():
@@ -967,7 +1074,17 @@ def main():
     parser.add_argument("--refresh-coverage", action="store_true", help="re-record which files each ui-smoke unit loads")
     parser.add_argument("--only", help="with --refresh-coverage: re-record only these units (comma separated)")
     parser.add_argument("--no-ui", action="store_true", help="skip Electron suites")
+    parser.add_argument("--feature", action="store_true",
+                        help="development feedback for one feature, never a release verdict (feature_testing.py); needs --base REV")
+    parser.add_argument("--json", action="store_true", help="with --feature --list: print the plan as JSON")
     args = parser.parse_args()
+    if args.json and not (args.feature and args.list):
+        parser.error("--json requires --feature --list")
+    if args.feature:
+        if not args.base or args.full or args.commit or args.refresh_coverage or args.only:
+            parser.error("use --feature --base REV on its own, without --full, --commit or coverage recording")
+        import feature_testing
+        sys.exit(feature_testing.main(sys.modules[__name__], args))
     units = ui_units()
     if args.refresh_coverage:
         return refresh_coverage(units, set(args.only.split(",")) if args.only else None)
@@ -1038,8 +1155,7 @@ def main():
         take_lock(bool(serial), "test_changed.py" + (f" (serial-only: {', '.join(serial)})" if serial else ""))
         try:
             for name, cmd in plan:
-                # The full ui-smoke runs its three parts one after another (ui-smoke-parts.cjs, each with its own limit).
-                code, out, secs = electron(cmd, 4500) if cmd == ["ui-smoke"] else electron(cmd)
+                code, out, secs = electron(cmd)
                 print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
                 if code != 0:
                     failures.append((name, failure_tail(name, out)))

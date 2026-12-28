@@ -228,6 +228,17 @@ class CompletionTests(Base):
         self.assertEqual(len(pending[self.sid]["turns"]), 1)
         self.assertEqual(pending[self.sid]["owner"], OWNER)
 
+    async def test_a_noted_turn_knows_what_it_ran_on_only_when_the_person_typed_it(self):
+        agent_service.update(self.bot["id"], memory_upkeep=True)
+        text = "My sister Jonna lives in Oslo and visits every March."
+        for name, how, on in (("typed on the desktop", {"by_hand": True}, "claude"), ("typed on their phone", {"from_phone": True}, "claude"),
+                              ("sent by somebody or something else", {}, None)):
+            with self.subTest(name):
+                sid = self.h.thread(self.bot)
+                await self.h.send(sid, text, **how)
+                await self.h.idle()
+                self.assertEqual([t.get("typed_on") for t in capture.pending(self.bot["id"])[sid]["turns"]], [on])
+
     async def test_routine_handoff_and_unattended_threads_are_not_captured(self):
         agent_service._agents[self.bid]["memory_upkeep"] = True
         session_manager.set_thread(self.sid, opened_by="handoff")
@@ -263,6 +274,7 @@ class SideJobTests(Base):
         options = bot_side_jobs.claude_options("C:/empty", "model-x", "system words")
         self.assertEqual(options.tools, [])
         self.assertEqual(options.mcp_servers, {})
+        self.assertTrue(options.strict_mcp_config)
         self.assertEqual(options.allowed_tools, [])
         self.assertEqual(options.setting_sources, [])
         self.assertEqual(options.cwd, "C:/empty")
@@ -272,6 +284,8 @@ class SideJobTests(Base):
 
     async def test_api_side_jobs_send_no_tools(self):
         api = {"id": "claude", "name": "Api", "kind": "api", "model": "m"}
+        self.addCleanup(agent_service._agents[self.bid].pop, "endpoint_id", None)
+        agent_service._agents[self.bid]["endpoint_id"] = "claude"     # the person's choice: without one a key waits (test_any_model.py)
         run = AsyncMock(return_value="answer")
         with patch.object(agent_service, "chat_endpoint", return_value="claude"), \
                 patch("core.model_endpoints.get_endpoint", return_value=api), \
@@ -282,6 +296,8 @@ class SideJobTests(Base):
         self.assertEqual(run.call_args.kwargs["tools"], [])
 
     async def test_codex_cannot_run_side_jobs_so_the_helper_does_when_allowed(self):
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"side_jobs_any_model": False}))   # with it Codex can
         codex = {"id": "cx", "name": "Codex", "kind": "codex_cli"}
         helper = {"id": "hp", "name": "Helper", "kind": "local", "model": "tiny"}
         model = ScriptedModel(["fine"]).install()
@@ -377,7 +393,11 @@ class ReviewAndRemovalTests(Base):
         await self.h.idle()
         seen = []
 
-        def run_review(scope, thread_id, *, runner, transcript, thread_approval=None):
+        from core import host_features
+        told = {}
+
+        def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, **origin):
+            told.update(origin)
             seen.append((scope["bot_id"], thread_id, transcript, thread_approval, runner("review this")))
             return {"state": "done"}
         fake = types.SimpleNamespace(due_threads=lambda scope, now=None: [self.sid], run_review=run_review)
@@ -391,6 +411,7 @@ class ReviewAndRemovalTests(Base):
         bot_id, thread_id, transcript, approval, answer = seen[0]
         self.assertEqual((bot_id, thread_id, answer), (self.bid, self.sid, "a review answer"))
         self.assertIn("real work for me", transcript)
+        self.assertEqual("outside" in told, host_features.enabled("skill_sharing_by_level"), "whether outside text was in it")
         self.assertEqual(model.requests[0][3], 180, "a review gets 180 seconds")
 
     async def test_removing_a_bot_clears_its_pending_work_and_recall_but_not_the_person(self):

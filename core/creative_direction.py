@@ -164,8 +164,13 @@ def describe(brief: str, kind: Optional[str] = None, *, owner: Optional[str] = N
     """The tool's reply: three directions a model can pick from in one line."""
     kind = kind_of(kind or brief)
     tool = "video_create" if kind == "video" else "design_create"
+    from core import video_direction
+    offers = kind == "video" and video_direction.on()
     lines = [f"Three directions for this {kind}. Pick one and pass its look to {tool} (look=\"...\"). "
              "Say which you chose and why in one line of your reply."]
+    if offers:
+        lines = ["Offers, for a film whose person asked for a look or a style of Kairos. If nobody did, use none of these: give video_create its own direction. "
+                 "Three looks that suit the brief (look=\"...\"):"]
     for n, d in enumerate(directions(brief, kind, owner=owner), 1):
         palette = ", ".join(f"{k} {v}" for k, v in d["palette"].items())
         fonts = " / ".join(f"{v} ({k})" for k, v in d["fonts"].items())
@@ -176,7 +181,11 @@ def describe(brief: str, kind: Optional[str] = None, *, owner: Optional[str] = N
     if kind == "print":
         lines.append("A document or PDF of more than one page is format document (its pages flow, with page numbers): "
                      "read_skill pdf-document. Exactly one printed page is format print.")
-    if kind == "video":
+    if offers:
+        from core import style_packs, video_tools
+        lines.append("Built-in styles (style_pack): " + " ".join(f"{k}: {v['name']}. {v['note']}" for k, v in style_packs.BUILT_IN.items() if v.get("available")))
+        lines.append("How the shots of these styles are given: " + video_tools.SCENES + video_tools.PACKS)
+    elif kind == "video":
         lines.append("Use video_create with a beat sheet: one idea per beat, 3 to 8 words on screen, 1 to 2 bars; "
                      "hook first, end card last. Then video_preview, fix with video_edit and video_render. "
                      "For a narrated video, give each beat a say line (what the voice says over it); run video_narrate "

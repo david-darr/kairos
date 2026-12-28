@@ -1144,6 +1144,8 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     // A phone lists these in its Share and export sheet (makesPane.js openMakesSheet, 2026-12-07).
     exportChoices: () => (design ? exportItems().items.map(([format, label, ok]) => ({ format, label, ok })) : []), exportAs,
     commentCount: () => openComments().length,
+    // The one element selected in Select mode, as the reference a change to it is sent with; null for none or several.
+    layer: () => (mode === 'select' && picked.ids.length === 1 ? lastChip : null),
     board: () => (selected && manifest()?.boards?.[selected] ? selected : order()[0] || null),
     previewVersion, endPreview, previewState: () => preview?.n || null,
     fit: fitAll, zoomTo, zoomToBoard, openFocus, closeFocus, setMode, setView, togglePanel, addBoard: anchor => addBoard(anchor || addBtn), fitFormat,

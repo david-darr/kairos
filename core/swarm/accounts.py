@@ -28,7 +28,7 @@ def account_key(endpoint: dict) -> str:
     concurrency is still shared, so it is keyed by origin.
     """
     kind = endpoint.get("kind") or "api"
-    if kind in ("claude_cli", "codex_cli"):
+    if kind in ("claude_cli", "codex_cli", "antigravity_cli"):
         return kind
     origin = urlsplit(endpoint.get("base_url") or "").netloc.lower() or "unknown"
     if kind == "local":
@@ -44,5 +44,7 @@ def account_label(endpoint: dict) -> str:
         return "Claude CLI account"
     if kind == "codex_cli":
         return "Codex CLI account"
+    if kind == "antigravity_cli":
+        return "Antigravity account"
     origin = urlsplit(endpoint.get("base_url") or "").netloc or "unknown host"
     return f"{'Local server' if kind == 'local' else 'API account'} at {origin}"

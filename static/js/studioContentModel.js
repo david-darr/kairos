@@ -329,11 +329,13 @@ export function setupSteps(input = {}) {
   // built-in Motion type need nothing approved.
   const packs = styles?.packs || [], approved = packs.filter(p => p.approved_version);
   const builtIn = mine.length > 0 && mine.every(c => !c.style_pack || c.style_pack === 'motion-type');
+  const free = input.own ? mine.filter(c => !c.style_pack && !c.look).length : 0;      // nobody picked a style: each film its own direction
   const waiting = sheets.length + packsWaiting.length;
   const approveState = waiting ? 'todo' : approved.length || builtIn ? 'done' : 'todo';
   out.push({ id: 'approve', required: true, state: approveState, waiting,
     why: 'You approve a pack from its sample video, and each character from its sheet, before any channel uses them.',
     text: waiting ? `${yes(waiting, 'item')} waiting for your OK in Approvals.` : approved.length ? `${yes(approved.length, 'pack')} approved: ${approved.map(p => p.name).join(', ')}.`
+      : builtIn && free ? (free === mine.length ? 'Each film has its own direction, which needs no approval.' : 'Your channels use the built-in Motion type or give each film its own direction. Neither needs approval.')
       : builtIn ? 'Your channels use the built-in Motion type, which needs no approval.' : 'No pack approved yet.' });
   // 5. YouTube: Google setup, each channel's Google account, the two APIs.
   const tubes = mine.filter(c => c.platform === 'youtube');
@@ -853,8 +855,9 @@ export function packFacts(spec, renderers) {
   ];
 }
 // The pack options a channel can pick: the built-ins that run today and the account's approved packs.
-export function packOptions(available) {
-  return [['', 'Motion type (default)'], ...(available || []).filter(p => p.id !== 'motion-type').map(p => [p.id, p.name])];
+// `own` (host feature studio_free_direction): without a style each film has its own direction, and Motion type is one to pick.
+export function packOptions(available, own = false) {
+  return [['', own ? 'None: each film its own' : 'Motion type (default)'], ...(available || []).filter(p => own || p.id !== 'motion-type').map(p => [p.id, p.name])];
 }
 
 // A chapter's start as YouTube writes it: 00:00, 01:05, 1:02:03.
@@ -1113,3 +1116,152 @@ export function parseScope(value) {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : 'all';
 }
+
+// -- Gaps: references, traits and matched points (studio_references, studio_style_traits) ------------------------------
+// What Create's Reference popup and a style's Reference tile say about a video the person attached: how far the reading
+// is, what it covered, which traits to take from it (each with what it rests on) and the matched points.
+export const LINK_NOTE = 'Links are read as context only. Attach a video to use its style.';
+export const referenceEnded = ref => ['ready', 'failed', 'cancelled'].includes(ref?.status);
+const mmss = seconds => { const t = Math.max(0, Math.round(Number(seconds) || 0)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+export const moment = mmss;
+// A typed place in a video, in seconds: "1:30", "1:02:05" or "90". '' is the beginning; null when it is no time.
+export function parseMoment(text) {
+  const typed = String(text || '').trim();
+  if (!typed) return 0;
+  if (!/^\d{1,5}(?::[0-5]?\d){0,2}$/.test(typed)) return null;
+  return typed.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+}
+// The voices a video can be narrated in, for one select: [group, [[id, words]]]. A voice set earlier that is not listed stays.
+export function voiceGroups(catalog, current, empty) {
+  const kairos = (catalog?.kairos || []).map(v => [v.id, `${v.name} · ${v.kind}`]), kokoro = (catalog?.kokoro || []).map(v => [v.id, v.name || v.id]);
+  const known = [...kairos, ...kokoro].some(([id]) => id === current);
+  return [['', [...(empty ? [['', empty]] : []), ...(current && !known ? [[current, current]] : [])]],
+    ['Kairos voices', kairos], ['Kokoro', kokoro]].filter(([, options]) => options.length);
+}
+// The state of a reading in words, and its bar (0 to 100). Never says more than the server measured.
+export function referenceProgress(ref) {
+  if (!ref) return { pct: 0, live: false, ended: false, tone: 'muted', text: '' };
+  const pct = Math.max(0, Math.min(100, Math.round((Number(ref.progress) || 0) * 100)));
+  const live = ref.status === 'queued' || ref.status === 'analyzing';
+  if (ref.status === 'queued') return { pct: 0, live, ended: false, tone: 'muted', text: 'Waiting to start' };
+  if (ref.status === 'analyzing') {
+    const seen = ref.analyzed_seconds != null && ref.duration ? ` · ${mmss(ref.analyzed_seconds)} of ${mmss(ref.duration)}` : '';
+    return { pct, live, ended: false, tone: 'accent', text: `Reading ${pct}%${seen}` };
+  }
+  if (ref.status === 'ready') return { pct: 100, live: false, ended: true, tone: 'ok', text: ref.reused ? 'Read before, kept' : 'Read' };
+  if (ref.status === 'cancelled') return { pct, live: false, ended: true, tone: 'muted', text: 'Cancelled' };
+  return { pct, live: false, ended: true, tone: 'error', text: ref.error ? String(ref.error) : 'Could not read this video' };
+}
+// "Read 0:00 to 5:00 of 12:30." only when the video is longer than the most Kairos reads.
+export function referenceRange(ref) {
+  const r = ref?.analyzed_range;
+  if (!r || r.end == null || !(ref.exceeds_limit || r.start > 0)) return '';
+  return `Read ${mmss(r.start || 0)} to ${mmss(r.end)} of ${mmss(ref.duration)}.${ref.exceeds_limit ? ' The rest is past the limit.' : ''}`;
+}
+// A pasted link is context only: marked by the server on every read (context_only), never fetched.
+export const isContextOnly = ref => ref?.kind === 'link' && ref.context_only === true;
+
+export const TRAITS = [['colour', 'Colour'], ['pacing', 'Pacing'], ['camera', 'Camera'], ['transitions', 'Transitions'], ['captions', 'Captions'], ['sound', 'Sound']];
+export const BASIS = { measured: 'Measured', estimated: 'Estimated', unknown: 'Unknown' };
+const list = (values, n = 3) => values.filter(Boolean).slice(0, n).join(', ');
+const top = counts => Object.entries(counts || {}).sort((a, b) => b[1] - a[1]).map(([name]) => name.replace(/[-_]/g, ' '));
+// One short line of what a trait would carry over (numbers and labels only).
+export function traitSummary(key, trait) {
+  const s = trait?.summary || {};
+  if (!trait || trait.basis === 'unknown') return 'Nothing to read from this video';
+  if (key === 'colour') return s.colours?.length ? list(s.colours, 4) : 'Its main colours';
+  if (key === 'pacing') {
+    const bits = [];
+    if (s.median_shot_seconds != null) bits.push(`${Math.round(s.median_shot_seconds * 10) / 10} s a shot`);
+    if (s.shots_per_minute != null) bits.push(`${Math.round(s.shots_per_minute)} shots a minute`);
+    if (s.words_per_second != null) bits.push(`${Math.round(s.words_per_second * 10) / 10} words a second`);
+    return bits.join(' · ') || 'Its rhythm';
+  }
+  if (key === 'camera') return list(top(s.moves)) || 'Its camera moves';
+  if (key === 'transitions') return list(top(s.kinds)) || 'Its cuts and fades';
+  if (key === 'captions') return s.placement ? `Placed ${String(s.placement).replace(/[-_]/g, ' ')}` : 'Where its captions sit';
+  if (key === 'sound') return s.loudness_dbfs != null ? `${Math.round(s.loudness_dbfs)} dBFS` : 'Its sound';
+  return '';
+}
+// The six traits as rows: on or off (unknown ones are off and cannot be turned on), what each rests on, and its line.
+export function traitRows(traits, on = {}) {
+  return TRAITS.map(([key, label]) => {
+    const t = traits?.[key] || { basis: 'unknown' }, unknown = t.basis === 'unknown';
+    return { key, label, basis: t.basis, basisLabel: BASIS[t.basis] || 'Unknown', unknown, on: !unknown && on[key] !== false, text: traitSummary(key, t) };
+  });
+}
+// The person's own choices sit above what was inferred: their locks (words they set) and the fields the select answer
+// says were locked, then the traits. Words only; never a value from the reference.
+export function lockLines(locks, locked) {
+  const names = { look: 'Look', pacing: 'Pacing', scenes: 'Scenes', captions: 'Captions', music: 'Music', voice: 'Voice' };
+  return [...new Set([...(locks || []).map(String), ...(locked || []).map(k => names[k] || k)])].filter(Boolean);
+}
+
+// The matched points: the source and the sample side by side, what was measured on both and whether to trust it.
+export function comparePairs(result) {
+  return (result?.points || []).map(p => {
+    const m = p.measures, measures = [];
+    if (m) {
+      const near = n => typeof n === 'number' ? Math.round(n * 100) / 100 : null;
+      measures.push({ label: 'Colour', source: list((m.source?.colours || []).map(c => c.hex), 3), sample: list((m.sample?.colours || []).map(c => c.hex), 3),
+        close: m.close === true, word: m.close ? 'Close' : 'Not close', detail: m.colour_distance != null ? `distance ${near(m.colour_distance)}` : '' });
+      measures.push({ label: 'Light', source: `${Math.round((m.source?.luma ?? 0) * 100)}%`, sample: `${Math.round((m.sample?.luma ?? 0) * 100)}%`,
+        close: (m.luma_gap ?? 1) <= 0.15, word: (m.luma_gap ?? 1) <= 0.15 ? 'Close' : 'Not close', detail: '' });
+    }
+    return { at: `${Math.round((p.t || 0) * 100)}%`, sourceTime: mmss(p.source_time), sampleTime: mmss(p.sample_time), sourceFrame: p.source_frame || '', sampleFrame: p.sample_frame || '',
+      measures, uncertain: !!p.uncertain, why: p.why_uncertain || [], basis: p.source_basis || '' };
+  });
+}
+// The scorecard rows, each with what it rests on and the word "uncertain" when it is a guess.
+export function scoreLabels(rows) {
+  return (rows || []).map(r => ({ measure: r.measure, reference: r.reference, sample: r.sample, close: !!r.close, label: r.label || '', uncertain: !!r.uncertain }));
+}
+
+// -- Gaps: watching a video (notes on the moment), the drawn confirm sentences, Recently deleted and Edit post ----------------
+export const NOTE_KINDS = [['edit', 'Edit'], ['comment', 'Comment']];
+export const noteTag = kind => kind === 'edit' ? 'Edit' : 'Comment';
+// Notes in the order of their moment, then of when they were left; a sent edit is marked.
+export const sortNotes = notes => [...(notes || [])].sort((a, b) => (a.at_s - b.at_s) || (a.id - b.id));
+export const unsentEdits = notes => (notes || []).filter(n => n.kind === 'edit' && n.sent_at == null);
+export const sendEditsLabel = n => `Send ${n} edit${n === 1 ? '' : 's'}`;
+// Where each note sits on the scrubber (percent of the video), kept inside the bar.
+export function noteDots(notes, seconds) {
+  const total = Number(seconds) > 0 ? Number(seconds) : 0;
+  return sortNotes(notes).map(n => ({ id: n.id, kind: n.kind, left: total ? Math.max(0, Math.min(100, (n.at_s / total) * 100)) : 0 }));
+}
+// The five confirm prompts drawn on the fourth set (Designs/Studio - Content/spec.md): the question, one sentence, and
+// whether the action is gold (can be undone, or the normal next step) or a danger outline (something is lost).
+const Pretty = word => String(word || 'private').replace(/^./, c => c.toUpperCase());
+export function confirmSheet(kind, { privacy = 'private' } = {}) {
+  return {
+    youtube: { title: 'Post to YouTube?', sentence: `Uploads as approved, as ${Pretty(privacy)}, with YouTube's AI label.`, action: 'Post to YouTube', tone: 'gold' },
+    instagram: { title: 'Post to Instagram?', sentence: "Goes out now as a Reel, as approved, with Meta's AI label.", action: 'Post to Instagram', tone: 'gold' },
+    resume: { title: 'Resume this channel?', sentence: 'Fix what the notice names first.', action: 'Resume channel', tone: 'gold' },
+    archive: { title: 'Archive this channel?', sentence: 'Leaves the rotation. Its history is kept.', action: 'Archive', tone: 'gold' },
+    'remove-app': { title: 'Remove this app?', sentence: 'Kairos forgets its keys and every connection made with it.', action: 'Remove app', tone: 'danger' },
+  }[kind] || null;
+}
+// A Recently deleted row: what was deleted, when, and the days left. Expired ones can be removed now.
+export function trashRow(item) {
+  const left = Number(item?.days_left) || 0;
+  const when = item?.deleted_at ? new Date(item.deleted_at * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  return { name: item?.name || '', when, left, text: [when ? `Deleted ${when}` : '', left > 0 ? `${left} day${left === 1 ? '' : 's'} left` : 'Past 30 days'].filter(Boolean).join(' · ') };
+}
+export const trashExpired = items => (items || []).filter(i => (Number(i.days_left) || 0) <= 0).length;
+export const TRASH_KINDS = [['style_pack', 'Style'], ['character', 'Character'], ['channel', 'Channel']];
+export const trashLabel = kind => ({ character: 'characters', channel: 'channels' }[kind] || 'styles');
+// Posts a week (host feature studio_posts_per_week): the person's own number, else about one a day.
+export const MAX_POSTS_WEEK = 21;
+export const postsWeek = channel => channel?.posts_per_week ?? 7;
+// Edit post: only what the person changed goes to the post.
+export function postChanges(post, v) {
+  const out = {};
+  if (v.title !== post.title) out.title = v.title;
+  if (v.caption !== (post.caption || '')) out.caption = v.caption;
+  if (v.script !== (post.script_ref || '')) out.script_ref = v.script;
+  if (v.kids !== kidsValue(post.made_for_kids)) out.made_for_kids = v.kids;
+  return out;
+}
+export const KIDS_CHOICES = [['', 'As the channel'], ['yes', 'Yes'], ['no', 'No']];
+// A video a page can play: a Kairos render path or a direct media link. Anything else (a Studio id, free text) is not played here.
+export const playableSource = ref => { const t = String(ref || '').trim(); return /^(\/(?!\/)|https?:\/\/)\S+\.(mp4|webm|mov)(\?\S*)?$/i.test(t) ? t : ''; };

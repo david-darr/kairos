@@ -1,6 +1,10 @@
+import { setDraftPerson, readChatDraft } from './chatDrafts.js';
+import { shouldSendOnEnter } from './composerKeyboard.js';
+import { setPanePerson } from './makesPaneStore.js';
 import { ICONS } from "./icons.js";
+import { noticeDuringCall } from './callPrivacy.js';
 import { WORDMARK } from "./brand.js";
-import { api, toast, useAppMenusForSelects } from "./api.js";
+import { api, toast, useAppMenusForSelects, warmReads, warmValue, traceReads } from "./api.js";
 import { desktopOnlyHere, hostName } from "./hostCheck.js";
 import * as onboarding from "./onboarding.js";
 import * as auth from "./auth.js";
@@ -27,16 +31,16 @@ import { mountForgeRail } from './forgeRail.js';
 import { MODES, FORGE_NAV, BOTS_NAV, restoreMode, modeForTab, homeTabFor } from './appModes.js';
 import { createSwitcher } from './appSwitcher.js';
 import { normalizeBotsTarget, sessionTarget } from './botsNavigation.js';
-import { createWatcher as watchBotInbox, prefs as botNotifyPrefs } from './botNotifications.js';
+import { createWatcher as watchBotInbox, noticePose, prefs as botNotifyPrefs } from './botNotifications.js';
 import './cliPair.js'; // terminal pairing prompts (Kairos CLI)
 import { mascotPng } from './mascot.js';
 import { avatarSpec } from './agentAvatar.js';
 import { notchNavigation, whenReady } from './notchNavigate.js';
-import { mountAccountSwitcher, refreshSwitcher, followOtherWindows, paintAccountColor, addAccount, signOutAll, leaveAccount } from './accountSwitcher.js';
+import { mountAccountSwitcher, refreshSwitcher, followOtherWindows, paintAccountColor, addAccount, signOutAll, logOut } from './accountSwitcher.js';
 import { BUILT_IN, parseRoute } from './routes.js';
-import { initRouter, noteRoute, startRoute, setAddressAccount, openedOnAnotherAccountsPage } from './router.js';
+import { initRouter, noteRoute, pageLeaving, startRoute, setAddressAccount, openedOnAnotherAccountsPage } from './router.js';
 import { initTabs, installTabKeys, tabsEnabled } from './tabSwitcher.js';
-import { installTabStrip, markFadeParts } from './windowTabStrip.js';
+import { installTabStrip, markFadeParts, keepTabs, startStrip, expectWork, stripMoves, tabWaiting } from './windowTabStrip.js';
 import { installGoTo, openGoTo } from './goToBox.js';
 
 let forgeRailCleanup = () => {};
@@ -80,6 +84,14 @@ const shownNav = () => NAV.filter((item) => !businessHidesTab(item.id));
 const SHARED_TABS = new Set();
 let forgeAccess = false; // this account may use this computer's shell and files (Forge needs it)
 let appMode = 'kairos';
+// A page asked for while the app is still starting waits for it: drawn earlier it would show before the person's own layout
+// is loaded, and start-up would then open the address over it. The latest one asked for is the one that opens.
+let appReady = false, early = null;
+function openOnceReady(tabId, options) {
+  if (!early) { early = {}; early.opened = new Promise(resolve => { early.done = resolve; }); }
+  Object.assign(early, { tabId, options });
+  return early.opened;
+}
 let navigationRequests = 0;  // every navigation that got past the leave guard (switchMode compares it)
 // Browse is the desktop app's alone (Kairos Browser Phase 1): its tabs are
 // native views, which the web and phone clients cannot have.
@@ -159,6 +171,7 @@ addEventListener('beforeunload', () => { unloading = true; setTimeout(() => { un
 // Home is the New chat screen (2026-11-17): the route `home` renders the chat view's start screen, so
 // the old Home-to-Chat halftone transition is gone and every tab change cross-fades (fadeSwitch).
 export function switchTab(tabId, options = {}) {
+  if (!appReady) return openOnceReady(tabId, options);
   // A tab a business install leaves out (Cookbook) opens Home instead, from any old link or command.
   if (businessHidesTab(tabId)) tabId = 'home';
   // Unsaved edits (leaveGuard.js): the view on screen may ask first.
@@ -184,6 +197,8 @@ function routeLegacy(tabId, options = {}) {
 
 function switchTabNow(tabId, options) {
   navigationRequests++;
+  ahead = null;   // letters caught on the way to a chat are for that way alone
+  releasePage(); pageLeaving(false);
   ({ tab: tabId, options } = routeLegacy(tabId, options));
   // Designs live in Library > Designs (David, 2026-10-22): the old Design tab and its links open there.
   if (tabId === 'design') { options = { ...options, section: 'designs' }; tabId = 'library'; }
@@ -267,63 +282,357 @@ function fadeSwitch(tabId, options, request) {
   });
 }
 
-// A window tab switch (the tab strip, Ctrl+Tab, Go to) cross-fades without a view transition (2026-12-11, David: "the
-// switching to different tab or adding new tab transition isnt smooth at all"). A view transition takes a picture of
-// the page first, and that picture cost a dropped frame (33 to 83 ms) on every switch into or out of a chat. Here the
-// page fades out on its own layer (opacity and transform only), the new page is built and drawn while hidden, and it
-// fades in on the frame after it has drawn (FIRST_DRAW_WAIT at most). The root keeps .tab-fade while it runs, as with
-// fadeSwitch, so what waits for a tab's fade (chatBackdrop.js, the checks) waits for this one too.
-const TAB_OUT_MS = 60;
+// A window tab switch (the tab strip, Ctrl+Tab, Go to; 2026-12-24, David: "still super buggy and unsmooth"): the tab itself
+// answers in the press's own frame (windowTabStrip.js), and the page follows as one change, never through an empty one:
+//   hold  the old page stays as it is while what the next one reads is asked for (warmPage; the press on the tab already
+//         asked, aimAtTab). Most often that is over before the button is up. HOLD_MAX at most, then the page opens anyway.
+//   out   the old page fades to a part of its strength (TAB_OUT_MS), never to nothing. The browser runs that by itself, so it
+//         goes on while the next page is put together, and what is left of it is over when that is done (buildTook);
+//   swap  the next page is put in and drawn, from answers it already has, in the frame the tabs set off in (startStrip).
+//         Tabs already on their way (a page that was not there in time) come to their place first: nothing is built meanwhile;
+//   in    it comes up from that same strength (--rd-dur-tap).
+// Between two chats, or a chat and the New chat screen, the page is not built again at all: views/chat.js opens the other
+// conversation in the page that is there, so the bar, its buttons, the backdrop and the prompt never leave the screen and
+// only the messages change. Under reduced motion there is no fade: the page changes when the next one is ready.
+// No view transition: its picture of the page cost a dropped frame (33 to 83 ms) on every switch (2026-12-11).
+// The root keeps .tab-fade while it runs, as with fadeSwitch, so what waits for a tab's fade (chatBackdrop.js, the checks)
+// waits for this one too.
+const TAB_OUT_MS = 60, HOLD_MAX = 1000, FADE_FLOOR = .4;   // FADE_FLOOR is also redesign-shell.css rd-page-out / rd-page-in
+const CHAT_PAGES = new Set(["home", "chat"]);
+const calmMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const frameSoon = () => Promise.race([nextFrame(), wait(60)]);   // a hidden window draws no frames: what waits here goes on all the same
 // A chat's page (and Home's) holds the tabs in its own header and fades everything beside the way down to them
 // (redesign-shell.css). Those parts carry .wt-fade-part (windowTabStrip.js markFadeParts), so the rules end in a class:
 // ending in :not(), every change of a fade class on the root made the browser work out the whole page again, 10 to 13 ms,
 // twice in one frame opening Notes (2026-12-11). While such a fade runs, a page put in is marked before it is drawn.
 const fadeParts = new MutationObserver(markFadeParts);
+// The page on screen while the next one is awaited: it can be looked at, not used. A click or a key pressed now was meant
+// for the page the person chose, so nothing in this one takes it; the tabs, which may stand in its header, still do. Held back here
+// and not with `inert`: that is a style every element inherits, and put on and taken off it cost 16 to 20 ms each time.
+// Let go when the page is in, when it failed, when any other navigation starts, and after HOLD_LATEST whatever happened.
+const HOLD_LATEST = 2500;
+let held = [], holdTimer = 0;
+function holdPage() {
+  releasePage();
+  if (!view) return;
+  holdTimer = setTimeout(releasePage, HOLD_LATEST);
+  const strip = view.querySelector(".wt-tab")?.closest(".rd-bar-lead");
+  if (!strip) held = [view];
+  else for (let node = strip; node !== view; node = node.parentElement) held.push(...[...node.parentElement.children].filter(other => other !== node));
+  if (inPage(document.activeElement)) document.activeElement.blur();
+}
+function releasePage() { clearTimeout(holdTimer); held = []; }
+const inPage = node => held.some(part => part.contains(node));
+// A call that is on can be muted and ended at any moment.
+const inHeld = node => inPage(node) && !node.closest?.(".chat-call-bar");
+// Only what begins something: letting go (pointerup, mouseup, pointercancel, a finger lifted) is always heard, or a tab dragged over
+// the page would go on following the pointer. A press begun before still does nothing here: its click is held back.
+for (const type of ["pointerdown", "mousedown", "click", "dblclick", "auxclick", "contextmenu", "beforeinput", "paste", "drop", "dragover"])
+  addEventListener(type, event => { if (held.length && inHeld(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
+// The last press the window took (none that was held back comes this far): a person who pressed into the page that has just come, on its
+// words say, is there now and no longer writing. Its words take no focus, so the press alone tells.
+let pressedAt = 0;
+addEventListener("pointerdown", () => { pressedAt = performance.now(); }, true);
+addEventListener("focusin", event => {
+  if (held.length && inHeld(event.target)) event.target.blur();
+  // The prompt of the chat that came: from here on the keys reach it by themselves, so the letters caught before go in first. Any other prompt: they are dropped.
+  else if (event.target.id === "chat-input") { if (ahead?.words) handOver(event.target); }
+  else if (!inStrip(event.target)) focusTaken = true;
+}, true);
+// Into a frame or the side browser's own page, the focus goes without a word in this one: only the window loses it.
+addEventListener("blur", event => { if (event.target === window) focusTaken = true; }, true);
+// The person went on to something else since the press on the tab: a field, a dialog, a frame. The chat that comes leaves the focus there (AR480).
+let focusTaken = false;
+const inStrip = node => !!node?.closest?.(".wt-tab, .wt-gone, .wt-add, .wt-more");
+const focusIsFree = () => { const on = document.activeElement; return !focusTaken && (!on || on === document.body || inStrip(on)); };
+// Letters typed from the press on a tab until its chat is there (and in the first second, AHEAD_MS) were meant for that chat: they are put in its prompt, where
+// the person goes on typing. Never sent. They belong to one chat (`to`, its id; "" is a new chat) and to one change of page (`request`), and go
+// into that chat's own prompt or nowhere: whatever else happens, a prompt that is not it, another page, too long a wait, they are dropped (AR463).
+// `begun`: a letter came, so the person writes: the keys that change a text are for it too and not for the tab, which Backspace and Delete close and the
+// arrows leave (AR482). That holds until the chat is there, also when its letters are dropped by then (`over`).
+const AHEAD_MS = 1000, AHEAD_LATEST_MS = 5000;
+let ahead = null;   // { words, to, request, from, there, begun, over }
+const aheadFor = (tabId, options, request) => CHAT_PAGES.has(tabId) ? { words: "", to: tabId === "chat" && options.sessionId || "", request, from: performance.now(), there: false } : null;
+const aheadHolds = () => !!ahead && ahead.request === navigationRequests && performance.now() - ahead.from <= (ahead.there ? AHEAD_MS : AHEAD_LATEST_MS);
+// A chat's page and Home have their messages beside the prompt, with the chat's id on them, also while it opens; a bot's page has none.
+function isPromptOf(input, sessionId) {
+  const messages = input?.closest("#chat-main")?.querySelector("#chat-messages");
+  return !!messages && (messages.dataset.sessionId || "") === sessionId;
+}
+const TEXT_KEYS = /^(Enter|Backspace|Delete|Home|End|Arrow\w+)$/;
+function typedAhead(event) {
+  if (!aheadHolds()) ahead = ahead?.begun && !ahead.there && ahead.request === navigationRequests ? { ...ahead, words: "", over: true } : null;
+  if (ahead === null || event.ctrlKey && !event.altKey || event.metaKey || event.isComposing) return false;
+  // In the strip: the pressed tab, "+", or the tab that was closed, which keeps the focus while it shrinks away.
+  const onTab = event.target.closest?.(".wt-tab, .wt-gone, .wt-add");
+  if (event.target !== document.body && !onTab) return false;
+  const letter = event.key.length === 1;
+  if (ahead.over || focusTaken) return !!ahead.begun && (letter || TEXT_KEYS.test(event.key));
+  // On the tab itself Space opens it and Backspace closes it, until the first letter says the person is writing.
+  if (letter && (event.key !== " " || ahead.begun)) { ahead.words += event.key; ahead.begun = true; }
+  else if (event.key === "Backspace" && ahead.words) ahead.words = ahead.words.slice(0, -1);
+  else return !!ahead.begun && TEXT_KEYS.test(event.key);
+  if (ahead.there) handOver();
+  return true;
+}
+function handOver(input = document.getElementById("chat-input")) {
+  const free = focusIsFree();
+  // Who began to write is no longer on the tab, also with no letter left: the next Backspace would close it.
+  if (ahead?.begun && free && inStrip(document.activeElement)) document.activeElement.blur();
+  if (!aheadHolds() || !isPromptOf(input, ahead.to)) { ahead = null; return; }
+  const { words } = ahead;
+  ahead.there = true;
+  if (!words) return;
+  ahead = null;
+  // Somebody else has the focus: the letters go to their chat all the same, and nothing else moves. Not with setRangeText, which takes the caret out of the other field.
+  if (!free && document.activeElement !== input) input.value += words;
+  else {
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.setRangeText(words, input.value.length, input.value.length, "end");
+  }
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+// What waited in the chat that comes, a draft or files: an Enter in the first moment, typed before a person can have seen it, does not send it, and
+// neither does that same Enter held down (AR481). Everything stays in the prompt. `at`: since when the chat is there.
+const SEEN_MS = 1000;
+let unseen = null;   // { request, to, draft, at, held }
+function sendsUnseen(event) {
+  if (!unseen || event.target.id !== "chat-input" || !shouldSendOnEnter(event)) return false;
+  if (unseen.request !== navigationRequests) { unseen = null; return false; }
+  if (!isPromptOf(event.target, unseen.to)) return false;
+  if (!unseen.at && !document.querySelector("#chat-messages > .chat-opening")) unseen.at = performance.now();
+  const early = !unseen.at || performance.now() - unseen.at < SEEN_MS;
+  if (!early && !(event.repeat && unseen.held)) { unseen = null; return false; }
+  return unseen.held = unseen.draft || !!document.getElementById("attach-strip")?.childElementCount;
+}
+addEventListener("keydown", event => {
+  if (typedAhead(event) || sendsUnseen(event)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+  if (!held.length || (event.target !== document.body && !view?.contains(event.target)) || event.target.closest?.(".rd-bar-lead, .chat-call-bar")) return;
+  // Keys that write, send, answer or search. The window's own (Ctrl+Tab, Ctrl+L, Ctrl+T, Ctrl+W) go on, and so does Escape:
+  // nothing in the page has the focus any more, so it reaches only what listens for the whole window.
+  if (event.key === "Escape" && !inHeld(event.target)) return;
+  const own = event.ctrlKey || event.metaKey ? /^[favxz]$/i.test(event.key) || event.key === "Enter" : event.key.length === 1 || /^(Enter|Escape|Backspace|Delete|Tab|Arrow\w+)$/.test(event.key);
+  if (own) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);
+const TAB_SIGN_MS = 300;   // a page not there by now: its tab says it is on its way
+let signTimer = 0;
+function tabSign(on) { clearTimeout(signTimer); signTimer = 0; if (on) signTimer = setTimeout(() => tabWaiting(true), TAB_SIGN_MS); else tabWaiting(false); }
 function cancelWindowTabFade(root, ...also) {
   fadeParts.disconnect();
+  releasePage();
   // One write, of the classes that are there: the root's class changes are watched, and removing an absent class still rewrites the attribute.
   const present = ["wt-fade-in", "wt-fade-out", "wt-fade-wait", ...also].filter(name => root.classList.contains(name));
   if (present.length) root.classList.remove(...present);
 }
-function tabFade(tabId, options, request) {
+// What each page read the last time it opened, with the ids of its address left open ("/api/sessions/{sessionId}").
+const pageReads = new Map();
+// Ids only (sessionId, agentId): a section's name can be a word in a path (/library/makes and /api/makes/gallery).
+const idsOf = (options = {}) => Object.entries(options).filter(([key, value]) => /Id$/.test(key) && typeof value === "string" && /^[\w-]{2,}$/.test(value));
+function notePageReads(tabId, options, seen) {
+  const ids = idsOf(options);
+  const reads = [...seen].slice(0, 40).map(path => ids.reduce((text, [key, value]) => text.replace(new RegExp(`(?<=[/=])${value}(?=$|[/?&])`, "g"), `{${key}}`), path));
+  if (reads.length) pageReads.set(tabId, reads);
+}
+function warmPage(tabId, options = {}) {
+  const ids = Object.fromEntries(idsOf(options));
+  const paths = new Set((pageReads.get(tabId) || []).map(path => path.replace(/\{(\w+)\}/g, (all, key) => ids[key] || all)).filter(path => !path.includes("{")));
+  const code = Promise.all([loadModule(tabId).catch(() => {}), CHAT_PAGES.has(tabId) ? loadModule("chat").catch(() => {}) : null]);
+  if (!CHAT_PAGES.has(tabId)) return Promise.all([code, warmReads(paths)]);
+  // Home's cards have dates in what they read: they say it themselves.
+  const cards = tabId === "home" ? import("./homeCards.js").then(m => warmReads(m.homeReads())).catch(() => {}) : null;
+  return ownFirst(Promise.all([code, warmChat(options)]), Promise.all([cards, warmReads(paths)]), tabId === "home" ? CARDS_MS : BESIDE_MS);
+}
+// A page waits for its own answer. What only goes beside it gets this much longer, and then comes when it comes: one shared read that
+// hung (the model list) held every chat pressed after it for a whole second, with the right tab marked and the old chat in the page.
+const BESIDE_MS = 120, CARDS_MS = 300;   // Home's board keeps its cards' height (homeCards.js), so they can come later
+async function ownFirst(own, beside, ms) { await own; await Promise.race([beside, wait(ms)]); }
+// A chat: its conversation, and what the Session Rail reads of it, which also says whether it has a workspace. Told before
+// the chat shows, so the buttons at the right have their places from its first frame (they came as four, then five or six).
+async function warmChat(options) {
+  if (!options?.sessionId) return;
+  const base = `/api/sessions/${options.sessionId}`, rail = `${base}/${document.querySelector(".chat-family-toggle[aria-expanded=true]") ? "rail" : "family"}`;
+  const side = warmReads([rail]).then(() => {
+    const said = warmValue(rail);
+    if (said && "workspace" in said) document.dispatchEvent(new CustomEvent("kairos:workspace-reason", { detail: { sessionId: options.sessionId, reason: said.workspace || null } }));
+  });
+  await ownFirst(warmReads([base]), Promise.all([side, warmReads(["/api/models/choices"])]), BESIDE_MS);
+}
+const sameChatPage = tabId => CHAT_PAGES.has(tabId) && CHAT_PAGES.has(activeTab);
+// A press on a tab (before it is let go): its page is asked for already.
+function aimAtTab(address) {
+  const route = parseRoute(address, location.origin);
+  if (route.kind !== "page" || !pageAllowed(route.tab)) return;
+  (sameChatPage(route.tab) ? warmChat(route.options) : warmPage(route.tab, route.options)).catch(() => {});
+}
+// How long each kind of page took to put together the last time: so much earlier than the end of the fade it is begun.
+const buildTook = new Map();
+const drawnFrame = () => Promise.race([nextFrame().then(() => wait(0)), wait(60)]);
+async function fadeOutRuns(kind) {
+  const early = Math.min(TAB_OUT_MS, buildTook.get(kind) ?? TAB_OUT_MS / 2);
+  await drawnFrame(); await drawnFrame();   // handed over with the first of these frames, on its way with the second
+  const left = TAB_OUT_MS - early - 34;
+  if (left > 17) { await wait(left); await drawnFrame(); }   // less than a frame would cost a whole one, and the tabs wait for it too
+}
+function timeBuild(kind) { const from = performance.now(); return () => drawnFrame().then(() => buildTook.set(kind, performance.now() - from)); }
+async function tabsRest(ours) { while (ours() && stripMoves()) await wait(stripMoves()); }
+let workspacePane = null;   // chatWorkspacePane.js, once a tab change has asked for it
+let dimmed = [];   // the parts of a chat page standing at FADE_FLOOR, while its messages change
+async function tabFade(tabId, options, request) {
+  const run = fadeRun + 1, state = { built: false };
+  try { return await runTabFade(tabId, options, request, state); }
+  catch (error) {
+    // Something in the change itself failed. The page is never left held or half faded: it opens without the movement.
+    if (run === fadeRun && !state.built) {
+      dimmed.forEach(a => a.cancel()); dimmed = []; pageLeaving(false);
+      cancelWindowTabFade(document.documentElement, "tab-fade"); tabSign(false); ahead = null; startStrip();
+      document.dispatchEvent(new Event("kairos:tab-fade-end"));
+      if (request === navigationRequests) { console.error("Tab change failed", error); return performSwitch(tabId, options); }
+    }
+    throw error;
+  }
+}
+async function runTabFade(tabId, options, request, state) {
   const root = document.documentElement;
-  const run = ++fadeRun;
-  const midway = root.classList.contains("wt-fade-out") || root.classList.contains("wt-fade-wait");
-  // Leaving or entering a page that holds the tabs (windowTabStrip.js leadPage).
-  const lead = root.classList.contains("wt-in-chat") || ["chat", "home", "kip"].includes(tabId);
-  fadeParts.disconnect();
-  if (lead) { markFadeParts(); fadeParts.observe(document.getElementById("content") || document.body, { childList: true, subtree: true }); }
+  const run = ++fadeRun, calm = calmMotion.matches;
+  const ours = () => request === navigationRequests && run === fadeRun;
+  dimmed = dimmed.filter(animation => animation.effect.target.isConnected);
+  // A page still being built when another tab is chosen shows what it has; one that was fading out stays as it stands.
+  if (root.classList.contains("wt-fade-wait")) root.classList.replace("wt-fade-wait", "wt-fade-in");
+  root.classList.remove("tab-fade-go");
+  root.classList.add("tab-fade");
+  markNavRow(tabId);
+  const typing = document.activeElement?.id === "chat-input", began = performance.now();
+  // Whether the page that comes shows the Workspace button: the tabs have that much less room there. Told at once for tabs that set off
+  // before the page is there; a chat nobody knows it of counts as one that has it.
+  // Read at once when the module is there: a second import() let a whole frame go by before the old page began to dim, and the tabs set
+  // off that much later (7 to 16 ms at each press on a chat, 2026-12-27).
+  const offers = () => tabId === "home" ? false : tabId === "chat" && options.sessionId ? workspacePane?.offersWorkspace(options.sessionId) ?? null : null;
+  const known = tabId === "chat" && !workspacePane ? import("./chatWorkspacePane.js").then(m => { workspacePane = m; }, () => {}) : null;
+  Promise.resolve(known).then(offers).then(work => { if (ours()) expectWork(work ?? (tabId === "chat" && options.sessionId ? true : null)); });
+  holdPage(); pageLeaving(true);
+  document.dispatchEvent(new Event("kairos:tab-change"));   // a chat still on its way into the page that is left: it stops (views/chat.js)
+  tabSign(false); tabSign(true);
+  ahead = aheadFor(tabId, options, request); focusTaken = false;
+  unseen = ahead && { request, to: ahead.to, draft: !!readChatDraft(ahead.to || null).trim(), at: 0, held: false };
   // Read now, while the page's styles are worked out: read after the new page is in, it made the browser work them all
   // out again in the middle of the switch (11 ms, round 5).
   const fadeInMs = parseFloat(getComputedStyle(root).getPropertyValue("--rd-dur-tap")) || 120;
-  root.classList.remove("tab-fade-go", "wt-fade-in", "wt-fade-out", "wt-fade-wait");
-  root.classList.add("tab-fade", midway ? "wt-fade-wait" : "wt-fade-out");
+  const ease = getComputedStyle(root).getPropertyValue("--rd-ease").trim() || "ease-out";
   const end = () => {
     if (run !== fadeRun) return;
     cancelWindowTabFade(root, "tab-fade");
+    if (!ours()) { tabSign(false); ahead = null; }
     document.dispatchEvent(new Event("kairos:tab-fade-end"));
   };
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      // A newer navigation took over while this page faded out: it is where the person is going.
-      if (request !== navigationRequests || run !== fadeRun) { end(); resolve(); return; }
-      root.classList.replace("wt-fade-out", "wt-fade-wait");
-      const ctx = {};
-      const drawn = performSwitchNow(tabId, options, ctx);
-      drawn.then(() => ctx.rebuild).then(resolve, resolve);
-      Promise.race([drawn, new Promise((r) => setTimeout(r, FIRST_DRAW_WAIT))]).then(() => requestAnimationFrame(() => {
-        if (run !== fadeRun) return;
-        root.classList.replace("wt-fade-wait", "wt-fade-in");
-        setTimeout(end, fadeInMs + 20);
-      }));
-    }, midway ? 0 : TAB_OUT_MS);
-  });
+  const chat = sameChatPage(tabId) ? await loadModule("chat") : null;
+  const here = !!chat?.canShowHere(options);
+  const turning = here && chat.turns(options);
+  const ready = await Promise.race([(here && options.sessionId ? warmChat(options) : warmPage(tabId, options)).then(() => true), wait(HOLD_MAX)]);
+  // A newer navigation took over while this page was awaited: it is where the person is going.
+  await tabsRest(ours);
+  if (!ours()) { end(); return; }
+  if (tabId === "chat" && options.sessionId) try { (await loadModule("chat")).prepare(options.sessionId); } catch (error) { console.warn("Messages not made ahead", error); }
+  if (known) await known;
+  const work = offers();
+  const kind = `${activeTab} ${tabId}${here ? " here" : ""}`;
+  if (here) {
+    if (ready && !calm && !dimmed.length) dimmed = chat.pageParts(turning).map(node => node.animate([{ opacity: FADE_FLOOR }], { duration: TAB_OUT_MS, easing: "ease-in", fill: "forwards" }));
+    if (dimmed.length) await fadeOutRuns(kind);
+    if (!ours() || !chat.canShowHere(options)) { if (ours()) { dimmed.forEach(a => a.cancel()); dimmed = []; pageLeaving(false); end(); return performSwitch(tabId, options); } end(); return; }
+    releasePage(); pageLeaving(false);
+    state.built = true;
+    const built = timeBuild(kind);
+    startStrip(work);
+    // A page of another kind was chosen in between and had begun to dim this one.
+    if (root.classList.contains("wt-fade-out")) root.classList.remove("wt-fade-out");
+    showPage(tabId, options);
+    let settled = false;
+    const readsSeen = tabId === "home" ? traceReads() : null;
+    if (readsSeen) setTimeout(() => notePageReads(tabId, options, readsSeen()), 600);
+    const done = Promise.resolve(chat.showHere(options, { late: !!options.sessionId && !warmValue(`/api/sessions/${options.sessionId}`) })).finally(() => { settled = true; });
+    keepTabs();
+    signUntil(() => !ours() || settled || (chat.isShownHere(options) && !chat.isOpening()));
+    done.catch(error => console.error("Chat failed to open", error));
+    do await frameSoon(); while (!settled && ours() && !chat.isShownHere(options));
+    if (typing && ours() && pressedAt < began && !focusTaken && document.activeElement === document.body) document.getElementById("chat-input")?.focus({ preventScroll: true });
+    if (run === fadeRun) {
+      if (!calm) for (const node of chat.pageParts(turning)) node.animate([{ opacity: FADE_FLOOR }, { opacity: 1 }], { duration: fadeInMs, easing: ease });
+      dimmed.forEach(a => a.cancel()); dimmed = [];
+      built();
+      setTimeout(end, Math.max(fadeInMs + 20, stripMoves()));   // when all of it stands still
+    }
+    return done;
+  }
+  // Leaving or entering a page that holds the tabs (windowTabStrip.js leadPage).
+  if (root.classList.contains("wt-in-chat") || ["chat", "home", "kip"].includes(tabId)) {
+    markFadeParts(); fadeParts.disconnect(); fadeParts.observe(document.getElementById("content") || document.body, { childList: true, subtree: true });
+  }
+  if (!calm && !root.classList.contains("wt-fade-out")) {
+    root.classList.remove("wt-fade-in"); root.classList.add("wt-fade-out");
+    await fadeOutRuns(kind);
+  } else await drawnFrame();   // changed right after a frame was drawn: the page has all the time until the next one
+  if (!ours()) { end(); return; }
+  state.built = true; pageLeaving(false);
+  dimmed.forEach(a => a.cancel()); dimmed = [];   // known until now: another press may still have kept this page
+  const before = view, ctx = {}, built = timeBuild(kind);
+  startStrip(work);   // before the page's own classes: it still stands in the old one
+  root.classList.remove("wt-fade-out", "wt-fade-in"); root.classList.add("wt-fade-wait");
+  let settled = false;
+  const drawn = performSwitchNow(tabId, options, ctx).finally(() => { settled = true; });
+  // With its answers here the page is drawn in a moment, a chat with its messages; without them it shows how far it is.
+  const latest = performance.now() + (ready ? 400 : FIRST_DRAW_WAIT);
+  const shows = () => newPageShows(before) && (tabId !== "chat" || !options.sessionId || document.getElementById("chat-messages")?.dataset.sessionId === options.sessionId);
+  signUntil(() => !ours() || settled || (shows() && !document.querySelector("#chat-messages > .chat-opening")));
+  while (run === fadeRun && !settled && !shows() && performance.now() < latest) await frameSoon();
+  if (run === fadeRun) {
+    built();
+    releasePage();
+    if (calm) root.classList.remove("wt-fade-wait"); else root.classList.replace("wt-fade-wait", "wt-fade-in");
+    setTimeout(end, Math.max(fadeInMs + 20, stripMoves()));   // when all of it stands still
+  }
+  await drawn;
+  await ctx.rebuild;
+}
+
+// The tab's sign goes once its page is there, or once another tab was chosen (that one has its own).
+function signUntil(there) {
+  const request = navigationRequests;
+  const run = fadeRun;
+  const look = () => { if (run !== fadeRun) return; if (there()) { tabSign(false); if (request === navigationRequests) { if (unseen) unseen.at ||= performance.now(); handOver(); } else ahead = null; } else setTimeout(look, 60); };
+  look();
 }
 
 // A switch is done when the page is drawn and any sidebar rebuild it started has finished.
 function performSwitch(tabId, options) {
   const ctx = {};
   return performSwitchNow(tabId, options, ctx).then(() => ctx.rebuild);
+}
+
+// The sidebar's row of the page: lit when its tab is chosen, not when the page has come.
+function markNavRow(tabId) {
+  document.querySelectorAll(".nav-item").forEach((item) => {
+    // The Bots rail marks its own rows: they all share one tab id (botsRail.js).
+    if (item.dataset.agentId !== undefined) return;
+    const selected = item.dataset.tab === navTabFor(tabId);
+    if (item.classList.contains("active") !== selected) item.classList.toggle("active", selected);
+    if (selected) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
+}
+// Which page this is, for everything that asks: the open tab, the root's own marks and the sidebar's row.
+// Home keeps its own view id (`home`) while it shows the New chat start screen; the chat styles list it beside `chat`.
+// On a phone Home is the Chats launch page (`mobileLaunch`), so `data-home` says it was reached from the Home row.
+function showPage(tabId, options = {}) {
+  const root = document.documentElement;
+  activeTab = tabId;
+  activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : tabId === 'kip' ? (kipBotId() || null) : null;
+  if (root.dataset.view !== tabId) root.dataset.view = tabId;
+  if (view?.isConnected && CHAT_PAGES.has(tabId) && CHAT_PAGES.has(view.dataset.view)) view.dataset.view = tabId;
+  root.toggleAttribute('data-home', !!options.home || tabId === 'home');
+  markNavRow(tabId);
 }
 
 async function performSwitchNow(tabId, options = {}, ctx = {}) {
@@ -349,24 +658,13 @@ async function performSwitchNow(tabId, options = {}, ctx = {}) {
   // canvas element is gone, but requestAnimationFrame doesn't know that.
   if (activeUnmount) { activeUnmount(); activeUnmount = null; }
 
-  activeTab = tabId;
-  activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : tabId === 'kip' ? (kipBotId() || null) : null;
-  // Home keeps its own view id (`home`) while it shows the New chat start screen; the chat styles list it beside `chat`.
-  // On a phone Home is the Chats launch page (`mobileLaunch`), so `data-home` says it was reached from the Home row.
+  showPage(tabId, options);
   const viewId = tabId;
-  document.documentElement.dataset.view = viewId;
-  document.documentElement.toggleAttribute('data-home', !!options.home || tabId === 'home');
-  document.querySelectorAll(".nav-item").forEach((item) => {
-    // The Bots rail marks its own rows: they all share one tab id (botsRail.js).
-    if (item.dataset.agentId !== undefined) return;
-    const selected = item.dataset.tab === navTabFor(tabId);
-    item.classList.toggle("active", selected);
-    if (selected) item.setAttribute("aria-current", "page");
-    else item.removeAttribute("aria-current");
-  });
   const nextView = document.createElement("div");
   nextView.id = "view-content";
   nextView.className = "view active";
+  // Brought in by a tab's own fade (tabFade): the page's entrance from nothing does not run as well.
+  if (document.documentElement.classList.contains("wt-fade-wait")) nextView.classList.add("by-tab");
   nextView.dataset.view = viewId;
   // Installed views share a host-level design contract regardless of their ID.
   if (customViewUrls[tabId]) {
@@ -375,7 +673,9 @@ async function performSwitchNow(tabId, options = {}, ctx = {}) {
   }
   view.replaceWith(nextView);
   view = nextView;
+  keepTabs();
   nextView.innerHTML = `<div class="empty-state" role="status">Loading...</div>`;
+  const readsSeen = traceReads();
   try {
     const mod = await loadModule(tabId);
     if (version !== navigationVersion) return;
@@ -391,6 +691,8 @@ async function performSwitchNow(tabId, options = {}, ctx = {}) {
       const disposeSearch = mountPageSearch(nextView, tabId);
       const previousUnmount = activeUnmount;
       activeUnmount = () => { disposeSearch(); previousUnmount?.(); };
+      // What it read to open, with what it asked for in its first moments after (warmPage).
+      setTimeout(() => notePageReads(tabId, options, readsSeen()), 250);
     }
   } catch (error) {
     if (version !== navigationVersion || unloading) return;
@@ -433,7 +735,7 @@ let agentBadgeTimer = null;
 // Native notifications for new bot items, one per bot per poll (botNotifications.js).
 // Electron and browsers both support the Notification API; in Electron no
 // permission prompt appears, and a click brings the app window forward.
-// The icon is the bot's own face in its needs-you pose (Kairos Mascot build
+// The icon is the bot's own face in the pose of the notice (Kairos Mascot build
 // spec, 2026-10-22), rasterized once per look; phone push stays generic.
 let notifiedAgents = [];
 const botInboxWatcher = watchBotInbox({
@@ -445,9 +747,10 @@ const botInboxWatcher = watchBotInbox({
   show: async ({ agentId, kind, title, body }) => {
     if (!('Notification' in window) || Notification.permission === 'denied') return;
     const agent = notifiedAgents.find(a => a.id === agentId);
-    const icon = await mascotPng(avatarSpec(agent || { id: agentId }), kind === 'needs_you' ? 'needs' : 'success', 64).catch(() => null);
+    const icon = await mascotPng(avatarSpec(agent || { id: agentId }), noticePose(kind), 64).catch(() => null);
+    const shownText = await noticeDuringCall(title, body);   // "Call in progress" while a call is on (callPrivacy.js)
     const notify = () => {
-      const note = new Notification(title, { body, tag: `kairos-bot-${agentId}`, silent: false, ...(icon ? { icon } : {}) });
+      const note = new Notification(shownText.title, { body: shownText.body, tag: `kairos-bot-${agentId}`, silent: false, ...(icon ? { icon } : {}) });
       note.onclick = () => {
         window.jarvis?.showWindow?.(); window.focus();
         document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsShell', agentId } }));
@@ -517,7 +820,13 @@ function navTabFor(tabId) {
 
 // The Bots row on a desktop (2026-11-20): opens Bots home with the Bots popup beside the sidebar; again, closes it.
 async function openBotsPopup() {
+  // The 2.4.0 Bots pages (botsRedesign.js): the Bots row opens and closes the Bots list as a dock over any tab, as the Chats
+  // row does its list; the list's Home row opens Bots home (David, 2026-12-18).
   const popup = await import('./botsPopout.js');
+  if ((await import('./botsRedesign.js').then(m => m.botsRedesignReady(), () => false))) {
+    if (popup.isBotsPopoutOpen()) popup.closeBotsPopout(true); else popup.openBotsPopout({ opener: document.activeElement });
+    return;
+  }
   if (popup.isBotsPopoutOpen()) { popup.closeBotsPopout(true); return; }
   const opener = document.activeElement;
   if (appMode !== 'bots') await switchTab('botsHome');
@@ -712,10 +1021,7 @@ async function buildSidebarFooter(known) {
     return node;
   };
   const addItem = item("Add another account", () => addAccount());
-  const logoutItem = item("Log Out", async () => {
-    await api("/api/auth/logout", { method: "POST" });
-    await leaveAccount({ forget: tabsAccount || null });
-  });
+  const logoutItem = item("Log Out", () => logOut(tabsAccount || null));
   const allItem = item("Sign out of all accounts", () => signOutAll());
   menu.append(addItem, logoutItem, allItem);
 
@@ -796,6 +1102,8 @@ async function boot() {
   setAppearanceBrandDefaults(brandAppearanceDefaults());
   await initAppearance(identity.username);
   setPaneUser(identity.username);
+  setDraftPerson(identity.username);
+  setPanePerson(identity.username);
   initLayout(identity.username);
   initNeedsSnooze(identity.username);
   overlay.classList.add("hidden");
@@ -813,11 +1121,12 @@ async function boot() {
     chatStream.connect().catch(() => {});
     app.style.display = "none";
     overlay.classList.remove("hidden");
-    await onboarding.run(overlay, identity, () => {
+    await onboarding.run(overlay, identity, async (next) => {
       overlay.classList.add("hidden");
       overlay.innerHTML = "";
       app.style.display = "";
-      startApp(identity);
+      await startApp(identity);
+      if (next?.settings) openSettings({ section: next.settings });   // what the person chose to set up next
     });
     return;
   }
@@ -912,6 +1221,8 @@ async function startApp(identity = null) {
   if (!chatWindow) import('./ringHost.js').then(module => module.mountRingHost()).catch(() => {});
   // A bot phoning someone else for you: the live transcript, its questions and Hang up (outboundCallHost.js).
   if (!chatWindow) import('./outboundCallHost.js').then(module => module.mountOutboundCallHost()).catch(() => {});
+  import('./callBrowserFloat.js').then(async module => { if (await import('./callFeatures.js').then(m => m.callFeature('call_browser_float')).catch(() => false)) module.startTabTitle(); }).catch(() => {});   // "● Call · 2:14" in the tab title (call_browser_float)
+  import('./callKeepAlive.js').then(module => module.mountCallKeepAlive()).catch(() => {});   // closing the page asks first while a call is on (call_keep_alive)
   document.addEventListener("jarvis:navigate", async (event) => {
     const { tab, ...options } = event.detail;
     if (tab === "settings") {
@@ -944,7 +1255,7 @@ async function startApp(identity = null) {
   document.addEventListener("jarvis:tabs-changed", async () => {
     for (const id of Object.keys(customViewUrls)) delete modules[id];
     const tabs = await buildSidebar({ fresh: true });
-    if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'mobileLaunch' && activeTab !== 'kip' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
+    if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'botsMake' && activeTab !== 'botsMakeDefaults' && activeTab !== 'botsArchived' && activeTab !== 'botsTemplates' && activeTab !== 'botsInbox' && activeTab !== 'botsSettings' && activeTab !== 'botsNewRoom' && activeTab !== 'mobileLaunch' && activeTab !== 'kip' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
   });
   document.addEventListener("kairos:layout", () => { buildSidebar(); });
   commandPalette.init({ nav: shownNav(), customTabs: customTabs || [], switchTab, openSettings });
@@ -1022,16 +1333,24 @@ async function startApp(identity = null) {
     installTabKeys();
     // The tabs drawn (T1 strip or T3 count and shelf, windowTabStrip.js) and Ctrl+L's Go to box (goToBox.js).
     installGoTo({ openSettings: section => openSettings({ section }) });
-    installTabStrip({ goTo: openGoTo });
+    installTabStrip({ goTo: openGoTo, aim: aimAtTab });
   }
+  // The 2.4.0 Bots pages' frame (host feature bots_redesign): the Bots list beside every Bots page.
+  import('./botsFrame.js').then(m => m.installBotsFrame()).catch(() => {});
   // A popped-out chat window shows its one chat as before (no lookup, no redirect); its address is the chat's own.
+  appReady = true;
   if (chatWindow) await switchTab('chat', { ...chatWindow, navHistory: 'replace' });
-  else {
+  // Someone who chose a page while the app was still starting gets that one.
+  else if (early) {
+    setAddressAccount(tabsAccount);
+    await switchTab(early.tabId, early.options);
+  } else {
     // Another account's last page (a restart after that account's session ended) is not reopened for this one.
     setAddressAccount(tabsAccount);
     const start = startRoute();
     await openRoute(openedOnAnotherAccountsPage(start) ? parseRoute('/', location.origin) : start, { history: 'replace', restored });
   }
+  early?.done();
 }
 
 useAppMenusForSelects();

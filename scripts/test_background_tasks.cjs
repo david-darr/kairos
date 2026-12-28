@@ -107,7 +107,12 @@ class Element {
   assert.equal(liveHost.hidden, false, 'Opening the list from elsewhere shows it');
   document.listeners.keydown({ key: 'Escape', defaultPrevented: false, preventDefault() {}, target: liveHost });
   assert.equal(liveHost.hidden, true, 'Closing it hides the idle pill again');
-  Date.now = realNow; live.dispose(); global.setInterval = interval;
+  Date.now = realNow;
+  send('running'); assert.equal(liveHost.hidden, false);
+  document.listeners['kairos:bg-tasks']({ detail: { sessionId: 'sid', items: [], notes: [] } });
+  assert.equal(liveHost.hidden, true, 'A list that emptied has nothing to say: no "0 scheduled in background"');
+  assert.doesNotMatch(liveHost.querySelector('.bg-tasks-pill').textContent, /\b0 /);
+  live.dispose(); global.setInterval = interval;
   const el = (tag, attrs = {}, children = []) => {
     const n = new Element(tag); n.className = attrs.class || '';
     if (attrs.text) n.textContent = attrs.text;
@@ -116,7 +121,8 @@ class Element {
   const context = { el, activeSessionId: 'sid', id: 'sid', states: new Map(), backdrop: null, options: {}, renderAgentHandoff: () => null,
     renderMessageBody: (n, text) => { n.textContent = text; }, ICON_COPY: '', KAIROS_MARK: '',
     // Reply cards now carry Kip in the author row (phone Chats fidelity).
-    createMascot: () => new Element('kairos-mascot') };
+    createMascot: () => new Element('kairos-mascot'),
+    clockTime: value => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
   const chat = fs.readFileSync(path.join(__dirname, '../static/js/views/chat.js'), 'utf8');
   const chatCard = vm.runInNewContext(chat.match(/function messageCard\([\s\S]*?\n\}/)[0] + '; messageCard', context);
   const forge = fs.readFileSync(path.join(__dirname, '../static/js/forgeTranscript.js'), 'utf8');

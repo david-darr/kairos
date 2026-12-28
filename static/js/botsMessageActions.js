@@ -59,7 +59,9 @@ export function actionList(message, ctx = {}) {
 
 // handlers: { reply, react(emoji), copy, pin, edit, regenerate, speak, raw, 'copy-id' } (each gets the message).
 export function messageTray(message, ctx, handlers) {
-  const actions = actionList(message, ctx);
+  // 2.4.0 (bots_redesign, Designs/Bots set 2): Reply, Copy, Pin and More; React moves into More.
+  const drawn = typeof document !== 'undefined' && document.documentElement?.classList?.contains('bots-v24');
+  const actions = actionList(message, ctx).map(a => (drawn ? { ...a, primary: ['reply', 'copy', 'pin'].includes(a.id), ...(a.id === 'reply' ? { iconName: 'reply' } : {}) } : a));
   const tray = h('div', { class: 'bots-msg-tray', role: 'toolbar', 'aria-label': 'Message actions' });
   const run = action => { if (!action.disabled) handlers[action.id]?.(message); };
   for (const action of actions.filter(a => a.primary)) {
@@ -76,7 +78,8 @@ export function messageTray(message, ctx, handlers) {
   const more = h('button', { type: 'button', class: 'bots-msg-act', 'data-act': 'more', 'aria-label': 'More actions', title: 'More actions', 'aria-haspopup': 'menu' }, [icon('ellipsis', { size: 15 })]);
   more.addEventListener('click', event => {
     event.stopPropagation();
-    openMenu(more, actions.filter(a => !a.primary).map(a => ({ label: a.label, iconName: a.iconName, meta: a.hint, disabled: a.disabled, onSelect: () => run(a) })), { align: 'end' });
+    openMenu(more, actions.filter(a => !a.primary).map(a => ({ label: a.label, iconName: a.iconName, meta: a.hint, disabled: a.disabled,
+      onSelect: () => (a.id === 'react' ? setTimeout(() => openReactionMenu(more, message, handlers.react), 0) : run(a)) })), { align: 'end', ...(drawn ? { className: 'bl-menu bv-menu' } : {}) });
   });
   tray.append(more);
   return tray;

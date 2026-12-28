@@ -38,11 +38,15 @@ def _local_record(root: str, relative: str, origin: str, created_at: float | Non
 
 
 def record_local(session_id: str, root: str, relative: str, origin: str,
-                 display_name: str | None = None, internal_paths: list[str] | None = None) -> None:
-    if origin not in ("attachment", "created", "tool_result"):
+                 display_name: str | None = None, internal_paths: list[str] | None = None,
+                 created_at: float | None = None) -> str:
+    """Add a file to the chat; its id. "app": a file a connected app returned; "app_view": the private side of such a
+    result (core/app_results.py), listed nowhere and served by no file route."""
+    if origin not in ("attachment", "created", "tool_result", "app", "app_view"):
         raise ValueError("invalid chat file origin")
-    record = _local_record(root, relative, origin, display_name=display_name, internal_paths=internal_paths)
+    record = _local_record(root, relative, origin, created_at, display_name=display_name, internal_paths=internal_paths)
     session_manager.register_chat_file(session_id, record)
+    return record["id"]
 
 
 def record_checkpoint(event: dict) -> None:
@@ -90,6 +94,9 @@ def _records(session: dict) -> list[dict]:
 
 def _safe_local(record: dict) -> Path:
     root = Path(record["root"]).resolve()
+    if record.get("origin") in ("app", "app_view") and not (root / record["path"]).is_file():
+        from core import app_media      # after a restore on another computer the account's folder is somewhere else
+        root = app_media.folder().resolve()
     relative = Path(record["path"])
     if relative.is_absolute() or any(part in ("", ".", "..") for part in relative.parts):
         raise HTTPException(404, "file is no longer available")
@@ -123,7 +130,7 @@ def resolve_local(session_id: str, file_id: str) -> Path:
     if session is None:
         raise HTTPException(404, "session not found")
     record = next((r for r in _records(session) if r.get("id") == file_id), None)
-    if record is None:
+    if record is None or record.get("origin") == "app_view":
         raise HTTPException(404, "file is not part of this chat")
     return _safe_local(record)
 
@@ -134,14 +141,15 @@ def list_for_session(session_id: str) -> list[dict]:
         raise HTTPException(404, "session not found")
     result = []
     for record in _records(session):
-        if _is_tool_result(record):
+        if _is_tool_result(record) or record.get("origin") == "app_view":
             continue  # hidden from Files, the library and references: core/context_results.py keeps and expires them
         try:
             path = _safe_local(record)
             size, exists = path.stat().st_size, True
         except (HTTPException, OSError, ValueError):
             size, exists = None, False
-        result.append({"id": record["id"], "name": record["name"], "origin": record["origin"],
+        result.append({"id": record["id"], "name": record["name"],
+                       "origin": "generated" if record["origin"] == "app" else record["origin"],
                        "url": f"/chat-files/{record['id']}", "size": size, "exists": exists,
                        "created_at": record.get("created_at")})
 
@@ -169,7 +177,7 @@ def list_for_session(session_id: str) -> list[dict]:
 def list_library(owner_user: str | None = None) -> list[dict]:
     """Files grouped by chat; owner_user limits it to that member's chats (None: all)."""
     groups = []
-    for header in (session_manager.list_sessions() if owner_user is None else session_manager.list_sessions(owner_user=owner_user)):
+    for header in (session_manager.list_sessions(owner_user=owner_user, archived=None)):
         files = list_for_session(header["id"])
         if files:
             groups.append({"session_id": header["id"], "title": header.get("title") or "Untitled chat",

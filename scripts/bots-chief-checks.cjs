@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
-  const proposal = { id: 'receipt-1', kind: 'team_setup', state: 'proposed', reason: 'Split research from writing.',
+  const proposal = { id: 'receipt-1', kind: 'team_setup', state: 'proposed', reason: 'Split research from writing.', costs: '“Work key” is an API key: it costs money each time.',
     ops: [{ op: 'update', bot_id: 'b-reader', name: 'Reader', before: { section: 'General', role: 'Helper' }, after: { section: 'Research', role: 'Finds sources' } },
       { op: 'create', name: 'Quill', after: { name: 'Quill', section: 'Research', soul: 'Write short briefs.' } }] };
   const chief = { chiefs: {}, incidents: [], changes: [{ ...proposal }], setup: { 'setup-bot': { eligible: true, choices: ['Research a topic', 'Plan errands'] } }, log: [] };
@@ -33,11 +33,19 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
     assert.match(shown, /role: Helper → Finds sources/);
     assert.match(shown, /create: Quill/);
     assert.deepEqual(await js(`[...${card}.querySelectorAll('button')].map(b => b.textContent)`), ['Apply setup', 'Cancel']);
+    const costs = /“Work key” is an API key: it costs money each time\. Apply only if you want that\./;
+    assert.match(shown, costs, 'a key nobody chose is named');
+    for (const [mode, name] of [['night', 'night'], ['default', 'parchment']]) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: '${mode}' }))`);
+      await js('new Promise(done => setTimeout(() => done(true), 400))');
+      await capture?.(`desktop-bots-chief-setup-card-${name}`);
+    }
     await capture?.('desktop-bots-chief-setup-card');
 
     // Apply, then Undo; a second Undo after the bots changed is refused and says so.
     await js(`[...${card}.querySelectorAll('button')].find(b => b.textContent === 'Apply setup').click()`);
     await waitFor(`${card}.textContent.includes('applied') && [...${card}.querySelectorAll('button')].map(b => b.textContent).join() === 'Undo'`);
+    assert.doesNotMatch(await js(`${card}.textContent`), costs, 'decided: the line goes');
     assert.deepEqual(chief.log.at(-1), { change: 'receipt-1', action: 'apply' });
     chief.changes[0].undoStale = true;
     await js(`[...${card}.querySelectorAll('button')].find(b => b.textContent === 'Undo').click()`);

@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import app as kairos  # noqa: E402
 from core import accounts, bot_policy, character_store as cs, cli_access, content_trash as trash  # noqa: E402
-from core import style_pack_store as store, tool_registry, video_store  # noqa: E402
+from core import settings, style_pack_store as store, tool_registry, video_store  # noqa: E402
 from core.auth import auth_manager  # noqa: E402
 from routes import bot_approval_routes, content_trash_routes  # noqa: E402
 from services.content_studio import close_all, studio  # noqa: E402
@@ -223,6 +223,14 @@ class DeleteAndRestore(Accounts):
 
 
 class Purge(Accounts):
+    def test_the_startup_sweep_makes_no_studio_database(self):
+        """2026-12-23: every start left an open, empty Studio database in each account that had never used Studio."""
+        from services import content_studio
+        auth_manager.create_user("cal", "third-password-3")
+        with accounts.as_account(auth_manager.account_id("cal")):
+            self.assertEqual(trash.purge_expired(), [])
+            self.assertFalse(os.path.exists(content_studio.db_path()))
+
     def test_nothing_younger_than_30_days_is_purged_and_older_ones_go(self):
         t0 = time.time()
         c = cs.create(cs.starter("triangle", name=unique("Old")))
@@ -275,6 +283,61 @@ class Purge(Accounts):
         self.assertIn("_content_trash.start()", source)
         self.assertIn("await _content_trash.stop()", source)
         self.assertEqual(trash.SWEEP_SECONDS, DAY)
+
+
+class DeleteForever(Accounts):
+    """Delete forever for one character or style (host feature studio_delete_forever)."""
+
+    def on(self, value=True):
+        settings.update_settings(host_features={"studio_delete_forever": value})
+        self.addCleanup(settings.update_settings, host_features={})
+
+    def test_off_it_is_refused_and_nothing_is_offered(self):
+        self.on(False)
+        c = cs.create(cs.starter("round", name=unique("Stays")))
+        trash.delete("character", c["id"], "david", "desktop")
+        with self.assertRaises(ValueError):
+            trash.purge_item("character", c["id"], "david", "desktop")
+        r = self.clients["david"].post("/api/content-trash/forever/ask", json={"kind": "character", "id": c["id"]})
+        self.assertEqual(r.status_code, 422)
+        self.assertTrue((trash.trash_root("character") / c["id"]).is_dir())
+
+    def test_on_the_desktop_removes_it_after_asking_and_only_from_the_trash(self):
+        self.on()
+        c = cs.create(cs.starter("round", name=unique("Gone")))
+        client = self.clients["david"]
+        self.assertEqual(client.post("/api/content-trash/forever/ask", json={"kind": "character", "id": c["id"]}).status_code, 404, "live")
+        trash.delete("character", c["id"], "david", "desktop")
+        with accounts.as_account(self.bea):
+            self.assertRaises(LookupError, trash.purge_item, "character", c["id"], "bea", "desktop")
+        asked = client.post("/api/content-trash/forever/ask", json={"kind": "character", "id": c["id"]})
+        self.assertEqual(asked.json()["name"], c["name"])
+        self.assertEqual(self.shell("describe", asked.json()["nonce"]).json()["action"], "forever")
+        done = self.shell("act", asked.json()["nonce"])
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertIn(f"Deleted the character {c['name']} forever.", done.json()["message"])
+        self.assertFalse((trash.trash_root("character") / c["id"]).exists())
+        self.assertRaises(PermissionError, trash.purge_item, "character", c["id"], "david", "terminal")
+
+    def test_something_that_still_uses_it_refuses_it(self):
+        self.on()
+        c = approved_character(unique("Cast"))
+        p = pack(unique("Casting"), cast=[c["id"]])
+        trash.delete("style_pack", p["id"], "david", "desktop")
+        trash.delete("character", c["id"], "david", "desktop")
+        with self.assertRaises(trash.InUse) as caught:          # restoring the trashed style would need the character
+            trash.purge_item("character", c["id"], "david", "desktop")
+        self.assertIn("Recently deleted", str(caught.exception))
+        self.assertTrue((trash.trash_root("character") / c["id"]).is_dir())
+        kept = pack(unique("Kept by a video"))          # a use that got past the delete is still found at Delete forever
+        video(unique("Still needs it"), style=kept["id"])
+        with patch.object(trash, "style_pack_uses", return_value=[]):
+            trash.delete("style_pack", kept["id"], "david", "desktop")
+        p = kept
+        with self.assertRaises(trash.InUse) as caught:
+            trash.purge_item("style_pack", p["id"], "david", "desktop")
+        self.assertIn("video project", str(caught.exception))
+        self.assertTrue((trash.trash_root("style_pack") / p["id"]).is_dir())
 
 
 class InUse(Accounts):

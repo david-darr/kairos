@@ -1,0 +1,806 @@
+[
+{
+"text": "no, espera",
+"asked": false,
+"expect": false,
+"group": "es"
+},
+{
+"text": "no, espera",
+"asked": true,
+"expect": false,
+"group": "es"
+},
+{
+"text": "sí",
+"asked": false,
+"expect": false,
+"group": "es"
+},
+{
+"text": "sí",
+"asked": true,
+"expect": false,
+"group": "es"
+},
+{
+"text": "para, por favor",
+"asked": false,
+"expect": false,
+"group": "es"
+},
+{
+"text": "para, por favor",
+"asked": true,
+"expect": false,
+"group": "es"
+},
+{
+"text": "no, no, no",
+"asked": false,
+"expect": false,
+"group": "es"
+},
+{
+"text": "no, no, no",
+"asked": true,
+"expect": false,
+"group": "es"
+},
+{
+"text": "vale",
+"asked": false,
+"expect": false,
+"group": "es"
+},
+{
+"text": "vale",
+"asked": true,
+"expect": false,
+"group": "es"
+},
+{
+"text": "claro que sí",
+"asked": false,
+"expect": false,
+"group": "es"
+},
+{
+"text": "claro que sí",
+"asked": true,
+"expect": false,
+"group": "es"
+},
+{
+"text": "non, attends",
+"asked": false,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "non, attends",
+"asked": true,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "oui",
+"asked": false,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "oui",
+"asked": true,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "d'accord",
+"asked": false,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "d'accord",
+"asked": true,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "arrête",
+"asked": false,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "arrête",
+"asked": true,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "non non non",
+"asked": false,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "non non non",
+"asked": true,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "ah bon",
+"asked": false,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "ah bon",
+"asked": true,
+"expect": false,
+"group": "fr"
+},
+{
+"text": "nein",
+"asked": false,
+"expect": false,
+"group": "de"
+},
+{
+"text": "nein",
+"asked": true,
+"expect": false,
+"group": "de"
+},
+{
+"text": "warte",
+"asked": false,
+"expect": false,
+"group": "de"
+},
+{
+"text": "warte",
+"asked": true,
+"expect": false,
+"group": "de"
+},
+{
+"text": "ja, aber nicht am Montag",
+"asked": false,
+"expect": false,
+"group": "de"
+},
+{
+"text": "ja, aber nicht am Montag",
+"asked": true,
+"expect": false,
+"group": "de"
+},
+{
+"text": "stopp",
+"asked": false,
+"expect": false,
+"group": "de"
+},
+{
+"text": "stopp",
+"asked": true,
+"expect": false,
+"group": "de"
+},
+{
+"text": "genau",
+"asked": false,
+"expect": false,
+"group": "de"
+},
+{
+"text": "genau",
+"asked": true,
+"expect": false,
+"group": "de"
+},
+{
+"text": "hör auf",
+"asked": false,
+"expect": false,
+"group": "de"
+},
+{
+"text": "hör auf",
+"asked": true,
+"expect": false,
+"group": "de"
+},
+{
+"text": "não",
+"asked": false,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "não",
+"asked": true,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "espera aí",
+"asked": false,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "espera aí",
+"asked": true,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "pare",
+"asked": false,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "pare",
+"asked": true,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "sim",
+"asked": false,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "sim",
+"asked": true,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "tá bom",
+"asked": false,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "tá bom",
+"asked": true,
+"expect": false,
+"group": "pt"
+},
+{
+"text": "no, aspetta",
+"asked": false,
+"expect": false,
+"group": "it"
+},
+{
+"text": "no, aspetta",
+"asked": true,
+"expect": false,
+"group": "it"
+},
+{
+"text": "fermati",
+"asked": false,
+"expect": false,
+"group": "it"
+},
+{
+"text": "fermati",
+"asked": true,
+"expect": false,
+"group": "it"
+},
+{
+"text": "sì",
+"asked": false,
+"expect": false,
+"group": "it"
+},
+{
+"text": "sì",
+"asked": true,
+"expect": false,
+"group": "it"
+},
+{
+"text": "va bene",
+"asked": false,
+"expect": false,
+"group": "it"
+},
+{
+"text": "va bene",
+"asked": true,
+"expect": false,
+"group": "it"
+},
+{
+"text": "nee",
+"asked": false,
+"expect": false,
+"group": "nl"
+},
+{
+"text": "nee",
+"asked": true,
+"expect": false,
+"group": "nl"
+},
+{
+"text": "wacht even",
+"asked": false,
+"expect": false,
+"group": "nl"
+},
+{
+"text": "wacht even",
+"asked": true,
+"expect": false,
+"group": "nl"
+},
+{
+"text": "stop",
+"asked": false,
+"expect": false,
+"group": "nl"
+},
+{
+"text": "stop",
+"asked": true,
+"expect": false,
+"group": "nl"
+},
+{
+"text": "いいえ",
+"asked": false,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "いいえ",
+"asked": true,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "待って",
+"asked": false,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "待って",
+"asked": true,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "はい",
+"asked": false,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "はい",
+"asked": true,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "やめて",
+"asked": false,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "やめて",
+"asked": true,
+"expect": false,
+"group": "ja"
+},
+{
+"text": "不",
+"asked": false,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "不",
+"asked": true,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "等一下",
+"asked": false,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "等一下",
+"asked": true,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "好的",
+"asked": false,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "好的",
+"asked": true,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "停",
+"asked": false,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "停",
+"asked": true,
+"expect": false,
+"group": "zh"
+},
+{
+"text": "нет",
+"asked": false,
+"expect": false,
+"group": "ru"
+},
+{
+"text": "нет",
+"asked": true,
+"expect": false,
+"group": "ru"
+},
+{
+"text": "подожди",
+"asked": false,
+"expect": false,
+"group": "ru"
+},
+{
+"text": "подожди",
+"asked": true,
+"expect": false,
+"group": "ru"
+},
+{
+"text": "стоп",
+"asked": false,
+"expect": false,
+"group": "ru"
+},
+{
+"text": "стоп",
+"asked": true,
+"expect": false,
+"group": "ru"
+},
+{
+"text": "لا",
+"asked": false,
+"expect": false,
+"group": "ar"
+},
+{
+"text": "لا",
+"asked": true,
+"expect": false,
+"group": "ar"
+},
+{
+"text": "انتظر",
+"asked": false,
+"expect": false,
+"group": "ar"
+},
+{
+"text": "انتظر",
+"asked": true,
+"expect": false,
+"group": "ar"
+},
+{
+"text": "नहीं",
+"asked": false,
+"expect": false,
+"group": "hi"
+},
+{
+"text": "नहीं",
+"asked": true,
+"expect": false,
+"group": "hi"
+},
+{
+"text": "रुको",
+"asked": false,
+"expect": false,
+"group": "hi"
+},
+{
+"text": "रुको",
+"asked": true,
+"expect": false,
+"group": "hi"
+},
+{
+"text": "아니요",
+"asked": false,
+"expect": false,
+"group": "ko"
+},
+{
+"text": "아니요",
+"asked": true,
+"expect": false,
+"group": "ko"
+},
+{
+"text": "잠깐만",
+"asked": false,
+"expect": false,
+"group": "ko"
+},
+{
+"text": "잠깐만",
+"asked": true,
+"expect": false,
+"group": "ko"
+},
+{
+"text": "yeah, 不要",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "yeah, 不要",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "mm-hm, нет",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "mm-hm, нет",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "okay いいえ",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "okay いいえ",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "right, não",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "right, não",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "yeah, arrête",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "yeah, arrête",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "uh-huh, stopp",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "uh-huh, stopp",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "okay, ¡no!",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "okay, ¡no!",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "yeah… non",
+"asked": false,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "yeah… non",
+"asked": true,
+"expect": false,
+"group": "mixed"
+},
+{
+"text": "Maya",
+"asked": false,
+"expect": false,
+"group": "names"
+},
+{
+"text": "Maya",
+"asked": true,
+"expect": false,
+"group": "names"
+},
+{
+"text": "Kip, wait",
+"asked": false,
+"expect": false,
+"group": "names"
+},
+{
+"text": "Kip, wait",
+"asked": true,
+"expect": false,
+"group": "names"
+},
+{
+"text": "no, Tuesday not Thursday",
+"asked": false,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "no, Tuesday not Thursday",
+"asked": true,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "I meant the east hall",
+"asked": false,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "I meant the east hall",
+"asked": true,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "sorry, the other one",
+"asked": false,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "sorry, the other one",
+"asked": true,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "actually make it 3 pm",
+"asked": false,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "actually make it 3 pm",
+"asked": true,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "send it now",
+"asked": false,
+"expect": false,
+"group": "request"
+},
+{
+"text": "send it now",
+"asked": true,
+"expect": false,
+"group": "request"
+},
+{
+"text": "call Maya back",
+"asked": false,
+"expect": false,
+"group": "request"
+},
+{
+"text": "call Maya back",
+"asked": true,
+"expect": false,
+"group": "request"
+},
+{
+"text": "not that one",
+"asked": false,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "not that one",
+"asked": true,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "never mind",
+"asked": false,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "never mind",
+"asked": true,
+"expect": false,
+"group": "corrections"
+},
+{
+"text": "yeah, yeah",
+"asked": false,
+"expect": true,
+"group": "nod"
+},
+{
+"text": "mm‑hm",
+"asked": false,
+"expect": true,
+"group": "nod"
+},
+{
+"text": "Okay…",
+"asked": false,
+"expect": true,
+"group": "nod"
+},
+{
+"text": "got it",
+"asked": false,
+"expect": true,
+"group": "nod"
+}
+]

@@ -50,8 +50,15 @@ module.exports = context => {
   const core = coreFactory(context);
   const clock = () => typeof context.now === 'number' ? context.now : Date.now() / 1000;
   const lane = () => state.botsFdBot ||= {};
+  // Kip's page, reminders and Inbox follow what a new Kairos has on (demo/fixtures.js hostOn); a check's own lane().page still wins.
+  const on = name => state.hostOn?.(name) === true;
+  const settingsV2 = () => lane().settingsV2 || (on('kip_settings_v2') ? lane().settingsV2 = { rules: { kinds: { read_files: 'auto', edit_files: 'ask', run_commands: 'ask',
+    browse_web: 'auto', use_computer: 'ask', send_messages: 'ask', spend_money: 'never', delete_forever: 'never' } },
+    safety: { ask_before_send: false, never_spend: false, never_delete: false, outside_text_is_data: true } } : null);
+  const listOf = (name, key) => lane()[key] || (on(name) ? lane()[key] = [] : null);
   const connected = () => ({ mail: false, calendar: false, forge_projects: 0, ...(lane().connected || {}) });
   const bot = () => core.store().agents.find(a => a.id === lane().bot_id && a.builtin === 'front_desk');
+  const called = () => (lane().named === true && bot()?.name) || 'Kip';   // front_desk.called()
   const main = () => core.store().threads.find(t => t.agent_id === bot()?.id && t.thread.main)?.id || '';
   const view = () => ({ bot_id: bot()?.id || null, main_thread_id: main(), connected: connected(), needs_input_count: 0 });
   // Kip's identity (Kip companion update K1): the ink round look every Kip starts with, unnamed until the person names it.
@@ -61,7 +68,8 @@ module.exports = context => {
     const named = lane().named === true;
     return { bot_id: a.id, main_thread_id: main(), name: a.name, named, display_name: named ? a.name : 'Your Kip', subtitle: named ? 'Your Kip' : '',
       look: clone(a.avatar), avatar: clone(a.avatar), picture: a.avatar_image ? { ...clone(a.avatar_image), url: `/api/agents/${a.id}/avatar-image/${a.avatar_image.asset_id}` } : null, status: lane().status || 'idle', needs_count: lane().needs || 0, unread: lane().unread || 0,
-      last_check_at: lane().last_check_at ?? null, onboarding: obView() };
+      last_check_at: lane().last_check_at ?? null, onboarding: obView(),
+      page: { designed: on('kip_page'), notices: on('kip_notices'), reminders: on('kip_reminders'), quiet_hours: on('kip_quiet_hours'), prep_status: on('kip_prep_status'), contact_rules: on('kip_contact_intents'), ...(lane().page || {}) }, full_access: lane().full_access !== false };
   };
   // Kip's scripted first run (K6, services/front_desk_onboarding.py), the same machine in small: start, name, look, access, done.
   const ob = () => (lane().ob ||= { step: lane().named === true ? 'name' : 'start', done_at: null, mode: lane().named === true ? 'existing' : 'new', answered: {} });
@@ -88,9 +96,11 @@ module.exports = context => {
   const daily = () => { const watch = state.botsFdWork?.watch || {}, d = lane().daily ||= { model_endpoint_id: null };
     return { enabled: watch.enabled !== false, morning_on: watch.morning?.on !== false, morning_time: watch.morning?.time || '08:00', zone: 'UTC', model_endpoint_id: d.model_endpoint_id,
       model: null, models: [{ id: 'local-fast', name: 'Local fast model', kind: 'local', model: 'fast' }, { id: 'api-small', name: 'API small model', kind: 'api', model: 'small' }],
-      cost_line: 'Recent note turns averaged $0.0012 per priced turn.' }; };
+      cost_line: 'Recent note turns averaged $0.0012 per priced turn.', ...(lane().prepStatus ? { status: clone(lane().prepStatus) } : {}) }; };
+  const contactRules = () => { const r = (lane().contactRules ||= { sms: false, urgent_call: false }); return { rules: clone(r), live: false, held: null, first_way: r.sms ? 'sms' : 'app', sms_ready: true, phone_ready: true,
+    lines: [`A note goes ${r.sms ? 'by a private text' : 'in the app'} first.`, r.sms ? 'A text says only that something is ready; the details open in Kairos after you sign in.' : `Texts are off: ${called()} reaches you in the app.`, r.urgent_call ? `If an urgent text is not read in 5 minutes and more than 5 minutes remain, ${called()} calls once. A missed call is never followed by another way.` : `The urgent call is off: ${called()} never calls.`, `${called()}'s outreach is off: this is what would happen. Nothing is sent.`] }; };
   return {
-    read(route) {
+    read(route, query = {}) {
       if (!state.botsLive) return undefined;
       if (route === '/api/front-desk/state') return clone(view());
       if (route === '/api/front-desk/companion') return bot() ? clone(companion()) : { _status: 404, detail: 'Front desk not found' };
@@ -103,15 +113,67 @@ module.exports = context => {
       // K9: the daily loop's settings (GET/PATCH /api/front-desk/daily), read from the watch lane the panel already uses, plus the model choices.
       if (route === '/api/front-desk/access') return bot() ? accessStatus() : { _status: 404, detail: 'Front desk not found' };
       if (route === '/api/front-desk/daily') return bot() ? daily() : { _status: 404, detail: 'Front desk not found' };
+      // Today's sections and Kip's reminders (kip_reminders), only when a check seeds them (lane().today, lane().reminders): front_desk_brief.py, kip_reminders.py.
+      if (route === '/api/front-desk/today' && lane().today) return clone(lane().today);
+      if (route === '/api/front-desk/reminders' && listOf('kip_reminders', 'reminders')) return { reminders: clone(lane().reminders.filter(r => r.status !== 'done')) };
+      // Decision cards (kip_contact_intents), only when a check seeds them (lane().decisions).
+      if (route === '/api/front-desk/decisions') return lane().decisions ? { items: clone(lane().decisions), names: clone(lane().decisionNames || {}) } : { _status: 404, detail: 'Not available on this Kairos.' };
+      // What Kip prepared (kip_private_prep), only when a check seeds it (lane().prepared): the list without its words, one whole.
+      if (route.startsWith('/api/front-desk/prepared')) {
+        const rows = lane().prepared, id = decodeURIComponent(route.split('/')[4] || ''), row = rows?.find(r => r.id === id);
+        if (!rows || (id && !row)) return { _status: 404, detail: id ? `${called()} no longer has this. It was put away, or its source was turned off.` : 'Not available on this Kairos.' };
+        return id ? { item: clone(row), dry_run: clone(lane().dryRun || null) } : { items: rows.map(({ draft, lines, summary, ...rest }) => clone(rest)) };
+      }
+      // Under More (kipMore.js): Make and the Inbox, only when a check seeds them (lane().make, lane().notices): front_desk_make.py, kip_notices.py.
+      // Kip's Settings parts the backend adds behind kip_settings_v2 (rules, safety switches): services/kip_settings.py's defaults for Kip at Full.
+      if (['/api/front-desk/rules', '/api/front-desk/safety'].includes(route)) return settingsV2() ? clone(settingsV2()[route.split('/').pop()] || {}) : { _status: 404, detail: 'Not Found' };
+      if (route === '/api/front-desk/watch' && settingsV2() && state.botsFdWork?.watch) {
+        const watch = state.botsFdWork.watch;
+        return clone({ sources: { mail: true, calendar: true, files: true, ...(watch.morning?.sources || {}) }, cadence: watch.morning?.cadence || 'live', ...watch });
+      }
+      if (route === '/api/front-desk/contact-rules') return lane().contactRules || on('kip_contact_intents') ? contactRules() : { _status: 404, detail: 'Not Found' };
+      if (route === '/api/front-desk/make' && lane().make) return clone(lane().make);
+      if (route === '/api/front-desk/notices' && listOf('kip_notices', 'notices')) {
+        const filter = query?.filter || 'all', kinds = { all: null, needs: ['needs'], reminders: ['reminder'], ideas: ['idea'] }[filter];
+        return { filter, notices: clone(lane().notices.filter(n => !kinds || kinds.includes(n.kind))), counts: {}, unread: lane().notices.filter(n => n.unread).length, new_from: null };
+      }
       if (route === '/api/front-desk/roster') return core.store().agents.filter(a => !a.hidden).map(a => ({
         id: a.id, name: a.name, role: a.role || '', blurb: a.blurb || '', status: a.status || 'idle' }));
       return undefined;
     },
     mutate(route, method, body = {}) {
+      const acted = state.botsLive && lane().decisions && route.match(/^\/api\/front-desk\/decisions\/([^/]+)$/);
+      if (acted && method === 'POST') {
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        const row = lane().decisions.find(d => d.id === decodeURIComponent(acted[1]));
+        if (!row) return { ok: false, reason: 'unknown' };
+        if (row.reply) return row.reply === 'error' ? { _status: 500, detail: 'The text could not be sent.' } : clone(row.reply);
+        row.state = body.approve ? 'approved' : 'declined';
+        return { ok: true, state: row.state };
+      }
+      if (state.botsLive && lane().notices && method === 'POST' && route === '/api/front-desk/notices/read') {
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        for (const row of lane().notices) if (!body.keys || body.keys.includes(row.key)) row.unread = false;
+        return { ok: true };
+      }
+      const put = state.botsLive && lane().prepared && method === 'POST' && route.match(/^\/api\/front-desk\/prepared\/([^/]+)\/done$/);
+      if (put) { (lane().writes ||= []).push({ route, method, body: clone(body) }); lane().prepared = lane().prepared.filter(r => r.id !== decodeURIComponent(put[1])); return { ok: true }; }
+      if (state.botsLive && listOf('kip_reminders', 'reminders') && route.startsWith('/api/front-desk/reminders')) {
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        if (route === '/api/front-desk/reminders' && method === 'POST') {
+          if (!body?.title || !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(body.when || '') || Object.keys(body).some(k => !['title', 'when', 'repeat'].includes(k))) return { _status: 422, detail: 'Use the declared fields' };
+          const row = { id: 'rem_' + (lane().reminders.length + 1), title: body.title, due_at: clock() + 3600, repeat: body.repeat || 'none', when_label: body.when.slice(11) + ' · today', status: 'open' };
+          lane().reminders.push(row); return clone(row);
+        }
+        const done = route.match(/^\/api\/front-desk\/reminders\/([^/]+)\/done$/);
+        if (done && method === 'POST') { const row = lane().reminders.find(r => r.id === decodeURIComponent(done[1])); if (!row) return { _status: 404, detail: 'Reminder not found' }; row.status = 'done'; return clone(row); }
+      }
       if (state.botsLive && route === '/api/front-desk/companion' && method === 'POST') {
         if (!bot()) return { _status: 404, detail: 'Front desk not found' };
-        const allowed = ['name', 'look'];
+        const allowed = ['name', 'look', 'full_access'];
         if (!body || Object.keys(body).some(k => !allowed.includes(k))) return { _status: 422, detail: 'Use the declared fields' };
+        // Kip's full access (services/front_desk.save_full_access): the owner's own switch, on or off.
+        if (body.full_access !== undefined) { if (typeof body.full_access !== 'boolean') return { _status: 422, detail: 'full_access is on or off' }; lane().full_access = body.full_access; }
         if (body.name !== undefined) {
           const name = String(body.name).replace(/[\u0000-\u001f\u007f]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
           if (!name || name.length > 40) return { _status: 400, detail: name ? 'Names are limited to 40 characters' : 'Enter a name' };
@@ -173,6 +235,11 @@ module.exports = context => {
         item.status = { 'do-it': 'started', 'not-now': 'snoozed', 'dont-suggest': 'dismissed' }[noteAct[3]]; item.actions = [];
         return { card: clone(card) };
       }
+      if (state.botsLive && route === '/api/front-desk/contact-rules' && method === 'PATCH' && lane().contactRules) {
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        Object.assign(lane().contactRules, Object.fromEntries(Object.entries(body).filter(([, v]) => typeof v === 'boolean')));
+        return contactRules();
+      }
       // The daily loop's switch, the morning note and the model (PATCH /api/front-desk/daily); every write is logged for the checks.
       if (state.botsLive && route === '/api/front-desk/daily' && method === 'PATCH') {
         (lane().writes ||= []).push({ route, method, body: clone(body) });
@@ -184,12 +251,19 @@ module.exports = context => {
         if ('model_endpoint_id' in body) (lane().daily ||= {}).model_endpoint_id = body.model_endpoint_id;
         return daily();
       }
+      if (state.botsLive && ['/api/front-desk/rules', '/api/front-desk/safety'].includes(route) && method === 'PATCH' && settingsV2()) {
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        const saved = settingsV2()[route.split('/').pop()];
+        Object.assign(body.kinds ? saved.kinds : saved, body.kinds || body);
+        return clone(saved);
+      }
       // The panel's morning-note switch and time (PATCH /api/front-desk/watch/settings); every write is logged for the checks.
       if (state.botsLive && route === '/api/front-desk/watch/settings' && method === 'PATCH') {
         const log = lane().writes ||= [];
         log.push({ route, method, body: clone(body) });
         const watch = state.botsFdWork?.watch;
-        if (watch) watch.morning = { ...(watch.morning || { on: true, time: '08:00' }), ...(body.morning_on !== undefined ? { on: !!body.morning_on } : {}), ...(body.morning_time ? { time: body.morning_time } : {}) };
+        if (watch) watch.morning = { ...(watch.morning || { on: true, time: '08:00' }), ...(body.morning_on !== undefined ? { on: !!body.morning_on } : {}), ...(body.morning_time ? { time: body.morning_time } : {}),
+          ...(body.cadence ? { cadence: body.cadence } : {}), ...(body.sources ? { sources: { ...(watch.morning?.sources || {}), ...body.sources } } : {}) };
         return clone(watch?.morning || {});
       }
       // The panel's "Look for ways to help" switch pauses or resumes the watch routine (PATCH /api/bot-routines/{id}).

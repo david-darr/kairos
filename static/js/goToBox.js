@@ -4,6 +4,7 @@
 // Tab takes it), or just words. A match already open in a tab switches to that tab. Enter opens it here, Ctrl+Enter in a
 // new tab. Browse keeps its own Ctrl+L. Drawn with the app's own parts: no native list, tooltip or focus ring.
 import { api, el, toast } from './api.js';
+import { archiveOn, searchArchive } from './chatArchive.js';
 import { activeTab, tabs, goToRoute, openTab, switcherOpen } from './tabSwitcher.js';
 import { formatRoute, settingsRoute } from './routes.js';
 import { suppressBrowser, releaseBrowser } from './browserPane.js';
@@ -29,10 +30,11 @@ async function gather() {
   const pages = PAGES.map(([tab, name, icon]) => ({ group: 'Pages', name, route: formatRoute(tab, {}), icon })).filter(item => item.route);
   const day = formatRoute('calendar', { day: today() });
   if (day) pages.splice(pages.findIndex(item => item.name === 'Calendar') + 1, 0, { group: 'Pages', name: 'Calendar, today', route: day, icon: 'calendar' });
-  const [sessions, bots, sections] = await Promise.all([
+  const [sessions, bots, sections, archived] = await Promise.all([
     api('/api/sessions').catch(() => []),
     api('/api/agents').catch(() => []),
     import('./views/settings.js').then(m => m.settingsSections?.() || []).catch(() => []),
+    archiveOn().then(on => on ? searchArchive('') : null).catch(() => null),
   ]);
   const chats = (Array.isArray(sessions) ? sessions : sessions?.sessions || [])
     .map(s => ({ group: 'Chats', name: String(s.title || 'Untitled chat'), route: formatRoute('chat', { sessionId: s.id }), icon: 'chat' }))
@@ -45,7 +47,9 @@ async function gather() {
   // Open tabs that are none of the above (a Make, a design, an installed tab) can be found too.
   const known = new Set([...pages, ...chats, ...botList].map(item => item.route));
   const open = tabs().filter(tab => !known.has(tab.route)).map(tab => ({ group: 'Open tabs', name: tabName(tab), route: tab.route, icon: tab.icon }));
-  return [...pages, ...open, ...chats, ...botList, ...settings];
+  // Archived chats are still found, in a group of their own at the end (chatArchive.js).
+  const put = (archived?.items || []).map(s => ({ group: 'Archived', name: s.title, route: formatRoute('chat', { sessionId: s.id }), icon: 'chat' })).filter(item => item.route);
+  return [...pages, ...open, ...chats, ...botList, ...settings, ...put];
 }
 
 // What matches: an address typed from "/" matches addresses that hold it; words match names (and a Settings section's

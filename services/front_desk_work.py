@@ -135,7 +135,7 @@ def project(task, *, snapshot=None, now=None):
     failure = latest.get("failure_kind") if failed_row else "lost" if lost or interrupted else "model_error"
     step = next_step(words(assistant))
     if state == "failed":
-        step = "Could not finish: " + FAILURES.get(failure, FAILURES["model_error"])
+        step = "Could not finish: " + (failed_row and latest.get("failure_text") or FAILURES.get(failure, FAILURES["model_error"]))
     elif pending:
         question = (s.get("questions") or [{}])[0]
         step = question.get("body") or question.get("title") or "Open the conversation to answer"

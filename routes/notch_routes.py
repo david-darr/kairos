@@ -9,6 +9,8 @@ window, never a paired terminal.
   computer's files (core/brain.py fence_roots).
 - POST /dropped marks a new chat as carrying dropped files, so the taint
   rules apply to every turn that reads them.
+- GET /features says which 2.4.0 notch behaviours are on (core/host_features.py),
+  so the page draws the new look and its new actions only when they are.
 """
 import asyncio
 import json
@@ -18,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import notch_folders, permissions
+from core import host_features, notch_folders, permissions
 from core.middleware import require_admin, require_user
 from services import chat_live
 
@@ -102,3 +104,14 @@ async def mark_dropped(body: DroppedRequest, user: str = Depends(require_user)) 
     from core.session_manager import session_manager
     session_manager.set_untrusted_context(body.session_id, "files dropped on the desktop notch")
     return {"status": "marked"}
+
+
+@router.get("/features")
+async def features(user: str = Depends(require_user)) -> dict:
+    """The notch page's switches (2.4.0, Designs/Notch/spec.md). Kip's notices show only where Kip's Inbox is on
+    too; the notices route still checks that the caller owns Kip."""
+    redesign = host_features.enabled("notch_redesign")
+    return {"redesign": redesign,
+            "actions": redesign and host_features.enabled("notch_actions"),
+            "calls": redesign and host_features.enabled("notch_calls"),
+            "notices": redesign and host_features.enabled("kip_notices")}

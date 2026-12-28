@@ -28,6 +28,10 @@ function modelPicker(models, selected, emptyLabel) {
   ]);
 }
 
+// What being on the list also allows (core/connectors/hub.py; Discord says it in its own row).
+const SENDERS_REACH = "They can also direct your bots by name, as long as Anyone can message is off.";
+const senderWords = (kind) => `${kind.sender_help} ${SENDERS_REACH}`;
+
 // Open one channel's page from elsewhere (the Inbox): now if the list is on screen, else as soon as it is drawn.
 let wanted = "", redraw = null;
 export function openChannel(id) { wanted = id; redraw?.(); }
@@ -230,7 +234,7 @@ export async function renderChannelsPanel(body, _status, page) {
         open = toggle({ checked: !!record.open, label: "Anyone can message" });
         model = modelPicker(models, record.model_endpoint_id || "", "No model chosen");
         extra.push(
-          row({ stack: true, title: "Allowed senders", description: kind.sender_help, control: allowed }),
+          row({ stack: true, title: "Allowed senders", description: senderWords(kind), control: allowed }),
           row({ title: "Anyone can message", description: "People not listed above get plain answers only, in a separate chat. They never reach your agents, chats, files or accounts. Needs an API or local model: Claude, Codex and Antigravity sign-ins don't answer them.", control: open }),
           row({ title: "Model for chats", description: "Which model answers messages here.", control: model }),
         );
@@ -267,17 +271,17 @@ export async function renderChannelsPanel(body, _status, page) {
         showList();
       } catch (problem) { err.textContent = errorText(problem); add.disabled = false; }
     });
-    body.replaceChildren(
+    body.replaceChildren(...[
       group({ title: "Settings", cls: "connector-add" }, [
         field("Name", name, "How it appears in Kairos."), ...rows,
         ...(kind.two_way ? [
-          row({ stack: true, title: "Allowed senders", description: kind.sender_help, control: allowed }),
+          row({ stack: true, title: "Allowed senders", description: senderWords(kind), control: allowed }),
           row({ title: "Model for chats", description: "Which model answers messages here.", control: model }),
         ] : []),
         el("div", { class: "set-row-actions" }, [err, add]),
       ]),
       kind.docs_url ? note([el("a", { href: kind.docs_url, target: "_blank", rel: "noopener", class: "set-link", text: `${kind.label} setup guide ↗` })]) : null,
-    );
+    ].filter(Boolean));
   }
 
   // -- Discord ----------------------------------------------------------------

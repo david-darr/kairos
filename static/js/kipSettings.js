@@ -12,7 +12,10 @@
 import { panelSection, panelRow, panelSwitch, panelButton, panelNote } from './sidePanel.js';
 import { getAppearance, updateAppearance } from './appearance.js';
 import { KIP_STYLES, KIP_STYLE_NAMES } from './kipStyle.js';
-import { SETTING_GROUPS, APPROVALS, approvalOf, REPLY_STYLES, CALL_MODES, callModeOf, voiceChoices, soulFacts, runsLine, pictureWords } from './kipSettingsModel.js';
+import { createSettingsGroups } from './kipSettingsGroups.js';
+import { calledKip } from './kipCompanion.js';
+import { changeLevel } from './botsApprovalModel.js';
+import { SETTING_GROUPS, APPROVALS, approvalOf, levelOf, REPLY_STYLES, CALL_MODES, callModeOf, voiceChoices, soulFacts, runsLine, pictureWords } from './kipSettingsModel.js';
 
 const messageOf = error => String(error?.message || error).replace(/^\d+:\s*/, '') || 'Could not save. Try again.';
 
@@ -34,7 +37,7 @@ export function createKipSettings(d) {
     channels = channelRead.status === 'fulfilled' && Array.isArray(channelRead.value) ? channelRead.value : channels || [];
     if (agent.status === 'rejected' && !rec) problem = 'Could not load the settings. Try again in a moment.';
     loaded = true;
-    d.repaint();
+    d.repaint(); groups.redraw();
   }
 
   // One change at a time: send it, take the saved record back, tell the rest of the app.
@@ -51,7 +54,28 @@ export function createKipSettings(d) {
     } catch (error) {
       problem = messageOf(error);
       try { const again = await d.request(`/api/agents/${encodeURIComponent(id)}`); rec = again?.agent || rec; soulFile = again?.soul_file || soulFile; } catch { /* keeps what it had */ }
-    } finally { saving = false; if (!disposed) d.repaint(true); }
+    } finally { saving = false; if (!disposed) { d.repaint(true); groups.redraw(true); } }
+    return ok;
+  }
+
+  // How much Kip does without asking goes through the one path every bot's level takes: a lower one, or the one he already
+  // has, at once; a higher one with the desktop app's own confirmation (botsApprovalModel.js).
+  async function saveLevel(mode) {
+    const id = d.agentId();
+    if (!id || saving) return false;
+    if (mode === levelOf(rec)) return true;
+    const base = `/api/bots-approvals/${encodeURIComponent(id)}`;
+    saving = true; problem = ''; d.repaint(true);
+    let ok = false;
+    try {
+      const done = await changeLevel({ desktop: typeof window === 'undefined' ? null : window.jarvis?.botApprovals, post: (tail, body) => d.write(`${base}${tail}`, 'POST', body) },
+        { view: await d.request(base), target: mode });
+      ok = done.ok;
+      if (!ok) problem = messageOf(done);
+      rec = (await d.request(`/api/agents/${encodeURIComponent(id)}`))?.agent || rec;
+      if (ok) document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: id, source: 'kip' } }));
+    } catch (error) { problem = messageOf(error); }
+    finally { saving = false; if (!disposed) { d.repaint(true); groups.redraw(true); } }
     return ok;
   }
 
@@ -64,9 +88,14 @@ export function createKipSettings(d) {
   const toggle = (label, on, patch, { disabled = false } = {}) => panelSwitch({ label, on, disabled: disabled || saving || !rec, onToggle: next => save(patch(next)) });
 
   // -- Settings ------------------------------------------------------------------------------------------------------------------
+  // The designed page (kip_page): six lines, each opening its group as a card (kipSettingsGroups.js).
+  const groups = createSettingsGroups({ shell, make, request: d.request, write: d.write, record: d.record, rec: () => rec, save, saveLevel, saving: () => saving,
+    voices: () => voices, realtime: () => realtime, panelData: d.panelData, watch: d.watch, daily: () => d.daily?.(), dailyPatch: body => d.dailyPatch?.(body),
+    reload: () => d.reload?.(), show: d.show, navigate: d.navigate, lookWords: d.lookWords, shownName: () => d.record().display_name || rec?.name || 'Kip' });
   function draw() {
+    if (d.record().page?.designed) return groups.home();
     const record = d.record(), data = d.panelData() || {};
-    const name = record.display_name || rec?.name || 'Kip';
+    const name = record.display_name || rec?.name || 'Kip', called = calledKip(record);
     const ready = !!rec;
     const sections = [];
     const head = make('p', { class: 'kp-set-intro', text: `Everything ${name} can be set to do, in one place. Changes save as you make them.` });
@@ -85,19 +114,19 @@ export function createKipSettings(d) {
       panelRow({ title: 'Speak its replies', detail: voiceList.length ? 'It reads each reply aloud' : 'Saved. It speaks once a voice is connected', tail: toggle('Speak its replies', !!rec?.speak_replies, next => ({ speak_replies: next })) }),
       panelRow({ title: 'Voice', detail: voiceList.length ? 'Default uses Settings' : 'No voice connected',
         tail: choice('Voice', [{ value: '', label: voiceList.length ? 'Default voice' : 'None' }, ...voiceList.map(voice => ({ value: voice.id, label: voice.name }))], rec?.voice_id || '', value => save({ voice_id: value || null }), { disabled: !ready || !voiceList.length, id: 'kp-voice' }) }),
-      panelRow({ title: 'Call mode', detail: mode.realtimeAvailable ? 'How a call with Kip is run' : 'Realtime needs a connected voice',
+      panelRow({ title: 'Call mode', detail: mode.realtimeAvailable ? `How a call with ${called} is run` : 'Realtime needs a connected voice',
         tail: choice('Call mode', CALL_MODES.map(item => ({ ...item, disabled: item.value === 'realtime' && !mode.realtimeAvailable })), mode.value, value => save({ call_mode: value }), { disabled: !ready, id: 'kp-call-mode' }) }),
-      panelRow({ title: 'Reach me', detail: 'Phone, messages and where Kip can call', tail: panelButton('Open', { onClick: settings('reach-me') }) })]));
+      panelRow({ title: 'Reach me', detail: `Phone, messages and where ${called} can call`, tail: panelButton('Open', { onClick: settings('reach-me') }) })]));
 
     // Behaviour
-    const approval = approvalOf(rec?.approval_mode || 'full');
+    const approval = approvalOf(levelOf(rec));
     const runs = runsLine(rec);
     const instructions = soulFacts(rec?.soul || rec?.instructions || '', soulFile);
     sections.push(panelSection(kipSection('behaviour'), [
       d.shared.modelRow(),
       panelRow({ title: 'Asks before acting', detail: approval.hint, wrap: true,
-        tail: choice('How much Kip does without asking', APPROVALS.map(item => ({ value: item.value, label: item.label })), approval.value, value => save({ approval_mode: value }), { disabled: !ready, id: 'kp-approval' }) }),
-      panelRow({ title: 'Reply style', detail: 'How Kip words its replies',
+        tail: choice(`How much ${called} does without asking`, APPROVALS.map(item => ({ value: item.value, label: item.label })), approval.value, value => saveLevel(value), { disabled: !ready, id: 'kp-approval' }) }),
+      panelRow({ title: 'Reply style', detail: `How ${called} words its replies`,
         tail: choice('Reply style', REPLY_STYLES, rec?.reply_style || 'default', value => save({ reply_style: value }), { disabled: !ready, id: 'kp-reply-style' }) }),
       panelRow({ title: 'Standing instructions', detail: ready ? instructions.text : 'Loading', tail: panelButton('Edit', { disabled: !ready, onClick: () => d.show('instructions') }) }),
       panelRow({ title: 'Daily limit', detail: ready ? runs.text : 'Loading',
@@ -107,7 +136,7 @@ export function createKipSettings(d) {
     const channelList = (channels || []).map(item => ({ value: item.id, label: item.label || item.id }));
     const chosen = rec?.deliver_to_channel || '';
     sections.push(panelSection(kipSection('notify'), [
-      panelRow({ title: 'Tell me when it needs me', detail: 'Phone and desktop alerts from Kip', tail: toggle('Tell me when it needs me', rec?.notifications !== false, next => ({ notifications: next })) }),
+      panelRow({ title: 'Tell me when it needs me', detail: `Phone and desktop alerts from ${called}`, tail: toggle('Tell me when it needs me', rec?.notifications !== false, next => ({ notifications: next })) }),
       ...d.shared.dailyRows(),
       panelRow({ title: 'Reports to', detail: channelList.length ? 'Where its reports and questions reach you' : 'No channel connected. Reports stay in the app',
         tail: choice('Report to', [{ value: '', label: 'In the app only' }, ...channelList, ...(chosen && !channelList.some(item => item.value === chosen) ? [{ value: chosen, label: `${chosen} (not connected)` }] : [])], chosen, value => save({ deliver_to_channel: value || null }), { disabled: !ready, id: 'kp-deliver' }) }),
@@ -117,13 +146,13 @@ export function createKipSettings(d) {
     const accounts = (data.accounts || []).length;
     sections.push(panelSection(kipSection('data'), [
       panelRow({ title: 'Remember things', detail: 'Keep notes between chats', tail: toggle('Remember things', rec?.memory_enabled !== false, next => ({ memory_enabled: next })) }),
-      panelRow({ title: 'Memory', detail: 'What Kip has written down', tail: panelButton('Open', { onClick: () => d.show('memory') }) }),
+      panelRow({ title: 'Memory', detail: `What ${called} has written down`, tail: panelButton('Open', { onClick: () => d.show('memory') }) }),
       panelRow({ title: 'Accounts it can read', detail: accounts ? `${accounts} connected, read only` : 'None connected yet', tail: panelButton(accounts ? 'Manage' : 'Connect', { onClick: settings('connections') }) }),
       panelRow({ title: 'Devices', detail: `${(data.devices || []).length || 1} on this account`, tail: panelButton('See', { onClick: () => d.show('details', { section: 'devices' }) }) }),
       panelRow({ title: 'Recent activity', detail: 'What it did lately', tail: panelButton('See', { onClick: () => d.show('details', { section: 'activity' }) }) }),
-      panelRow({ title: 'Safety', detail: 'The kill switch that stops Kip at once', tail: panelButton('Open', { onClick: settings('safety') }) })]));
+      panelRow({ title: 'Safety', detail: `The kill switch that stops ${called} at once`, tail: panelButton('Open', { onClick: settings('safety') }) })]));
 
-    shell.body.replaceChildren(head, ...sections, problem ? panelNote(problem, { error: true }) : null, loaded ? null : panelNote('Loading the rest of the settings'));
+    shell.body.replaceChildren(...[head, ...sections, problem ? panelNote(problem, { error: true }) : null, loaded ? null : panelNote('Loading the rest of the settings')].filter(Boolean));
   }
 
   // -- Standing instructions ----------------------------------------------------------------------------------------------------
@@ -140,9 +169,9 @@ export function createKipSettings(d) {
       send.disabled = saving || now.over || area.value === text;
     });
     shell.setActions([send]);
-    shell.body.replaceChildren(
-      panelNote(facts.drift === 'same' ? 'What Kip is always told, before every conversation. Changes apply to its next reply.' : 'The instructions file on disk was edited outside Kairos and no longer matches. Resolve that in Bots before editing them here.', { error: facts.drift !== 'same' }),
-      area, count, problem ? panelNote(problem, { error: true }) : null);
+    shell.body.replaceChildren(...[
+      panelNote(facts.drift === 'same' ? `What ${calledKip(d.record())} is always told, before every conversation. Changes apply to its next reply.` : 'The instructions file on disk was edited outside Kairos and no longer matches. Resolve that in Bots before editing them here.', { error: facts.drift !== 'same' }),
+      area, count, problem ? panelNote(problem, { error: true }) : null].filter(Boolean));
   }
 
   // -- Memory ----------------------------------------------------------------------------------------------------------------------
@@ -159,7 +188,7 @@ export function createKipSettings(d) {
 
   const onAppearance = () => d.repaint(true);
   document.addEventListener('kairos:appearance', onAppearance);
-  return { load, draw, instructions, memoryView, rec: () => rec, saving: () => saving, clearProblem() { problem = ''; },
+  return { load, draw, instructions, memoryView, groups, rec: () => rec, saving: () => saving, clearProblem() { problem = ''; groups.reset(); },
     leave() { memory?.destroy?.(); memory = null; },
-    dispose() { disposed = true; memory?.destroy?.(); document.removeEventListener('kairos:appearance', onAppearance); } };
+    dispose() { disposed = true; groups.dispose(); memory?.destroy?.(); document.removeEventListener('kairos:appearance', onAppearance); } };
 }

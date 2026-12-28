@@ -1,5 +1,6 @@
 // Run only through run-electron-test.cjs, against bg_tasks_scripted.py.
 const { app, BrowserWindow } = require('electron');
+require('./electron-exit.cjs');   // an uncaught error fails the run instead of opening an error box
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

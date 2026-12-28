@@ -96,11 +96,12 @@ def model_ready():
 
 def connected_apps(owner):
     from core import google_workspace
+    from core.accounts import same_person
     from services.email_service import email_service
     google = google_workspace.status(owner)
     scopes = google.get("granted_scopes") or []
     gmail = any("gmail." in s or s == "https://mail.google.com/" for s in scopes)
-    gmail = gmail or any(a.get("owner") in (None, owner) and "gmail.com" == a.get("imap_host", "").removeprefix("imap.") for a in email_service.list_accounts())
+    gmail = gmail or any((a.get("owner") is None or same_person(a["owner"], owner)) and "gmail.com" == a.get("imap_host", "").removeprefix("imap.") for a in email_service.list_accounts())
     return {"gmail": gmail, "calendar": bool(google.get("calendar_connected"))}
 
 

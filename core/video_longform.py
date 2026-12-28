@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import io
 import json
 import math
 import secrets
@@ -38,9 +37,7 @@ import shutil
 import time
 from pathlib import Path
 
-from PIL import Image
-
-from core import (design_render_bridge, design_systems, ffmpeg_tools, style_packs, video_audio, video_blender, video_checks, video_narration,
+from core import (design_render_bridge, design_systems, ffmpeg_tools, style_packs, video_audio, video_blender, video_checks, video_drawn, video_narration,
                   video_plan, video_store)
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import STATIC_DIR
@@ -52,7 +49,7 @@ SAMPLES_PER_CHAPTER = 4
 SHEET_SAMPLES = 12
 YOUTUBE_MIN_CHAPTERS, YOUTUBE_MIN_SECONDS = 3, 10   # YouTube's chapter rules (support.google.com/youtube/answer/9884579)
 ENGINE_FILES = ("engine.js", "kit.js", "layout.js", "rig.js", "flatpeople.js", "rolefigures.js", "scene.js", "stage.js", "stage3d.js", "overlay.js", "voxel.js", "voxel3d.js",
-                "film.js", "film3d.js", "filmworlds.js", "world.js", "world3d.js")
+                "film.js", "film3d.js", "filmworlds.js", "world.js", "world3d.js", "bookends.js", "screenshot.js", "screen.js")
 _engine = {}
 
 
@@ -82,8 +79,9 @@ def engine_hash() -> str:
     return _engine["hash"]
 
 
-def _look(look):
-    system = design_systems.get(look)
+def _look(project):
+    from core import video_direction
+    system = video_direction.system(project)
     return hashlib.sha256(json.dumps(system.get("tokens") if system else None, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -102,7 +100,7 @@ def chapter_keys(project, aspect, renderer=None, spans=None, extra=None) -> list
     kind of part use the same key: core/video_shotcache.py keys each shot of a workprint this way."""
     renderer = renderer or video_blender.effective(project)
     beats, spans = project["beats"], spans if spans is not None else spans_of(project)
-    shared = {"engine": engine_hash(), "look": project["look"], "tokens": _look(project["look"]), "aspect": aspect,
+    shared = {"engine": engine_hash(), "look": project["look"], "tokens": _look(project), "aspect": aspect,
               "bpm": project["bpm"], "captions": (project.get("narration") or {}).get("captions", True),
               "palette": project.get("palette"), "cast": project.get("cast"), "style_pack": project.get("style_pack")}
     if video_store.word_captions(project):   # kept out of line-style keys, so their parts keep their names
@@ -392,6 +390,7 @@ async def _run(project, aspect, state):
                 raise ValueError(" ".join(problems))
             if aspect not in project["aspects"]:
                 raise ValueError("aspect: the video no longer has this aspect.")
+        await video_drawn.ready(project, aspect)
         video_render.adopt(state, project)     # its needs and version change together, under the content lock
         spans, keys = spans_of(project), chapter_keys(project, aspect, state.get("renderer"))
         parts.mkdir(parents=True, exist_ok=True)
@@ -513,15 +512,11 @@ async def _join(project, aspect, spans, keys, parts, state):
         text, problems = youtube_chapters(project) if video_store.chaptered(project) else ("", [])
         notes += problems
         picks = samples if len(samples) <= SHEET_SAMPLES else [samples[round(i * (len(samples) - 1) / (SHEET_SAMPLES - 1))] for i in range(SHEET_SAMPLES)]
-        (renders / f"sheet-{slug}.png").write_bytes(ffmpeg_tools.contact_sheet([raw for _, raw in picks], 4))
-        if samples:
-            want = video_render.thumb_frame(project)
-            raw = min(samples, key=lambda s: abs(s[0] - want))[1]
-            with Image.open(io.BytesIO(raw)) as image:
-                image.thumbnail((480, 480))
-                image.save(renders / f"thumb-{slug}.png", "PNG")
+        want = video_render.thumb_frame(project)
+        pictures = video_render.home_pictures([raw for _, raw in picks], min(samples, key=lambda s: abs(s[0] - want))[1] if samples else None)
         temp.replace(out)
         video_store.mark_rendered(video_id, project["version"], out.name)
+        notes += video_render.keep_pictures(renders, slug, pictures)
         if video_store.chaptered(project):
             chapters_file(video_id, out.name).write_text(text + "\n", encoding="utf-8")
         # The delivery checks on the joined file (core/video_delivery.py): problems are errors on the job, not notes.

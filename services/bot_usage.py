@@ -181,8 +181,10 @@ def drain():
 
 
 def totals(items):
+    """`tokens` sums what was reported. `unknown_token_runs` (2.4.0, S3) counts runs missing their input or output
+    figure, as `unknown_cost_runs` does for cost, so a total that is short says so."""
     result = dict(runs=0, duration_s=0, cost_usd=None, unknown_cost_runs=0,
-                  tokens=0, steps=0, tools=0, errors=0)
+                  tokens=0, unknown_token_runs=0, steps=0, tools=0, errors=0)
     known = []
     for row in items:
         result["runs"] += 1
@@ -192,7 +194,10 @@ def totals(items):
             result["unknown_cost_runs"] += 1
         else:
             known.append(cost)
-        result["tokens"] += sum(row.get("tokens", {}).get(k) or 0 for k in ("input", "output"))
+        tokens = row.get("tokens") or {}
+        if any(tokens.get(k) is None for k in ("input", "output")):
+            result["unknown_token_runs"] += 1
+        result["tokens"] += sum(tokens.get(k) or 0 for k in ("input", "output"))
         result["steps"] += row.get("steps", 0)
         result["tools"] += row.get("tools", 0)
         result["errors"] += row.get("tool_errors", 0)

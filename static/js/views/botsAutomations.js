@@ -14,10 +14,21 @@ import { agentAvatar } from '../agentAvatar.js';
 import { loadBotsCss, applyBotsInterface, Segmented, openMenu, withBotColor } from '../botsUi.js';
 import { icon } from '../botsIcons.js';
 import { visibleBots } from '../botsRail.js';
+import { modelLine, mountHold, routineModelRow } from '../botsModelChoice.js';
 import { buildItems, filterItems, showBotFilter, needsYouCount, normalizeRoutine, normalizeRun, whenText, whenMid, relative, firstLine, refusalOf,
-  RECENT_RUNS, RUN_WORDS, toMs } from '../botsAutomationModel.js';
+  RECENT_RUNS, RUN_WORDS, toMs, describeSchedule, checkedAgain } from '../botsAutomationModel.js';
 import { mountWebhookDetails, mountAppEventDetails, runFix } from '../botsAutomationEvents.js';
 import { mountWarnings, currentReading } from '../botsLimitReset.js';
+import { pageHead, faceOf } from '../botsRestPages.js';
+import { createComposerBar } from '../chatComposerBar.js';
+import { attachBarDictate } from '../barDictate.js';
+import { fieldFeatureOn } from '../fieldFeatures.js';
+import { accessPausedCard, pausedWord } from '../fieldRunCards.js';
+
+// A routine that could not reach what it needs when it was turned on waits paused (2.4.0 field reports, host feature
+// routine_access_check; services/routine_access.py). Only the server sets these, so with the feature off they never are.
+const accessPaused = item => item.kind === 'routine' && !!item.raw?.routine?.access_paused && !item.enabled;
+const accessCheck = item => item.raw?.routine?.access_check || null;
 
 const SHEET = '/static/css/bots-automations.css';
 const CAL_CSS = '/static/css/bots-automation-calendar.css';
@@ -42,7 +53,8 @@ const isPhone = () => matchMedia('(max-width: 767px)').matches;
 const send = (path, method, body) => api(path, { method, body: body === undefined ? undefined : JSON.stringify(body), toast: false });
 
 export async function render(container, tabId, options = {}) {
-  await Promise.all([loadBotsCss(SHEET), loadBotsCss(CAL_CSS)]);
+  // Scheduled emails is the switch's third section only while host feature email_batches is on (2.4.0 field reports).
+  const [, emailsOn] = await Promise.all([Promise.all([loadBotsCss(SHEET), loadBotsCss(CAL_CSS)]), fieldFeatureOn('email_batches')]);
   applyBotsInterface();
   container.classList.add('bots-auto-view');
   const control = new AbortController();
@@ -50,7 +62,7 @@ export async function render(container, tabId, options = {}) {
     bots: [], raw: [], items: [], mode: options.mode || stored() || 'list', botId: options.botId || '', selected: options.select || '', version: 0, disposed: false,
     loaded: false, failed: false, composerOpen: false, restore: null, signature: '', details: null, calendar: null, previewCache: new Map(),
   };
-  if (!['list', 'calendar'].includes(state.mode)) state.mode = 'list';
+  if (!['list', 'calendar', ...(emailsOn ? ['emails'] : [])].includes(state.mode)) state.mode = 'list';
   const botName = id => state.bots.find(b => b.id === id)?.name || '';
   const botById = id => state.bots.find(b => b.id === id);
 
@@ -58,7 +70,8 @@ export async function render(container, tabId, options = {}) {
   const title = h('h1', { class: 'bots-auto-title', text: 'Automations' });
   const count = h('span', { class: 'bots-auto-count', 'aria-live': 'polite' });
   const botFilter = h('select', { class: 'bots-auto-filter', 'aria-label': 'Show automations for', hidden: '' });
-  const modeSwitch = Segmented({ label: 'View', value: state.mode, options: [{ value: 'list', label: 'List' }, { value: 'calendar', label: 'Calendar' }], onChange: setMode });
+  const modeSwitch = Segmented({ label: 'View', value: state.mode, options: [{ value: 'list', label: 'List' }, { value: 'calendar', label: 'Calendar' },
+    ...(emailsOn ? [{ value: 'emails', label: 'Scheduled emails' }] : [])], onChange: setMode });
   modeSwitch.classList.add('bots-auto-mode');
   const newButton = h('button', { type: 'button', class: 'bots-btn primary bots-auto-new', 'aria-expanded': 'false' }, [icon('plus', { size: 16 }), 'New automation']);
   const head = h('header', { class: 'bots-auto-head' }, [h('div', { class: 'bots-auto-heading' }, [title, count]), h('div', { class: 'bots-auto-tools' }, [botFilter, modeSwitch, newButton])]);
@@ -68,7 +81,22 @@ export async function render(container, tabId, options = {}) {
   const main = h('div', { class: 'bots-auto-main' });
   const details = h('aside', { class: 'bots-auto-details', 'aria-label': 'Automation details', hidden: '' });
   const body = h('div', { class: 'bots-auto-body', 'data-mode': state.mode }, [main, details]);
-  container.replaceChildren(h('div', { class: 'bots-auto' }, [head, limitHost, composer, banner, body]));
+  // 2.4.0 as drawn (bots_redesign; Designs/Bots spec "Sixth set", Automations): the page head, then List / Calendar on the
+  // left and the "All bots" filter on the right; the list as a bot's Routines with the bot's face on each line.
+  const drawn = document.documentElement?.classList?.contains('bots-v24');
+  let page = null;
+  const filterChip = h('button', { type: 'button', class: 'bv-chip bv-auto-filter rd-press', 'aria-haspopup': 'menu' });
+  if (drawn) {
+    page = pageHead('Automations');
+    newButton.className = 'bv-btn is-gold rd-press bots-auto-new';
+    page.tools.append(newButton);
+    filterChip.addEventListener('click', () => openMenu(filterChip, [{ id: '', name: 'All bots' }, ...state.bots].map(b => ({ label: b.name, checked: state.botId === b.id ? true : undefined,
+      onSelect: () => { state.botId = b.id; state.signature = ''; state.calendar?.refresh(); load(); } })), { className: 'bl-menu bv-menu' }));
+    container.classList.add('bv-rest', 'bv-auto');
+    container.replaceChildren(page.node, h('div', { class: 'bv-rest-col' }, [composer, limitHost, banner, h('div', { class: 'bv-auto-bar' }, [modeSwitch, filterChip]), body]));
+    details.classList.add('bv-auto-side');
+    container.append(details);
+  } else container.replaceChildren(h('div', { class: 'bots-auto' }, [head, limitHost, composer, banner, body]));
 
   // ---- data
   async function load() {
@@ -102,7 +130,8 @@ export async function render(container, tabId, options = {}) {
     drawFilter();
     if (state.mode === 'list') {
       if (next !== state.signature || !main.querySelector('.bots-auto-list, .bots-auto-empty, .bots-auto-message')) drawList(shown);
-    } else if (!state.calendar) drawCalendar();
+    } else if (state.mode === 'emails') drawEmails();
+    else if (!state.calendar) drawCalendar();
     state.signature = next;
     drawDetails();
     state.warnings?.refresh();
@@ -116,6 +145,13 @@ export async function render(container, tabId, options = {}) {
   }
 
   function drawFilter() {
+    if (drawn) {
+      const picked = state.bots.find(b => b.id === state.botId);
+      filterChip.replaceChildren(h('span', { class: 'bv-auto-faces', 'aria-hidden': 'true' }, (picked ? [picked] : state.bots.slice(0, 3)).map(b => faceOf(b, 16))), picked ? picked.name : 'All bots');
+      filterChip.setAttribute('aria-label', `Show automations for ${picked ? picked.name : 'all bots'}`);
+      filterChip.hidden = state.bots.length < 2;
+      return;
+    }
     const show = showBotFilter(state.items.length, state.bots.length) || !!state.botId;
     botFilter.hidden = !show || state.bots.length < 2;
     if (botFilter.hidden) return;
@@ -131,6 +167,7 @@ export async function render(container, tabId, options = {}) {
 
   // ---- list
   function row(item) {
+    if (drawn) return row24(item);
     const bot = botById(item.botId) || { id: item.botId, name: item.botName };
     const selected = state.selected === item.key;
     const sw = h('button', { type: 'button', role: 'switch', class: 'bots-switch', 'aria-checked': item.enabled ? 'true' : 'false', 'aria-label': `${item.name} on` });
@@ -145,16 +182,47 @@ export async function render(container, tabId, options = {}) {
         h('span', { class: 'bots-auto-row-timing', text: item.timing }),
       ]),
     ]);
-    const status = h('span', { class: 'bots-auto-status', 'data-status': item.status }, [h('span', { class: 'bots-auto-dot', 'aria-hidden': 'true' }), item.statusWord]);
-    const node = h('li', { class: 'bots-auto-row', 'data-key': item.key, 'data-kind': item.kind, 'data-status': item.status, 'aria-current': selected ? 'true' : undefined }, [open, status, fix, sw]);
+    const paused = accessPaused(item);
+    const status = h('span', { class: 'bots-auto-status', 'data-status': item.status, 'data-access-paused': paused ? '' : undefined },
+      [h('span', { class: 'bots-auto-dot', 'aria-hidden': 'true' }), paused ? pausedWord(accessCheck(item)) : item.statusWord]);
+    const node = h('li', { class: 'bots-auto-row', 'data-key': item.key, 'data-kind': item.kind, 'data-status': item.status, 'data-access-paused': paused ? '' : undefined,
+      'aria-current': selected ? 'true' : undefined }, [open, status, fix, sw]);
     return withBotColor(node, bot.color);
+  }
+
+  // A drawn line: face, name, "bot · when", the last result's dot and the next time (or Missed, Waiting, Paused), a missed
+  // run's "Bring it back" (run it now) and "Mark seen", the switch. A paused one is dimmed; one that could not reach what it needs
+  // says so in gold (Designs/Field reports, section 4).
+  function row24(item) {
+    const bot = botById(item.botId) || { id: item.botId, name: item.botName };
+    const selected = state.selected === item.key;
+    const r = item.routine;
+    const last = r?.lastRun;
+    const missed = last && ['missed', 'failed'].includes(last.status) && !last.seen;
+    // As drawn: "Every day · 9:00 pm" (a dot for "at", lower-case am and pm).
+    const drawnTime = text => String(text).replace(/ at (\d)/, ' · $1').replace(/\b(AM|PM)\b/g, m => m.toLowerCase());
+    const when = r ? drawnTime(describeSchedule(r.schedule)) : item.kind === 'app' ? `When something happens in ${item.trigger?.app_name || item.trigger?.app || 'an app'}` : 'When another app calls';
+    const noAccess = accessPaused(item);
+    const nextWord = noAccess ? pausedWord(accessCheck(item)) : !item.enabled ? 'Paused' : missed ? `Missed ${new Date(last.scheduledAt || last.startedAt || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '')}`
+      : item.nextAt ? whenMid(item.nextAt).replace(/^./, c => c.toUpperCase()).replace(' at ', ' ') : r ? '' : 'Waiting';
+    const dot = !item.enabled || (!r && !missed) ? '' : missed ? 'is-review' : last && last.status !== 'completed' ? 'is-review' : 'is-working';
+    const sw = h('button', { type: 'button', role: 'switch', class: 'bv-switch rd-press', 'aria-checked': item.enabled ? 'true' : 'false', 'aria-label': `${item.name} on` }, [h('i')]);
+    sw.addEventListener('click', event => { event.stopPropagation(); toggle(item, sw); });
+    const open = h('button', { type: 'button', class: 'bv-rt-open rd-press', 'aria-pressed': selected ? 'true' : 'false', onclick: () => select(item.key) }, [
+      faceOf(bot, 26), h('span', { class: 'bv-row-text' }, [h('span', { class: 'bv-row-title', text: item.name }), h('span', { class: 'bv-row-detail', text: `${bot.name || item.botName} · ${when}` })])]);
+    const fixes = missed ? [
+      h('button', { type: 'button', class: 'bv-btn rd-press', 'data-action': 'bring-back', text: 'Bring it back', onclick: event => { event.stopPropagation(); runNow(item); } }),
+      h('button', { type: 'button', class: 'bv-btn rd-press', 'data-action': 'mark-seen', text: 'Mark seen', onclick: event => { event.stopPropagation(); markSeen(last); } })]
+      : item.status === 'needs_you' && item.trouble?.fix ? [h('button', { type: 'button', class: 'bv-btn rd-press', text: item.trouble.fix.label, onclick: event => { event.stopPropagation(); runFix(item, fixContext()); } })] : [];
+    const right = h('span', { class: 'bv-rt-next' }, [dot ? h('span', { class: `bv-dot ${dot}`, 'aria-hidden': 'true' }) : null, h('span', { text: noAccess ? nextWord : drawnTime(nextWord) })]);
+    return h('li', { class: `bv-rt bots-auto-row${item.enabled ? '' : ' is-paused'}${selected ? ' is-selected' : ''}`, 'data-key': item.key, 'data-kind': item.kind, 'data-status': item.status, 'data-access-paused': noAccess ? '' : undefined }, [open, h('span', { class: 'bv-auto-fixes' }, fixes), right, sw]);
   }
 
   function drawList(shown) {
     if (state.failed) { main.replaceChildren(h('p', { class: 'bots-auto-message', role: 'alert', text: 'Automations could not load. Try opening this page again.' })); return; }
     if (!state.loaded) { main.replaceChildren(h('p', { class: 'bots-auto-message', role: 'status', text: 'Loading…' })); return; }
     const focused = document.activeElement?.closest?.('.bots-auto-row')?.dataset.key;
-    const focusedSwitch = document.activeElement?.matches?.('.bots-switch') && !!focused;
+    const focusedSwitch = document.activeElement?.matches?.('.bots-switch, .bv-switch') && !!focused;
     if (!shown.length) {
       main.replaceChildren(h('div', { class: 'bots-auto-empty' }, [
         h('h2', { text: state.botId ? 'Nothing yet for this bot' : 'No automations yet' }),
@@ -166,15 +234,26 @@ export async function render(container, tabId, options = {}) {
     main.replaceChildren(h('ul', { class: 'bots-auto-list', role: 'list', 'aria-label': 'Automations' }, shown.map(row)));
     if (focused) {
       const target = main.querySelector(`.bots-auto-row[data-key="${CSS.escape(focused)}"]`);
-      (focusedSwitch ? target?.querySelector('.bots-switch') : target?.querySelector('.bots-auto-row-main'))?.focus({ preventScroll: true });
+      (focusedSwitch ? target?.querySelector('.bots-switch, .bv-switch') : target?.querySelector('.bots-auto-row-main, .bv-rt-open'))?.focus({ preventScroll: true });
     }
+  }
+
+  async function allowKey(item) {
+    try { await send(`/api/tasks/${encodeURIComponent(item.id)}/allow-key`, 'POST'); }
+    catch (error) { toast(refusalOf(error).message, 'error'); }
+    state.signature = '';
+    await refreshAll();
   }
 
   async function toggle(item, sw) {
     const next = sw.getAttribute('aria-checked') !== 'true';
     sw.setAttribute('aria-checked', next ? 'true' : 'false');
     try {
-      if (item.kind === 'routine') await send(`/api/bot-routines/${encodeURIComponent(item.id)}`, 'PATCH', { enabled: next, expected_revision: String(item.routine.revision) });
+      if (item.kind === 'routine') {
+        const saved = await send(`/api/bot-routines/${encodeURIComponent(item.id)}`, 'PATCH', { enabled: next, expected_revision: String(item.routine.revision) });
+        // Turned on but it cannot reach what it needs: it stays off (the switch springs back) and its sheet opens on why.
+        if (next && saved?.access_paused) { sw.setAttribute('aria-checked', 'false'); state.selected = item.key; state.signature = ''; }
+      }
       else if (item.kind === 'webhook') await send(`/api/triggers/${encodeURIComponent(item.id)}`, 'PATCH', { enabled: next });
       else await send(`/api/bot-app-triggers/${encodeURIComponent(item.id)}`, 'PATCH', { enabled: next });
     } catch (error) {
@@ -202,7 +281,7 @@ export async function render(container, tabId, options = {}) {
       if (state.details) { state.details.dispose?.(); state.details = null; }
       return;
     }
-    const signature = JSON.stringify([item.key, item.status, item.enabled, item.sentence, item.timing, item.trouble?.reason, item.routine?.revision, item.routine?.runs.map(r => [r.id, r.status, r.seen]), item.trigger?.revision]);
+    const signature = JSON.stringify([item.key, item.status, item.enabled, accessCheck(item)?.checked_at, item.sentence, item.timing, item.trouble?.reason, item.routine?.revision, item.routine?.runs.map(r => [r.id, r.status, r.seen]), item.trigger?.revision]);
     if (state.details?.signature === signature) return;
     const hadFocus = details.contains(document.activeElement) ? document.activeElement.dataset.action : '';
     state.details?.dispose?.();
@@ -218,6 +297,7 @@ export async function render(container, tabId, options = {}) {
     const close = h('button', { type: 'button', class: 'bots-icon-btn bots-auto-details-back', 'aria-label': 'Close details', onclick: () => { state.selected = ''; state.signature = ''; draw(); state.calendar?.selectionChanged(); } }, [icon(isPhone() ? 'arrow-left' : 'x', { size: 18 })]);
     const mark = h('span', { class: 'bots-auto-status', 'data-status': item.status }, [h('span', { class: 'bots-auto-dot', 'aria-hidden': 'true' }), item.statusWord]);
     children.push(h('div', { class: 'bots-auto-details-head' }, [close, agentAvatar(bot, 32), h('div', { class: 'bots-auto-details-title' }, [h('h2', { text: item.name }), h('p', { text: bot.name })]), mark]));
+    if (accessPaused(item)) children.push(accessPausedCard(accessCheck(item), { onFix: problem => problem.fix_kind === 'key' ? allowKey(item) : import('./settings.js').then(m => m.openSettingsWindow('connections')) }));
     if (item.trouble) {
       children.push(h('div', { class: 'bots-auto-trouble', role: 'status' }, [
         h('span', { text: item.trouble.reason }),
@@ -232,6 +312,16 @@ export async function render(container, tabId, options = {}) {
     if (item.kind === 'app') disposers.push(mountAppEventDetails(slot, item, { refresh: refreshAll, signal: control.signal }));
     const prompt = item.routine?.prompt || item.trigger?.prompt_template || item.trigger?.instructions || '';
     if (prompt) children.push(h('section', { class: 'bots-auto-block' }, [h('h3', { class: 'bots-caps', text: 'Instructions' }), h('p', { class: 'bots-auto-instructions', text: prompt })]));
+    if (item.routine?.modelHold) {   // a run waits for one of the bot's models
+      const waiting = h('div', { class: 'bmc-hold-slot' }), card = mountHold(waiting, { onChanged: refreshAll });
+      card.update(item.routine.modelHold); disposers.push(card); children.push(waiting);
+    }
+    if (item.routine?.models) children.push(routineModelRow({ models: item.routine.models, model: item.routine.model, botName: bot.name, onPick: async key => {
+      try { await send(`/api/bot-routines/${encodeURIComponent(item.id)}`, 'PATCH', { model: key, expected_revision: String(item.routine.revision) }); }
+      catch (error) { toast(refusalOf(error).message, 'error'); refreshAll(); return false; }
+      refreshAll();
+      return true;
+    } }));
     if (item.routine) {
       const next = h('ul', { class: 'bots-auto-next', 'aria-label': 'Next times' });
       children.push(h('section', { class: 'bots-auto-block' }, [h('h3', { class: 'bots-caps', text: 'Next times' }), next]));
@@ -270,6 +360,7 @@ export async function render(container, tabId, options = {}) {
         onclick: () => openThread(item.botId, run.threadId) }, [
         h('span', { class: 'bots-auto-run-word', text: RUN_WORDS[run.status] || run.status }),
         h('span', { class: 'bots-auto-run-when', text: relative(run.startedAt ?? run.scheduledAt) }),
+        modelLine(run.modelPick),
         run.summary || run.error ? h('span', { class: 'bots-auto-run-summary', text: firstLine(run.error || run.summary, 140) }) : null,
       ]);
       const actions = [];
@@ -285,6 +376,7 @@ export async function render(container, tabId, options = {}) {
     const out = [];
     out.push(h('button', { type: 'button', class: 'bots-btn primary', 'data-action': 'run', onclick: () => runNow(item) }, [icon('zap', { size: 16 }), 'Run now']));
     out.push(h('button', { type: 'button', class: 'bots-btn', 'data-action': 'pause', text: item.enabled ? 'Pause' : 'Resume', onclick: () => setEnabled(item, !item.enabled) }));
+    if (accessPaused(item)) out.push(h('button', { type: 'button', class: 'bots-btn', 'data-action': 'check-again', text: 'Check again', onclick: () => checkAgain(item) }));
     out.push(h('button', { type: 'button', class: 'bots-btn', 'data-action': 'edit', onclick: () => edit(item) }, [icon('pencil', { size: 16 }), 'Edit']));
     out.push(h('button', { type: 'button', class: 'bots-btn danger', 'data-action': 'delete', onclick: () => remove(item) }, [icon('trash-2', { size: 16 }), 'Delete']));
     return out;
@@ -292,6 +384,15 @@ export async function render(container, tabId, options = {}) {
 
   // ---- actions
   async function refreshAll() { await load(); state.calendar?.refresh(); }
+
+  async function checkAgain(item) {
+    try {
+      const result = await send(`/api/tasks/${encodeURIComponent(item.id)}/access-check`, 'POST');
+      toast(...checkedAgain(item.name, result));
+    } catch (error) { toast(refusalOf(error).message, 'error'); }
+    state.signature = '';
+    await refreshAll();
+  }
 
   function fixContext() { return { openThread, go, edit, refresh: refreshAll }; }
 
@@ -379,9 +480,9 @@ export async function render(container, tabId, options = {}) {
     state.composerOpen = open ?? !state.composerOpen;
     newButton.setAttribute('aria-expanded', state.composerOpen ? 'true' : 'false');
     composer.hidden = !state.composerOpen;
-    if (!state.composerOpen) return;
+    if (!state.composerOpen) { state.stopDictate?.(); return; }   // its Stop button is folded away with it
     if (!composer.childElementCount) buildComposer();
-    composer.querySelector('textarea')?.focus();
+    (composer.querySelector('#bv-auto-say') || composer.querySelector('textarea'))?.focus();
   }
   newButton.addEventListener('click', () => toggleComposer());
 
@@ -414,6 +515,21 @@ export async function render(container, tabId, options = {}) {
       { label: 'When something happens in an app', iconName: 'plug', onSelect: () => newManual('app') },
       { label: 'When another app calls', iconName: 'zap', onSelect: () => newManual('webhook') },
     ]));
+    if (drawn) {
+      const bar = createComposerBar({ placeholder: 'Say what should happen, like "Every weekday at 9, summarize my inbox".', label: 'Say what should happen' });
+      bar.input.id = 'bv-auto-say';
+      bar.input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); text.value = bar.input.value; say(); } });
+      bar.send.addEventListener('click', () => { text.value = bar.input.value; say(); });
+      const whoChip = h('button', { type: 'button', class: 'bv-chip bv-auto-who rd-press', 'aria-haspopup': 'menu' });
+      const paintWho = () => { const b = state.bots.find(x => x.id === who.value); whoChip.replaceChildren(...(b ? [faceOf(b, 16), b.name] : ['Pick a bot'])); whoChip.setAttribute('aria-label', `Which bot: ${b?.name || 'none'}`); };
+      whoChip.addEventListener('click', () => openMenu(whoChip, state.bots.map(b => ({ label: b.name, checked: who.value === b.id ? true : undefined, onSelect: () => { who.value = b.id; paintWho(); } })), { className: 'bl-menu bv-menu' }));
+      paintWho();
+      bar.plusWrap.replaceChildren(whoChip);
+      state.stopDictate = attachBarDictate(bar.mic, bar.input);
+      manual.className = 'bv-quiet-link rd-press bots-auto-manual';
+      composer.replaceChildren(h('div', { class: 'bv-make-barhost' }, [bar.bar]), h('div', { class: 'bv-auto-manual' }, [manual]), problem);
+      return;
+    }
     composer.replaceChildren(text, h('div', { class: 'bots-auto-composer-row' }, [who, manual, sendButton]), problem);
   }
 
@@ -430,7 +546,9 @@ export async function render(container, tabId, options = {}) {
   // ---- calendar
   function setMode(value) {
     state.mode = value; store(value); state.signature = '';
-    if (value === 'list') { state.calendar?.dispose(); state.calendar = null; main.replaceChildren(); }
+    if (value !== 'calendar') { state.calendar?.dispose(); state.calendar = null; }
+    if (value !== 'emails') { state.emails?.dispose?.(); state.emails = null; }
+    if (value !== 'calendar') main.replaceChildren();
     draw();
   }
 
@@ -484,6 +602,19 @@ export async function render(container, tabId, options = {}) {
     await refreshAll();
   }
 
+  // Bots > Automations > Scheduled emails (botsScheduledEmails.js; Designs/Field reports/spec.md, section 5).
+  async function drawEmails() {
+    if (state.emails) return;
+    const host = h('div', { class: 'bots-auto-emails' });
+    state.emails = { dispose() {} };
+    main.replaceChildren(host);
+    const { mountScheduledEmails } = await import('../botsScheduledEmails.js');
+    if (state.disposed || state.mode !== 'emails' || !host.isConnected) return;
+    const mounted = await mountScheduledEmails(host, { bots: () => state.bots });
+    if (state.disposed || state.mode !== 'emails' || !host.isConnected) { mounted.dispose(); return; }
+    state.emails = mounted;
+  }
+
   async function drawCalendar() {
     const { mountCalendar } = await import('../botsAutomationCalendar.js');
     if (state.disposed || state.mode !== 'calendar' || state.calendar) return;
@@ -516,10 +647,10 @@ export async function render(container, tabId, options = {}) {
 
   return () => {
     state.disposed = true; ++state.version; clearInterval(timer); clearTimeout(state.restoreTimer);
-    control.abort();
+    state.stopDictate?.(); control.abort();
     document.removeEventListener('kairos:bots-automation-changed', onChanged);
     document.removeEventListener('jarvis:agents-changed', onChanged);
-    state.calendar?.dispose(); state.details?.dispose?.(); warnings?.dispose?.();
+    state.calendar?.dispose(); state.emails?.dispose?.(); state.details?.dispose?.(); warnings?.dispose?.(); page?.dispose();
   };
 }
 

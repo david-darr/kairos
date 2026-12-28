@@ -36,9 +36,11 @@ for (const rule of ['!.git', '!.git/**', '!.venv', '!.venv/**']) assert.ok(filte
 console.log('static: pins agree (' + version + '), step wired into customInstall, filters exclude .git and .venv links');
 
 // 2. Compile and run the decision macro.
-const cache = path.join(process.env.LOCALAPPDATA || '', 'electron-builder', 'Cache', 'nsis');
-const nsisDir = fs.existsSync(cache) ? fs.readdirSync(cache).filter((d) => /^nsis-\d/.test(d)).map((d) => path.join(cache, d))
-  .find((d) => fs.existsSync(path.join(d, 'Bin', 'makensis.exe'))) : null;
+// Where electron-builder keeps NSIS: Cache/nsis/nsis-<version> before 26.15, Cache/nsis-<version>/nsis-<version>-<id> since.
+const cache = path.join(process.env.LOCALAPPDATA || '', 'electron-builder', 'Cache');
+const versions = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((d) => /^nsis-\d/.test(d)).map((d) => path.join(dir, d)) : [];
+const nsisDir = [...versions(path.join(cache, 'nsis')), ...versions(cache).flatMap((d) => [d, ...versions(d)])]
+  .find((d) => fs.existsSync(path.join(d, 'Bin', 'makensis.exe')));
 if (!nsisDir) {
   console.log('SKIP: electron-builder has not downloaded NSIS on this machine (build the installer once).');
   process.exit(0);

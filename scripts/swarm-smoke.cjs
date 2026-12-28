@@ -1,6 +1,6 @@
-// node scripts/swarm-smoke.cjs — isolated renderer, synthetic API, no live backend.
-if (!process.versions.electron) {
+// node scripts/run-electron-test.cjs swarm-smoke — isolated renderer, synthetic API, no live backend.
 const { scriptSrc } = require('./app-page-policy.cjs');
+if (!process.versions.electron) {
   const { spawnSync } = require('node:child_process');
   const result = spawnSync(require('../electron/node_modules/electron'), [__filename],
     { stdio: 'inherit', windowsHide: true, timeout: 120000 });
@@ -26,6 +26,7 @@ const availability = { available: true, execution_available: false, blockers: []
 const CONNECTIONS = [
   { id: 'claude-1', name: 'Claude Code', base_url: '', model: '', has_api_key: false, kind: 'claude_cli', num_ctx: null },
   { id: 'codex-1', name: 'Codex', base_url: '', model: '', has_api_key: false, kind: 'codex_cli', num_ctx: null },
+  { id: 'agy-1', name: 'My Antigravity', base_url: '', model: '', has_api_key: false, kind: 'antigravity_cli', num_ctx: null },
 ];
 const CATALOG = {
   claude_cli: [{ id: 'claude-opus-5', display_name: 'Opus 5', supported_efforts: [{ effort: 'low' }, { effort: 'high' }] }],
@@ -117,7 +118,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/agents') return json(AGENTS);
     if (url.pathname === '/api/agents/inbox') return json({ items: [], reviews: [], count: 0 });
     if (url.pathname === '/api/system/status') return json({ vault_ok: true, scheduler_running: true, enabled_task_count: 0, discord_connected_bots: [], model_endpoint_count: 0 });
-    if (url.pathname === '/api/models') return json(CONNECTIONS);
+    if (url.pathname === '/api/models' || url.pathname === '/api/models/choices') return json(CONNECTIONS);
     if (url.pathname === '/api/models/catalog') return json(CATALOG);
     if (url.pathname === '/api/models/usage') return json({});
     if (url.pathname === '/api/projects') return json([{ id: 'project-1', name: 'Launch memory' }]);
@@ -205,7 +206,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST') {
       if (['start', 'resume'].includes(action) && !body.spend_confirmed) return json({ detail: 'Confirm provider spending' }, 409);
       company.system.state = { start: 'active', resume: 'active', pause: 'paused', stop: 'stopped', archive: 'archived', restore: 'stopped' }[action];
-      company.system.reason = JSON.stringify(['manual_' + action]); company.system.revision++;
+      // The reasons the server keeps (core/swarm/store.py): a pause or a stop has one, a start or resume clears it.
+      if (['pause', 'stop'].includes(action)) company.system.reason = JSON.stringify(['manual_' + action, 'company_pause']);
+      if (['start', 'resume'].includes(action)) company.system.reason = null;
+      company.system.revision++;
       emit(company, 'system.' + action); return json({ status: company.system.state });
     }
     if (company.pages[action === 'activity' ? 'events' : action]) return json(company.pages[action === 'activity' ? 'events' : action]);
@@ -255,6 +259,13 @@ app.whenReady().then(async () => {
     button.focus(); button.click();
   }`);
   const capture = async name => { await wait(150); fs.writeFileSync(path.join(output, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
+  // The full app in Night (its default) and in Parchment.
+  const looks = async name => {
+    for (const [look, mode] of [['parchment', 'default'], ['night', 'night']]) {
+      await js(`import('/static/js/appearance.js').then(m => { m.updateAppearance({ mode: '${mode}' }); return true; })`); await wait(350);
+      await capture(`${name}-${look}`);
+    }
+  };
   const fits = async () => assert.ok(await js('document.documentElement.scrollWidth <= innerWidth + 1'), 'No horizontal page overflow');
   try {
     await win.loadURL(base);
@@ -292,6 +303,12 @@ app.whenReady().then(async () => {
       m.value='claude-opus-5'; m.dispatchEvent(new Event('change'));
       const e=[...document.querySelectorAll('[aria-label="Reasoning effort"]')][0];
       e.value='high'; }`);
+    // Antigravity can draft a team; as a teammate it is named as what it is.
+    assert.ok(await js("[...document.querySelector('[aria-label=\"Connection to draft with\"]').options].some(o=>o.textContent==='My Antigravity · Antigravity')"), 'Antigravity can draft');
+    await js(`{ const pick=[...document.querySelectorAll('[aria-label="Model connection"]')][1];
+      pick.value='agy-1'; pick.dispatchEvent(new Event('change')); pick.scrollIntoView({ block: 'center' }); }`);
+    assert.ok(await js("[...document.querySelectorAll('[aria-label=\"Model connection\"]')][1].selectedOptions[0].textContent.includes('Antigravity')"));
+    await capture('desktop-antigravity');
     await js(`{ const codex=[...document.querySelectorAll('[aria-label="Model connection"]')][1];
       codex.value='codex-1'; codex.dispatchEvent(new Event('change')); }`);
     assert.ok(await js("[...document.querySelectorAll('[aria-label=\"Model\"]')][1].textContent.includes('Sol')"), 'Codex catalog offers Sol');
@@ -344,6 +361,12 @@ app.whenReady().then(async () => {
     emit(company, 'system.updated'); await wait(300);
     await until("!!document.querySelector('.swarm-blockers li')");
     assert.ok(await js("document.querySelector('.swarm-blockers li').textContent.includes('executable not found')"), 'A Codex installation problem is named before Start');
+    // Antigravity has no worker in a company yet; the server says so in these words before Start (core/swarm/adapters).
+    company.availability = { execution_available: false, code: 'setup_blocked', blockers: [
+      'Backend (My Antigravity): Antigravity cannot work in a company yet. Choose another connection for this teammate.'] };
+    emit(company, 'system.updated'); await wait(300);
+    await until("document.querySelector('.swarm-blockers li')?.textContent.includes('Antigravity cannot work in a company yet')");
+    await fits(); await capture('desktop-antigravity-blocked');
     company.availability = { execution_available: true, code: 'ready', blockers: [],
       detail: 'Workers have no shell, file or vault access. They can plan, research, review and write.' };
     emit(company, 'system.updated'); await wait(300);
@@ -453,6 +476,7 @@ app.whenReady().then(async () => {
     await until("document.querySelectorAll('a[download]').length===2");
     assert.ok(await js("[...document.querySelectorAll('a[download]')].every(a=>a.pathname.startsWith('/api/swarm/systems/'))"));
     await click('Pause'); await until("document.querySelector('.swarm-state')?.textContent==='paused'");
+    assert.equal(await js("document.querySelector('.swarm-pause-reason').textContent"), 'Pause reason: You paused it', 'the reason is in plain words');
     await capture('desktop-paused');
     const resumes = writes.filter(w => w.path.endsWith('/resume')).length;
     await click('Resume'); await until("!!document.querySelector('dialog[open]')");
@@ -512,19 +536,18 @@ app.whenReady().then(async () => {
     unavailable = false;
     win.setContentSize(1440, 900);
     await win.loadURL(base + '/full-app');
-    // Teams live in the Agents tab (agents phase 5): Swarm has no tab of its own.
-    await until("!!document.querySelector('[data-tab=agents]')");
-    // Desktop redesign: Agents is one pin in the sidebar and one row in All tabs.
-    assert.deepEqual(await js("[document.querySelectorAll('#sidebar [data-tab=agents]').length, document.querySelectorAll('#rd-all-tabs [data-tab=agents]').length, document.querySelectorAll('[data-tab=agents]').length]"), [1, 1, 2], 'Built-in tab wins custom name collision: one Agents pin and one All tabs row');
+    // The Agents tab is retired (Bots took its place): companies open at their own address, /teams, and an old team link.
+    await until("!!document.querySelector('#sidebar [data-tab=home], #sidebar [data-tab=botsHome]')");
+    assert.equal(await js("document.querySelectorAll('#sidebar [data-tab=agents]').length"), 0, 'No Agents pin in the sidebar');
     assert.equal(await js("document.querySelectorAll('[data-tab=swarm]').length"), 0, 'No separate Swarm tab');
-    await js("document.querySelector('[data-tab=agents]').click()");
-    await until("!!document.querySelector('.team-tile')");
-    await fits(); await capture('full-app-agents-teams');
-    await js("document.querySelector('.team-tile').click()");
+    await js("import('/static/js/app.js').then(m=>m.switchTab('swarm'))");
+    await until("!!document.querySelector('.swarm-system-card')");
+    assert.equal(await js('location.pathname'), '/teams', 'Companies have an address of their own');
+    await fits(); await capture('full-app-companies');
+    await js("document.querySelector('.swarm-system-card').click()");
     await until("document.querySelector('.swarm-header h1')?.textContent==='Updated studio'");
-    assert.ok(await js("[...document.querySelectorAll('.swarm-header button')].some(b => b.textContent === '← All agents')"), 'A team page leads back to Agents');
-    await fits(); await capture('full-app-desktop');
-    await click('Info');
+    assert.ok(await js("[...document.querySelectorAll('.swarm-header button')].some(b => b.textContent === 'All systems')"), 'A company page leads back to the list');
+    await fits(); await looks('full-app-desktop');
     await until("document.querySelector('.swarm-header > .swarm-actions')?.getClientRects().length > 0");
     await click('Map'); await until("document.querySelectorAll('.swarm-node').length===5");
     await fits(); await capture('full-app-map');
@@ -532,14 +555,13 @@ app.whenReady().then(async () => {
     await fits(); await capture('full-app-board');
     await click('Chat'); await until("!!document.querySelector('.swarm-composer')");
     win.setContentSize(390, 844); await wait(150);
-    await fits(); await capture('full-app-mobile');
+    await fits(); await looks('full-app-mobile');
     await js("import('/static/js/app.js').then(m=>m.switchTab('home'))");
     await wait(150); assert.equal(streams.size, 0, 'App navigation cleans up Swarm');
-    await js("import('/static/js/app.js').then(m=>m.switchTab('agents'))");
-    await until("!!document.querySelector('.team-tile')");
-    await js("document.querySelector('.team-tile').click()");
+    await js("import('/static/js/app.js').then(m=>m.switchTab('swarm'))");
+    await until("!!document.querySelector('.swarm-system-card')");
+    await js("document.querySelector('.swarm-system-card').click()");
     await until("document.querySelector('.swarm-header h1')?.textContent==='Updated studio'");
-    await click('Info');
     await until("document.querySelector('.swarm-header > .swarm-actions')?.getClientRects().length > 0");
     await click('Archive'); await until("!!document.querySelector('dialog[open]')");
     await js("document.querySelector('dialog .btn.danger').click()");
@@ -556,7 +578,11 @@ app.whenReady().then(async () => {
     assert.equal(await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Delete permanently').disabled"), true, 'Partial company name cannot delete');
     await js("{ const input=document.querySelector('[aria-label=\"Type company name\"]'); input.value='Updated studio'; input.dispatchEvent(new Event('input')); }");
     assert.equal(await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Delete permanently').disabled"), false, 'Exact company name enables delete');
-    await fits(); await capture('mobile-delete');
+    const head = await js("(()=>{const h=document.querySelector('.swarm-dialog-header'),r=n=>{const b=n.getBoundingClientRect();return {l:b.left,r:b.right,t:b.top,b:b.bottom};};return {title:r(h.querySelector('h2')),close:r(h.querySelector('.btn')),text:r(document.querySelector('.swarm-dialog-body p')),all:r(h)};})()");
+    assert.ok(head.close.l >= head.title.r && head.close.t < head.title.b, 'Close stands beside the title, not under it: ' + JSON.stringify(head));
+    assert.ok(Math.abs(head.title.l - head.text.l) <= 1 && head.close.r <= head.all.r, 'the title starts where the text under it does');
+    await fits(); await looks('mobile-delete');
+    win.setContentSize(1440, 900); await wait(150); await looks('desktop-delete'); win.setContentSize(390, 844); await wait(150);
     await click('Delete permanently');
     await until("document.body.textContent.includes('Your first team starts here')");
     assert.equal(systems.length, 0);
@@ -576,7 +602,7 @@ app.whenReady().then(async () => {
     await until("document.querySelector('.swarm-header h1')?.textContent==='Scout team'");
     assert.equal(writes.findLast(w => w.method === 'POST' && w.path === '/api/swarm/systems').body.lead.agent_id, 'agent-1');
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['teams in the Agents tab', 'seat an agent on a team', 'empty/setup/edit', 'existing shared allocation edit and warning', 'queued message and literal HTML', 'draft retained', 'SSE reconnect/dedup/unmount', 'usage unavailable', 'handoff links', 'spend confirmation for start/resume', 'pause/stop/archive/restore', 'typed permanent deletion', 'desktop/mobile overflow', 'Escape/focus', 'reduced motion', 'late responses', 'failure state', 'swimlane graph layering/edges/lanes', 'graph keyboard travel and detail', 'board columns from real states', 'card movement on a real event', 'reduced-motion highlight without travel', 'per-teammate connection/model/effort pickers', 'named capability blockers', 'live agent states', 'readable activity', 'accepted results', 'reconcile requires evidence'], writes }, null, 2));
+    fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['companies at /teams in the full app', 'seat an agent on a team', 'empty/setup/edit', 'existing shared allocation edit and warning', 'queued message and literal HTML', 'draft retained', 'SSE reconnect/dedup/unmount', 'usage unavailable', 'handoff links', 'spend confirmation for start/resume', 'pause/stop/archive/restore', 'typed permanent deletion', 'desktop/mobile overflow', 'Escape/focus', 'reduced motion', 'late responses', 'failure state', 'swimlane graph layering/edges/lanes', 'graph keyboard travel and detail', 'board columns from real states', 'card movement on a real event', 'reduced-motion highlight without travel', 'per-teammate connection/model/effort pickers', 'named capability blockers', 'live agent states', 'readable activity', 'accepted results', 'reconcile requires evidence'], writes }, null, 2));
     console.log('PASS: Swarm UI, spend confirmation, deletion, lifecycle, handoffs, SSE, graph, board, focus, reduced motion and error handling.');
     console.log('Screenshots: ' + output);
   } catch (error) {

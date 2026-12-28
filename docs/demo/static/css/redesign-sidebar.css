@@ -38,7 +38,7 @@
 /* -- The app switcher menu: glass, grows from the logo ---------------------------------------------- */
 .rd-modepop {
   position: fixed; z-index: 10200; width: 330px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 8px;
-  border-radius: 24px; border: 1px solid var(--rd-line);
+  border-radius: var(--k-r); border: 1px solid var(--rd-line);
   background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
   box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
   opacity: 0; transform: scale(.94) translateY(-6px); pointer-events: none;
@@ -47,13 +47,13 @@
 .rd-modepop.is-on { opacity: 1; transform: none; pointer-events: auto; }
 .rd-mrow {
   position: relative; overflow: hidden; display: flex; align-items: center; gap: 13px; width: 100%; box-sizing: border-box; padding: 12px;
-  border: 0; border-radius: 17px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; --rd-press: .98;
+  border: 0; border-radius: var(--k-r); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; --rd-press: .98;
 }
 .rd-mrow + .rd-mrow { margin-top: 2px; }
 .rd-mrow:hover { background: var(--rd-wash); }
 .rd-mrow.is-current { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
 .rd-mrow:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-.rd-mrow-mk { width: 50px; height: 50px; border-radius: 16px; }
+.rd-mrow-mk { width: 50px; height: 50px; border-radius: var(--k-r); }
 .rd-mrow-txt { display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 1; }
 .rd-mrow-txt b { font-weight: 600; letter-spacing: .24em; font-size: 14px; }
 .rd-mrow-txt small { margin-top: 2px; font-size: 13px; color: var(--rd-ink-dim); }
@@ -103,6 +103,20 @@
      reach 4.5:1), so the ink tokens follow them here instead of the page's. */
   .kairos-redesign #sidebar { --rd-ink: var(--text); --rd-ink-dim: var(--text-dim); --rd-ink-faint: var(--text-faint); --rd-focus: var(--accent);
     --rd-wash: color-mix(in srgb, var(--rd-ink) 5%, transparent); --rd-raised: light-dark(var(--rd-surface-solid), color-mix(in srgb, var(--rd-ink) 11%, transparent)); }
+  /* The sidebar is the 2.3 line's, unchanged (David, 2026-12-16: "keep the one from 2.3.0, its perfect and will never
+     change"). 2.4.0 turned every corner role into the one 12 px corner (kairos-theme.css --k-r, redesign.css); inside the
+     panel the roles keep the values 2.3 shipped with, so the panel, its rows and its capsule keep their 2.3 corners. */
+  .kairos-redesign #sidebar { --k-r-control: 10px; --k-r-card: 16px; --k-r-group: 18px; --k-r-panel: 22px;
+    --rd-r-card: 16px; --rd-r-group: 18px; --rd-r-panel: 22px; --rd-radius-card: 16px; --rd-radius-pill: 10px; }
+  /* ...and the parts inside it that other stylesheets now draw with the 12 px corner keep the corners 2.3 gave them: the
+     account menu and its rows, Kip's face, and Browse's rows while Browse sits in the panel. */
+  .kairos-redesign #sidebar #sidebar-footer .overflow-menu { border-radius: 16px; }
+  .kairos-redesign #sidebar #sidebar-footer .overflow-menu-item { border-radius: 8px; }
+  .kairos-redesign #sidebar .rd-kip-face .agent-avatar { border-radius: 14px; }
+  .kairos-redesign #sidebar .rd-jump { border-radius: 10px; }
+  .kairos-redesign #sidebar .browse-address-row { border-radius: 11px; }
+  .kairos-redesign #sidebar .browse-rail-tab { border-radius: 9px; }
+  .kairos-redesign.sidebar-collapsed #sidebar .browse-side.is-docked .browse-rail :is(.browse-icon-btn, .browse-rail-tab) { border-radius: 13px; }
   /* The page's own background, the halftone scene included, runs behind the whole window: the strip of gutter around the
      panel and the window's top edge show it too (redesign.css puts the scene in #content; here it covers the window).
      The panel (z-index 10) sits above it. The window's own buttons sit on it, clear (appearance.js syncTitleBar). */
@@ -288,12 +302,12 @@
   .rd-all-tabs-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
   .rd-all-tabs .nav-item.rd-atile {
     position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; height: auto; min-height: 0; padding: 8px 2px; box-sizing: border-box;
-    border: 0; border-radius: 16px; background: transparent; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); text-align: center; cursor: pointer; --rd-press: .92;
+    border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); text-align: center; cursor: pointer; --rd-press: .92;
   }
   .rd-all-tabs .nav-item.rd-atile:hover { background: var(--rd-wash); color: var(--rd-ink); }
   .rd-all-tabs .nav-item.rd-atile > span:not(.nav-badge) { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rd-atile-ico {
-    display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px; background: var(--rd-raised); border: 1px solid var(--rd-line); color: var(--rd-ink);
+    display: grid; place-items: center; width: 46px; height: 46px; border-radius: var(--k-r); background: var(--rd-raised); border: 1px solid var(--rd-line); color: var(--rd-ink);
     position: relative;
   }
   .rd-atile-ico > svg { width: 19px; height: 19px; flex: none; }
@@ -307,8 +321,9 @@
   .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item.rd-atile > span { width: auto; opacity: 1; }
 
   /* -- Chat history popout: opens beside the sidebar over any tab; the open tab narrows beside it ----- */
+  /* Over every page and its side card (1495), under a dialog's scrim (1500, style.css): a question about a chat covers this list. */
   .rd-history {
-    position: fixed; z-index: 2550; top: var(--rd-side-gap); bottom: var(--rd-side-gap);
+    position: fixed; z-index: 1498; top: var(--rd-side-gap); bottom: var(--rd-side-gap);
     left: calc(var(--rd-side-gap) + var(--rd-side-w) + 8px); box-sizing: border-box; width: 350px; max-width: calc(100vw - var(--rd-side-w) - 40px);
     display: flex; flex-direction: column; gap: 10px; padding: 16px 14px 12px;
     border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);
@@ -326,7 +341,7 @@
   .rd-bots-popout-body > .bots-rail { padding-top: 0; }
   .rd-history-head { display: flex; align-items: center; gap: 6px; }
   .rd-history-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 600 26px/1.1 var(--rd-font-title); }
-  .rd-history-keep { height: 28px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: 14px; background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
+  .rd-history-keep { height: 28px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
   .rd-history-keep[aria-pressed="true"] { background: var(--rd-gold-fill); color: var(--rd-on-gold); border-color: transparent; }
   .rd-history-icon {
     display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--rd-line); border-radius: 50%;
@@ -347,7 +362,7 @@
   .rd-history-switch:has(.rd-history-tab:last-child[aria-selected="true"])::before { transform: translateX(100%); }
   .rd-history-tab { min-width: 84px; height: 30px; padding: 0 14px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 500 13px var(--rd-font-ui); cursor: pointer; transition: color var(--rd-dur-fade) var(--rd-ease); }
   .rd-history-tab[aria-selected="true"] { background: transparent; color: var(--rd-ink); }
-  .rd-history-search { height: 40px; padding: 0 14px; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-glass-tint); color: var(--rd-ink); font: 14px var(--rd-font-ui); }
+  .rd-history-search { height: 40px; padding: 0 14px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-glass-tint); color: var(--rd-ink); font: 14px var(--rd-font-ui); }
   .rd-history-filters { display: flex; gap: 6px; flex-wrap: wrap; }
   .rd-history-filters[hidden] { display: none; }
   .rd-history-filters button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); cursor: pointer; }
@@ -359,7 +374,7 @@
   .rd-history-row { position: relative; display: flex; align-items: stretch; }
   .rd-history .rd-history-open, .rd-history-project {
     flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px; box-sizing: border-box;
-    border: 0; border-radius: 12px; background: transparent; color: var(--rd-ink); text-align: left; font: inherit; cursor: pointer; --rd-press: .985;
+    border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink); text-align: left; font: inherit; cursor: pointer; --rd-press: .985;
   }
   .rd-history .rd-history-open:hover, .rd-history-project:hover { background: var(--rd-wash); }
   .rd-history-dot { flex: none; position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--rd-ink-faint); opacity: .45; }
@@ -376,12 +391,12 @@
   .rd-history-detail { font-size: 12.5px; color: var(--rd-ink-dim); }
   .rd-history-age { flex: none; align-self: flex-start; margin-top: 3px; font-size: 12px; color: var(--rd-ink-faint); }
   /* The row's actions take their own space beside it, so nothing ever sits on its text. */
-  .rd-history-more { flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--rd-ink); opacity: 0; cursor: pointer; }
+  .rd-history-more { flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink); opacity: 0; cursor: pointer; }
   .rd-history-row:is(:hover, :focus-within) .rd-history-more { opacity: 1; }
   .rd-history-more:hover { background: var(--rd-wash); }
-  .rd-history-letter { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--rd-gold) 14%, transparent); color: var(--accent); font: italic 600 17px var(--rd-font-title); }
+  .rd-history-letter { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-gold) 14%, transparent); color: var(--accent); font: italic 600 17px var(--rd-font-title); }
   .rd-history-project-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .rd-history-back { border: 0; background: none; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; padding: 4px 2px; border-radius: 8px; }
+  .rd-history-back { border: 0; background: none; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; padding: 4px 2px; border-radius: var(--k-r); }
   .rd-history :is(.rd-history-files, .rd-history-new-project) { border-radius: var(--rd-radius-pill); }
   .rd-history-new-project { align-self: flex-start; }
   .rd-history-empty { margin: 16px 6px; color: var(--rd-ink-dim); font-size: 13px; }
@@ -475,4 +490,117 @@
   .rd-modepop.is-on .rd-mrow, .rd-all-tabs.is-on .rd-atile, .rd-history-body.is-arriving :is(.rd-history-open, .rd-history-project) { animation: none; }
   .kairos-redesign #content { transition: none; }
   .rd-history-switch::before { transition: none; }
+}
+
+/* -- The Chats list (Chats spec item 8, 2026-12-16), desktop: a 330 px card beside the sidebar. It is a card of the same
+   family as the sidebar (David, 2026-12-16: "the 2.3 colours"): the frame above (.rd-history) gives it the sidebar's glass
+   tint, blur, hairline and shadow, and everything on it uses the sidebar's surfaces: the wash under the pointer, the raised
+   fill on what is chosen, gold for what needs you. One row at the top (David, same day: no "Chats" title): the Chats /
+   Projects switch at the left, then Keep open, New chat and Close at the right. Under it Search chats, the filters with
+   counts (hidden while searching, when the matches are one list with no group names), groups in sentence case, and 46 px
+   rows with a status dot (green working, gold needs you), the model's mark, a gold star when starred, the title and its
+   tag, "model · state", the age and the chat's menu; the chat on screen is the raised row.
+   Only the Chats list (#rd-history): the Bots popup keeps its frame until Bots is designed. */
+@media (min-width: 769px) {
+  /* A side card (David, 2026-12-17): the one 12 px corner, said here and not through the panel role, which the sidebar
+     beside it keeps at 2.3's 22 px. */
+  .kairos-redesign #rd-history { width: 330px; padding: 12px 10px 10px; gap: 0; border-radius: var(--k-r); }
+  .kairos-redesign #rd-history [hidden] { display: none; }
+  /* Only the Chats list's card is 330 px: the Bots popout (#rd-bots-popout) docks with the same class and keeps its width.
+     As in 2.3 the page's container starts 8 px past the card, which starts 8 px past the sidebar: never under the card. */
+  .kairos-redesign.rd-history-docked.rd-history-chats #content { margin-left: min(346px, calc(100vw - var(--rd-side-gap) - var(--rd-side-w) - 480px)); }
+  /* The one row: the switch, then room, then Keep open, New chat and Close. */
+  #rd-history .rd-history-head { flex: none; gap: 4px; min-height: 32px; padding: 0 2px 10px; }
+  #rd-history .rd-history-keep { flex: none; height: 28px; margin-left: auto; padding: 0 10px; border-radius: var(--k-r); font-size: 12.5px; white-space: nowrap; }
+  #rd-history .rd-history-icon { flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim); }
+  #rd-history .rd-history-icon svg { width: 16px; height: 16px; }
+  #rd-history :is(.rd-history-icon, .rd-history-keep:not([aria-pressed="true"])):hover { background: var(--rd-wash); color: var(--rd-ink); }
+  /* Recently deleted: Back, its name and Close take the row (the switch, Keep open and New chat step aside meanwhile). */
+  #rd-history .rd-history-title { font: 600 14.5px/1.2 var(--rd-font-ui); }
+  #rd-history.is-trash .rd-history-head > :last-child { margin-left: auto; }
+  #rd-history .rd-history-switch { flex: none; align-self: center; display: inline-flex; gap: 2px; padding: 2px; margin: 0; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-glass-tint); }
+  #rd-history .rd-history-switch::before { display: none; }
+  #rd-history .rd-history-tab { min-width: 0; height: 26px; padding: 0 10px; border-radius: calc(var(--k-r) - 2px); color: var(--rd-ink-dim); font: 13px var(--rd-font-ui); }
+  #rd-history .rd-history-tab:hover { background: var(--rd-wash); }
+  #rd-history .rd-history-tab[aria-selected="true"] { background: var(--rd-raised); box-shadow: inset 0 0 0 1px var(--rd-line-strong); color: var(--rd-ink); }
+  #rd-history .rd-history-searchbox { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 2px; padding: 0 10px; box-sizing: border-box;
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-glass-tint); color: var(--rd-ink-faint); }
+  #rd-history .rd-history-searchbox:focus-within { border-color: var(--rd-focus); color: var(--rd-ink); }
+  #rd-history .rd-history-searchbox svg { flex: none; width: 15px; height: 15px; }
+  #rd-history .rd-history-search { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--rd-ink); font-size: 13.5px; }
+  #rd-history .rd-history-search::placeholder { color: var(--rd-ink-faint); opacity: 1; }
+  #rd-history .rd-history-search:focus-visible { outline: none; }
+  #rd-history .rd-history-filters { flex: none; gap: 2px; padding: 8px 0 2px; }
+  #rd-history .rd-history-filters button { gap: 4px; height: 26px; padding: 0 9px; border: 0; border-radius: calc(var(--k-r) - 2px); background: transparent; color: var(--rd-ink-dim); font-size: 12.5px; white-space: nowrap; }
+  #rd-history .rd-history-filters button:hover { background: var(--rd-wash); }
+  #rd-history .rd-history-filters button[aria-pressed="true"] { background: var(--rd-raised); box-shadow: inset 0 0 0 1px var(--rd-line-strong); color: var(--rd-ink); }
+  #rd-history .rd-history-count { font-size: 12.5px; color: var(--rd-ink-faint); }
+  #rd-history .rd-history-body { gap: 0; margin: 0; padding: 0; }
+  /* Searching: 8 px under the search box, then the matches. */
+  #rd-history.is-searching .rd-history-body { padding-top: 8px; }
+  #rd-history .rd-history-group { padding: 12px 10px 4px; font: 11.5px var(--rd-font-ui); letter-spacing: 0; text-transform: none; color: var(--rd-ink-faint); }
+  /* The whole row is the target's fill: its open button and its menu button sit in one rounded line. */
+  #rd-history .rd-history-row { align-items: center; border-radius: var(--k-r); }
+  #rd-history .rd-history-row:hover { background: var(--rd-wash); }
+  #rd-history .rd-history-row.is-current { background: var(--rd-raised); box-shadow: inset 0 0 0 1px var(--rd-line); }
+  #rd-history .rd-history-row.is-current .rd-history-name { font-weight: 500; }
+  #rd-history .rd-history-open { gap: 9px; min-height: 46px; padding: 0 4px 0 10px; border-radius: var(--k-r); }
+  #rd-history .rd-history-open:hover { background: transparent; }
+  #rd-history .rd-history-dot { width: 7px; height: 7px; }
+  #rd-history .rd-history-dot.is-idle { visibility: hidden; }
+  #rd-history .model-mark { width: 18px; height: 18px; }
+  #rd-history .rd-history-copy { line-height: 1.3; gap: 0; }
+  #rd-history .rd-history-name-line { gap: 5px; }
+  #rd-history .rd-history-name { font-size: 13.5px; font-weight: 400; }
+  /* A nested chat keeps its smaller title (S1: 13 px, dimmer). */
+  #rd-history .rd-history-row.is-nested-chat .rd-history-name { font-size: 13px; }
+  #rd-history .rd-history-star { flex: none; display: inline-flex; color: var(--accent); }
+  #rd-history .rd-history-detail { font-size: 12px; }
+  #rd-history .rd-history-age { align-self: center; margin: 0; font-size: 12.5px; }
+  #rd-history .rd-history-more { flex: none; width: 32px; height: 32px; margin-right: 4px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--k-r); color: var(--rd-ink-dim); opacity: 1; }
+  #rd-history .rd-history-more:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  #rd-history .rd-history-more svg { width: 16px; height: 16px; }
+  #rd-history .rd-history-empty { margin: 0; padding: 40px 0; text-align: center; font-size: 13px; color: var(--rd-ink-faint); }
+  /* Projects: a folder on the gold wash (the 2.3 tile), the name and "N chats", then New project. An open project names
+     itself over its chats. */
+  #rd-history .rd-history-project { gap: 10px; min-height: 46px; padding: 0 10px; border-radius: var(--k-r); }
+  #rd-history .rd-history-letter { width: 30px; height: 30px; border-radius: calc(var(--k-r) - 2px); font: inherit; }
+  #rd-history .rd-history-letter svg { width: 15px; height: 15px; }
+  #rd-history .rd-history-project-head { padding: 8px 2px 0; }
+  #rd-history .rd-history-project-name { margin: 0; padding: 10px 10px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14.5px/1.2 var(--rd-font-ui); color: var(--rd-ink); }
+  #rd-history .rd-history-new-project-row { padding: 8px 2px 0; }
+  #rd-history .rd-history-new-project { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r);
+    background: transparent; color: var(--rd-ink); font: 12.5px var(--rd-font-ui); white-space: nowrap; cursor: pointer; }
+  #rd-history .rd-history-new-project:hover { background: var(--rd-wash); }
+  /* The foot: Recently deleted, a quiet 34 px row with the bin, at the bottom of the card. */
+  #rd-history .rd-history-foot { margin-top: auto; padding-top: 6px; }
+  #rd-history .btn.quiet.chat-trash-toggle { display: inline-flex; align-items: center; gap: 10px; width: 100%; height: 34px; min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--k-r);
+    background: transparent; color: var(--rd-ink-dim); font: 13px var(--rd-font-ui); justify-content: flex-start; }
+  #rd-history .btn.quiet.chat-trash-toggle[hidden] { display: none; }
+  #rd-history .btn.quiet.chat-trash-toggle::before { content: ''; flex: none; width: 15px; height: 15px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'/%3E%3C/svg%3E") center/contain no-repeat; }
+  #rd-history .btn.quiet.chat-trash-toggle:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  /* Recently deleted's rows: the title over its days left, Restore and a Delete forever bin. */
+  #rd-history .chat-trash-list { gap: 0; }
+  #rd-history .chat-trash-row { flex-direction: row; align-items: center; gap: 6px; min-height: 46px; padding: 0 4px 0 10px; border: 0; border-radius: var(--k-r); background: transparent; }
+  #rd-history .chat-trash-copy { flex: 1; line-height: 1.3; gap: 0; }
+  #rd-history .chat-trash-title strong { font: 400 13.5px var(--rd-font-ui); }
+  #rd-history .chat-trash-row .meta { font-size: 12px; color: var(--rd-ink-faint); }
+  #rd-history .chat-trash-actions { flex: none; flex-wrap: nowrap; align-items: center; gap: 6px; }
+  #rd-history .chat-trash-row .chat-trash-restore { min-height: 30px; height: 30px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: transparent; color: var(--rd-ink); font-size: 12.5px; }
+  #rd-history .chat-trash-row .chat-trash-purge { width: 32px; min-height: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--k-r); color: var(--rd-ink-dim); font-size: 0; display: inline-grid; place-items: center; }
+  #rd-history .chat-trash-row .chat-trash-purge::before { content: ''; width: 16px; height: 16px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'/%3E%3C/svg%3E") center/contain no-repeat; }
+  #rd-history .chat-trash-row .chat-trash-purge:hover:not(:disabled) { background: var(--rd-wash); color: var(--danger); }
+}
+/* Under 1000 px the list slides over the chat instead of pushing it: the same card over a dimmed backdrop. A click
+   on the backdrop goes to the page, which closes the list unless Keep open is on. The backdrop stays right under the list (1498), or it dims the list too. */
+@media (min-width: 769px) and (max-width: 999px) {
+  .kairos-redesign.rd-history-docked.rd-history-chats #content { margin-left: 0; }
+  .kairos-redesign.rd-history-docked.rd-history-chats body::after {
+    content: ""; position: fixed; inset: 0; z-index: 1497; pointer-events: none; background: rgba(var(--shade-rgb), .28);
+  }
 }

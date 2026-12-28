@@ -13,6 +13,47 @@ from services import bot_departments as teams
 
 KINDS = ("person", "place", "decision", "term")
 FIELDS = ("kind", "name", "detail", "aliases", "key", "pinned", "source_quote")
+# 2.4.0 Bots §4 (host feature team_memory_rules, on by default): a fact may also name where it came from and when it
+# stops being true. Off, these fields are refused as before.
+RULE_FIELDS = ("source", "expires_at")
+
+
+def _rules() -> bool:
+    from core import host_features
+    return host_features.enabled("team_memory_rules")
+
+
+def _fields_allowed():
+    return FIELDS + RULE_FIELDS if _rules() else FIELDS
+
+
+def claim_key(entry) -> str:
+    """The normalized claim two proposals are the same fact by: kind, name and detail, case and spacing ignored."""
+    return "|".join(" ".join(str(entry.get(k) or "").casefold().split()) for k in ("kind", "name", "detail"))
+
+
+def _subject(entry) -> str:
+    return "|".join(" ".join(str(entry.get(k) or "").casefold().split()) for k in ("kind", "name"))
+
+
+def retrievable(entry, team_id=None, user=None, *, now=None, members=None) -> bool:
+    """Whether a fact reaches team retrieval. Off: every accepted fact, as before. On: accepted, not superseded, not
+    expired, and, when a bot proposed it, that bot is still on the team (membership checked again at retrieval)."""
+    if entry.get("status") != "accepted":
+        return False
+    if not _rules():
+        return True
+    now = time.time() if now is None else now
+    if entry.get("superseded_by"):
+        return False
+    if entry.get("expires_at") is not None and entry["expires_at"] <= now:
+        return False
+    if entry.get("source_bot_id") and team_id is not None:
+        if members is None:
+            members = {b["id"] for b in teams.members(team_id, user)}
+        if entry["source_bot_id"] not in members:
+            return False
+    return True
 
 
 def _path(team_id, user=None):
@@ -36,10 +77,19 @@ def _revision(entry):
 
 
 def _clean(fields, base=None):
-    unknown = set(fields) - set(FIELDS)
+    unknown = set(fields) - set(_fields_allowed())
     if unknown:
         raise HTTPException(400, "Unknown team memory field")
     result = {**(base or {}), **fields}
+    if _rules():
+        source = result.get("source", "")
+        if not isinstance(source, str) or len(source) > 500:
+            raise HTTPException(400, "Invalid memory source")
+        result["source"] = scrub_credentials(source.strip())
+        expires = result.get("expires_at")
+        if expires is not None and (isinstance(expires, bool) or not isinstance(expires, (int, float))
+                                    or ("expires_at" in fields and expires <= time.time())):
+            raise HTTPException(400, "A memory's end must be a time in the future")
     if result.get("kind") not in KINDS:
         raise HTTPException(400, "Choose a memory kind")
     for key, limit, required in (("name", 120, True), ("detail", 600, True), ("key", 240, False),
@@ -71,10 +121,21 @@ def propose(team_id, fields, source_bot_id=None, *, accept=False, user=None):
             raise HTTPException(403, "Only a team member can propose memory")
         clean = _clean(fields)
         data = _read(team_id, user)
+        conflicts = []
+        if _rules():
+            # The same claim again is the same fact: no second entry. A different claim about the same subject is a
+            # conflict, shown with both sources for review; accepting it supersedes the other.
+            same = next((e for e in data["entries"] if not e.get("superseded_by") and claim_key(e) == claim_key(clean)), None)
+            if same is not None:
+                return {**copy.deepcopy(same), "duplicate": True}
+            conflicts = [e["id"] for e in data["entries"] if e["status"] == "accepted" and not e.get("superseded_by")
+                         and _subject(e) == _subject(clean)]
         if len(data["entries"]) >= 2000:
             raise HTTPException(409, "Team memory is full")
         entry = {**clean, "id": uuid.uuid4().hex, "status": "proposed", "source_bot_id": source_bot_id,
                  "created_at": time.time(), "updated_at": time.time(), "history": []}
+        if _rules():
+            entry.update(scope="team", conflicts_with=conflicts)
         entry["revision"] = _revision(entry)
         data["entries"].append(entry)
         teams.save(_path(team_id, user), data)
@@ -139,10 +200,20 @@ def action(team_id, ident, action, expected_revision, *, user=None, restore_revi
             teams.save(_path(team_id, user), data)
             return {"ok": True}
         before = copy.deepcopy(entry)
+        superseded = []
         if action == "accept":
             if entry["status"] != "proposed":
                 raise HTTPException(409, "This entry was already accepted")
             entry["status"] = "accepted"
+            if _rules():
+                # Who approved it is the person signed in (the route's user), never a model argument.
+                entry.update(approved_by=user or "person", approved_at=time.time())
+                for other in data["entries"]:
+                    if other["id"] in (entry.get("conflicts_with") or []) and other["status"] == "accepted" \
+                            and not other.get("superseded_by"):
+                        other.update(superseded_by=ident, superseded_at=time.time())
+                        other["revision"] = _revision(other)
+                        superseded.append(other["id"])
         elif action == "restore":
             old = next((h for h in entry["history"] if h["revision"] == restore_revision), None)
             if not old:
@@ -155,12 +226,20 @@ def action(team_id, ident, action, expected_revision, *, user=None, restore_revi
                 raise HTTPException(409, "This memory change can no longer be undone")
             entry.clear()
             entry.update(copy.deepcopy(receipt["before"]))
+            for other in data["entries"]:
+                # Undoing an accept also gives back the facts it superseded.
+                if other["id"] in (receipt.get("superseded") or []) and other.get("superseded_by") == ident:
+                    other.pop("superseded_by", None)
+                    other.pop("superseded_at", None)
+                    other["revision"] = _revision(other)
         else:
             raise HTTPException(400, "Unknown memory action")
         entry.update(history=_remember(before), updated_at=time.time())
         entry["revision"] = _revision(entry)
         receipt = {"id": uuid.uuid4().hex, "entry_id": ident, "kind": action, "before": before,
                    "after_revision": entry["revision"], "at": time.time()}
+        if superseded:
+            receipt["superseded"] = superseded
         # Write ahead. A torn or unavailable journal never allows an accept.
         path = _journal_path(team_id, user)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -176,12 +255,14 @@ def search(team_id, query, user=None):
     if not isinstance(query, str) or len(query) > 500:
         raise HTTPException(400, "Use a short memory search")
     needle = query.casefold()
-    return [e for e in listing(team_id, user)["entries"] if e["status"] == "accepted" and
+    members = {b["id"] for b in teams.members(team_id, user)} if _rules() else None
+    return [e for e in listing(team_id, user)["entries"] if retrievable(e, team_id, user, members=members) and
             needle in " ".join(str(e.get(k, "")) for k in ("name", "detail", "aliases", "key")).casefold()][:50]
 
 
 def prompt(team_id):
-    accepted = [e for e in listing(team_id)["entries"] if e["status"] == "accepted"]
+    members = {b["id"] for b in teams.members(team_id)} if _rules() else None
+    accepted = [e for e in listing(team_id)["entries"] if retrievable(e, team_id, members=members)]
     if not accepted:
         return ""
     accepted.sort(key=lambda e: (not e.get("pinned"), -e.get("updated_at", e["created_at"]), e["id"]))

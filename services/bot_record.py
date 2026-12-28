@@ -57,7 +57,7 @@ ENFORCED_APPROVAL_MODES = APPROVAL_MODES
 CACHE_KEEP_WARM = ("follow", "on", "off")
 PLACES = ("auto", "computer", "browser", "off")
 OUTBOUND_POLICIES = ("ask", "allow")
-ORIGIN_KINDS = ("blank", "preset", "ready", "duplicate")
+ORIGIN_KINDS = ("blank", "preset", "ready", "duplicate", "sentence")      # sentence: drafted from one on the Make page
 BUILTINS = ("front_desk",)
 CONNECTOR_LEVELS = ("off", "read", "write")
 SELECTOR = re.compile(r"(native:\S+|mcp:[^:\s]+:\S+)")
@@ -258,11 +258,20 @@ def _clean_origin(value) -> dict:
 
 
 def _clean_outbound(value, current: Optional[dict] = None) -> dict:
-    if not isinstance(value, dict) or set(value) - {"policy", "daily_cap"}:
-        raise ValueError("outbound is {policy, daily_cap}")
-    merged = {**(current or new_defaults()["outbound"]), **value}
-    return {"policy": _choice(merged["policy"], OUTBOUND_POLICIES, "outbound policy"),
-            "daily_cap": _whole(merged["daily_cap"], 1, 1000, "outbound daily_cap")}
+    """`always_ask`: the person told this bot to ask before each outside message, so it asks at Full too
+    (core/bot_policy.py `asks_before_sends`). "Ask" is also how every bot starts, so it is kept only when they chose it:
+    said so, or went back from Allow. Allowing takes it away."""
+    if not isinstance(value, dict) or set(value) - {"policy", "daily_cap", "always_ask"}:
+        raise ValueError("outbound is {policy, daily_cap, always_ask}")
+    before = current or new_defaults()["outbound"]
+    merged = {**before, **value}
+    clean = {"policy": _choice(merged["policy"], OUTBOUND_POLICIES, "outbound policy"),
+             "daily_cap": _whole(merged["daily_cap"], 1, 1000, "outbound daily_cap")}
+    if not isinstance(merged.get("always_ask", False), bool):
+        raise ValueError("outbound always_ask must be true or false")
+    if clean["policy"] == "ask" and (merged.get("always_ask") or (before["policy"] == "allow" and "always_ask" not in value)):
+        clean["always_ask"] = True
+    return clean
 
 
 def _clean_fallback(value) -> list:
@@ -530,12 +539,13 @@ def write_defaults(value) -> dict:
 
 def defaults_view(taken_names) -> dict:
     """What GET and PUT /api/agents/defaults answer."""
-    from core import model_endpoints
+    from core import default_model
     from services import bot_names
-    endpoint = next((e["id"] for e in model_endpoints.list_endpoints() if e["kind"] == "claude_cli"), None)
+    endpoint = default_model.standing()
     return {"defaults": read_defaults(),
-            "model_selection": {"endpoint_id": endpoint, "model_override": None, "model_effort": None,
-                                "source": "the first Claude connection until a bot picks its own"},
+            "model_selection": {"endpoint_id": (endpoint or {}).get("id"), "model_override": None, "model_effort": None,
+                                "source": f"{endpoint.get('name') or 'your model connection'} until a bot picks its own" if endpoint
+                                else default_model.CONNECT},
             "suggested_name": bot_names.suggest(taken_names)}
 
 
@@ -764,7 +774,9 @@ def duplicate(agent_id: str, name: Optional[str] = None) -> dict:
     chosen = name if name else duplicate_name(source["name"], taken)
     fields = {key: copy.deepcopy(source[key]) for key in DUPLICATE_FIELDS if source.get(key) is not None}
     fields["origin"] = {"kind": "duplicate", "from_agent_id": agent_id}
-    return agent_service.create(chosen, **fields)
+    made = agent_service.create(chosen, **fields)
+    kept = {key: copy.deepcopy(source[key]) for key in ("model_choice", "allowed_models") if source.get(key)}
+    return agent_service.mutate_bot(made["id"], lambda agent: agent.update(kept)) if kept else made   # the owner's list
 
 
 # -- overview (F7) --------------------------------------------------------------

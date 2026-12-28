@@ -390,6 +390,27 @@ async function run({ js, win, waitFor, delay, navigate, capture, demoState, writ
       assert.ok(!writes.slice(start).some(w => /\/permission-mode$/.test(w.path)), `${look}: an ended offer raised nothing`);
       assert.equal(await js("document.querySelector('#chat-permission-pill .chat-permission-pill-name').textContent"), 'Supervised', `${look}: and the mode stayed`);
       await capture(`${look}-text-controls-offer-ended`);
+      // Chats spec 2026-12-16: the question card on a wide window, docked over the composer as drawn: a mark and the
+      // question as its title, the answers as chips, then "Waiting for your response", Skip and Submit in gold.
+      await js(`import('/static/js/permissionPrompt.js').then(m => { m.showPermissionPrompt({ kind: 'question', id: 'tc-question', tool: 'AskUserQuestion', title: 'Waiting for your response', choices: [], arguments: {},
+        questions: [{ question: 'Which pages should the launch site have?', header: 'Pages', multiSelect: true, options: [{ label: 'Home', description: 'The front page' }, { label: 'Pricing', description: '' }, { label: 'Changelog', description: '' }, { label: 'Press kit', description: '' }] }] },
+        () => {}, { dock: document.querySelector('.chat-question-host') }); return true; })`);
+      await waitFor("!!document.querySelector('.chat-question-host .question-card-look')");
+      await js("[...document.querySelectorAll('.question-card-look .question-option')].slice(0, 2).forEach(o => o.querySelector('input').click())");
+      const question = await js(`(() => { const c = document.querySelector('.question-card-look'), b = c.getBoundingClientRect();
+        return { title: c.querySelector('h2').textContent, chips: [...c.querySelectorAll('.question-option')].map(o => [o.textContent.replace('The front page', '').trim(), Math.round(o.getBoundingClientRect().height)]),
+          tip: c.querySelector('.question-option').title, waiting: c.querySelector('.question-waiting')?.textContent.startsWith('Waiting for your response'),
+          buttons: [...c.querySelectorAll('.question-actions .btn')].map(x => x.textContent), submit: !c.querySelector('.btn.primary').disabled,
+          border: getComputedStyle(c).borderTopColor === getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || getComputedStyle(c).borderTopColor, fits: b.left >= 0 && b.right <= innerWidth }; })()`);
+      assert.equal(question.title, 'Which pages should the launch site have?', `${look}: one question is the card's title`);
+      assert.deepEqual(question.chips.map(c => c[0]), ['Home', 'Pricing', 'Changelog', 'Press kit', 'Other'], `${look}: the answers are chips`);
+      assert.ok(question.chips.every(c => c[1] === 28), `${look}: 28 px chips`);
+      assert.equal(question.tip, 'The front page', `${look}: a description is the chip's tooltip`);
+      assert.ok(question.waiting && question.submit && question.fits, `${look}: Waiting for your response, Submit ready once picked, and the card fits`);
+      assert.deepEqual(question.buttons, ['Skip', 'Submit'], `${look}: Skip, then Submit`);
+      await capture(`${look}-text-controls-question`);
+      await js("import('/static/js/questionPrompt.js').then(m => m.dismissQuestionPrompt('tc-question'))");
+      await waitFor("!document.querySelector('.question-card-look')");
       await navigate('home'); await navigate('chat', { sessionId: SESSION });
       await waitFor(`document.querySelectorAll('#chat-messages .msg-text-control').length === 3`);
       assert.equal(await js("document.querySelectorAll('#chat-messages .msg-text-control-confirm').length"), 0, `${look}: a reopened chat offers no Full access button`);

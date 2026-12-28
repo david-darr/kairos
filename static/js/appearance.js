@@ -12,7 +12,9 @@ const DEFAULTS = Object.freeze({ mode: 'night', color: '#f3eadb', tint: .65,
   artLook: 'original', chatMessages: 'plain', glassWallpaper: 'lagoon', glassStrength: .6, glassDither: .35,
   glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6,
   // Solid chrome (2026-11-17): the sidebar, menus, popouts and pills use their solid colours, no glass, for slower graphics.
-  solidChrome: false });
+  solidChrome: false,
+  // Home scene (2.4.0, host feature home_scenes): which painting the built-in Home figure shows, or 'rotate'. homeScenes.js owns the list.
+  homeScene: 'figure' });
 // Liquid glass (desktop redesign, 2026-10-28; canvas board Glass): a drifting
 // wallpaper behind a translucent window. Each wallpaper is a base (the theme
 // is derived from it like a Color base) and three light blooms.
@@ -21,10 +23,12 @@ export const GLASS_WALLPAPERS = Object.freeze({
   dusk: { title: 'Dusk', base: '#2a2235', blooms: ['#6b4a7a', '#d99a92', '#e9ba68'] },
   parchment: { title: 'Parchment', base: '#efe4d2', blooms: ['#d9b260', '#b9d2e3', '#d99a92'] },
 });
+// Mirrors homeScenes.js CHOICES (that module imports the API layer, so it is not imported here; scripts/test_home_scenes.cjs checks they match).
+const HOME_SCENE_CHOICES = ['figure', 'meridian', 'threshold', 'vigil', 'first-wind', 'rotate'];
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
 const TOKENS = ['--bg', '--bg-panel', '--bg-panel-solid', '--bg-panel-opaque', '--surface-2', '--sidebar-bg',
   '--text', '--text-dim', '--text-faint', '--sidebar-text', '--sidebar-muted', '--sidebar-accent', '--border', '--border-strong', '--accent', '--accent-rgb',
-  '--ink-rgb', '--shade-rgb', '--scrim', '--danger', '--danger-rgb', '--success', '--success-rgb', '--warn', '--warn-rgb', '--wash-rgb'];
+  '--ink-rgb', '--shade-rgb', '--scrim', '--danger', '--danger-rgb', '--success', '--success-rgb', '--warn', '--warn-rgb', '--wash-rgb', '--k-gold-text', '--k-working', '--on-accent'];
 // Status colors that stay readable on each kind of base: Kairos's own on a
 // light one, lighter tints on a dark one (both clear WCAG AA on their base).
 const STATUS = {
@@ -93,6 +97,7 @@ function normalize(raw = {}) {
   for (const key of ['glassStrength', 'glassDither', 'glassWindow']) {
     if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) value[key] = Math.max(0, Math.min(1, raw[key]));
   }
+  if (HOME_SCENE_CHOICES.includes(raw.homeScene)) value.homeScene = raw.homeScene;
   if (typeof raw.motion === 'boolean') value.motion = raw.motion;
   if (typeof raw.halftone === 'boolean') value.halftone = raw.halftone;
   // Kip style (David, 2026-10-25): flat, halftone, pixel or hidden. Hidden is
@@ -138,11 +143,17 @@ const contrast = (a, b) => {
   const [x, y] = [luminance(a), luminance(b)];
   return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 };
-// A status color moved toward the text color until it reads on the base.
-function legible(status, base, text) {
+// Gold as text (kairos-theme.css --k-gold-text), Parchment's on a light base and Night's on a dark one, and the two inks an
+// accent fill can carry (--on-accent, --k-on-gold).
+const GOLD_TEXT = { light: [131, 96, 31], dark: [237, 194, 116] }, WORKING = { light: [79, 132, 168], dark: [140, 184, 217] }, ON_ACCENT = [[251, 246, 238], [27, 22, 18]];
+const laid = (top, below, share) => below.map((v, i) => v * (1 - share) + top[i] * share);
+// A status color moved toward the text color until it reads on the base, or on each of several; `pill`: also on a wash of
+// itself there (a pill's fill, 16% of its word's color).
+function legible(status, base, text, pill = false) {
+  const bases = Array.isArray(base[0]) ? base : [base];
   for (let amount = 0; amount <= 1; amount += .05) {
     const value = status.map((v, i) => Math.round(v * (1 - amount) + text[i] * amount));
-    if (contrast(value, base) >= 4.5) return value;
+    if (bases.every(ground => contrast(value, ground) >= 4.5 && (!pill || contrast(value, laid(value, ground, .16)) >= 4.5))) return value;
   }
   return text;
 }
@@ -182,6 +193,8 @@ const halftoneState = () => !['night', 'default', 'color'].includes(settings.mod
 // `halftoneFocus` returns null for a default picture, so callers keep their
 // own built-in anchor until a custom picture actually needs one.
 export function halftoneSource(slot) { return halftoneUrl[slot] || HALFTONE_DEFAULT_SRC[slot]; }
+// True when the slot holds a picture of the person's own (a built-in scene choice never applies to it).
+export function halftoneIsCustom(slot) { return !!halftoneUrl[slot]; }
 export function halftoneFocus(slot) {
   if (!halftoneUrl[slot]) return null;
   const { focusX, focusY } = settings.halftoneImages[slot];
@@ -496,6 +509,7 @@ function apply() {
   if (['default', 'night'].includes(settings.mode)) {
     TOKENS.forEach(key => root.style.removeProperty(key));
     root.style.removeProperty('color-scheme');
+    root.dataset.tone = settings.mode === 'night' ? 'dark' : 'light';   // for the few rules a colour cannot say (a blend mode)
   } else {
     const art = settings.mode === 'animated';
     const color = rgb(settings.mode === 'glass' ? GLASS_WALLPAPERS[settings.glassWallpaper].base : art ? settings.artBase : settings.color), light = luminance(color) > .179;
@@ -503,21 +517,22 @@ function apply() {
     // A Color look's sidebar is glass (62% of its shade over the base, redesign-sidebar.css), so its text is worked out
     // against the colour actually shown, not the opaque shade. Other looks keep the opaque shade (their own sidebar rules).
     const shown = settings.mode === 'color' ? sidebar.map((v, i) => Math.round(v * .62 + color[i] * .38)) : sidebar;
-    const text = readable(color), status = STATUS[light ? 'light' : 'dark'];
+    const tone = light ? 'light' : 'dark', text = readable(color), status = STATUS[tone];
+    const grounds = [color, sidebar, mix(color, light ? 255 : 0, light ? .4 : .25), mix(color, light ? 0 : 255, light ? .08 : .1)];
     // Animated takes its accent from the art, moved toward the text colour until it reads.
     const artAccent = art && settings.artAccent ? rgb(settings.artAccent) : null;
     const accent = artAccent ? legible(artAccent, color, text) : readable(color, .12);
     const values = {
       '--bg': css(color), '--sidebar-bg': css(sidebar),
-      '--sidebar-text': css(readable(shown, 0, true)), '--sidebar-muted': css(readable(shown, .28, true)),
+      '--sidebar-text': css(readable(shown, 0, true)), '--sidebar-muted': css(legible(readable(shown, .28, true), [shown, sidebar], readable(shown, 0, true))),
       '--sidebar-accent': css(artAccent ? legible(artAccent, shown, readable(shown, 0, true)) : readable(shown, .12, true)),
       '--bg-panel': css(mix(color, light ? 255 : 0, light ? .24 : .16)),
       '--bg-panel-solid': css(mix(color, light ? 255 : 0, light ? .4 : .25)),
       '--bg-panel-opaque': css(mix(color, light ? 255 : 0, light ? .4 : .25)),   // never translucent: what Solid chrome paints
       '--surface-2': css(mix(color, light ? 0 : 255, light ? .08 : .1)),
       '--text': css(readable(color)),
-      '--text-dim': css(readable(color, .22)),
-      '--text-faint': css(readable(color, .35)),
+      '--text-dim': css(legible(readable(color, .22), grounds, text)),
+      '--text-faint': css(legible(readable(color, .35), grounds, text)),
       '--border': light ? 'rgba(0,0,0,.13)' : 'rgba(255,255,255,.12)',
       '--border-strong': light ? 'rgba(0,0,0,.25)' : 'rgba(255,255,255,.25)',
       '--accent': css(accent), '--accent-rgb': accent.join(', '),
@@ -525,9 +540,12 @@ function apply() {
       '--shade-rgb': light ? text.join(', ') : '0, 0, 0',
       '--scrim': light ? `rgba(${text.join(', ')}, .28)` : 'rgba(0, 0, 0, .55)',
       '--wash-rgb': color.join(', '),  // the halftone washes, in the base color
+      // Gold and blue words read on the page, in the sidebar, on a card, on a raised part and on a wash of their own colour.
+      '--k-gold-text': css(legible(GOLD_TEXT[tone], grounds, text, true)), '--k-working': css(legible(WORKING[tone], grounds, text, true)),
+      '--on-accent': css(ON_ACCENT.reduce((a, b) => contrast(b, accent) > contrast(a, accent) ? b : a)),
     };
     for (const [name, wanted] of Object.entries(status)) {
-      const value = legible(wanted, color, text);
+      const value = legible(wanted, grounds, text, true);   // a state's word stands on a wash of its own colour too
       values[`--${name}`] = css(value); values[`--${name}-rgb`] = value.join(', ');
     }
     if (art) {
@@ -537,7 +555,7 @@ function apply() {
       values['--bg-panel-solid'] = `rgba(${mix(color, light ? 255 : 0, light ? .4 : .25).map(Math.round).join(', ')}, ${Math.min(.96, alpha + .08)})`;
     }
     for (const [key, value] of Object.entries(values)) root.style.setProperty(key, value);
-    root.style.colorScheme = light ? 'light' : 'dark';
+    root.style.colorScheme = root.dataset.tone = tone;
   }
   if (settings.mode === 'shader' && glScene === undefined) glScene = createShader();
   draw(); animate();

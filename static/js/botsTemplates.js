@@ -20,7 +20,7 @@ export async function uploadFile(path, file, signal, password) {
 }
 export async function download(path, body, signal, filename, headers = {}) {
   const response = await api(BASE + path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), signal, toast: false });
+    body: JSON.stringify(body), signal, toast: false, raw: true });
   const blob = await response.blob();
   if (signal.aborted) return;
   const url = URL.createObjectURL(blob), a = el('a', { href: url, download: filename });
@@ -128,6 +128,8 @@ export function mount(host, ctx = {}) {
 }
 
 export async function openTemplates({ tab = 'explore', preview = null } = {}) {
+  // 2.4.0 as drawn (bots_redesign): Templates is a page.
+  if (document.documentElement?.classList?.contains('bots-v24')) { document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsTemplates', templatesTab: tab, preview } })); return { close() {}, destroy() {} }; }
   await Promise.all([loadBotsCss('/static/css/bots.css'), loadBotsCss('/static/css/bots-lifecycle.css')]);
   // The Bots look is scoped to [data-app-mode="bots"]. Opened from Studio the page is not in Bots mode, so the dialog carries the scope itself.
   const body = el('div', { 'data-app-mode': 'bots' }); let mounted;

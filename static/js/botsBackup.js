@@ -1,7 +1,7 @@
 import { api, el } from './api.js';
 import { Button, loadBotsCss } from './botsUi.js';
 import { request, uploadFile, download } from './botsTemplates.js';
-import { canRestore, failure, plural } from './botsPackageModel.js';
+import { canRestore, failure, plural, readyWords } from './botsPackageModel.js';
 import { requestRecentAuth } from './recentAuth.js';
 
 export function mountScout(host, { signal, showImport }) {
@@ -38,7 +38,7 @@ export function mount(host, ctx = {}) {
     const headers = await requestRecentAuth('Download workspace backup', { localBackup: true });
     if (!headers || signal.aborted) return;
     await download('/backups/export', { password: password.value }, signal, 'workspace.kbackup', headers);
-    if (!signal.aborted) status.textContent = 'Backup downloaded. Keep the password separately.';
+    if (!signal.aborted) status.textContent = `${readyWords()} Keep the password separately.`;
   }) });
   const inspect = Button({ label: 'Preview backup', onClick: () => work(inspect, async () => {
     if (!file.files[0]?.name.toLowerCase().endsWith('.kbackup')) throw new Error('Choose a .kbackup file.');

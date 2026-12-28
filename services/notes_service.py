@@ -106,9 +106,16 @@ class NotesService:
         # ask 2026-09-03). Imported lazily to avoid a circular import:
         # vault_sync imports this module.
         if write_back and completion_changed and note.get("vault_source"):
+            from core import vault_sync
             try:
-                from core import vault_sync
                 vault_sync.write_back_completion(note, note["completed"])
+            except vault_sync.NoteRefused:
+                # The vault still says the opposite, and the next sync would
+                # take the tick away without a word: it goes back now, and
+                # the person is told (app.py answers 503 with its text).
+                note["completed"] = not note["completed"]
+                self._save()
+                raise
             except Exception:
                 # A vault write failing must never fail the user's click —
                 # the app state is already saved above, and the next sync

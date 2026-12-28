@@ -94,9 +94,15 @@ function _mergeRun(sessionId, run) {
   // A snapshot fetched for the previous turn can land after the next message was sent: it shows that turn finished,
   // which must not finish the turn now running here (this one has no turn ID yet, or a different one).
   if (old?.status === 'processing' && run.status !== 'processing' && old.turnId !== run.turnId) return;
+  // The turn this viewer was still watching ended while it was away and a newer one runs now: what it missed of that
+  // earlier turn is read from its saved reply (host feature chat_gap_fill_history), settled, never reopened.
+  if (old && !same && old.status === 'processing' && old.itemIds && old.turnId) fillEarlierTurn(sessionId, old.turnId);
   const entry = same ? old || {} : {};
   const wasProcessing = entry.status === 'processing';
   const wasLocal = entry.local && same;
+  // A viewer that held this turn's items and comes back to a newer revision (it lost the feed, or its queue was reset)
+  // missed packets: the snapshot brings the text, steps and events, and the gap fill the ended segments' lines.
+  const missed = same && wasProcessing && !!entry.itemIds && (run.revision || 0) > (entry.revision || 0);
   Object.assign(entry, run, { connected: true, local: !!wasLocal });
   if (run.permission && !entry.permissionStartedAt) entry.permissionStartedAt = Date.now() / 1000;
   if (!run.permission) entry.permissionStartedAt = null;
@@ -106,7 +112,85 @@ function _mergeRun(sessionId, run) {
     _finish(sessionId, entry, run.status, run.error);
   } else {
     _notify(sessionId);
+    if (missed) _fillGap(sessionId, entry, { fallback: false });
   }
+}
+
+// -- Reconnect fills gaps by item id (2.4.0, Chat §1; host feature chat_gap_fill) --------------------------------------
+// A host with chat_item_ids names every text segment, step and event of a turn (services/chat_live.py _itemize), and
+// its revisions run one by one. A packet whose revision skips ahead means this viewer missed some: rather than paint
+// across the hole, it reads the turn's items (GET /api/chat/live/items) and adds only the ones it lacks, by id, so
+// nothing is missing and nothing is there twice. Packets that arrive meanwhile wait and are played after it, and those
+// the fill already covered are dropped by their revision. A turn that is over here (stopped, done, failed) takes
+// nothing from the fill (C1). A host without the route answers 404: the snapshot is read instead.
+function _itemIndex(itemId) { const n = Number(String(itemId).split(':').pop()); return Number.isInteger(n) && n >= 0 ? n : -1; }
+
+function _applyItems(entry, result) {
+  const turn = entry.turnId;
+  const seen = entry.itemIds ||= new Set();
+  const lines = entry.interimIds ||= new Map();
+  const steps = [...(entry.toolSteps || [])], events = [...(entry.toolEvents || [])];
+  for (const item of result.items || []) {
+    const index = _itemIndex(item.itemId);
+    if (item.parentId !== turn || index < 0) continue;
+    // A step's or event's id is its place in the turn's list, which only grows: the host's copy of that place is the
+    // one to hold (its text mark already moved for an interim this viewer missed). A line this viewer has is kept.
+    if (item.kind === 'text_end') { if (!lines.has(item.itemId)) lines.set(item.itemId, interimLine(item.text)); continue; }
+    const list = item.kind === 'tool_step' ? steps : item.kind === 'tool_event' ? events : null;
+    if (!list || index > list.length) continue;
+    list[index] = item.value;
+    seen.add(item.itemId);
+  }
+  entry.toolSteps = steps;
+  entry.toolEvents = events;
+  // The narration lines in segment order; an empty stretch adds no line, as for a viewer that watched it.
+  const ordered = [...lines.entries()].sort((a, b) => _itemIndex(a[0]) - _itemIndex(b[0])).map(([, line]) => line).filter(Boolean);
+  if (ordered.length || entry.interim) entry.interim = ordered;
+  entry.segment = Math.max(entry.segment || 0, result.segment || 0);
+  const { text, ...state } = result.run || {};
+  Object.assign(entry, state, { text: typeof text === 'string' ? text : entry.text, revision: result.revision, connected: true });
+}
+
+function _fillGap(sessionId, entry, { fallback = true } = {}) {
+  if (entry.filling) return entry.filling;
+  const held = [];
+  Object.defineProperty(entry, 'held', { value: held, configurable: true, writable: true });
+  const url = `/api/chat/live/items?session_id=${encodeURIComponent(sessionId)}&turn_id=${encodeURIComponent(entry.turnId)}`;
+  const replay = () => {
+    entry.held = null;
+    for (const packet of held) _packet(packet);
+  };
+  const filling = fetch(url, { cache: 'no-store' }).then(async res => {
+    if (_inflight.get(sessionId) !== entry || entry.status !== 'processing') return;
+    if (!res.ok) { if (fallback) await sync(); return; }
+    const result = await res.json();
+    if (_inflight.get(sessionId) !== entry || entry.status !== 'processing' || result.turnId !== entry.turnId) return;
+    const status = result.run?.status;
+    _applyItems(entry, { ...result, run: { ...result.run, status: 'processing' } });
+    if (status && status !== 'processing') { _finish(sessionId, entry, status, result.run?.error || null); return; }
+    _notify(sessionId);
+  }).catch(() => fallback ? sync().catch(() => {}) : null).finally(() => {
+    Object.defineProperty(entry, 'filling', { value: null, configurable: true, writable: true });
+    replay();
+  });
+  Object.defineProperty(entry, 'filling', { value: filling, configurable: true, writable: true });
+  return filling;
+}
+
+// An earlier turn's items (2.4.0, Chat §1, chat_gap_fill_history): the host answers from that turn's saved reply with
+// `settled`; the open chat hears it as kairos:live-earlier-turn and redraws that reply. Nothing here touches the turn
+// now running, and a host without it answers 404, which changes nothing.
+export async function fillEarlierTurn(sessionId, turnId) {
+  try {
+    const res = await fetch(`/api/chat/live/items?session_id=${encodeURIComponent(sessionId)}&turn_id=${encodeURIComponent(turnId)}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const result = await res.json();
+    if (!result?.settled || result.turnId !== turnId) return null;
+    const detail = { sessionId, turnId, status: result.status, text: result.text || '', messageIndex: result.messageIndex,
+      items: result.items || [] };
+    if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:live-earlier-turn', { detail }));
+    return detail;
+  } catch { return null; }
 }
 
 async function _recoverMissing(sessionId, entry) {
@@ -143,6 +227,14 @@ function _packet(packet) {
   lastPacketAt = Date.now();
   if (packet.type === 'heartbeat') return;
   if (['bg_tasks', 'bg_followup'].includes(packet.type)) { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent(packet.type === 'bg_tasks' ? 'kairos:bg-tasks' : 'kairos:bg-followup', { detail: packet })); return; }
+  // A line said in a call in a chat (2.4.0 step D): written into the open chat as it is said (views/chat.js).
+  if (packet.type === 'call_line') { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:call-line', { detail: packet })); return; }
+  // Chats were archived or came back (chatArchive.js): every list and the open chat read again.
+  if (packet.type === 'chat_archive') { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:chat-archive', { detail: packet })); return; }
+  // Who answers in a chat changed, or a message waits for a busy bot (chatBot.js): the open chat reads it again.
+  if (packet.type === 'chat_bot') { chatBotChanged(packet.sessionId); return; }
+  // A long chat continued in a new one (2.4.0 field reports, chat_auto_handoff): the open chat moves there (views/chat.js).
+  if (packet.type === 'chat_handoff') { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:chat-handoff', { detail: packet })); return; }
   if (packet.type === 'snapshot') { _snapshot(packet); return; }
   if (packet.type === 'cli_pair') { _cliPair('kairos:cli-pair', packet.request); return; }
   if (packet.type === 'cli_pair_closed') { _cliPair('kairos:cli-pair-closed', { id: packet.id }); return; }
@@ -156,9 +248,20 @@ function _packet(packet) {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: packet }));
     return;
   }
+  // What each file a turn writes is doing (services/chat_file_status.py, host feature chat_file_status): writing, saved,
+  // checking, passed, failed. The Workspace's marks and the turn card read it (chatWorkingFiles.js); never a turn's text.
+  if (packet.type === 'file_status') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:file-status', { detail: packet }));
+    return;
+  }
   // A chat's app, document, diagram or code got a version (core/chat_makes.py): the Makes pane opens or redraws it (chatContent.js).
   if (packet.type === 'make_changed') {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:make-changed', { detail: packet }));
+    return;
+  }
+  // A connected app's file landed after its reply was saved (services/chat_live.py): the reply on the screen shows it (chatAppResult.js).
+  if (packet.type === 'app_result_saved') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:app-result-saved', { detail: packet }));
     return;
   }
   // A make the model is still writing (Makes unit C, core/make_drafts.py): the Makes pane's Code view fills as it
@@ -173,7 +276,7 @@ function _packet(packet) {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent(packet.type === 'bot_card' ? 'kairos:bot-card' : 'kairos:bot-automation-change', { detail: packet }));
     return;
   }
-  if (typeof packet.type === 'string' && (packet.type.startsWith('bot.') || ['bot_queue', 'bot_goal', 'bot_branch'].includes(packet.type))) {
+  if (typeof packet.type === 'string' && (packet.type.startsWith('bot.') || ['bot_queue', 'bot_goal', 'bot_branch', 'bot_model_hold'].includes(packet.type))) {
     if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:bot-runtime', { detail: packet }));
     return;
   }
@@ -181,17 +284,49 @@ function _packet(packet) {
   if (packet.type === 'started') { _mergeRun(sessionId, packet.run); return; }
   const entry = _inflight.get(sessionId);
   if (!entry || entry.turnId !== packet.turnId) { sync().catch(() => {}); return; }
+  // A finished turn takes nothing more (2.4.0, C1): a late packet for it, whatever its revision, must not add text
+  // or steps to a reply that is over, while it is still kept here for FINISHED_RETENTION_MS.
+  if (entry.status !== 'processing') {
+    // A chat renamed while its finished turn still shows (floatingProgress.js, notchShell.js): only its name changes.
+    if (packet.type === 'update' && packet.changes?.sessionTitle) { entry.sessionTitle = packet.changes.sessionTitle; _notify(sessionId); }
+    return;
+  }
+  if (entry.held) { entry.held.push(packet); return; }
   if (packet.revision && packet.revision <= (entry.revision || 0)) return;
+  // A hole in the revisions of a turn whose packets name their items: fill it by id before going on (above).
+  if (packet.itemId && packet.revision && entry.revision && packet.revision > entry.revision + 1) {
+    _fillGap(sessionId, entry);
+    entry.held?.push(packet);
+    return;
+  }
   if (packet.revision) entry.revision = packet.revision;
+  // A step or event this viewer already holds (a host with chat_item_ids names each one) is not added twice.
+  if (packet.itemId && (packet.type === 'tool_step' || packet.type === 'tool_event')) {
+    const seen = entry.itemIds ||= new Set();
+    if (seen.has(packet.itemId)) return;
+    seen.add(packet.itemId);
+  }
   if (packet.type === 'chunk') entry.text += packet.chunk;
   else if (packet.type === 'interim') {
     // The text since the last tool boundary was narration, not the answer (services/chat_live.py clears it too). It
     // leaves the reply and is kept as one quiet line for the work strip (chatWorkStrip.js). The steps' marks pointed
     // into that text, so they start again at 0.
     const line = interimLine(entry.text);
+    if (packet.itemId) {
+      const lines = entry.interimIds ||= new Map();
+      if (!lines.has(packet.itemId)) lines.set(packet.itemId, line);
+      entry.segment = Math.max(entry.segment || 0, _itemIndex(packet.itemId) + 1);
+      entry.itemIds ||= new Set();
+    }
     if (line) (entry.interim ||= []).push(line);
     entry.text = '';
     for (const step of entry.toolSteps || []) step.text_at = 0;
+  }
+  else if (packet.type === 'app_result') {
+    // What a connected app returned: the whole record again on each change, in the place of the one with its id.
+    const list = [...(entry.appResults || [])], at = list.findIndex(record => record.id === packet.value?.id);
+    if (at < 0) list.push(packet.value); else list[at] = packet.value;
+    entry.appResults = list;
   }
   else if (packet.type === 'tool_event') { (entry.toolEvents ||= []).push(packet.value); entry.waitingSince = null; }
   else if (packet.type === 'tool_step') {
@@ -274,6 +409,10 @@ export function subscribeState(callback) {
   return () => { _stateListeners.delete(callback); if (!_stateListeners.size) _stateSigs.clear(); };
 }
 
+function chatBotChanged(sessionId, more = {}) {
+  if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:chat-bot', { detail: { sessionId, ...more } }));
+}
+
 export function clearPermission(sessionId, requestId) {
   const entry = _inflight.get(sessionId);
   if (entry?.permission?.id !== requestId) return;
@@ -283,32 +422,44 @@ export function clearPermission(sessionId, requestId) {
   _notify(sessionId);
 }
 
+/** Who is asked, as the server reads it: the same for the check before sending as for the turn. */
+export const answerFields = ({ answerBy, modelKey } = {}) => ({ ...(answerBy ? { answer_by: answerBy } : {}), ...(modelKey ? { model_key: modelKey } : {}) });
+
 // `origin` "voice" marks spoken words (Open Mic): the server never lets them raise the permission or answer an
 // approval (services/chat_text_controls.py, security review M2, 2026-11-30). Unset means typed.
-export function startTurn(sessionId, sessionTitle, text, attachmentIds, references = [], { origin } = {}) {
+export function startTurn(sessionId, sessionTitle, text, attachmentIds, references = [], { origin, answerBy, modelKey, replaceFrom } = {}) {
   if (!source) connect().catch(() => {});
   if (_inflight.get(sessionId)?.status === 'processing') throw new Error('This chat already has a response in progress');
-  const entry = { text: '', prompt: text, startedAt: Date.now() / 1000, status: 'processing',
+  const entry = { text: '', prompt: text, references, startedAt: Date.now() / 1000, status: 'processing',
     connected: false, sessionTitle, error: null, stopping: false, local: true,
     toolEvents: [], toolSteps: [] };
   dropSharedReads();  // sending is a write that does not go through api()
   lastPacketAt = Date.now();  // a new turn starts the silence clock, not whatever idle gap came before
   _inflight.set(sessionId, entry);
   _notify(sessionId);
-  const requestId = crypto.randomUUID();
+  const requestId = entry.requestId = crypto.randomUUID();
+  let again = false;   // the first try was lost on the way, and may have been taken
   const start = () => fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: sessionId, message: text, attachment_ids: attachmentIds, references, request_id: requestId,
-      ...(origin ? { origin } : {}) }) });
+      ...(origin ? { origin } : {}), ...answerFields({ answerBy, modelKey }),
+      ...(Number.isInteger(replaceFrom) ? { replace_from: replaceFrom } : {}) }) });
   // A phone can lose the acceptance response. Retry the same request once;
   // the live backend deduplicates it without repeating work.
-  const startPromise = start().catch(() => start())
+  const startPromise = start().catch(() => { again = true; return start(); })
     .then(async res => {
       if (!res.ok) {
         let detail = `Couldn't start reply (${res.status})`;
-        try { detail = (await res.json()).detail || detail; } catch { /* Keep status text. */ }
+        // Kairos's own no says why. Anything else (a tunnel's 502) may come after the message was taken.
+        try { const own = (await res.json()).detail; if (own) { detail = own; entry.refused = !again; } } catch { /* Keep status text. */ }
         throw new Error(detail);
       }
+      entry.taken = true;
       const result = await res.json();
+      if (result.queued) {   // the bot that answers here is busy in other chats: the message is saved and waits its turn
+        if (_inflight.get(sessionId) === entry) { _inflight.delete(sessionId); _notify(sessionId); }
+        chatBotChanged(sessionId, { queued: true });
+        return;
+      }
       if (_inflight.get(sessionId) === entry) entry.turnId = result.turn_id;
       await sync();
     }).catch(async error => {

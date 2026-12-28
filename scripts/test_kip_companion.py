@@ -57,7 +57,7 @@ class KipPerAccount(unittest.TestCase):
 
     def test_one_accounts_name_and_look_never_reach_the_other(self):
         look = {"version": 4, "character": "ajar", "shape": "hex", "color": "#C9A08A", "eyes": "bright", "glasses": "visor",
-                "extra": "sprig", "texture": "engraved"}
+                "extra": "sprig", "texture": "retro"}
         with accounts.as_account(self.first):
             saved = self.front_desk.save_companion(name="Pip", look=look, user="david-darr")
             first_id = saved["bot_id"]
@@ -93,10 +93,42 @@ class KipPerAccount(unittest.TestCase):
         with accounts.as_account(self.first):
             self.assertEqual(onboarding.view()["missing"], ["look", "access"], "skipping in one account is not skipping in the other")
 
+    def test_the_lines_a_person_reads_use_the_name_they_gave(self):
+        from services import front_desk_watch, kip_contact, kip_flow, kip_full_access, kip_opportunities, kip_settings
+        def lines():
+            rules = [line for on in (False, True) for line in (kip_contact.save_rules({"sms": on, "urgent_call": on}) and
+                                                               kip_contact.rule_preview()["lines"]) if line]
+            with patch.object(kip_settings, "safety", return_value={"never_spend": True, "never_delete": True, "ask_before_send": True}), \
+                    patch.object(kip_settings, "enabled", return_value=True), patch.object(kip_settings, "kind_of", side_effect=lambda op: op):
+                held = [kip_settings.judge(front_desk_watch.bot_id(), op, "full", "first")[1] for op in ("spend_money", "delete_forever", "send_messages")]
+            return [*rules, *held, kip_flow.outgoing_text("sms", "x"), kip_flow.outgoing_text("app", "Dentist"),
+                    kip_full_access._alert_text({"title": "Book it", "next_step": "Say yes."}),
+                    kip_opportunities.preview({"id": "o", "state": "open"}, 1.0)["note"]]
+        with accounts.as_account(self.first):
+            self.assertEqual(self.front_desk.called(), "Kip", "unnamed: the feature's name, not \"Your Kip\"")
+            before = lines()
+            self.assertIn("The urgent call is off: Kip never calls.", before)
+            self.front_desk.save_companion(name="Juniper", user="david-darr")
+            after = lines()
+            self.assertEqual(after, [line.replace("Kip", "Juniper") for line in before])
+            self.assertIn("The urgent call is off: Juniper never calls.", after)
+            with patch.object(self.front_desk, "read_state", side_effect=RuntimeError("unreadable")):
+                self.assertEqual(self.front_desk.called(), "Kip", "a word never stops the permission gate")
+        with accounts.as_account(self.second):
+            self.assertEqual(self.front_desk.called(), "Kip", "another account's Kip keeps its own name")
+
     def test_the_companion_of_an_account_without_a_kip_is_none(self):
         with accounts.as_account(self.first):
             self.front_desk.update_state({"bot_id": None})
             self.assertIsNone(self.front_desk.companion("x"))
+
+    def test_the_page_reads_its_host_features_from_the_companion_record(self):
+        # 2.4.0 Kip page as designed (host feature kip_page): the page reads which parts are on from the record, never on its own.
+        from core import host_features
+        with accounts.as_account(self.first), patch.object(host_features, "enabled", return_value=False):
+            self.assertEqual(self.front_desk.companion("x")["page"], {"designed": False, "notices": False, "reminders": False, "quiet_hours": False, "contact_rules": False, "prep_status": False})
+        with accounts.as_account(self.first), patch.object(host_features, "enabled", side_effect=lambda name: name in {"kip_page", "kip_reminders"}):
+            self.assertEqual(self.front_desk.companion("x")["page"], {"designed": True, "notices": False, "reminders": True, "quiet_hours": False, "contact_rules": False, "prep_status": False})
 
 
 if __name__ == "__main__":

@@ -118,6 +118,24 @@ class TranscriptTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.json()['steps'], tally.timeline)
                 self.assertEqual([s['kind'] for s in response.json()['steps']], ['tool_started', 'tool_finished'] * 2)
 
+    async def test_runs_with_steps_match_each_run_read_on_its_own(self):
+        # A Forge chat reads its runs and their steps in one request (2026-12-18): the same steps as GET /{run_id}.
+        _, tally = await self.stream(True)
+        runs.record(self.context, tally, 'finished')
+        app = FastAPI(); app.include_router(run_routes.router)
+        app.dependency_overrides[middleware.require_admin] = lambda: 'admin'; app.dependency_overrides[middleware.require_user] = lambda: 'admin'
+        with patch.object(run_routes.helpers, 'batch_rows_for_run', return_value=[]):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
+                plain = (await client.get('/api/runs', params={'session_id': self.id})).json()
+                self.assertTrue(all('steps' not in run for run in plain))
+                batched = (await client.get('/api/runs', params={'session_id': self.id, 'steps': '1'})).json()
+                self.assertEqual([{k: v for k, v in run.items() if k != 'steps'} for run in batched], plain)
+                for run in batched:
+                    self.assertEqual(run['steps'], (await client.get('/api/runs/' + run['id'])).json()['steps'])
+                self.assertEqual(batched[0]['steps'], tally.timeline)
+                # Without a chat the list stays as it was: steps for every run of every chat would be too much.
+                self.assertTrue(all('steps' not in run for run in (await client.get('/api/runs', params={'steps': '1'})).json()))
+
     async def test_history_needs_a_sign_in(self):
         # Runs live in the account's own chat database (phase 4b), so any signed-in person reads their own.
         app = FastAPI(); app.include_router(run_routes.router)
@@ -130,7 +148,7 @@ class TranscriptTests(unittest.IsolatedAsyncioTestCase):
         app = FastAPI(); app.include_router(chat_routes.router)
         app.dependency_overrides[middleware.require_user] = lambda: SINGLE_USER
 
-        async def stream_message(*args):
+        async def stream_message(*args, **_):
             items, _ = await self.stream(bool((session_manager.get_session(self.id) or {}).get('forge')))
             for item in items:
                 yield item

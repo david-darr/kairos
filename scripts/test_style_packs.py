@@ -370,6 +370,9 @@ class Making(Accounts):
         pid = starter()["id"]
         listed = client.get("/api/style-packs").json()
         self.assertIn(pid, [p["id"] for p in listed["packs"]])
+        # Studio Create's Style tiles: two colours for every style, built in or saved (its sky).
+        self.assertTrue(all(len(p["swatch"]) == 2 for p in listed["built_in"]), listed["built_in"])
+        self.assertEqual(len(next(p for p in listed["packs"] if p["id"] == pid)["swatch"]), 2)
         self.assertEqual(listed["starters"][0]["name"], "Flat science explainer")
         copy_ = client.post("/api/style-packs", json={"source": "duplicate", "pack_id": pid, "name": "Route copy"}).json()
         r = client.post(f"/api/style-packs/{copy_['id']}/versions", json={"changes": {"director_brief": "Shorter brief."}, "note": "Edit"})

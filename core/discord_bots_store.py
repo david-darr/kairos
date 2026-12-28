@@ -176,11 +176,11 @@ def update_bot(bot_id: str, name: Optional[str] = None, token: Optional[str] = N
     return _masked(bot)
 
 
-def set_settled(bot_id: str, tasks: list) -> None:
-    """The first start with guest chats has dealt with this bot, and found these tasks (core/channels/channel_made.py)."""
+def set_settled(bot_id: str, **found) -> None:
+    """What the first start with guest chats found out about this bot: its settled_ fields (core/channels/channel_made.py)."""
     data = _load()
     if bot_id in data:
-        data[bot_id].update(settled_at=time.time(), settled_tasks=tasks)
+        data[bot_id].update(found)
         write_json_atomic(BOTS_FILE, data)
 
 

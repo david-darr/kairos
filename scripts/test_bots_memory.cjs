@@ -181,6 +181,13 @@ const load = file => import(pathToFileURL(path.join(__dirname, '..', 'static', '
     assert.equal(drawn, 0);
   });
 
+  await check('both room settings say that nothing uses them yet', () => {
+    assert.match(M.ROOM_NOTES_HINT, /^Saved, but nothing uses it yet\./);
+    for (const file of ['botsSectionMemory.js', 'botsSectionKeys.js']) {
+      assert.match(fs.readFileSync(path.join(__dirname, '..', 'static', 'js', file), 'utf8'), /(hint: |room, )ROOM_NOTES_HINT/, file);
+    }
+  });
+
   await check('the section file mounts, returns the whole handle and draws no raw markup', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'static', 'js', 'botsSectionMemory.js'), 'utf8');
     assert.match(source, /export function mount\(host, ctx\)/);

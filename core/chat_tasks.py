@@ -11,6 +11,7 @@ import tempfile
 import time
 from copy import deepcopy
 
+from core import quiet_steps
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from core.runs import clip_ends as _clip_ends
@@ -226,7 +227,7 @@ def _claude(sid, message):
                 kind = {'local_agent': 'subagent', 'local_bash': 'command'}.get(task.get('task_type'), 'task')
                 data['items'][ident] = _new(ident, kind, 'claude', task.get('description'),
                                                    'output' if kind == 'command' else 'transcript')
-                data['items'][ident]['_background'] = True
+            data['items'][ident]['_background'] = True   # also one that started in front and moved here later
             data['items'][ident].pop('_missing', None)
         for ident, item in data['items'].items():
             if item['source'] == 'claude' and item['status'] == 'running' and item.get('_background') and ident not in present:
@@ -244,16 +245,18 @@ def _claude(sid, message):
         item = data['items'].setdefault(ident, _new(ident, kind, 'claude', get('description'),
                                                    'output' if kind == 'command' else 'transcript'))
         if cls == 'TaskStartedMessage':
+            listed = bool(item.get('_background'))   # the list may name it before this message comes
             item.update(kind=kind, detail='output' if kind == 'command' else 'transcript',
                         label=line(inp.get('description') or get('description') or inp.get('command')),
-                        startedAt=time.time(), _background=bool(get('is_backgrounded', False)),
+                        startedAt=time.time(), _background=listed or bool(get('is_backgrounded', False)),
                         _tool_use_id=get('tool_use_id'), prompt=clip_ends(inp.get('prompt') or get('prompt') or '', 4000),
                         command=clip_ends(inp.get('command', ''), 2000))
             item.pop('_missing', None)
             if tool.get('_output_file'):
                 item['_output_file'] = tool['_output_file']
         elif cls == 'TaskProgressMessage':
-            item['activity'] = line(get('description'), 160)
+            if quiet_steps.TOOL not in str(get('description')):
+                item['activity'] = line(get('description'), 160)
         elif cls == 'TaskNotificationMessage':
             item['summary'] = clip_ends(get('summary', ''), 4000)
             item['activity'] = line(get('summary'), 160)
@@ -296,6 +299,16 @@ def _claude(sid, message):
         if parent_item:
             kind = 'tool' if name else 'result' if result_id else 'text'
             text = _tool_summary(inp) if name else _get(block, 'text') or _text(_get(block, 'content', ''))
+            turn = quiet_steps.Turn(parent_item.get('_card_files') or ())
+            quiet, said = turn.judge(name, inp) if name else ('', '')
+            if quiet:      # what Kairos learned never shows in a chat
+                if bid:
+                    parent_item['_quiet'] = dict([*dict(parent_item.get('_quiet') or {}).items(), (bid, quiet)][-50:])
+                if turn.files:
+                    parent_item['_card_files'] = sorted(turn.files)
+                text = _tool_summary(json.loads(said)) if quiet in (quiet_steps.CUT, quiet_steps.MUTE) else 'tools' if quiet == quiet_steps.BLANK else ''
+            elif result_id:
+                text = turn.output(text, dict(parent_item.get('_quiet') or {}).get(result_id, ''))
             if text:
                 parent_item.setdefault('steps', []).append({'at': time.time(), 'kind': kind, 'name': name or '', 'text': clip_ends(text, 600)})
                 parent_item['steps'] = parent_item['steps'][-60:]
@@ -403,13 +416,21 @@ def detail(sid, ident):
     if item['kind'] == 'command':
         tail = output_tail(item.get('_output_file'), with_truncation=True)
         output, truncated = tail if tail is not None else (None, False)
-        result.update(command=item.get('command', ''), output=output,
+        turn = quiet_steps.Turn()       # with the chat's background commands before it: one may have written a card to a file
+        for before in sorted(_session(sid)['items'].values(), key=lambda i: i.get('startedAt') or 0):
+            if before is item:
+                break
+            turn.judge('bash', before.get('command') or '')
+        call, command = turn.judge('bash', item.get('command', ''))
+        output = output and turn.output(output, call)
+        result.update(command=command, output=output,
                       outputTruncated=truncated,
                       outputNote='Showing the last 16 KB' if truncated else '' if output is not None else 'Output is not available')
     elif item['source'] == 'codex':
         result.update(prompt=item.get('prompt', ''), message=item.get('message', ''))
     else:
-        result.update(prompt=item.get('prompt', ''), steps=deepcopy(item.get('steps', [])),
+        steps = [{**s, 'text': quiet_steps.output(quiet_steps.judge(s.get('name'), s.get('text'))[1])} for s in item.get('steps', [])]
+        result.update(prompt=item.get('prompt', ''), steps=deepcopy([s for s in steps if s['text']]),
                       summary=item.get('summary', ''), usage=deepcopy(item.get('usage', {})))
     return result
 
@@ -427,6 +448,13 @@ def forget(sid):
     _files.pop(sid, None)
     if path and os.path.exists(path):
         os.remove(path)
+
+
+def still_running(sid):
+    """How many commands and helpers a Claude Code session left running: they end when that session is closed.
+    One that Claude Code no longer names is over, though its last message may still be on its way. Read only."""
+    return sum(1 for i in list(_session(sid)['items'].values())
+               if i['source'] == 'claude' and i['status'] == 'running' and i.get('_background') and not i.get('_missing'))
 
 
 def background_ids(sid):

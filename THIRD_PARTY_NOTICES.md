@@ -123,3 +123,36 @@ static/img/connectors/microsoft.svg is the four-square Microsoft logo, drawn loc
 ## cloudflared
 
 Cloudflare's tunnel connector, https://github.com/cloudflare/cloudflared, Apache License 2.0, Copyright Cloudflare, Inc. Kairos does not ship it: when a person turns on their Kairos address, Kairos downloads one pinned release from Cloudflare's GitHub releases, checks its SHA-256 against the value in `core/tunnel_binary.py`, and keeps it in the data folder (`bin/`). The license text is at https://github.com/cloudflare/cloudflared/blob/master/LICENSE.
+
+## Pocket TTS and the Kairos voices
+
+Source: https://huggingface.co/kyutai/pocket-tts (model, Creative Commons Attribution 4.0, Copyright Kyutai) and https://github.com/kyutai-labs/pocket-tts (its code, whose generation rules core/pocket_engine.py follows). Modified: the English weights of October 2026 were compressed to 7 bits and placed in ONNX graphs based on the export at https://huggingface.co/KevinAHM/pocket-tts-onnx (Creative Commons Attribution 4.0). Kairos does not ship the files; an admin downloads them in Settings.
+Voices, from https://huggingface.co/kyutai/tts-voices: Eve, Azelma, Anna, Jane, George and Michael were made from recordings in the CSTR VCTK Corpus (University of Edinburgh, Centre for Speech Technology Research; Creative Commons Attribution 4.0). Stuart (Stuart Bell) and Javert are CC0. License: https://creativecommons.org/licenses/by/4.0/.
+
+## KaTeX
+
+Source: https://github.com/KaTeX/KaTeX
+Release: npm katex 0.18.10 (the version package-lock.json already pinned for Mermaid; nothing new was downloaded).
+Bundled unmodified by scripts/build-maths-vendor.cjs: the library in static/js/vendor/katex-vendor.js, its styles (WOFF2 sources only) and its 20 WOFF2 fonts in static/vendor/katex, with the licence beside them. static/js/chatMath.js loads them only when a reply has a formula. Nothing is loaded from a CDN.
+
+The MIT License (MIT)
+
+Copyright (c) 2013-2020 Khan Academy and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -132,6 +132,8 @@ async def stop_live_parts(session_id: str) -> None:
     computer.manager.forget(f"chat:{session_id}")
     with forge_apps.lock:
         forge_apps.forget(session_id)
+    from services import chat_terminals
+    chat_terminals.forget(session_id)
     notch_folders.forget_session(session_id)
 
 
@@ -302,8 +304,9 @@ def restore(session_id: str, user: str, now: Optional[float] = None) -> dict:
 
 def _sweep_results() -> None:
     """The saved tool results of chats just removed, once for the whole batch and outside the lock."""
-    from core import context_results
+    from core import app_results, context_results
     context_results.sweep()
+    app_results.sweep()
 
 
 def forever_count(session_id: str, user: str) -> int:

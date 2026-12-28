@@ -57,6 +57,16 @@ def list_models():
             for e in model_endpoints.list_endpoints()]
 
 
+KEEPS_A_COPY = ("Antigravity would keep a copy of everything it reads here in its own history on this computer, so it is left out. "
+                "Choose another connection.")
+
+
+def left_out(kind):
+    """Why a tab's private reading may not go to this kind of connection, or ""."""
+    from core import antigravity_frames
+    return KEEPS_A_COPY if kind == "antigravity_cli" and not antigravity_frames.keeps_to_itself() else ""
+
+
 def model_context_size(endpoint_id):
     """Configured input window, used to bound source text before completion."""
     endpoint = model_endpoints.get_endpoint(endpoint_id) or {}
@@ -82,7 +92,14 @@ async def complete(endpoint_id, system, prompt, timeout=180, model=None):
         if endpoint is None:
             raise ValueError("Choose a completion model")
         if endpoint["kind"] in ("codex_cli", "antigravity_cli"):
-            raise ValueError("Select Claude CLI, a local model or an API model for tool-free completion")
+            # As text only: no tool, no web, no file, none of the person's settings (core/one_answer.py).
+            if model is not None and not _MODEL_ID.fullmatch(model):
+                raise ValueError("Choose a model this connection offers")
+            if left_out(endpoint["kind"]):
+                raise ValueError(left_out(endpoint["kind"]))
+            from core import one_answer
+            return await one_answer.ask({**endpoint, "model": model if model is not None else endpoint.get("model")},
+                                        f"{system}\n\n{prompt}", "tab_completion")
         if endpoint["kind"] == "claude_cli":
             # Callers check membership against model_choices() when the choice
             # is saved; re-listing here would fail every call while the live
@@ -368,6 +385,12 @@ def all_accounts():
     return accounts.all_accounts()
 
 
+def current_account():
+    """The account this work belongs to: keep it with a sign-in that comes back without one, for as_account."""
+    from core import accounts
+    return accounts.effective_account()
+
+
 def as_account(account_id):
     """Run a tab's background work as one account."""
     from core import accounts
@@ -507,6 +530,100 @@ def for_tab(package):
     return TabAPI(parts[1], entry)
 
 
+def feature_enabled(name):
+    """Whether a 2.4.0 host feature is on (core/host_features.py), for a tab's own off-by-default work."""
+    from core import host_features
+    return host_features.enabled(name)
+
+
+def model_task_support():
+    """For each of the current account's model connections, which Studio tasks it can take, with the reason when not
+    (2.4.0, Studio §1: core/task_models.py's rule). Names and kinds only: no credentials, no addresses."""
+    from core import model_capabilities, model_endpoints, model_marks, task_models
+    out = []
+    for endpoint in model_endpoints.list_endpoints():
+        if model_capabilities.enabled():
+            # Audit gaps: per connection, model and task: supported | unavailable | unverified with the reason, and the
+            # connection's capability_revision (core/model_capabilities.py). `supported` and `why` stay for older readers.
+            out.append({"id": endpoint["id"], "name": endpoint.get("name"), "kind": endpoint.get("kind"),
+                        "mark": model_marks.mark_for(endpoint), **model_capabilities.connection_view(endpoint)})
+            continue
+        see = task_models.choose("see", endpoint["id"])
+        out.append({"id": endpoint["id"], "name": endpoint.get("name"), "kind": endpoint.get("kind"),
+                    "model": endpoint.get("model"), "mark": model_marks.mark_for(endpoint),  # the provider's logo, or None
+                    "tasks": {"plan_and_edit": {"supported": True, "why": None},
+                              "frame_review": {"supported": see["ok"], "why": None if see["ok"] else see["why"]},
+                              "checks_only": {"supported": True, "why": None}}})
+    return out
+
+
+def style_pack_pin(pack_id, version):
+    """{id, version} of one of this account's style packs, only when that version is approved (2.4.0, Studio D: a
+    new project pins it; changing the library later never changes the project). LookupError or ValueError otherwise."""
+    from core import style_pack_store
+    meta = style_pack_store.get(pack_id)
+    chosen = style_pack_store.version_of(meta, version)
+    if chosen.get("status") != "approved":
+        raise ValueError(f"Version {version} of {meta['name']} is not approved yet. Approve its sample first.")
+    return {"id": pack_id, "version": version}
+
+
+def model_efforts(endpoint_id, model=None):
+    """The thinking-effort levels a connection's model publishes (2.4.0, Studio's effort knob): [] when it publishes none.
+    model: a model within the connection (Studio's model card), else the connection's own."""
+    from core import cli_env, model_catalog
+    endpoint = model_endpoints.get_endpoint(endpoint_id)
+    if endpoint is None:
+        raise LookupError("That model connection is no longer set up. Choose another.")
+    try:
+        owner = cli_env.account_for_endpoint(endpoint)
+    except cli_env.SignInUnavailable:
+        owner = None
+    if endpoint.get("kind") not in model_catalog.CATALOG_KINDS:
+        return []
+    return list(model_catalog.supported_efforts(endpoint["kind"], model or endpoint.get("model"), owner))
+
+
+def chat_set_effort(session_id, endpoint_id, effort, model=None):
+    """Run a tab chat on its connection at this thinking effort (None: the provider's default). Only a level the model
+    publishes (core/model_catalog.py validate_effort); ValueError otherwise, and nothing changes. model: a model within
+    the connection for this chat only (as a chat's model card picks it); None keeps the chat's own."""
+    from core.session_manager import session_manager
+    if effort is not None and effort not in model_efforts(endpoint_id, model):
+        raise ValueError("That thinking effort is not one this model offers. Choose another.")
+    session = session_manager.get_session(session_id) or {}
+    session_manager.set_model_endpoint(session_id, endpoint_id, model if model else session.get("model_override"), effort)
+
+
+def chat_attach_files(session_id, attachment_ids, text):
+    """Add the person's own message to a tab chat with files they uploaded through /api/chat/attachments (2.4.0, Studio's
+    references): each is copied where the chat's file tools read and listed on the message, as a chat send does."""
+    from pathlib import Path as _Path
+    from core import attachments, chat_files
+    from core.session_manager import session_manager
+    from core.vault import resolve_vault_dir
+    session = session_manager.get_session(session_id) or {}
+    cwd = session.get("workspace_dir") or resolve_vault_dir()
+    ids = [i for i in attachment_ids if attachments.staged_file_info(i)]
+    names, _warnings = attachments.resolve_for_turn(ids, session_id, cwd) if ids else ([], [])
+    saved = []
+    for attachment_id in ids:
+        path, display = attachments.staged_file_info(attachment_id)
+        chat_files.record_local(session_id, attachments.staging_dir(), _Path(path).name, "attachment", display, names)
+        saved.append({"id": attachment_id, "filename": display,
+                      "url": chat_files.local_url(attachments.staging_dir(), _Path(path).name)})
+    if names:
+        text += "\n\n[Attached file(s), read with your file tools relative to your working directory: " + ", ".join(names) + "]"
+    session_manager.append_message(session_id, "user", text, extra={"attachments": saved} if saved else None)
+    return saved
+
+
+def model_resolve(need, endpoint_id):
+    """The connection for a task, or LookupError with the reason: the person's pick is never swapped for another."""
+    from core import task_models
+    return task_models.require(need, endpoint_id)
+
+
 # Video workspace capabilities. Callers pass the authenticated user, never
 # model-supplied ownership. Video CRUD remains on the shared HTTP API.
 def video_looks(user):
@@ -518,8 +635,12 @@ def video_looks(user):
     return {"looks": looks, "default": default}
 
 
-def video_look_tokens(look, user):
-    from core import design_systems
+def video_look_tokens(look, user, direction=None):
+    """What the player draws with: a look's, or those of a film with its own direction (core/video_direction.py)."""
+    from core import design_systems, video_direction
+    if look == video_direction.LOOK and direction:
+        film = {"look": look, "direction": direction}
+        return {"variables": design_systems.variables(video_direction.system(film)["tokens"]), "font_css": video_direction.faces(film, "/api/design-fonts")}
     system = design_systems.get(look)
     if not system or not design_systems.visible(system, user, is_admin(user)):
         raise LookupError("No such look.")
@@ -577,6 +698,13 @@ def video_resources(video_id, user):
             **_long_video(video_id)}
 
 
+def video_cuts(video_id, user):
+    """Which cut each finished file shows, and what changed since (core/video_cuts.py). Read only."""
+    from core import video_cuts as cuts, video_store
+    video_store.require_user_access(video_id, user, is_admin(user))
+    return cuts.cuts(video_id)
+
+
 def video_narration_peaks(video_id, user, per_second=40):
     """Peak levels of each narrated beat's cached line, for Studio's timeline (read only: nothing is spoken or
     written). Each beat's peaks start at the line's start, LEAD seconds into the beat; 0 to 255 at per_second."""
@@ -608,9 +736,16 @@ def _long_video(video_id):
             "plan": {k: v for k, v in video_plan.state(project).items() if k != "text"} if video_store.chaptered(project) else None}
 
 
+def video_film_tokens(video_id, user):
+    from core import video_store
+    video_store.require_user_access(video_id, user, is_admin(user))
+    project = video_store.get(video_id)
+    return video_look_tokens(project["look"], user, project.get("direction"))
+
+
 def video_create_project(user, project):
     from core import video_store
-    video_look_tokens(project.get("look"), user)
+    video_look_tokens(project.get("look"), user, project.get("direction"))
     fields = {k: v for k, v in project.items() if k in video_store.FIELDS and k != "id"}
     return video_store.create(owner=user, **fields)
 
@@ -618,7 +753,7 @@ def video_create_project(user, project):
 def video_save_project(video_id, project, user):
     from core import video_store
     video_store.require_user_access(video_id, user, is_admin(user))
-    video_look_tokens(project.get("look"), user)
+    video_look_tokens(project.get("look"), user, project.get("direction"))
     return video_store.save(video_id, project)
 
 
@@ -634,6 +769,57 @@ def video_copy_design_asset(video_id, design_id, asset, user):
     return video_store.add_asset(video_id, design_id=design_id, asset=asset, user=user, is_admin=is_admin(user))
 
 
+def video_picture_handles(video_id, user):
+    """The project's own picture assets, as handles a planning model may name (2.4.0 Studio E)."""
+    from core import video_store
+    video_store.require_user_access(video_id, user, is_admin(user))
+    folder = video_store._folder(video_id) / "assets"
+    return sorted("assets/" + p.name for p in folder.glob("*") if video_store.ASSET.fullmatch("assets/" + p.name)) if folder.is_dir() else []
+
+
+async def video_storyboard_plan(user, video_id, brief, *, seconds, aspect, endpoint_id=None, locks=(), kept=(), model=None, style=None):
+    """Plan a brief into shots for one of this person's projects (core/video_storyboard.py). Saves nothing. Returns
+    the plan with base_version, the project version it was made for. Raises video_storyboard.PlanError when the
+    model's answer does not fit after one repair, LookupError when no connection can plan."""
+    from core import video_agent, video_filmed, video_store, video_storyboard, video_style_shots
+    video_store.require_user_access(video_id, user, is_admin(user))
+    project = video_store.get(video_id)
+    draws = True
+    if (project.get("direction") or style) and model is None:
+        from core import video_author
+        try:
+            draws = video_author.can_draw(video_agent.endpoint(endpoint_id))
+        except LookupError:
+            draws = False       # asking the model says that none is connected
+    result = await video_storyboard.plan(brief, project, seconds=seconds, aspect=aspect, endpoint_id=endpoint_id, locks=locks, draws=draws, films=video_filmed.offered(user) and not style,
+                                         style=video_style_shots.offer(style, project["aspects"], draws) if style else None,
+                                         kept=kept, handles=video_picture_handles(video_id, user), model=model or video_agent.ask_model)
+    filmed = [f"{i:02d}" for i, shot in enumerate(result.get("shots") or [], 1) if shot.get("kind") == "filmed"]
+    if filmed:
+        result = {**result, "warnings": [*(result.get("warnings") or []), f"Shot{'s' if len(filmed) > 1 else ''} {', '.join(filmed)} would be filmed by AI with your Higgsfield account, which costs "
+                                         "credits. After you use this plan, Kairos asks once with the price; if you say no, " + ("they are" if len(filmed) > 1 else "it is") + " drawn instead."]}
+    drawn = sum(shot.get("kind") == "drawn" for shot in result.get("shots") or [])
+    if drawn:
+        from core import video_author
+        result = {**result, "drawing": video_author.time_for(endpoint_id, drawn)}       # said before the person uses the plan
+    return {**result, "base_version": project["version"]}
+
+
+def video_write_shots(user, video_id, endpoint_id=None):
+    """Begin writing the drawn shots of an approved plan, on the connection it was planned with (core/video_author.py)."""
+    from core import video_author, video_filmed, video_store
+    video_store.require_user_access(video_id, user, is_admin(user))
+    video_filmed.start(video_id, {"user": user, "is_admin": is_admin(user)}, video_filmed.surface_of(video_store.get(video_id), user), endpoint_id=endpoint_id)
+    return video_author.start(video_id, endpoint_id)
+
+
+def video_storyboard_apply(user, video_id, beats, base_version, idea=None, cast=None, free=False, asked=None):
+    """Save planned beats into the project at base_version; video_store.VersionConflict when it moved on."""
+    from core import video_store, video_storyboard
+    video_store.require_user_access(video_id, user, is_admin(user))
+    return video_storyboard.apply(video_id, beats, base_version, idea, cast, free, asked)
+
+
 def video_link_session(video_id, session_id, user):
     from core import design_store, video_store
     from core.session_manager import session_manager
@@ -645,3 +831,165 @@ def video_link_session(video_id, session_id, user):
         video_store.link_chat(video_id, session_id)
     design_store.set_design_mode(session_id, True)
 
+
+# -- gaps-studio models --------------------------------------------------------------------------------------------------
+def studio_binding_clean(binding):
+    """A style draft's binding in the shape it is stored in ({endpoint_id, model?, effort?}), read and checked the same
+    way as Ask and Look and fix (core/studio_binding.py). ValueError names the field; LookupError for a connection that
+    is not this account's. None when there is no binding."""
+    from core import studio_binding
+    chosen = studio_binding.normalize(binding)
+    studio_binding.resolve(chosen, "text")
+    return studio_binding.to_draft(chosen)
+
+
+def studio_binding_mirror(value):
+    """A draft, or a start receipt, whose binding also says model_id (the shared spelling)."""
+    from core import studio_binding
+    if isinstance(value, dict) and isinstance(value.get("binding"), dict):
+        return {**value, "binding": studio_binding.mirrored(value["binding"])}
+    return value
+
+
+def studio_failure(error):
+    """(status, detail) when host feature studio_states is on and the error is one of Studio's product states, else None
+    (core/studio_states.py)."""
+    from core import studio_states
+    if not studio_states.enabled():
+        return None
+    found = studio_states.describe(error)
+    return (found["status"], found["detail"]) if found else None
+
+
+def studio_state_detail(message, state, current=None):
+    """An error detail {message, state, action} for a state; with `current`, also the current record."""
+    from core import studio_states
+    return {**studio_states.failure(message, state), **({"current": current} if current is not None else {})}
+
+
+def model_capability_probe(endpoint_id, model_id, task):
+    """Run the local probe (no model call, no network) for one connection, model and task and keep its result
+    (core/model_capabilities.py). Returns the kept result with the connection's capability_revision."""
+    from core import model_capabilities
+    return model_capabilities.probe(endpoint_id, model_id, task, model_capabilities.local_probe)
+
+
+async def model_capability_test(endpoint_id, model_id):
+    """The person's Test of a connection that opens pictures as files: one small real look at made-up pictures on their
+    sign-in (core/studio_look_test.py), kept like a probe. Never call it without the person's press."""
+    from core import studio_look_test
+    return await studio_look_test.run(endpoint_id, model_id)
+
+
+# -- gaps-studio render builder --------------------------------------------------------------------------------------------
+# Creation drafts as typed Studio jobs (host feature studio_jobs, core/studio_job_bridge.py). Each call does nothing and
+# answers None while the feature is off, so a tab's routes answer exactly as before.
+
+def studio_job_begin(draft_id, revision=None):
+    """Acknowledge a creation: the draft's live job (or a new queued one) as {id, state}, before any work starts."""
+    from core import studio_job_bridge
+    if not studio_job_bridge.on():
+        return None
+    job = studio_job_bridge.begin_create(draft_id, revision)
+    return {"id": job["id"], "state": job["state"]}
+
+
+def studio_job_for(draft_id):
+    """The draft's live creation job as {id, state}, or None (also while the feature is off)."""
+    from core import studio_job_bridge
+    if not studio_job_bridge.on():
+        return None
+    job = studio_job_bridge.live_create(draft_id)
+    return {"id": job["id"], "state": job["state"]} if job else None
+
+
+def studio_job_advance(job_id, *states, **kw):
+    """Move a creation job through these states in order (those it has passed are skipped)."""
+    from core import studio_job_bridge
+    return studio_job_bridge.advance(job_id, *states, **kw) if job_id else None
+
+
+def studio_job_created(job_id, video_id):
+    from core import studio_job_bridge
+    if job_id:
+        studio_job_bridge.created(job_id, video_id)
+
+
+def studio_job_on_cancel(job_id, stop):
+    """`stop()` runs when the person cancels this job; None when the work it would stop is over."""
+    from core import studio_jobs
+    if job_id:
+        studio_jobs.register_canceller(job_id, stop)
+
+
+def studio_job_cancelled(job_id):
+    from core import studio_jobs
+    return bool(job_id) and (studio_jobs.get(job_id) or {}).get("state") == "cancelled"
+
+
+def studio_create_retry(prepare):
+    """Studio's own way to plan a creation again, for the job drawer's Retry (core/studio_job_bridge.on_create_retry)."""
+    from core import studio_job_bridge
+    studio_job_bridge.on_create_retry(prepare)
+
+
+def studio_style_named(user, idea):
+    """The style the person named in the words of their idea, as the choice New video would hold; None otherwise."""
+    from core import studio_style_start
+    return studio_style_start.named(idea) if feature_enabled("studio_free_direction") else None
+
+
+def studio_style_over(user, style, idea):
+    """What to say when the pressed style tile and a style named in the idea differ (core/studio_style_start.py over); None otherwise."""
+    from core import studio_style_start
+    return studio_style_start.over(style, idea) if feature_enabled("studio_free_direction") else None
+
+
+def studio_style_start(user, style, references):
+    """What the style chosen on New video does to the project and its brief (core/studio_style_start.py)."""
+    from core import design_systems, studio_style_start
+
+    def looks():
+        out = []
+        for row in video_looks(user)["looks"]:
+            colours = ((design_systems.get(row["id"]) or {}).get("tokens") or {}).get("color") or {}
+            out.append({"id": row["id"], "bg": (colours.get("bg") or {}).get("$value"), "accent": (colours.get("accent") or {}).get("$value")})
+        return out
+    return studio_style_start.resolve(style, references, looks, own=feature_enabled("studio_free_direction"))
+
+
+def studio_job_fail(job_id, error, error_class="unknown"):
+    from core import studio_job_bridge
+    if job_id:
+        studio_job_bridge._fail(job_id, error, error_class)
+
+
+def narrator_voices():
+    """The voices that can narrate a video: {kairos, kokoro, ready, reason} (core/narrator_voices.py)."""
+    from core import narrator_voices as voices
+    return voices.catalog()
+
+
+# -- gaps-studio references --
+
+def reference_start(user, attachment_id, start_at=0):
+    """Read a video the person uploaded (an attachment id of this account) as a job: {reference_id, job_id, status, report_id,
+    ...}. start_at: the second of the video to begin at. ValueError says why not; nothing else is accepted as input (core/studio_references.py)."""
+    from core import studio_references
+    return studio_references.start(user, attachment_id, start_at)
+
+
+def reference_get(user, reference_id):
+    from core import studio_references
+    return studio_references.get(user, reference_id)
+
+
+def reference_cancel(user, reference_id):
+    from core import studio_references
+    return studio_references.cancel(user, reference_id)
+
+
+async def reference_propose(user, reference_id, binding):
+    """A draft style from a read reference, on the person's own model binding; never approved (core/studio_references.py)."""
+    from core import studio_references
+    return await studio_references.propose(user, reference_id, binding, by=user)

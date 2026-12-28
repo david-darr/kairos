@@ -1,4 +1,6 @@
 import { h, Button } from './botsUi.js';
+import { toast } from './api.js';
+import { editImpact, joinReach, reachNotice } from './botsEditImpact.js';
 import { teamRequest, teamError, teamChanged, departmentPath, openTeamSurface, confirmTeamAction } from './botsTeamHost.js';
 import { chiefDisabledReason } from './botsSectionTeam.js';
 
@@ -63,13 +65,15 @@ export function mount(host, ctx = {}) {
       else {
         if (department.name !== value) { const result = await request(departmentPath(department.id), { method: 'PATCH', body: { name: value, expected_revision: department.revision } }); department = { ...department, name: value, ...(result.department || result) }; }
         if (mode === 'manage') {
-          let count = 0;
+          let count = 0; const reached = [];
           for (const bot of bots) {
             const was = baseline.ids.includes(bot.id), now = selected.has(bot.id);
             if (was === now) continue;
-            await request(`/api/agents/${encodeURIComponent(bot.id)}`, { method: 'PATCH', body: { section: now ? value : '' } });
+            const change = { section: now ? value : '' }, reach = await editImpact(bot.id, change);
+            await request(`/api/agents/${encodeURIComponent(bot.id)}`, { method: 'PATCH', body: change }); reached.push(reach);
             progress.textContent = `${++count} updated`; baseline.ids = now ? [...baseline.ids, bot.id] : baseline.ids.filter(id => id !== bot.id);
           }
+          const line = reachNotice(joinReach(reached)); if (line) toast(line);   // one line for the whole team
         }
       }
       baseline = snapshot(); teamChanged(); ctx.onChanged?.(); ctx.onSaved?.();

@@ -525,7 +525,9 @@ export function cameraAt(model, beat, t, w, h, captioned) {
   const centre = stage.shot === 'wide' ? (xs.length ? (Math.max(...xs) + Math.min(...xs)) / 2 : 0) : speaker ? speaker.place.x : 0;
   const feet = speaker ? speaker.place.z : 0, top = speaker ? speaker.place.z + speaker.top : 1.6;
   const k = inOut(p);
-  const move = beat.camera === 'push' ? 1.06 - .1 * k : beat.camera === 'pull' ? .96 + .1 * k : 1;
+  // Push in (the editor's share of the frame, .075 by default) sets how far a push goes; it pushes a still shot too.
+  const reach = (beat.push > 0 ? beat.push : .075) * (.1 / .075);
+  const move = beat.camera === 'push' || (beat.push > 0 && beat.camera === 'still') ? 1.06 - .1 * k * (reach / .1) : beat.camera === 'pull' ? .96 + .1 * k : 1;
   const [yt, yf] = frame[stage.shot];
   let view = (top - feet) / (yf - yt);
   if (stage.shot === 'wide') view = Math.max(view, 2 * (spread / 2 + 1.0) / Math.tan(f.h / 2) * Math.tan(f.v / 2));

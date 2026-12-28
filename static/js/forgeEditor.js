@@ -35,6 +35,7 @@ export async function mountForgeEditor(panel, tab, changed) {
         '.cm-content': { caretColor: 'var(--text)' }, '.cm-cursor': { borderLeftColor: 'var(--text)' },
         '.cm-gutters': { backgroundColor: 'var(--surface-2)', color: 'var(--text-dim)', borderColor: 'var(--border)' },
         '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--accent-dim)' },
+        '&.cm-focused': { outline: 'none' },   // the caret says where the keyboard is
         '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'var(--accent-dim)' },
         '.cm-panels, .cm-tooltip': { backgroundColor: 'var(--bg-panel-solid)', color: 'var(--text)' } }),
       cm.syntaxHighlighting(cm.HighlightStyle.define([

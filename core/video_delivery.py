@@ -37,6 +37,33 @@ SHEET_SECONDS = SHEET_COLS * SHEET_ROWS / SHEET_FPS     # one sheet covers this 
 DELIVERED, PROBLEMS = "delivered", "delivered with problems"
 PICTURE = re.compile(r"(?:sheet-\d{3}\.png|first\.jpg|last\.jpg|join-\d{3}-(?:before|after)\.jpg)")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_DIGESTS: dict = {}   # (path, size, mtime_ns) -> sha256, so a listing hashes each unchanged file once
+
+
+def _bound() -> bool:
+    """2.4.0 Studio F, host feature delivery_digest: a report certifies the exact bytes it checked."""
+    from core import host_features
+    return host_features.enabled("delivery_digest")
+
+
+def fingerprint(file, fresh=False) -> dict:
+    """{bytes, sha256} of a file, streamed; cached while its size and modification time stay the same, unless fresh
+    (posting always reads the bytes again: a file rewritten with its old size and time would fool the cache)."""
+    import hashlib
+    path = Path(file)
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    known = None if fresh else _DIGESTS.get(key)
+    if known is None:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+        known = digest.hexdigest()
+        while len(_DIGESTS) >= 1024:                    # drop the oldest, never the whole cache
+            _DIGESTS.pop(next(iter(_DIGESTS)), None)
+        _DIGESTS[key] = known
+    return {"bytes": stat.st_size, "sha256": known}
 
 
 def report_path(file) -> Path:
@@ -135,13 +162,16 @@ def length_checks(probed, seconds, frames, fps, audio=True, against="the timelin
 SHORT_CLIP_SECONDS = 10     # under this, integrated loudness is not a reliable reading: a miss is a note, not a failure
 
 
-def loudness_checks(measured, lufs=-16, seconds=None) -> list[dict]:
+def loudness_checks(measured, lufs=-16, seconds=None, silent=False) -> list[dict]:
     """Loudness and true peak against the target, from core/ffmpeg_tools.loudness's reading. On a clip under ten seconds
     (`seconds`) a loudness miss is a note, not a failure: integrated loudness needs more sound than that to be reliable.
-    The peak level is a failure at any length."""
+    The peak level is a failure at any length. `silent`: nothing in the film makes a sound (video_audio.silent), so none to measure is right."""
     short = seconds is not None and seconds < SHORT_CLIP_SECONDS
     i, tp = (measured or {}).get("input_i"), (measured or {}).get("input_tp")
     out = []
+    if silent and not any(x is not None and math.isfinite(x) for x in (i, tp)):
+        return [_result("loudness", "Loudness", True, "This film has no music, voice or sounds, so it is silent."),
+                _result("true_peak", "Peak level", True, "There is no sound to measure.")]
     if i is None or not math.isfinite(i):
         out.append(_result("loudness", "Loudness", False, "The loudness could not be measured (the sound may be silent)."))
     else:
@@ -210,7 +240,7 @@ def stills(path, folder, frames, fps, joins=(), seconds=None) -> list[dict]:
     with tempfile.TemporaryDirectory(dir=str(folder)) as scratch:
         # One pass picks every wanted frame by its number. The longest video (400 beats, 800 frames) is about 11,000
         # characters of expression, inside every system's command-line limit.
-        pick = "select='" + "+".join(f"eq(n,{n})" for n in numbers) + "'"
+        pick = "select='" + "+".join(f"eq(n,{n})" for n in numbers) + "'," + f"scale={ffmpeg_tools.JPEG_COLOUR}"
         ffmpeg_tools._run([_exe(), "-v", "error", "-y", "-i", str(path), "-map", "0:v:0", "-an", "-vf", pick,
                            "-fps_mode", "passthrough", "-q:v", "3", str(Path(scratch) / "s-%06d.jpg")], _budget(seconds), "save the still frames")
         made = sorted(Path(scratch).glob("s-*.jpg"))
@@ -242,11 +272,16 @@ def _finish(file, kind, checks, expected, measured, sheets=(), kept=(), not_chec
                          for i, p in enumerate(sheets)],
               "stills": [{**s, "path": str(folder / s["name"])} for s in kept],
               "audio_note": NOT_HEARD, "not_checked": [NOT_HEARD, *not_checked]}
+    if _bound():
+        try:
+            report.update(fingerprint(file))
+        except OSError:
+            pass
     write_json_atomic(str(report_path(file)), report)
     return report
 
 
-def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", loudness=None, made_with=None, not_checked=()) -> dict:
+def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", loudness=None, made_with=None, not_checked=(), silent=False) -> dict:
     """Run every delivery check on a finished render and write its report next to it. Never raises for a bad file:
     a check that cannot run is a failed check. `made_with` ({encoder, encoder_label, renderer, width, height}) is kept
     in the report, so Studio can say which route made the file."""
@@ -265,7 +300,7 @@ def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", lo
         if loudness is None:
             loudness = ffmpeg_tools.loudness(file, lufs)
         measured["loudness"] = loudness
-        checks += loudness_checks(loudness, lufs, seconds)
+        checks += loudness_checks(loudness, lufs, seconds, silent)
     except Exception as error:
         checks.append(_result("loudness", "Loudness", False, f"The loudness could not be measured ({why(error, file)})."))
     try:
@@ -292,6 +327,11 @@ def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", lo
                    ["The picture was checked by measurement only: look at the contact sheets and the join stills.", *not_checked], made_with)
 
 
+def _silent_master(master, lufs) -> bool:
+    """The MP4 an export was made from has no sound to hear either; its own checks say whether that is meant."""
+    return all(x is not None and not math.isfinite(x) for x in map(ffmpeg_tools.loudness(master, lufs).get, ("input_i", "input_tp")))
+
+
 def deliver_export(file, master, fmt, *, lufs=-16, seconds=None, fps=None) -> dict:
     """The file checks for another format made from a master MP4 (which had the full delivery checks): it decodes, and
     its length, frames and sound match the master. A GIF is picture only, its own length (`seconds`) and frame rate."""
@@ -313,7 +353,8 @@ def deliver_export(file, master, fmt, *, lufs=-16, seconds=None, fps=None) -> di
         elif fmt == "webm":
             loud = ffmpeg_tools.loudness(file, lufs)
             measured["loudness"] = loud
-            checks += loudness_checks(loud, lufs, source["seconds"])
+            still = not math.isfinite(loud.get("input_i") if loud.get("input_i") is not None else math.nan)
+            checks += loudness_checks(loud, lufs, source["seconds"], still and _silent_master(master, lufs))
         else:
             not_checked.append("Loudness: the sound is the master's, copied bit for bit.")
     except Exception as error:
@@ -352,10 +393,10 @@ def check_existing(file, project=None, lufs=None) -> dict:
     kind = "workprint" if WORKPRINT_NAME.fullmatch(file.name) else "master"
     video = probed.get("video") or {}
     if project is not None:
-        from core import video_store
+        from core import video_audio, video_store
         if video.get("frames") == video_store.frame_count(project):
             return deliver(file, seconds=video_store.duration(project), frames=video_store.frame_count(project), fps=video_store.fps(project),
-                           lufs=lufs, joins=joins_of(project), kind=kind)
+                           lufs=lufs, joins=joins_of(project), kind=kind, silent=video_audio.silent(project))
     fps = video.get("fps") or 30
     frames = video.get("frames") or max(1, round((probed.get("seconds") or 0) * fps))
     reason = ("the video was edited after this file was rendered" if project is not None else "this file has no Studio timeline to compare with")
@@ -367,10 +408,11 @@ UNCHECKED = ("This video file has not had its delivery checks, so it cannot be p
              "finished files, or it changed since). Press Check this file, in Publishing or in Studio's Render tab, or render it again.")
 
 
-def publish_block(file) -> str | None:
+def publish_block(file, fresh=False) -> str | None:
     """Why a finished file may not be posted, in plain words, or None when it may. A file with failed checks is refused
     and the failures are named; a file with no report, or one changed since its report, is unchecked and refused until
-    it is checked or rendered again; a workprint is a draft. Notes (a short clip's loudness) never block."""
+    it is checked or rendered again; a workprint is a draft. Notes (a short clip's loudness) never block.
+    fresh (posting): with delivery_digest on, the file's bytes are hashed now, never taken from the listing cache."""
     file = Path(file)
     report = load(file)
     try:
@@ -379,6 +421,22 @@ def publish_block(file) -> str | None:
         changed = True
     if report is None or changed:
         return UNCHECKED
+    if _bound():
+        # The report certifies bytes, not a time: a file rewritten within the time allowance, or copied over with its
+        # old time, is unchecked again. An older report with no digest is bound to the file on its first use here
+        # (after the time check above passed).
+        try:
+            now = fingerprint(file, fresh=fresh)
+        except OSError:
+            return UNCHECKED
+        if report.get("sha256"):
+            if (report.get("bytes"), report["sha256"]) != (now["bytes"], now["sha256"]):
+                return UNCHECKED
+        else:
+            current = load(file)
+            # Bind only the report this check read: a newer report written meanwhile (deliver, Check this file) stays.
+            if current is not None and current.get("checked_at") == report.get("checked_at") and not current.get("sha256"):
+                write_json_atomic(str(report_path(file)), {**current, **now, "bound_later": True})
     if report.get("kind") == "workprint":
         return "This file is a workprint, a half-size draft. Make the master in Studio and post that."
     failures = [str(text) for text in report.get("failures") or []]
@@ -407,6 +465,57 @@ def public(report, video_id) -> dict | None:
             "stills": [{**{k: v for k, v in s.items() if k != "path"}, "url": base + s["name"]} for s in report.get("stills") or []]}
 
 
+# -- the status label a person reads first (host feature studio_delivery_status) -------------------------------------------
+
+READY_TO_PREVIEW, MASTER_CHECKED, REVIEW_INCOMPLETE, POSTING_BLOCKED = "Ready to preview", "Master checked", "Review incomplete", "Posting blocked"
+STATUS_LABELS = (READY_TO_PREVIEW, MASTER_CHECKED, REVIEW_INCOMPLETE, POSTING_BLOCKED)
+
+
+def review_limits(video_id, file_name) -> list[str]:
+    """What the look-and-fix reviewer could not do for this file, from the latest run that ended on it. A run with no model
+    that could look, a look that failed, or pictures left out is a limitation named here, never a pass. A file no run
+    ended on has none (it was only checked mechanically)."""
+    from core import video_lookfix
+    try:
+        runs = [r for r in video_lookfix.load(video_id)["runs"] if r.get("final_workprint") == file_name]
+    except (OSError, KeyError, TypeError):
+        return []
+    if not runs:
+        return []
+    run = runs[-1]
+    out = []
+    if not run.get("vision"):
+        out.append("No model that can look at pictures was available, so only the mechanical checks ran.")
+    if run.get("status") not in (None, "done"):
+        out.append("The look-and-fix run did not finish (" + str(run.get("status")) + ").")
+    for entry in run.get("passes") or []:
+        if entry.get("error"):
+            out.append("A look failed: " + str(entry["error"])[:160])
+        out += [str(x) for x in entry.get("skipped") or []]
+    return list(dict.fromkeys(out))
+
+
+def status_label(report, video_id, file=None) -> dict:
+    """One of four labels for a finished file and why: {label, reasons}.
+    Posting blocked: a master that failed a check, has no current report, or whose bytes changed since it. Review incomplete:
+    a draft that failed a check, or a file whose reviewer was missing, failed or left pictures out. Master checked: a master
+    whose delivery checks all passed. Ready to preview: a workprint (a draft) that passed. Sound is never reported as heard."""
+    path = Path(file) if file else None
+    kind = (report or {}).get("kind") or "master"
+    name = (report or {}).get("file") or (path.name if path else "")
+    failures = [str(x) for x in (report or {}).get("failures") or []]
+    limits = review_limits(video_id, name) if name else []
+    if kind != "workprint":
+        blocked = publish_block(path) if path is not None else (None if report and report.get("ok") else "failed")
+        if blocked:
+            return {"label": POSTING_BLOCKED, "reasons": failures[:6] or [str(blocked)]}
+    elif failures:
+        return {"label": REVIEW_INCOMPLETE, "reasons": failures[:6]}
+    if limits:
+        return {"label": REVIEW_INCOMPLETE, "reasons": limits}
+    return {"label": READY_TO_PREVIEW if kind == "workprint" else MASTER_CHECKED, "reasons": []}
+
+
 def picture(file, name) -> Path:
     """One sheet or still of a render's report."""
     if not PICTURE.fullmatch(name):
@@ -420,6 +529,7 @@ def picture(file, name) -> Path:
 def frame_at(file, seconds, timeout=60) -> bytes:
     """The frame a finished render shows at a time, as a JPEG (Studio's workprint and master compare)."""
     result = subprocess.run([_exe(), "-v", "error", "-ss", f"{max(0., float(seconds)):.4f}", "-i", str(file), "-map", "0:v:0", "-frames:v", "1",
+                             "-vf", f"scale={ffmpeg_tools.JPEG_COLOUR}",
                              "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, creationflags=_NO_WINDOW)
     if result.returncode or not result.stdout.startswith(b"\xff\xd8"):

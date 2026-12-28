@@ -13,7 +13,10 @@ inside the folder and out of .git, data and .env files, and the file on disk
 still has the fingerprint it had when the run copied it (or, for a new file,
 still does not exist). One mismatch and nothing is written; the conflict is
 named. Then new contents are staged beside their targets and swapped in,
-and deletions happen last. Applying does not commit.
+and deletions happen last. When a file is held by another program, what was
+already changed goes back; what cannot go back either is named, its old text
+stays in <id>.old, and the next Apply or Discard finishes it. Applying does
+not commit.
 
 Unapplied change sets expire after EXPIRY_DAYS.
 """
@@ -21,11 +24,13 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import time
 import uuid
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from core import atomic_io
 from core.constants import BASE_DIR, DATA_DIR
 
 CHANGES_DIR = os.path.join(DATA_DIR, "sandbox_changes")
@@ -35,6 +40,16 @@ FORBIDDEN_PARTS = {".git", "data", "node_modules"}
 
 class Conflict(Exception):
     """The folder no longer matches what the run started from."""
+
+
+class HalfApplied(atomic_io.StoreBusy):
+    """Applying stopped, and some files could not be put back yet. Their old texts are kept. Its text is for the person."""
+
+    def __init__(self, change_id: str, stuck: list, at=None):
+        super().__init__(_path(change_id))
+        why = f"{Path(at).name} is in use by another program, so the change set was not applied. " if at is not None else ""
+        self.args = (f"{why}These files could not be put back yet: {', '.join(stuck)}. Their text from before is kept in "
+                     f"{_before(change_id)}. Apply or discard the change set again to finish.",)
 
 
 def available(root: str = BASE_DIR) -> bool:
@@ -120,10 +135,73 @@ def get(change_id: str) -> dict:
 
 
 def discard(change_id: str) -> None:
+    record = _load(change_id)
+    stuck = _put_back(record, Path(record["root"]))
+    if stuck:
+        raise HalfApplied(change_id, stuck)
     try:
         os.remove(_path(change_id))
     except FileNotFoundError:
         raise KeyError(change_id)
+
+
+def _before(change_id: str) -> str:
+    """Where the old texts of a set are kept while it is being applied: until all is written, or all is put back."""
+    return _path(change_id)[:-len(".json")] + ".old"
+
+
+def _retrying(action):
+    """action(), tried again for about half a second while another program holds the file."""
+    for attempt in range(10):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
+
+
+def _temp(target: Path, change_id: str) -> Path:
+    return target.with_name(f".{target.name}.jarvis-{change_id}.tmp")
+
+
+def _put_back(record: dict, root: Path) -> list[str]:
+    """Undo what an apply that stopped half way did, and return the files that are still held. Only a file that holds what
+    the set wrote (or is gone, where it deleted) goes back: what a person wrote since stays."""
+    kept = Path(_before(record["id"]))
+    if not kept.is_dir():
+        return []
+    stuck = []
+    for number, change in enumerate(record["changes"]):
+        rel, status = change["path"], change["status"]
+        target, old = _checked_target(root, rel), kept / str(number)
+        new = None if status == "deleted" else base64.b64decode(record["contents"][rel])
+        try:
+            if (_retrying(target.read_bytes) if target.is_file() else None) != new:
+                continue
+            if status == "added":
+                _retrying(target.unlink)
+            elif old.is_file():
+                temp = _temp(target, record["id"])
+                try:
+                    temp.write_bytes(old.read_bytes())
+                    atomic_io._replace(temp, target)
+                finally:
+                    temp.unlink(missing_ok=True)
+        except OSError:
+            stuck.append(rel)
+    if not stuck:
+        try:
+            made = json.loads((kept / "folders.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            made = []
+        for rel in reversed(made):
+            try:
+                (root / rel).rmdir()
+            except OSError:
+                pass    # something else is in it by now
+        shutil.rmtree(kept, ignore_errors=True)
+    return stuck
 
 
 def apply(change_id: str, allowed_root: str = BASE_DIR) -> list[dict]:
@@ -138,6 +216,9 @@ def apply(change_id: str, allowed_root: str = BASE_DIR) -> list[dict]:
         raise Conflict("this change set is for a different folder")
     if not available(str(root)):
         raise Conflict("changes can only be applied to a development checkout of Kairos, not an installed app")
+    stuck = _put_back(record, root)     # an earlier apply that stopped half way
+    if stuck:
+        raise HalfApplied(change_id, stuck)
     plan = []
     for change in record["changes"]:
         rel, status = change["path"], change["status"]
@@ -152,24 +233,43 @@ def apply(change_id: str, allowed_root: str = BASE_DIR) -> list[dict]:
                 raise Conflict(f"{rel}: changed since the run started")
         plan.append((target, status, None if status == "deleted" else base64.b64decode(record["contents"][rel])))
 
-    staged = []
+    kept, staged, at = Path(_before(change_id)), [], None
     try:
+        kept.mkdir(parents=True, exist_ok=True)
+        for number, (target, status, _) in enumerate(plan):
+            at = target
+            if status != "added":
+                (kept / str(number)).write_bytes(_retrying(target.read_bytes))
+        made = sorted({folder.relative_to(root).as_posix() for target, _, _ in plan for folder in target.parents
+                       if root in folder.parents and not folder.exists()})
+        (kept / "folders.json").write_text(json.dumps(made), encoding="utf-8")
         for target, status, data in plan:
             if data is None:
                 continue
+            at = target
             target.parent.mkdir(parents=True, exist_ok=True)
-            temp = target.with_name(f".{target.name}.jarvis-{change_id}.tmp")
-            temp.write_bytes(data)
-            staged.append((temp, target))
-    except OSError:
+            staged.append((_temp(target, change_id), target))
+            staged[-1][0].write_bytes(data)
+        for temp, target in staged:
+            at = target
+            atomic_io._replace(temp, target)
+        for target, status, _ in plan:
+            if status == "deleted":
+                at = target
+                _retrying(target.unlink)
+    except OSError as problem:
         for temp, _ in staged:
-            temp.unlink(missing_ok=True)
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        stuck = _put_back(record, root)
+        if stuck:
+            raise HalfApplied(change_id, stuck, at) from problem
+        if isinstance(problem, PermissionError):
+            raise atomic_io.StoreBusy(str(at), problem) from problem
         raise
-    for temp, target in staged:
-        os.replace(temp, target)
-    for target, status, _ in plan:
-        if status == "deleted":
-            target.unlink()
+    shutil.rmtree(kept, ignore_errors=True)
     os.remove(_path(change_id))
     return record["changes"]
 
@@ -181,7 +281,7 @@ def expire(now: Optional[float] = None) -> None:
     for name in os.listdir(CHANGES_DIR):
         path = os.path.join(CHANGES_DIR, name)
         try:
-            if name.endswith(".json") and os.path.getmtime(path) < cutoff:
+            if name.endswith(".json") and os.path.getmtime(path) < cutoff and not os.path.isdir(_before(name[:-5])):
                 os.remove(path)
         except OSError:
             continue

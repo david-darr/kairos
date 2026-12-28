@@ -21,9 +21,10 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState, li
     text: sid => liveRuns[sid]?.text || '',
   };
   const live = '.bots-live', body = `${live} .bots-msg-body`;
+  // 2026-12-16: a desktop bot chat has the Chats prompt bar (#chat-input, #chat-send), not the old bot composer.
   const sendMessage = async text => {
-    await fill('.bots-composer-input', text);
-    await js("document.querySelector('.bots-composer-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
+    await fill('#chat-input', text);
+    await js("document.querySelector('#chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
     await waitFor(`!!document.querySelector('${live}')`);
   };
 
@@ -43,7 +44,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState, li
     for (const [surface, open] of Object.entries(surfaces)) {
       const say = text => `${surface}: ${text}`;
       await open();
-      await waitFor("!!document.querySelector('.bots-composer-input')");
+      await waitFor("!!document.querySelector('#chat-input')");
       await sendMessage('What changed today?');
       liveChunk(sid, 'A partial finding');
       await waitFor(`document.querySelector('${body}')?.textContent.includes('A partial finding')`);
@@ -63,13 +64,13 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, demoState, li
       await sendMessage('Stop this turn');
       liveChunk(sid, 'Saved so far');
       await waitFor(`document.querySelector('${body}')?.textContent.includes('Saved so far')`);
-      await js("document.querySelector('.bots-composer-primary').click()");
+      await js("document.querySelector('#chat-send').click()");
       await waitFor(`!document.querySelector('${live}') && !!document.querySelector('.bots-quiet-row')`);
       assert.ok(await js("[...document.querySelectorAll('.bots-msg.bot')].some(n => n.textContent.includes('Saved so far'))"), say('Stop keeps the partial text'));
       assert.equal(await js("!!document.querySelector('.msg-cursor')"), false, say('no cursor after Stop'));
       assert.equal(liveRuns[sid].status, 'stopped', say('the server turn ended'));
     }
-    if (await aliasWorks()) { await waitFor("!!document.querySelector('.bots-composer-input')"); console.log('The agents alias lands in Bots mode.'); }
+    if (await aliasWorks()) { await waitFor("!!document.querySelector('#chat-input')"); console.log('The agents alias lands in Bots mode.'); }
     else console.log('NOTE: the agents alias is not routed to Bots yet (U4); that step is not asserted here.');
   } finally { chatBackend.hooks.live = null; await restore(); }
 

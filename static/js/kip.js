@@ -44,7 +44,7 @@ const BLACK = [0, 0, 0], WHITE = [255, 255, 255];
 // removed. mascot.js uses it for the pixel and halftone finishes and draws the same geometry as SVG
 // paths (SHAPES there), so the grid sampler and the picture agree. The sprite grids below sample the
 // same shapes at the round body's scale. Round, squircle and tall keep their own older formulas.
-export const NEW_SHAPES = ['dome', 'wide', 'hex', 'scallop', 'ghost'];
+export const NEW_SHAPES = ['dome', 'wide', 'hex', 'scallop', 'ghost', 'pebble', 'capsule', 'star', 'cloud', 'diamond', 'sprout', 'mochi', 'shield', 'cat', 'octopus'];
 const HEX_CORNERS = [[70, 28], [111.6, 52], [111.6, 100], [70, 124], [28.4, 100], [28.4, 52]];
 const HEX_ROUND = 10;
 // The rounded hexagon is the hexagon pulled in by the corner radius, then grown back by it.
@@ -65,7 +65,42 @@ function polygonDistance(points, x, y) {
 const SCALLOP_BUMPS = Array.from({ length: 8 }, (_, k) => { const a = (22.5 + 45 * k) * Math.PI / 180; return [70 + 32 * Math.cos(a), 76 + 32 * Math.sin(a)]; });
 // The ghost's hem: three quads from y110 down to a control at y128, so the edge dips to y119 mid-scallop.
 const ghostHem = x => { const t = (((112 - x) / 28) % 1 + 1) % 1; return 110 + 36 * t * (1 - t); };
+// Subdivide the same outlines for the vector body, shaded mesh and miniature sprites.
+const outlines = {
+  pebble: [[23,65],[47,31],[98,25],[119,67],[101,115],[57,126],[20,105]],
+  capsule: [[39,52],[40,21],[100,21],[101,52],[101,101],[97,130],[43,130],[39,101]],
+  star: [[70,9],[89,49],[133,54],[101,85],[110,130],[70,109],[30,130],[39,85],[7,54],[51,49]],
+  cloud: [[19,66],[36,65],[43,37],[77,27],[103,44],[104,61],[127,68],[127,108],[97,114],[46,114],[13,108],[10,80]],
+  diamond: [[70,15],[131,76],[70,137],[9,76]],
+  sprout: [[72,50],[45,38],[36,12],[66,19],[74,43],[94,21],[109,23],[95,43],[82,48],[116,53],[114,105],[70,131],[24,105],[23,51]],
+  mochi: [[10,114],[20,69],[43,42],[93,40],[120,68],[131,114],[85,119],[55,119]],
+  shield: [[70,22],[116,40],[111,94],[70,131],[29,94],[24,40]],
+  cat: [[26,25],[53,45],[87,45],[115,24],[113,69],[120,99],[93,121],[47,121],[19,99],[27,69]],
+  octopus: [[23,80],[33,40],[70,25],[108,40],[117,82],[127,123],[103,122],[98,98],[93,127],[74,127],[70,101],[65,127],[45,127],[42,98],[36,122],[13,123]],
+};
+function smooth(points, fraction) {
+  return points.flatMap(([x,y],i) => {
+    const [u,v] = points[(i+1)%points.length];
+    return [fraction,1-fraction].map(t => [x+(u-x)*t,y+(v-y)*t]);
+  });
+}
+export const bodyPaths = {};
+for (const [key,points] of Object.entries(outlines)) {
+  const p = outlines[key] = smooth(smooth(points, ['star','cat','diamond','octopus'].includes(key) ? .12 : .22), .25);
+  bodyPaths[key] = '<path d="M'+p.map(([x,y]) => x.toFixed(2)+' '+y.toFixed(2)).join('L')+'Z"/>';
+}
 export function shapeDistance(shape, x, y) {
+  if (Object.hasOwn(outlines, shape)) {
+    const p = outlines[shape];
+    let inside = false, nearest = Infinity;
+    for (let i=0,j=p.length-1; i<p.length; j=i++) {
+      const [a,b]=p[j], [u,v]=p[i], dx=u-a, dy=v-b;
+      if ((b>y)!==(v>y) && x<a+(y-b)*dx/dy) inside=!inside;
+      const t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy)));
+      nearest=Math.min(nearest,(a+t*dx-x)**2+(b+t*dy-y)**2);
+    }
+    return (inside ? -1 : 1)*Math.sqrt(nearest);
+  }
   if (shape === 'dome') {
     const circle = Math.hypot(x - 70, y - 74) - 42;
     let base = Math.max(28 - x, x - 112, 74 - y, y - 120);

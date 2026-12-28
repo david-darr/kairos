@@ -52,10 +52,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
     })()`), true, 'Model text has AA contrast on a custom dark surface');
     await capture(`interface-${label}-dark-chat`);
     await js("import('/static/js/appearance.js').then(m=>m.updateAppearance(window.__originalAppearance))");
-    await js("import('/static/js/permissionPrompt.js').then(m=>m.showPermissionPrompt({id:'interface-fixture', tool_name:'Read project files', description:'Kairos needs permission before continuing this task.', target:'Project workspace', arguments:{path:'notes/project-brief.md'}, choices:[{id:'once',label:'Allow once',behavior:'allow'},{id:'deny',label:'Decline',behavior:'deny'}]}))");
+    await js("import('/static/js/permissionPrompt.js').then(m=>m.showPermissionPrompt({id:'interface-fixture', tool_name:'Read project files', description:'Kairos needs permission before continuing this task.', target:'Project workspace', arguments:{path:'notes/project-brief.md'}, whole:[{label:'2. pat@example.com',value:'Every word of it.'}], choices:[{id:'once',label:'Allow once',behavior:'allow'},{id:'deny',label:'Decline',behavior:'deny'}]}))");
     // The phone sheet slides up from below the screen; measure where it rests, not mid-animation.
     await js("Promise.all(document.querySelector('.permission-dialog').getAnimations().map(a => a.finished)).then(() => true)");
     assert.equal(await js("(() => {const r=document.querySelector('.permission-dialog').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;})()"), true, `${label} permission request fits`);
+    assert.deepEqual(await js("[...document.querySelectorAll('.permission-args[data-whole] :is(summary, p, pre)')].map(n => n.textContent)"), ['Show all', '2. pat@example.com', 'Every word of it.'], `${label}: what the card shortens can be opened`);
     await capture(`interface-${label}-permission`);
     await js("document.querySelector('.permission-dialog').dataset.resolved='true'; import('/static/js/permissionPrompt.js').then(m=>m.dismissPermissionPrompt())");
   }

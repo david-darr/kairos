@@ -45,13 +45,14 @@ export async function mount(host, ctx = {}) {
     try {
       const data = await api(`/api/bot-routines?bot_id=${encodeURIComponent(ctx.agentId)}`, { signal: control.signal, toast: false });
       if (state.disposed || at !== state.version) return;
-      state.routines = sortRoutines((Array.isArray(data) ? data : data?.routines || []).map(normalizeRoutine).filter(Boolean));
-      state.failed = false;
+      const list = Array.isArray(data) ? data : data?.routines;
+      if (!Array.isArray(list)) throw new Error('no list');   // not an empty one (AR94)
+      state.routines = sortRoutines(list.map(normalizeRoutine).filter(Boolean));
+      state.failed = false; state.loaded = true;
     } catch (error) {
       if (state.disposed || at !== state.version || error?.name === 'AbortError') return;
       state.failed = !state.loaded;
     }
-    state.loaded = true;
     draw();
   }
 

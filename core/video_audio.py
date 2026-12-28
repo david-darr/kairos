@@ -40,9 +40,22 @@ def is_story(project) -> bool:
     return any(b["kind"] == "story" for b in project["beats"])
 
 
-def synthesize(project, report=None):
-    """Stereo float32 at 48 kHz. `report`, when given, is filled with the narration levels for the checks."""
+def silent(project) -> bool:
+    """Whether nothing in this film makes a sound: no music, voice, sound clip or effect. Then its silence is meant, not a fault."""
+    from core import video_sound
+    if video_sound.designed(project) or narrated(project) or any(b["kind"] in ("story", "world") for b in project["beats"]):
+        return False
+    return (project.get("music") or {}).get("volume") == 0 and not any(t["kind"] == "audio" and not t["hidden"] and t["clips"] for t in project.get("tracks") or [])
+
+
+def synthesize(project, report=None, solo=False):
+    """Stereo float32 at 48 kHz. `report`, when given, is filled with the narration levels for the checks. `solo` (the
+    editor's preview only; host feature studio_audio_edit): when a sound clip is soloed, only the soloed clips are heard."""
     p = validate(project)
+    if solo:
+        from core import studio_audio_edit
+        if studio_audio_edit.has_solo(p):
+            return _sounds(p, np.zeros((round(duration(p) * SR), 2), dtype=np.float32), report, only_solo=True)
     if is_story(p):
         return _sounds(p, _story(p, report), report)
     from core import video_sound
@@ -62,12 +75,14 @@ def synthesize(project, report=None):
     return _sounds(p, music, report)
 
 
-def _sounds(p, mix, report=None):
+def _sounds(p, mix, report=None, only_solo=False):
     """The audio tracks' sound clips (Content Studio Editor step 3), from the person's own uploaded files: each clip's
     stretch of its file (in to out) at its volume with linear fades, placed at its start, over the music and voice.
     A muted (hidden) track adds nothing. The mix is then kept under the same headroom as before."""
     from core import video_store, video_tracks
     clips = [c for t in p.get("tracks") or [] if t["kind"] == "audio" and not t["hidden"] for c in t["clips"]]
+    if only_solo:
+        clips = [c for c in clips if c.get("solo")]
     if not clips:
         return mix
     count, cache, placed = len(mix), {}, 0
@@ -425,9 +440,9 @@ def _story(p, report=None):
     return mix.astype(np.float32)
 
 
-def write_wav(path, project, report=None):
-    """Write byte-identical stereo 48 kHz PCM for the same project."""
-    samples = synthesize(project, report)
+def write_wav(path, project, report=None, solo=False):
+    """Write byte-identical stereo 48 kHz PCM for the same project (`solo`: the editor's preview of soloed clips)."""
+    samples = synthesize(project, report, solo=True) if solo else synthesize(project, report)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(2)

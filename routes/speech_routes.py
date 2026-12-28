@@ -9,6 +9,7 @@ Downloading a model is admin-gated, because it writes several hundred
 megabytes into the shared data directory.
 """
 import asyncio
+import contextlib
 import logging
 import time
 
@@ -87,7 +88,7 @@ def _warm_optional() -> None:
     thread), and Kokoro is warmed beside it because Kokoro speaks the first sentences until HD is ready. Best effort;
     each module reports its own failures."""
     import threading
-    from core import call_voices, hd_voice, kokoro_voice, turn_detect
+    from core import call_voices, hd_voice, kokoro_voice, pocket_voice, turn_detect
     turn_detect.warm()
     try:
         protocol = call_voices.configuration().get('protocol')
@@ -96,8 +97,24 @@ def _warm_optional() -> None:
     if protocol == 'hd':
         voice = call_voices.stored().get('hd_voice') or hd_voice.DEFAULT_VOICE
         threading.Thread(target=lambda: asyncio.run(hd_voice.warm(voice)), daemon=True, name='hd-voice-warm').start()
-    if protocol in ('kokoro', 'hd'):
+    if protocol in ('kokoro', 'hd', 'pocket') and pocket_voice.warm():
+        return                      # Pocket speaks, and HD's first sentences still come from Kokoro only when Pocket is off
+    if protocol in ('kokoro', 'hd', 'pocket'):
         kokoro_voice.warm()
+
+
+async def _then_check_speed(warming) -> None:
+    """The Kairos voices' weekly speed check, once the speech model and the voice have loaded."""
+    from core import pocket_voice
+    with contextlib.suppress(Exception):
+        await warming
+    await asyncio.to_thread(pocket_voice.check_speed)
+
+
+def _in_background(work):
+    task = asyncio.ensure_future(work)
+    _warming.add(task); task.add_done_callback(_warming.discard)
+    return task
 
 
 @router.post('/prepare')
@@ -107,17 +124,25 @@ async def prepare_speech(body: PrepareSpeech, user: str = Depends(require_user))
             return speech.prepare_call(body.model, body.backend) if body.backend else speech.prepare(body.model)
     if body.backend:
         # In the background, beside the speech model's own load: the call does not wait for it.
-        task = asyncio.ensure_future(asyncio.to_thread(_warm_optional))
-        _warming.add(task); task.add_done_callback(_warming.discard)
+        warming = _in_background(asyncio.to_thread(_warm_optional))
     try:
         started = time.perf_counter()
         model = await asyncio.to_thread(load)
+        if body.backend: _in_background(_then_check_speed(warming))
         return {**(model if isinstance(model, dict) else {'model': model}), 'prepare_ms': round((time.perf_counter()-started)*1000)}
     except speech.SpeechUnavailable as error:
         raise HTTPException(422, str(error)) from error
     except Exception as error:
         logger.exception('speech: model preparation failed')
         raise HTTPException(422, 'Speech model could not load. Check its download and try again.') from error
+
+
+@router.post('/listening')
+async def recording_started(user: str = Depends(require_user)) -> dict:
+    """A recording for dictation started. It is at most two minutes long, so counting as a use now keeps the speech model
+    loaded until its words are asked for (host feature speech_idle_release). Loads nothing."""
+    speech.USE.touch()
+    return {"ok": True}
 
 
 @router.get("/status")
@@ -139,6 +164,15 @@ async def download_model(name: str, user: str = Depends(require_admin)) -> dict:
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True}
+
+
+@router.post("/models/{name}/stop")
+async def stop_model_download(name: str, user: str = Depends(require_admin)) -> dict:
+    """Stop a speech model's download and keep what has arrived (the call setup card, 2.4.0; host feature chat_calls)."""
+    from core import host_features
+    if not host_features.enabled("chat_calls"):
+        raise HTTPException(status_code=404, detail="Not available on this Kairos.")
+    return {"ok": True, "stopped": speech.stop_download(name)}
 
 
 @router.get("/models/{name}/progress")

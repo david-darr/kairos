@@ -90,10 +90,12 @@ async def search_memory(args, ctx):
         "fields": obj({"name": string(80), "role": string(120), "soul": string(1000), "section": string(60),
                        "endpoint_id": string(200), "model_override": string(200), "model_effort": string(40), "chief": {"type": "boolean"}})}, ("op", "fields"))}}, ("ops",)), agent_only=True, effect=WRITE)
 async def propose_setup(args, ctx):
+    from core import full_autonomy
     from services import bot_team_changes
     bot_id, _, turn_id, _ = scope(ctx)
     row = bot_team_changes.propose(bot_id, "set_up_team", args["ops"], args.get("reason", ""), session_id=ctx.session_id,
-                                   turn_id=turn_id, new_departments=args.get("new_departments", []))
+                                   turn_id=turn_id, new_departments=args.get("new_departments", []),
+                                   outside=full_autonomy.only_proposes("propose_team_setup", ctx))
     return data(ctx, "team setup proposal", row)
 
 

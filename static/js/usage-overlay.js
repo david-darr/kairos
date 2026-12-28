@@ -126,7 +126,7 @@ function edgeIsVertical() { return notchEdge === 'left' || notchEdge === 'right'
 // it; beside the side panel, level with it.
 function placeCard() {
   const shell = document.getElementById('notch-shell').getBoundingClientRect();
-  const word = document.querySelector(`#notch-readings [data-p="${hoverId}"]`)?.getBoundingClientRect() || shell;
+  const word = readingNodes().find(el => el.dataset.p === hoverId)?.getBoundingClientRect() || shell;
   if (edgeIsVertical()) {
     const at = notchShell.cardAt(word, { width: card.offsetWidth, height: card.offsetHeight });
     card.style.left = at.left + 'px'; card.style.top = at.top + 'px'; return;
@@ -143,8 +143,10 @@ function hideCard() { cancelHide(); card.classList.remove('show'); }
 function scheduleHide() { if (hideTimer === null) hideTimer = setTimeout(hideCard, 250); }
 
 function inRect(x, y, r, pad) { return x >= r.left - pad && y >= r.top - pad && x < r.right + pad && y < r.bottom + pad; }
+// The readings a person can see: the words of the top row, or the redesign's bars where that row is hidden (its quiet view and the side edges).
+function readingNodes() { return [...document.querySelectorAll('#notch-readings [data-p], #notch-panel .nq-usage-row[data-p]')].filter(el => el.checkVisibility({ visibilityProperty: true })); }
 function readingAt(x, y) {
-  for (const el of document.querySelectorAll('#notch-readings [data-p]')) { const r = el.getBoundingClientRect(); if (r.width && inRect(x, y, r, 6)) return el.dataset.p; }
+  for (const el of readingNodes()) { const r = el.getBoundingClientRect(); if (r.width && inRect(x, y, r, 6)) return el.dataset.p; }
   return null;
 }
 

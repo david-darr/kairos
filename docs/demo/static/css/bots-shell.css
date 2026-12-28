@@ -18,7 +18,7 @@
 [data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived) {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin: 0; padding: 6px 10px;
   font: 400 var(--bots-text-row)/1.2 var(--bots-font-sans); color: var(--bots-ink); text-align: left;
-  background: transparent; border: 0; border-radius: 10px; cursor: pointer;
+  background: transparent; border: 0; border-radius: var(--k-r); cursor: pointer;
   transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived):hover { background: var(--bots-raised-hover); }
@@ -120,7 +120,7 @@
 /* Teams: a list, stacked faces then a name and what the team is doing. */
 [data-app-mode="bots"] .bots-teams { display: flex; flex-direction: column; max-width: 620px; }
 [data-app-mode="bots"] .bots-teams-list { padding: 6px; }
-[data-app-mode="bots"] .bots-team-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 10px 12px; border: 0; border-radius: 14px; background: transparent; color: var(--bots-ink); text-align: left; cursor: pointer; font-family: var(--bots-font-sans); }
+[data-app-mode="bots"] .bots-team-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 10px 12px; border: 0; border-radius: var(--k-r); background: transparent; color: var(--bots-ink); text-align: left; cursor: pointer; font-family: var(--bots-font-sans); }
 [data-app-mode="bots"] .bots-team-row + .bots-team-row { border-top: 1px solid var(--rd-line); border-radius: 0; }
 [data-app-mode="bots"] .bots-team-row:hover { background: rgba(var(--ink-rgb), .05); }
 [data-app-mode="bots"] .bots-team-row:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }

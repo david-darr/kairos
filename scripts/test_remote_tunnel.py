@@ -861,6 +861,7 @@ SENSITIVE_REQUESTS = {
     ("POST", "/api/auth/password"): {"new_password": "another-password-1"},
     ("POST", "/api/auth/totp/enroll"): None,
     ("POST", "/api/auth/totp/disable"): None,
+    ("POST", "/api/auth/two-step/recovery-codes"): None,
     ("POST", "/api/auth/recovery"): {"email": "me@example.com"},
     ("DELETE", "/api/auth/recovery"): None,
     ("POST", "/api/auth/users"): {"username": "newadmin", "password": "a-long-password-1", "is_admin": True},
@@ -912,6 +913,12 @@ class SensitiveRoutesNeedProofTests(Base):
         self.assertEqual(signed.status_code, 200, signed.text)
         auth_manager.create_user("ghost", "ghost-password-1")
         before = json.dumps(auth_manager._users, sort_keys=True, default=str)
+        from unittest.mock import patch as _patch
+        from core import host_features
+        real = host_features.enabled
+        flagged = _patch.object(host_features, "enabled", side_effect=lambda n: True if n == "two_step_signin" else real(n))
+        flagged.start()   # the flagged sensitive routes (two-step sign-in's new codes) answer as when turned on
+        self.addCleanup(flagged.stop)
         for method, path, _ in self.sensitive_routes():
             url = path.replace("{username}", "ghost").replace("{device_id}", "d_" + "0" * 24).replace("{account_id}", "acct1")
             body = SENSITIVE_REQUESTS[(method, path)]

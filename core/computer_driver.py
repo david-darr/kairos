@@ -263,6 +263,9 @@ async def desktop_input(cmd):
         parts = [aliases.get(part, part) for part in key.split('+')]
         if not re.fullmatch(r'[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*', '+'.join(parts)) or len(key) > 80:
             raise ValueError('give one key or key combination')
+        # A key given by its number (36, 0xff0d, U20) says nothing the checks before it could read.
+        if any(re.fullmatch(r'[0-9].+|[Uu][0-9A-Fa-f]{2,}', part) for part in parts):
+            raise ValueError('give the key by its name, not by a number')
         # xdotool recognises command names even among key arguments.
         if any(part.lower() in ('exec', 'type', 'click', 'key', 'sleep', 'search', 'windowactivate', 'mousemove') for part in parts):
             raise ValueError('give a key, not a desktop command')
@@ -578,17 +581,122 @@ async def start_a11y_bus():
         await asyncio.sleep(0.5)
     except (OSError, asyncio.TimeoutError) as error:
         sys.stderr.write('accessibility bus unavailable: %s\n' % error)
-ELEMENT = """e => {if (!e) return {}; const a = e.closest('a,button,input,textarea,select,[role=button],[contenteditable=true]') || e;
-const f = a.closest('form');
-const signals = n => [n.getAttribute('aria-label'), n.labels?.[0]?.innerText, n.innerText,
-  n.matches('button,input[type=submit],input[type=button],input[type=reset],input[type=image],[role=button]') ? n.value : '',
-  n.getAttribute('alt'), n.getAttribute('placeholder'), n.getAttribute('title')].map(v => (v || '').trim()).filter(Boolean);
-const labels = signals(a);
-const submitControls = f ? Array.from(document.querySelectorAll('button:not([type]),button[type=submit],input[type=submit],input[type=image]')).filter(n => n.form === f) : [];
-return {tag:a.tagName.toLowerCase(), type:(a.getAttribute('type')||'').toLowerCase(), autocomplete:(a.getAttribute('autocomplete')||'').toLowerCase(), role:a.getAttribute('role')||'', label:(labels[0] || '').slice(0,160),
+# Every name a page gives a control, for the check before a press. `signals`: its own texts and labels, what it is named by, and
+# the words shown in it (also text its style adds and an open component's inside). `pictures`: names of pictures and parts in
+# it, when it shows words beside them; `joined`: both read in one go. With no words beside them they count as its own. A part
+# that is not shown gives none. `turned`: its style shows its letters in reverse order. `cut`: too many parts to read it all.
+NAMES = r"""const tidy = v => (v || '').trim();
+const up = (n, what) => { for (let at = n; at; at = at.getRootNode().host) { const hit = at.closest(what); if (hit) return hit; } return null; };
+const named_by = n => (n.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => n.getRootNode().getElementById?.(id)).filter(Boolean)
+  .flatMap(m => [m.getAttribute('aria-label'), m.textContent, ...Array.from(m.querySelectorAll('[alt]'), k => k.getAttribute('alt'))]);
+const words = v => /\p{L}{2}|\p{Lo}/u.test(v);
+const by_style = (n, where, s) => { const c = (s || getComputedStyle(n, where)).content; if (!c || c === 'none' || c === 'normal') return '';
+  return (c.replace(/url\((?:"[^"]*"|[^)]*)\)/g, '').replace(/attr\(\s*([\w-]+)[^)]*\)/g, (all, name) => JSON.stringify(n.getAttribute(name) || ''))
+    .match(/"(?:[^"\\]|\\.)*"/g) || []).map(v => v.slice(1, -1)).join(''); };
+const reversed = s => s.unicodeBidi.includes('override') && s.direction === 'rtl';
+const inside = (root, but) => { const own = [], shown = [], all = [], lines = ['']; let left = 1000, turned = false, cut = false;
+  const show = v => { shown.push(v); all.push(v); lines[lines.length - 1] += v; }, name = v => { own.push(v); all.push(' ', v, ' '); };
+  const gap = () => { show(' '); if (tidy(lines[lines.length - 1])) lines.push(''); };
+  const walk = (n, seen) => { if (left-- <= 0) { cut = true; return; }
+    if (n.nodeType === 3) { if (seen) show(n.data); return; }
+    if (n.nodeType !== 1 || /^(script|style|template|noscript)$/i.test(n.nodeName) || (but && n !== root && n.matches(but))) return;
+    if (n.localName === 'title' && n.namespaceURI !== 'http://www.w3.org/1999/xhtml') { name(n.textContent); return; }
+    const s = getComputedStyle(n); if (s.display === 'none' && n !== root) return;
+    seen = s.visibility === 'visible' && parseFloat(s.fontSize) > 0;
+    const apart = n !== root && !s.display.startsWith('inline');
+    if (reversed(s) && tidy(n.textContent)) turned = true;
+    if (apart) gap();
+    if (seen) { show(by_style(n, null, s)); show(by_style(n, '::before')); }
+    if (s.visibility === 'visible' && n !== root) { const said = [n.getAttribute('aria-label'), ...named_by(n), n.getAttribute('alt'), n.getAttribute('title')].map(tidy).filter(Boolean);
+      if (said.length) { name(said[0]); own.push(...said.slice(1)); } }
+    if (n.localName === 'use') { const id = (n.getAttribute('href') || n.getAttribute('xlink:href') || '').slice(1), title = id && document.getElementById(id)?.querySelector('title'); if (title) name(title.textContent); }
+    const parts = n.shadowRoot ? n.shadowRoot.childNodes : n.localName === 'slot' && n.assignedNodes().length ? n.assignedNodes() : n.childNodes;
+    for (const part of parts) { if (cut) break; walk(part, seen); }
+    if (seen) show(by_style(n, '::after')); if (apart) gap(); };
+  walk(root, true); return {names: own.map(tidy).filter(Boolean), shown: shown.join(''), joined: all.join(''), lines: lines.map(tidy).filter(Boolean), turned, cut}; };
+const once = list => { const kept = new Set(); return list.map(tidy).filter(v => { const key = v.replace(/\s+/g, ' '); return v && !kept.has(key) && kept.add(key); }); };
+const pushed = 'input[type=submit],input[type=button],input[type=reset],input[type=image]';
+const called = (n, deep) => { const press = n.matches(pushed), text = tidy(n.textContent) || (press ? tidy(n.value) : '');
+  const writes = !press && (n.isContentEditable || n.matches('textarea,select,input,[role=textbox],[role=searchbox],[role=combobox]'));
+  const found = !writes && deep ? inside(n) : {names: [], shown: '', joined: '', turned: false, cut: false}, beside = words(found.shown);
+  for (let at = n, i = 0; at && i < 6 && !found.turned && !writes; at = at.parentElement, i++) { const s = getComputedStyle(at); if (reversed(s)) found.turned = !!text; if (!s.display.startsWith('inline')) break; }
+  const signals = once([n.getAttribute('aria-label'), n.labels?.[0]?.innerText, n.innerText,
+    press || n.matches('button,[role=button]') ? n.value : '',
+    n.getAttribute('alt'), n.getAttribute('placeholder'), n.getAttribute('title'),
+    ...named_by(n), ...Array.from(n.labels || []).slice(1).map(l => l.innerText), ...(beside ? [found.shown] : [...found.names, found.joined])]);
+  return {signals, pictures: beside ? once(found.names) : [], joined: beside && found.names.length ? tidy(found.joined) : '', turned: found.turned, cut: found.cut}; };
+const facts_of = one => ({signals: one.signals, ...(one.pictures.length ? {pictures: one.pictures, joined: one.joined} : {}), ...(one.turned ? {turned: true} : {}), ...(one.cut ? {cut: true} : {})});"""
+# `a` is the control the element belongs to. What it is called also counts the menu entry or label right around the element,
+# when that is what a press there lands on. In a row of a list (`list`) or a card, which open what they show far more often than
+# they do it, the names are `rows` and a card's own `lines` instead of `signals`: core/computer.py judges them as a whole.
+# `own` holds, for every press, the names of the very element pressed (with `top`, at a point or in focus, of the component
+# around it): these have always counted for any word in them, and still do.
+ELEMENT = """(e, top) => {if (!e) return {}; NAMES_JS
+const control = 'a,button,input,textarea,select,[role=button],[contenteditable=true]';
+const acts = control + ',summary,label,[role=link],[role^=menuitem],[role=tab],[role=switch],[role=checkbox],[role=radio]';
+const list = '[role=option],[role=treeitem],[role=row],[role=listitem],[role=gridcell]';
+const a = up(e, control) || e;
+const f = a.closest('form'); let outer = e;
+while (top && outer.getRootNode().host) outer = outer.getRootNode().host;
+const very = [...new Set([e, outer])].map(n => n.closest(control) || n);
+const plainly = n => [n.getAttribute('aria-label'), n.labels?.[0]?.innerText, n.innerText, n.matches('button,[role=button],' + pushed) ? n.value : '', n.getAttribute('alt'), n.getAttribute('placeholder'), n.getAttribute('title')];
+const near = up(e, acts + ',' + list + ',[onclick],[tabindex="0"]'), row = !!near && !near.matches(acts), inner = near && near !== a && (a === e || a.contains(near));
+const facts = [], rows = [], lines = [];
+let turned = false, cut = false;
+if (row && a === e) {
+  for (const one of [e !== near && called(e, (a.textContent || '').length <= 200), e.ownerSVGElement && called(e.closest('svg'), true)]) if (one) { rows.push(...one.signals); turned ||= one.turned; }
+  if ((near.textContent || '').length <= 200) { const found = inside(near, acts), beside = words(found.shown);
+    rows.push(near.getAttribute('aria-label'), ...named_by(near), near.getAttribute('title'), found.shown, ...(beside ? [] : found.names));
+    lines.push(...found.lines, ...(beside && !near.matches(list) ? found.names : [])); turned ||= found.turned; cut ||= found.cut; }
+} else {
+  const whole = a !== e || a === near;
+  facts.push(called(a, whole || (a.textContent || '').length <= 200)); if (!whole) facts[0].cut = false;
+  if (a === e && a.ownerSVGElement) facts.push(called(e.closest('svg'), true));
+  if (inner && (near.textContent || '').length <= 200) facts.push(called(near, true));
+  if (near && near.control && near.control !== a) facts.push(called(near.control, true));
+}
+// Whether pressing it shows something, a page, a tab, a row's or a card's content, rather than does what its name says. Only what
+// the page declares as one counts, or a card that plainly holds more than a name: a box with a click on it is a button.
+const does = up(e, 'button,input,textarea,select,summary,label,[role=button],[role^=menuitem],[role=switch],[role=checkbox],[role=radio],[contenteditable=true]');
+const link = up(e, 'a,[role=link],[role=tab]'), nowhere = link && link.matches('a') && (/^(#(?!!?\\/.).*|javascript:.*)?$/i.test((link.getAttribute('href') || '').trim()) || link.hasAttribute('data-method'));
+const entry = row && a === e && !link && near.matches(list + ',tr,td,th,li');
+const holds = entry || row && a === e && (near.matches('article,[role=article]') || (near.textContent || '').length > 200 || (told => told.length > 1 && told.join('').length > 24)(inside(near, acts).lines));
+const opens = !does && (link ? !nowhere : holds);
+const all = {signals: once(facts.flatMap(one => one.signals)), pictures: once(facts.flatMap(one => one.pictures)), joined: facts.map(one => one.joined).find(Boolean) || '',
+  turned: turned || facts.some(one => one.turned), cut: cut || facts.some(one => one.cut)};
+const known = new Set(all.signals), themselves = once(very.flatMap(plainly)).filter(v => !known.has(v));
+const own = once(rows), parts = once(lines), sends = row && f && /submit/i.test(near.getAttribute('onclick') || '');
+const submitControls = [...new Set([f, ...very.map(n => n.closest('form'))])].filter(Boolean).flatMap(form => Array.from(form.getRootNode().querySelectorAll('button:not([type]),button[type=submit],input[type=submit],input[type=image]')).filter(n => n.form === form));
+const button = n => { const one = called(n, true); return {label:(one.signals[0] || '').slice(0,160), ...facts_of(one)}; };
+return {tag:a.tagName.toLowerCase(), type:(a.getAttribute('type')||'').toLowerCase(), autocomplete:(a.getAttribute('autocomplete')||'').toLowerCase(), role:a.getAttribute('role')||'', label:(all.signals[0] || own[0] || '').slice(0,160),
 submit: a.matches('button:not([type]),button[type=submit],input[type=submit],input[type=image]') || !!(f && a.type === 'submit'),
-signals:labels, form_submits:submitControls.map(n => ({label:(signals(n)[0] || '').slice(0,160), signals:signals(n)})),
-form:!!f, href:a.href||''};}"""
+...facts_of(all), ...(themselves.length ? {own: themselves} : {}), ...(row && a === e ? {rows: own, lines: parts, list: near.matches(list)} : {}), ...(sends ? {sends_form: true} : opens ? {opens: true, ...(entry ? {entry: true} : {})} : {}), form_submits:submitControls.map(button),
+form:!!f, href:a.href||'',
+card_page:!!document.querySelector('[autocomplete^="cc-"]')};}""".replace('NAMES_JS', NAMES)
+# What is at a point and what has the focus, looked for inside an open component too.
+AT_POINT = """p => { let e = document.elementFromPoint(p.x, p.y);
+for (let i = 0; i < 20 && e && e.shadowRoot; i++) { const inner = e.shadowRoot.elementFromPoint(p.x, p.y); if (!inner || inner === e) break; e = inner; }
+return e; }"""
+FOCUSED = """() => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e; }"""
+# The focused text box as the check for Enter needs it: its names (never what is written in it), whether it takes several
+# lines, and the buttons right beside it (none for a tall one: that is an editor with its toolbar). A chat box sends on
+# Enter with no form to say so. null for anything else.
+TEXT_BOX = """e => { NAMES_JS
+let a = e.closest('textarea,input') || e;
+if (a.isContentEditable) while (a.parentElement && a.parentElement.isContentEditable) a = a.parentElement;
+const several = a.tagName === 'TEXTAREA' || a.isContentEditable;
+if (!several && !(a.tagName === 'INPUT' ? a.type === 'text' : a.matches('[role=textbox],[role=combobox]'))) return null;
+if (a.matches('[role=searchbox],[enterkeyhint=search]') || a.closest('[role=search]')) return null;
+const short = v => (v || '').trim().slice(0, 160);
+const names = [a.getAttribute('aria-label'), ...named_by(a), ...Array.from(a.labels || [], l => l.innerText), a.getAttribute('placeholder'), a.getAttribute('aria-placeholder'), a.getAttribute('data-placeholder'), a.getAttribute('title')].map(short).filter(Boolean);
+let near = a; for (let i = 0; i < 6 && near.parentElement; i++) near = near.parentElement;
+const r = a.getBoundingClientRect(), beside = [];
+if (several && r.height <= 320) for (const n of near.querySelectorAll('button,[role=button],input[type=submit],input[type=button],input[type=image]')) {
+  const b = n.getBoundingClientRect(); if (!(b.width > 0 && b.height > 0) || a.contains(n)) continue;
+  if (Math.max(0, b.left - r.right, r.left - b.right) > 160 || Math.max(0, b.top - r.bottom, r.top - b.bottom) > 80) continue;
+  const one = called(n, true), said = [...one.signals, ...one.pictures].map(short);
+  if (said.length) beside.push({label: said[0], signals: said, ...(one.turned ? {turned: true} : {})}); if (beside.length >= 40) break; }
+return {names, several, beside}; }""".replace('NAMES_JS', NAMES)
 CONTROLS = 'a,button,input,textarea,select,[role=button],[contenteditable=true]'
 # One page call for every candidate: visible rows only, each with its value
 # or state (never a private field's value) and the heading it sits under.
@@ -606,6 +714,80 @@ return els.map(e => { const r = e.getBoundingClientRect(); const s = getComputed
   if (heading) row.heading = heading;
   return row; }); }""".replace('ELEMENT_JS', ELEMENT)
 
+# Leaner steps (host feature computer_quick_steps): after an action the page is asked whether it is still, instead of
+# always waiting SETTLE_LIMIT seconds. Still means the document has loaded, nothing in it changed for a short while, no
+# animation that ends is running and no request the action started is open. A page that keeps moving waits exactly the
+# limit. A page may also answer by a timer after a still moment, a button that starts to work or a field it fills in, and
+# nothing shows that beforehand. So `step`, the short wait, is only for a text typed into a field with another text to be
+# typed into a field next, on a page where nothing listens for typing (`typing_unheard`): the page never learns of it.
+# Everything else is `last` and waits the whole limit.
+SETTLE_LIMIT = 0.25
+PLAIN_FIELD = "e => e.ownerDocument === document && (e.localName === 'input' || e.localName === 'textarea')"
+SETTLE_QUIET = {'step': 0.05, 'last': SETTLE_LIMIT}
+# The page counts the limit itself; this much longer it may take to say so, before its watch is given up.
+SETTLE_GRACE = 0.05
+# A picture may stand for the next step's before image only this long after it was taken, whatever the page says.
+SAME_SECONDS = 1.0
+# Events that typing into a field never causes. A listener for any other one may answer the typing.
+NOT_TYPING = frozenset((
+    'click dblclick auxclick contextmenu mousedown mouseup mousemove mouseover mouseout mouseenter mouseleave '
+    'pointerdown pointerup pointermove pointerover pointerout pointerenter pointerleave pointercancel '
+    'touchstart touchend touchmove touchcancel wheel mousewheel dragstart drag dragend dragenter dragover '
+    'dragleave drop submit reset load DOMContentLoaded readystatechange unload beforeunload pagehide pageshow '
+    'popstate hashchange online offline storage error unhandledrejection beforeprint afterprint copy cut paste').split())
+SETTLE = r"""([quiet, limit]) => new Promise(done => {
+  const state = {moves: 0, mark: null, focus: null}, began = performance.now(); let last = began;
+  // Taking a masked picture adds and removes its own style and overlay, and hides the caret of every field by its
+  // colour; those are not the page moving.
+  const ours = n => n.nodeName === 'STYLE' || n.nodeName.startsWith('X-PW-'), plain = document.createElement('i').style;
+  const bare = css => { plain.cssText = css || ''; plain.removeProperty('caret-color'); return plain.cssText; };
+  const picture = m => m.type === 'childList' ? [...m.addedNodes, ...m.removedNodes].every(ours)
+    : m.attributeName === 'style' && bare(m.oldValue) === bare(m.target.getAttribute('style'));
+  const moved = () => { state.moves += 1; last = performance.now(); };
+  const watch = new MutationObserver(list => { if (!list.every(picture)) moved(); });
+  const kinds = ['scroll', 'input', 'change'];
+  watch.observe(document, {subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true});
+  kinds.forEach(kind => addEventListener(kind, moved, {capture: true, passive: true}));
+  const running = () => document.getAnimations().filter(a => a.playState === 'running');
+  // Everything a picture can show that the watch above cannot see. null: this page cannot promise it is unchanged.
+  const print = () => {
+    if (running().length || document.querySelector('canvas,video,iframe,frame,object,embed,img[src*=".gif" i]')) return null;
+    for (const e of document.querySelectorAll('*')) if (e.shadowRoot || (e.localName.includes('-') && !ours(e))) return null;
+    return JSON.stringify([state.moves, location.href, scrollX, scrollY, innerWidth, innerHeight,
+      document.querySelectorAll('style,link').length, document.adoptedStyleSheets.length,
+      [...document.querySelectorAll('input,textarea,select')].map(e => [e.value, e.checked])]);
+  };
+  state.still = () => state.mark !== null && state.focus === document.activeElement && state.mark === print();
+  state.stop = () => { watch.disconnect(); kinds.forEach(kind => removeEventListener(kind, moved, {capture: true})); };
+  const check = () => {
+    const now = performance.now();
+    const busy = document.readyState === 'loading' || running().some(a => (a.effect ? a.effect.getComputedTiming().endTime : 0) !== Infinity);
+    if (now - began < limit && (busy || now - last < quiet)) return setTimeout(check, 10);
+    state.focus = document.activeElement; state.mark = print(); done(state);
+  };
+  check();
+})"""
+
+# A control by role and exact name (host feature computer_named_controls), looked up fresh each time. It can only ever
+# be one a read lists: one of CONTROLS, on the page itself, with a visible box.
+NAMED_ROWS = """els => els.map(e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+  return {listed: e.matches(CONTROLS_JS) && r.width > 0 && r.height > 0 && s.visibility !== 'hidden',
+          enabled: !e.matches(':disabled') && e.getAttribute('aria-disabled') !== 'true'}; })""".replace('CONTROLS_JS', json.dumps(CONTROLS))
+NAMED_MOST = 50
+
+def named_verdict(rows, until='enabled', unseen=0):
+    """(index, code, why) for the listed rows a name found: index when it is settled, else a coded reason. `until`
+    enabled needs exactly one enabled match, appears exactly one, gone none. `unseen` matches past NAMED_MOST were not
+    looked at, so nothing can be settled: that is several."""
+    if unseen: return None, 'control_ambiguous', 'more than %d controls have that role and exact name; use a ref' % len(rows)
+    listed = [i for i, row in enumerate(rows) if row['listed']]
+    if until == 'gone': return (0, '', '') if not listed else (None, 'control_still_there', 'it is still there')
+    if not listed: return None, 'control_not_found', 'no visible control has that role and exact name'
+    ready = listed if until == 'appears' else [i for i in listed if rows[i]['enabled']]
+    if not ready: return None, 'control_disabled', 'it is there but disabled'
+    if len(ready) > 1: return None, 'control_ambiguous', '%d controls have that role and exact name; use a ref' % len(ready)
+    return ready[0], '', ''
+
 def recorded_input(kind, values, info, url, window=None):
     step = {'kind': kind, 'url': url}
     if window: step['window'] = window
@@ -618,7 +800,7 @@ def recorded_input(kind, values, info, url, window=None):
             autocomplete in ('current-password', 'new-password')
             else 'one-time code' if autocomplete == 'one-time-code' else 'payment details')
         return step
-    step['element'] = {key: info[key] for key in ('label', 'role', 'tag', 'type', 'signals', 'form_submits') if key in info}
+    step['element'] = {key: info[key] for key in ('label', 'role', 'tag', 'type', 'signals', 'own', 'rows', 'lines', 'list', 'pictures', 'joined', 'turned', 'form_submits') if key in info}
     for key in ('text', 'key', 'dx', 'dy'):
         if key in values: step[key] = values[key]
     if kind == 'click' and not info.get('label'):
@@ -658,6 +840,73 @@ async def main():
         def invalidate(why):
             if snap['id'] and not snap['stale']: snap['stale'] = why
         recording = {'id': None, 'task': None, 'windows': set()}
+        loading, tracked = {}, {'on': False}
+        # The last picture taken after an action, and the page state it was taken in (computer_quick_steps).
+        shot_kept, shots = {}, {'count': 0}
+        def track_requests():
+            """Which requests are open and since when; only from the first quick step on."""
+            if tracked['on']: return
+            tracked['on'] = True
+            def begun(request):
+                if request.resource_type not in ('eventsource', 'websocket', 'media', 'ping'): loading[request] = time.monotonic()
+            def ended(request): loading.pop(request, None)
+            context.on('request', begun)
+            context.on('requestfinished', ended)
+            context.on('requestfailed', ended)
+        def forget_shot():
+            state = shot_kept.get('state')
+            shot_kept.clear()
+            if state is not None:
+                async def drop():
+                    try:
+                        await state.evaluate('s => s.stop()')
+                        await state.dispose()
+                    except Exception:
+                        pass    # the page it watched has gone
+                asyncio.ensure_future(drop())
+        async def settle(begun, quiet):
+            """Wait until the page is still, never longer than SETTLE_LIMIT. Returns the page's own watch, or None."""
+            deadline = time.monotonic() + SETTLE_LIMIT
+            state = None
+            while (left := deadline - time.monotonic()) > 0:
+                try:
+                    state = await asyncio.wait_for(page.evaluate_handle(SETTLE, [quiet * 1000, left * 1000]), left + SETTLE_GRACE)
+                except asyncio.TimeoutError:
+                    return None
+                except Exception:
+                    state = None        # the page is being replaced: look again at the next one
+                    await asyncio.sleep(min(0.02, max(0, deadline - time.monotonic())))
+                    continue
+                busy = lambda: any(at >= begun for at in loading.values())
+                if not busy(): return state
+                while busy() and time.monotonic() < deadline: await asyncio.sleep(0.01)
+            return state
+        async def typing_unheard():
+            """True when nothing on the page listens for anything typing causes: no script there can answer it at once
+            or later. Asked before the typing, since a listener may remove itself. A page that cannot say counts as False."""
+            session = None
+            try:
+                session = await context.new_cdp_session(page)
+                async def types(what, **deep):
+                    found = await session.send('Runtime.evaluate', {'expression': what})
+                    listed = await session.send('DOMDebugger.getEventListeners', {'objectId': found['result']['objectId'], **deep})
+                    return {row['type'] for row in listed['listeners'] if not row['type'].startswith('__playwright')}
+                heard = await types('window') | await types('document', depth=-1, pierce=True)
+                return not heard - NOT_TYPING and len(page.frames) == 1
+            except Exception:
+                return False
+            finally:
+                if session is not None:
+                    try: await session.detach()
+                    except Exception: pass
+        async def same_shot(number):
+            """True when picture `number` still shows this page: nothing moved, and nothing was done, since."""
+            if not number or shot_kept.get('number') != number or shot_kept.get('page') is not page: return False
+            if shot_kept.get('state') is None or time.monotonic() - shot_kept['at'] > SAME_SECONDS: return False
+            try:
+                return bool(await asyncio.wait_for(shot_kept['state'].evaluate('s => s.still()'), 1))
+            except Exception:
+                return False
         def step_event(step, ident):
             if ident and recording['id'] == ident:
                 emit({'event': 'step', 'recording_id': ident, 'step': step})
@@ -777,7 +1026,53 @@ async def main():
                 return await handle.content_frame()
             except Exception:
                 return None
+        named = {'count': 0, 'id': None, 'handle': None, 'control': None}
+        async def look_up(control, until='enabled'):
+            """(handle, code, why): the one control with this role and exact name on the page now."""
+            handles = await page.get_by_role(control['role'], name=control['name'], exact=True).element_handles()
+            kept = handles[:NAMED_MOST]
+            rows = await page.evaluate(NAMED_ROWS, kept) if kept else []
+            index, code, why = named_verdict(rows, until, len(handles) - len(kept))
+            chosen = kept[index] if index is not None and until != 'gone' else None
+            await asyncio.gather(*(handle.dispose() for handle in handles if handle is not chosen), return_exceptions=True)
+            return chosen, code, why
+        async def find_control(control):
+            handle, code, why = await look_up(control)
+            if handle is None: raise ValueError('[%s] %s.' % (code, why[0].upper() + why[1:]))
+            if named['handle'] is not None: await asyncio.gather(named['handle'].dispose(), return_exceptions=True)
+            named.update(count=named['count'] + 1, handle=handle, control=control)
+            named['id'] = 'n%d' % named['count']
+            return named['id']
+        async def still_named(ident):
+            """The control found by name, only while the same lookup still gives that one control."""
+            gone = ValueError('[control_changed] The page changed since that control was found.')
+            if not named['handle'] or named['id'] != ident: raise gone
+            again, _, _ = await look_up(named['control'])
+            try:
+                same = again is not None and await page.evaluate('([a, b]) => a === b', [again, named['handle']])
+            except Exception:
+                same = False        # it belonged to a page that has gone
+            if again is not None: await asyncio.gather(again.dispose(), return_exceptions=True)
+            if not same: raise gone
+            return named['handle']
+        async def wait_control(cmd):
+            """Look every 50 ms until the control appears, is enabled or has gone, or the time is up."""
+            started = time.monotonic()
+            deadline = started + min(10, max(0, float(cmd.get('seconds', 5))))
+            host = page.url.split('/')[2:3]
+            while True:
+                try:
+                    handle, code, why = await look_up(cmd['control'], cmd['until'])
+                    if handle is not None: await asyncio.gather(handle.dispose(), return_exceptions=True)
+                except Exception:
+                    code, why = 'control_not_found', 'the page was changing'     # between two pages: look again
+                if page.url.split('/')[2:3] != host: code, why, deadline = 'page_moved', 'the page moved to another site', 0
+                if not code or time.monotonic() >= deadline:
+                    return {'met': not code, 'code': code, 'why': why, 'seconds': round(time.monotonic() - started, 1)}
+                await asyncio.sleep(min(0.05, max(0, deadline - time.monotonic())))
         async def element(arg):
+            if arg.get('found'):
+                return await still_named(arg['found']), False
             if arg.get('ref'):
                 number, _ = resolve_ref(arg['ref'], snap, history)
                 handle = snap['handles'].get(number)
@@ -796,7 +1091,7 @@ async def main():
             inside_frame = False
             for depth in range(MAX_FRAME_DEPTH + 1):
                 try:
-                    hit = await frame.evaluate_handle('p => document.elementFromPoint(p.x,p.y)', point)
+                    hit = await frame.evaluate_handle(AT_POINT, point)
                     handle = hit.as_element()
                     if not handle: return None, inside_frame
                     tag = await handle.evaluate('(e) => e.tagName.toLowerCase()')
@@ -819,7 +1114,7 @@ async def main():
             inside_frame = False
             for depth in range(MAX_FRAME_DEPTH + 1):
                 try:
-                    hit = await frame.evaluate_handle('document.activeElement')
+                    hit = await frame.evaluate_handle(FOCUSED)
                     handle = hit.as_element()
                     if not handle: return None, inside_frame
                     tag = await handle.evaluate('(e) => e.tagName.toLowerCase()')
@@ -838,7 +1133,7 @@ async def main():
             if opaque: return {'opaque_frame': True, 'tag': 'iframe'}
             if not handle: return {}
             try:
-                return await handle.evaluate(ELEMENT)
+                return await handle.evaluate(ELEMENT, not (arg.get('ref') or arg.get('found')))
             except Exception:
                 return {'opaque_frame': True, 'tag': 'iframe'}
         async def inspect_focused():
@@ -846,9 +1141,14 @@ async def main():
             if opaque: return {'opaque_frame': True, 'tag': 'iframe'}
             if not handle: return {}
             try:
-                return await handle.evaluate(ELEMENT)
+                return await handle.evaluate(ELEMENT, True)
             except Exception:
                 return {'opaque_frame': True, 'tag': 'iframe'}
+        async def text_box():
+            handle, opaque = await focused()
+            if opaque or not handle: return None
+            try: return await handle.evaluate(TEXT_BOX)
+            except Exception: return None
         async def read_page(cmd):
             """A new snapshot of the page: refs <id>:<n>, narrowed by query,
             or only what changed since the live snapshot (since: latest)."""
@@ -1040,7 +1340,10 @@ async def main():
             nonlocal page
             action = cmd['action']
             result = {}
+            begun, unheard = time.monotonic(), False
             if action == 'state': return {'url':page.url, 'title':await page.title()}
+            if cmd.get('quick'): track_requests()
+            if action not in ('inspect', 'find', 'focused', 'capture', 'read', 'verify', 'snapshot', 'login_fields'): forget_shot()
             if 'expected_url' in cmd and page.url != cmd['expected_url']:
                 raise ValueError('the page changed; inspect it again')
             if action in ('login_fields', 'fill_login'): return await login_command(action, cmd)
@@ -1075,6 +1378,9 @@ async def main():
                 return result
             if action == 'snapshot' and DESKTOP:
                 return {'url':page.url, 'title':await page.title(), 'screenshot':await asyncio.to_thread(desktop_capture, True)}
+            if action == 'find':
+                found = await find_control(cmd['control'])
+                return {'found': found, 'element': await named['handle'].evaluate(ELEMENT)}
             if action == 'inspect':
                 note = resolve_ref(cmd['ref'], snap, history)[1] if cmd.get('ref') else ''
                 return {'element': await inspect(cmd), 'note': note}
@@ -1082,6 +1388,7 @@ async def main():
                 # A trajectory's before image: no wait, private fields masked.
                 if cmd.get('desktop') and DESKTOP:
                     return {'url': page.url, 'screenshot': await asyncio.to_thread(desktop_capture, True)}
+                if await same_shot(cmd.get('same_as')): return {'url': page.url, 'same': cmd['same_as']}
                 return {'url': page.url, 'screenshot': base64.b64encode(await page.screenshot(type='jpeg', quality=65,
                     mask=[page.locator(PRIVATE_SELECTOR)], style=PRIVATE_STYLE)).decode()}
             if action == 'verify':
@@ -1096,10 +1403,10 @@ async def main():
                     except Exception:
                         found['element_error'] = 'not a role this check knows'
                 return {'url': page.url, 'title': found['title'], 'checks': verify_checks(expect, found)}
-            if action == 'focused': return {'element': await inspect_focused()}
+            if action == 'focused': return {'element': await inspect_focused(), **({'box': await text_box()} if cmd.get('box') else {})}
             if action in ('click','type','key') and 'expected' in cmd:
                 current = await (inspect_focused() if action == 'key' or
-                                 (action == 'type' and not cmd.get('ref') and cmd.get('x') is None)
+                                 (action == 'type' and not cmd.get('ref') and not cmd.get('found') and cmd.get('x') is None)
                                  else inspect(cmd))
                 if current.get('opaque_frame'): raise ValueError('embedded frame needs the person to take over')
                 if current != cmd['expected']: raise ValueError('the element changed; inspect again')
@@ -1139,6 +1446,7 @@ async def main():
             elif action == 'type':
                 h, opaque = await element(cmd)
                 if opaque: raise ValueError('embedded frame needs the person to take over')
+                if h and cmd.get('quick') == 'step': unheard = await h.evaluate(PLAIN_FIELD) and await typing_unheard()
                 if h: await h.fill(cmd['text'])
                 else: await page.keyboard.insert_text(cmd['text'])
             elif action == 'key': await page.keyboard.press(cmd['key'])
@@ -1146,6 +1454,7 @@ async def main():
             elif action == 'back':
                 cast['snap_quality'] = FRAME_QUALITIES[0]
                 await page.go_back(wait_until='domcontentloaded', timeout=30000)
+            elif action == 'wait' and cmd.get('control'): result['waited'] = await wait_control(cmd)
             elif action == 'wait': await asyncio.sleep(min(10,max(0,float(cmd.get('seconds',1)))))
             elif action == 'read':
                 result = await read_page(cmd)
@@ -1162,16 +1471,23 @@ async def main():
                 return {'url':page.url, 'title':await page.title()}
             # A page needs a moment to settle after an action; a plain read, screenshot or frame
             # has no action before it, so it does not wait.
-            if action not in ('read', 'screenshot', 'snapshot'): await page.wait_for_timeout(250)
+            settled = None
+            if action not in ('read', 'screenshot', 'snapshot'):
+                if cmd.get('quick'): settled = await settle(begun, SETTLE_QUIET['step' if unheard else 'last'])
+                else: await page.wait_for_timeout(250)
             if context.pages and context.pages[-1] is not page:
                 page = context.pages[-1]
                 await page.wait_for_load_state('domcontentloaded', timeout=10000)
+                settled = None
                 invalidate('a new tab opened')
                 await follow_page()
             private = page.locator(PRIVATE_SELECTOR)
             # A read carries a screenshot only when asked (screenshot: true); the text is the answer.
             if action == 'read' and not cmd.get('screenshot'):
                 result.update(url=page.url, title=await page.title())
+                return result
+            if action == 'read' and shot_kept.get('kind') == 'png' and await same_shot(cmd.get('same_as')):
+                result.update(url=page.url, title=await page.title(), same=cmd['same_as'])
                 return result
             if action == 'snapshot':
                 # Frames for the viewer: JPEG stepped down in quality until it fits the byte cap.
@@ -1182,7 +1498,13 @@ async def main():
                     cast['snap_quality'] = quality
                     if len(shot) <= FRAME_BYTES: break
             else:
-                shot = await page.screenshot(type='png', mask=[private], style=PRIVATE_STYLE)
+                # A step inside a group is seen only in its history: a smaller picture does.
+                kind = {'type': 'jpeg', 'quality': 80} if cmd.get('picture') == 'jpeg' else {'type': 'png'}
+                shot = await page.screenshot(**kind, mask=[private], style=PRIVATE_STYLE)
+                if cmd.get('quick') and action not in ('read', 'screenshot'):
+                    shots['count'] += 1
+                    shot_kept.update(number=shots['count'], kind=kind['type'], state=settled, page=page, at=time.monotonic())
+                    result['shot'] = shots['count']
             result.update(url=page.url, title=await page.title(), screenshot=base64.b64encode(shot).decode())
             return result
         async def run(cmd):

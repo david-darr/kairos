@@ -20,6 +20,7 @@ import time
 import uuid
 from typing import Optional
 
+from core import engine_idle
 from core import session_manager_store as store
 
 
@@ -63,6 +64,8 @@ def _clear_claude_session(session: dict) -> None:
 # The no-model prune (Session Usage and Model Tracking, unit 6, after Hermes's context_compressor_prune): a tool
 # result longer than this, outside the kept tail, is replayed as a one-line stub naming the tool and its size.
 TOOL_STUB_OVER = 200
+# Folders the person opened in a chat's Workspace card (2.4.0), newest first.
+OPENED_FOLDERS = 8
 
 
 def pruned_message(message: dict) -> dict:
@@ -200,12 +203,12 @@ class SessionManager:
             "claude_synced_through": 0,
             "project_id": source.get("project_id"),
             "enabled_integration_ids": copy.deepcopy(source.get("enabled_integration_ids")),
+            "integrations_set_at": source.get("integrations_set_at"),
             "forked_from": {"session_id": session_id, "message_index": through_index},
         }
-        # Outside text copied with the messages is still outside text: at Full, the copy asks before an email, a share, an
-        # invitation, a deletion or a hand-off to a bot, as its source does.
-        marked = source.get("untrusted_context") or (
-            "messages from people outside Kairos" if store.outsiders_write_here(session_id) else None)
+        # Outside text copied with the messages is still outside text: at Full, the copy asks before an email, a share, a
+        # deletion or a hand-off to a bot, as its source does (a new tool server asks in every chat).
+        marked = store.outside_mark(source)
         if marked:
             fork["untrusted_context"] = marked
         compactions = [copy.deepcopy(item) for item in source.get("compactions", [])
@@ -243,7 +246,7 @@ class SessionManager:
         return store.save_session(fork)
 
     def list_sessions(self, agent_id: Optional[str] = None, include_agents: bool = False,
-                      owner_user: Optional[str] = None) -> list[dict]:
+                      owner_user: Optional[str] = None, archived: Optional[bool] = False) -> list[dict]:
         """Starred first, then newest-first within each group — metadata only
         (no message bodies). Right-click star/delete is David's ask, 2026-08-31.
 
@@ -252,8 +255,9 @@ class SessionManager:
         listing can no longer describe a session differently from its body.
         Chats with agents belong to the Agents tab and are left out unless
         asked for (agent_id: one agent's; include_agents: all).
+        Archived chats are left out; archived=None lists them too (core/chat_archive.py).
         """
-        return store.list_sessions(agent_id, include_agents, owner_user)
+        return store.list_sessions(agent_id, include_agents, owner_user, archived)
 
     def set_untrusted_context(self, session_id: str, reason: str) -> dict:
         """Marks a chat whose own history carries outside text (a tab seeding
@@ -394,8 +398,10 @@ class SessionManager:
             store.update_message_fields(session_id, index, {"image_attachment_ids": attachment_ids})
 
     def set_model_endpoint(self, session_id: str, model_endpoint_id: Optional[str], model_override: Optional[str] = None,
-                           model_effort: Optional[str] = None) -> dict:
+                           model_effort: Optional[str] = None, *, by_default: bool = False) -> dict:
         """Pin an endpoint and optional chat-local model; None means no model chosen.
+        by_default: nobody picked it, a bot's conversation got what is connected (services/bot_threads.py `fill_model`
+        moves it when a better one is); any other call is a pick and stays.
         model_override: None inherits the endpoint, empty string uses the CLI
         default (or API endpoint model), a nonempty string selects an exact model for this chat only.
         model_effort: None sends no reasoning effort at all (the behaviour
@@ -422,6 +428,14 @@ class SessionManager:
             # Same for Claude: turns answered by another model in between are
             # not in the CLI's session, so it would resume with a hole in it.
             _clear_claude_session(session)
+        if model_changed and not endpoint_changed:
+            from core import host_features
+            if host_features.enabled("studio_switch"):
+                # 2.4.0 audit gaps: another model on the same connection never resumes the first model's provider
+                # thread or session (core/studio_switch.py). An effort change keeps both, as above.
+                session["codex_thread_id"] = None
+                session["antigravity_conversation_id"] = None
+                _clear_claude_session(session)
         if model_changed:
             # A different model has a different context capacity, so the
             # stored occupancy no longer describes anything real. Cleared
@@ -431,6 +445,8 @@ class SessionManager:
         session["model_endpoint_id"] = model_endpoint_id
         session["model_override"] = model_override
         session["model_effort"] = model_effort
+        if by_default or (session.get("thread") or {}).get("model_by_default"):
+            session["thread"] = {**(session.get("thread") or {}), "model_by_default": by_default}
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
     def set_permission_mode(self, session_id: str, mode: str) -> dict:
@@ -546,6 +562,15 @@ class SessionManager:
             urls.append(url)
             store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
+    def add_media_copy(self, session_id: str, entry: dict, cap: int = 200) -> None:
+        """A picture the viewer's tools made from one of this chat's pictures (services/chat_media_edits.py).
+        The copy shows after its source; the source and the reply stay as they were."""
+        session = self._require(session_id)
+        copies = session.setdefault("media_copies", [])
+        copies.append(entry)
+        del copies[:-cap]
+        store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
     def register_chat_file(self, session_id: str, entry: dict) -> None:
         """Keep one record per local file, across later edits to that file."""
         session = self._require(session_id)
@@ -576,6 +601,26 @@ class SessionManager:
         session["workspace_touched"] = True
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
+    def set_workspace_follow(self, session_id: str, follow: bool) -> bool:
+        """This chat's Follow preference for its workspace (2.4.0, Chat §2): whether its viewers reveal a file when a
+        turn's write to it is confirmed. Absent means off. Metadata only: the transcript and `updated_at` are untouched."""
+        def apply(doc):
+            doc["workspace_follow"] = bool(follow)
+        if store.update_document(session_id, apply) is None:
+            raise KeyError(f"no such session: {session_id}")
+        return bool(follow)
+
+    def set_workspace_opened(self, session_id: str, folders: list) -> list:
+        """The folders the person opened in this chat's Workspace card (2.4.0, host feature workspace_repo_actions),
+        newest first. They change only what the card shows: the chat's own tools keep `workspace_dir`. Vetted by the
+        caller. Metadata only: the transcript and `updated_at` are untouched."""
+        kept = [str(folder) for folder in folders][:OPENED_FOLDERS]
+        def apply(doc):
+            doc["workspace_opened"] = kept
+        if store.update_document(session_id, apply) is None:
+            raise KeyError(f"no such session: {session_id}")
+        return kept
+
     def set_open_mic(self, session_id: str, active: bool) -> dict:
         """Marks a session as an Open Mic conversation (David's ask
         2026-09-15).
@@ -597,6 +642,7 @@ class SessionManager:
             session.setdefault("open_mic_started_at", len(session.get("messages", [])))
         else:
             session.pop("open_mic_started_at", None)
+        engine_idle.open_mic(session_id, active)
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
     def effective_messages(self, session_id: Optional[str], exclude_last: bool = False, *, native_model=None) -> list[dict]:
@@ -679,6 +725,20 @@ class SessionManager:
         session = self._require(session_id)
         session["tool_prune_before_ts"] = max(float(session.get("tool_prune_before_ts") or 0), float(before_ts))
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
+    def set_context_rebuild(self, session_id: str, mark: dict) -> None:
+        """Queue one rebuild of this chat's context for its next message (services/chat_context_queue.py)."""
+        session = self._require(session_id)
+        session["context_rebuild"] = mark
+        store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
+    def take_context_rebuild(self, session_id: str) -> Optional[dict]:
+        """The queued rebuild, taken off the chat; None when there is none."""
+        session = store.get_session(session_id)
+        mark = (session or {}).pop("context_rebuild", None)
+        if mark is not None:
+            store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+        return mark
 
     def compact_session(self, session_id: str, through_index: int, summary: str, *, native=None) -> dict:
         """Records a compaction checkpoint without deleting or rewriting any
@@ -780,6 +840,8 @@ class SessionManager:
             # The no-model prune must never reach the kept chat's last exchange.
             session.pop("tool_prune_before_ts", None)
         session["messages"] = messages[:keep]
+        from core import result_reuse
+        result_reuse.forget(session_id)     # what was read in the part that is gone is no longer "above"
         _clear_claude_session(session)
         session["codex_thread_id"] = None
         session["antigravity_conversation_id"] = None
@@ -788,6 +850,18 @@ class SessionManager:
             session.pop("open_mic_started_at", None)
         session["updated_at"] = time.time()
         return store.save_session(session, rebuild_messages_from=rebuild_from)
+
+    def ask_again(self, session_id: str, keep: int, text: str, extra: Optional[dict] = None) -> dict:
+        """The question `keep` and its reply make way for the question asked again, saved in the same write, so no moment has
+        neither. Returns the chat as it was, for `put_back` when the new turn cannot begin."""
+        with store.transaction():
+            before = self._require(session_id)
+            self.rewind(session_id, keep)
+            self._append_message(session_id, "user", text, "complete", extra)
+        return before
+
+    def put_back(self, before: dict) -> dict:
+        return store.save_session(before, rebuild_messages_from=0)
 
     def set_project(self, session_id: str, project_id: Optional[str]) -> dict:
         """Assigns a session to a project (core/projects.py), or clears it
@@ -889,6 +963,7 @@ class SessionManager:
         ordinary registered servers. REA requires explicit selection."""
         session = self._require(session_id)
         session["enabled_integration_ids"] = enabled_integration_ids
+        session["integrations_set_at"] = time.time()    # ends the page of an app chosen for one earlier message (core/app_views.py)
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
     def rename_session(self, session_id: str, title: str) -> None:
@@ -907,9 +982,12 @@ class SessionManager:
         with forge_apps.lock:
             forge_apps.forget(session_id)
             store.delete_session(session_id)
+        from services import chat_terminals
+        chat_terminals.forget(session_id)
         # Its saved tool results go with it, unless another chat saved the same bytes.
-        from core import context_results
+        from core import app_results, context_results
         context_results.sweep()
+        app_results.sweep()      # and the files its connected apps returned
 
     def purge_trashed(self, session_id: str, cutoff: Optional[float] = None, sweep: bool = True) -> bool:
         """Removes a chat in Recently deleted for good (core/chat_trash.py), with exactly what delete_session removes.
@@ -933,9 +1011,12 @@ class SessionManager:
         chat_tasks.forget(session_id)
         with forge_apps.lock:
             forge_apps.forget(session_id)
+        from services import chat_terminals
+        chat_terminals.forget(session_id)
         if sweep:                  # a batch (core/chat_trash.py) sweeps once, after the whole batch
-            from core import context_results
+            from core import app_results, context_results
             context_results.sweep()
+            app_results.sweep()
 
     def get_channel_session_id(self, channel_key: str) -> Optional[str]:
         """Look up a channel's already-pinned session without creating one

@@ -15,6 +15,8 @@ whatever runs it - Claude Code, Codex, a local or API model, or Swarm:
   phase 3, 2026-10-05) - what ran, for whom, how it ended, what it used - and
   its timeline in `run_events` (roadmap phase 8, 2026-10-06): each tool
   started and finished, quota readings, checkpoints, and how it ended.
+  Since 2.4.0 (Token and Context §1) also one `run_attempts` row per provider call the run made, and on the
+  run its root (the first run of the chain it belongs to), its trigger and its transport.
 
 An adapter (each chat brain) has events(prompt) and cancel(). A run that
 fails raises; a run that finished ends with one RESULT event. Typed events
@@ -29,11 +31,14 @@ import contextvars
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import AsyncIterator, Optional, Protocol
+
+from core import job_origin, quiet_steps
 
 logger = logging.getLogger(__name__)
 _TOOL_OBSERVERS = []
@@ -49,10 +54,13 @@ def observe_tool_events(fn):
 # show and diagnose, never a whole file.
 CLIP_LIMIT = 2000
 META_LIMIT = 2000
+# Who decided on the model of a bot that picks its model, in a run's timeline.
+PICKED_BY = {"you": " (you)", "rule": " (rule)", "bot": " (the bot)", "fallback": " (fallback)"}
 # A run's kept timeline (phase 8): at most this many steps, each detail
 # clipped to TIMELINE_CLIP characters.
 TIMELINE_LIMIT = 200
 TIMELINE_CLIP = 300
+JUDGED_CLIP = 2000      # a command that reads a card of what Kairos learned (core/quiet_steps.py)
 
 
 class EventKind(StrEnum):
@@ -121,6 +129,7 @@ def tool_started(call_id: str, name: str, arguments, quality: Optional[str] = No
     if isinstance(arguments, dict) and tool in {
         "write", "edit", "multiedit", "notebookedit", "apply_patch", "str_replace_editor",
         "create_file", "write_file", "edit_file", "replace_in_file",
+        "write_to_file", "replace_file_content", "multi_replace_file_content",      # Antigravity's
     }:
         changes = arguments.get("changes")
         targets = ([change.get("path") for change in changes[:200] if isinstance(change, dict)]
@@ -205,6 +214,41 @@ class RunContext:
     counters: dict = field(default_factory=dict, compare=False)
     computer_events: list = field(default_factory=list, compare=False)
     computer_queue: asyncio.Queue = field(default_factory=asyncio.Queue, compare=False)
+    # What connected apps returned in this turn, and each change of one for the live feed (core/app_results.py).
+    app_calls: list = field(default_factory=list, compare=False)
+    app_queue: asyncio.Queue = field(default_factory=asyncio.Queue, compare=False)
+    app_state: dict = field(default_factory=dict, compare=False)     # {"over"}: the reply has its records
+    # The first run of the chain this one belongs to (2.4.0, Token and Context §1): a run with no parent is its own
+    # root; a child takes its parent's root while the parent is still known in this process, else the parent itself.
+    root_run_id: Optional[str] = None
+    # Whether the person started the job it belongs to, as it was when the turn or task began (core/job_origin.py).
+    by_hand: bool | str = field(default_factory=job_origin.now, compare=False)
+    # Whether the person sent the very message it answers and is there now: said by who starts the turn (services/chat_live.py),
+    # never worked out from the job, which stays theirs for a goal's steps, a colleague's answer and a message that waited.
+    person_here: bool = field(default=False, compare=False)
+    # It answers what the owner of a channel wrote to a bot there, alone with Kairos (core/channels/agent_routing.py `theirs`).
+    # Only for Kip's allow (person_started_it): the job stays one that came through a channel (`by_hand`).
+    owners_word: bool = field(default=False, compare=False)
+    # A turn nobody started by hand (services/chat_service.py UNATTENDED_TURN), kept here for a command line's own web request.
+    unattended: bool = field(default=False, compare=False)
+
+    def __post_init__(self):
+        root = self.root_run_id or (_ROOTS.get(self.parent_run_id, self.parent_run_id) if self.parent_run_id
+                                    else self.run_id)
+        object.__setattr__(self, "root_run_id", root)
+        # Runs are made on several threads (helpers, the scheduler, side jobs): the registry changes under a lock, so
+        # trimming it can never fail the run being made.
+        with _ROOTS_LOCK:
+            _ROOTS[self.run_id] = root
+            while len(_ROOTS) > ROOTS_KEPT:
+                _ROOTS.pop(next(iter(_ROOTS)), None)
+
+
+# Each recent run's root, so a child made after its parent started finds the chain's first run. Bounded: a run whose
+# parent fell out takes its parent as root, which is still the right chain, one level short.
+_ROOTS: dict[str, str] = {}
+_ROOTS_LOCK = threading.Lock()
+ROOTS_KEPT = 4096
 
 
 # The run in progress, for what it starts (core/helpers.py: a helper's run
@@ -231,6 +275,38 @@ def leave(context: RunContext) -> None:
 def current_for(session_id: Optional[str]) -> Optional[RunContext]:
     """The run in progress: this task's, else the chat's."""
     return CURRENT.get() or (_BY_SESSION.get(session_id) if session_id else None)
+
+
+def of_session(session_id: Optional[str]) -> Optional[RunContext]:
+    """The chat's run in progress, whatever context asks: a Claude connection answers in the one it was opened in."""
+    return _BY_SESSION.get(session_id) if session_id else None
+
+
+def _of_call(session_id: Optional[str], run_id: Optional[str]) -> Optional[RunContext]:
+    """The chat's turn that a call belongs to, or None."""
+    run = of_session(session_id)
+    return run if run is not None and run.surface == "chat" and run_id in (None, run.run_id) else None
+
+
+def person_sent_it(session_id: Optional[str], run_id: Optional[str]) -> bool:
+    """Whether the turn this call belongs to answers a message that the person sent just now. `run_id` is the one the call
+    carries, if any: what is left of an earlier turn does not count. Not known is no."""
+    run = _of_call(session_id, run_id)
+    return run is not None and run.person_here is True
+
+
+def person_started_it(session_id: Optional[str], run_id: Optional[str]) -> bool:
+    """Whether that turn is part of a job the person started (core/job_origin.py): what they typed, also when it had to wait, a
+    step of their goal, or their own word on a channel. Not a turn Kairos starts by itself. Not known is no."""
+    run = _of_call(session_id, run_id)
+    return run is not None and (run.by_hand is True or run.owners_word is True)
+
+
+def is_chats_turn(session_id: Optional[str], run_id: Optional[str]) -> bool:
+    """Whether this is the id of the turn the chat is in. A Codex turn and a command line's token carry the id of their run,
+    whatever kind it is (core/codex_app_turn.py, core/tool_access.py), so an id alone does not mean that nobody is there."""
+    run = of_session(session_id)
+    return run is not None and run.surface == "chat" and run.run_id == run_id
 
 
 def computer_event(session_id: Optional[str], kind: str, detail: dict, ok=None) -> None:
@@ -382,13 +458,16 @@ def normalize_usage(raw) -> Optional[Usage]:
                  cache_write_tokens=write, output_tokens=output, reasoning_tokens=reasoning, total_tokens=whole)
 
 
-def usage_event(raw, model: Optional[str] = None) -> Optional[RunEvent]:
+def usage_event(raw, model: Optional[str] = None, response_id: Optional[str] = None) -> Optional[RunEvent]:
     """A turn's usage; `model` is the model that answered when the provider says (the Claude CLI does on each reply),
-    so a run on a CLI's default model is still priced (2026-11-17)."""
+    so a run on a CLI's default model is still priced (2026-11-17). `response_id` is the provider's own id for that
+    call when it gives one (2.4.0): it names the call's attempt row, so a replayed report is the same call."""
     usage = raw if isinstance(raw, Usage) else normalize_usage(raw)
     if usage is None:
         return None
-    return RunEvent(EventKind.USAGE, {"usage": usage, **({"model": model} if isinstance(model, str) and model else {})})
+    return RunEvent(EventKind.USAGE, {"usage": usage, **({"model": model} if isinstance(model, str) and model else {}),
+                                      **({"response_id": response_id[:200]}
+                                         if isinstance(response_id, str) and response_id else {})})
 
 
 def claude_quota(message) -> Optional[dict]:
@@ -456,11 +535,27 @@ class Tally:
     # Offsets within the current reply segment for the work strip (core/work_steps.py).
     chars: int = 0
     chars_at: dict = field(default_factory=dict)
+    # Calls a chat does not show, or not whole: (verdict, words) by place in `timeline`, judged while the whole input is
+    # here (core/quiet_steps.py).
+    quiet: dict = field(default_factory=dict)
+    # The files a card was written to so far in this turn: a later step that reads one shows without its result.
+    quiet_turn: quiet_steps.Turn = field(default_factory=quiet_steps.Turn)
+    # One entry per USAGE event, beside `usages` (2.4.0): when it came, the model that answered and the provider's
+    # response id, each None when not reported. record() turns them into the run's attempt rows.
+    calls: list = field(default_factory=list)
+    # 2.4.0 Token §1 (host feature attempt_rows_live): the run this tally belongs to, set by complete() and a chat's
+    # streamed turn, so each provider call's attempt row is written as its usage arrives, not only at the end.
+    live: Optional["RunContext"] = field(default=None, repr=False, compare=False)
+    # When the current provider call began: the run's start, or the end of the last call or tool before it.
+    _call_began: Optional[float] = field(default=None, repr=False)
+    _after_tool: bool = False
 
     def step(self, kind: str, name: Optional[str] = None, ok: Optional[bool] = None, detail="",
              seconds: Optional[float] = None) -> None:
         if len(self.timeline) >= TIMELINE_LIMIT:
             self.dropped += 1
+            if self.dropped == 1:
+                _write_live_step(self.live, TIMELINE_LIMIT, {"at": time.time(), "kind": "truncated"})
             return
         self.timeline.append({"at": time.time(), "kind": kind, "name": name, "ok": ok,
                               "detail": clip_ends(detail, TIMELINE_CLIP) if detail else "", "seconds": seconds})
@@ -489,6 +584,11 @@ class Tally:
             self.chars = 0
         elif item.kind is EventKind.USAGE:
             self.usages.append(item.data["usage"])
+            now = time.time()
+            self.calls.append({"at": now, "model": item.data.get("model"),
+                               "response_id": item.data.get("response_id"), "began": self._call_began,
+                               "after_tool": self._after_tool})
+            self._call_began, self._after_tool = now, False
             if item.data.get("model"):
                 self.model = item.data["model"]
             usage = item.data["usage"]
@@ -497,13 +597,22 @@ class Tally:
                 "input": usage.prompt_tokens, "output": usage.output_tokens,
                 "cache_read": usage.cache_read_tokens, "cache_write": usage.cache_write_tokens,
             }))
+            if self.live is not None:
+                _write_live_attempt(self.live, self)
         elif item.kind is EventKind.TOOL_STARTED:
             if item.data.get("quality"):
                 self.tool_quality[item.data["quality"]] = self.tool_quality.get(item.data["quality"], 0) + 1
             self._tools[item.data.get("id")] = (item.data.get("name"), time.time())
             self.step("tool_started", item.data.get("name"), detail=item.data.get("input") or "")
+            if len(self.timeline) > before and (call := self.quiet_turn.judge(item.data.get("name"), item.data.get("input") or ""))[0]:
+                self.quiet[len(self.timeline) - 1] = (call[0], clip_ends(call[1], TIMELINE_CLIP))
+                # Kept long enough to judge again when the run is opened later: two folder paths alone can pass TIMELINE_CLIP.
+                self.timeline[-1]["detail"] = clip_ends(item.data.get("input") or "", JUDGED_CLIP)
+            if len(self.timeline) > before:
+                _write_live_step(self.live, before, self.timeline[-1])
         elif item.kind is EventKind.TOOL_FINISHED:
             self.tool_calls += 1
+            self._call_began, self._after_tool = time.time(), True
             name, began = self._tools.pop(item.data.get("id"), (None, None))
             self.step("tool_finished", name, bool(item.data.get("ok")), item.data.get("output") or "",
                       round(time.time() - began, 2) if began else None)
@@ -548,6 +657,23 @@ def error_class(detail: str) -> str:
     return "other"
 
 
+# An account's own limit (hours or days away) against too many requests just now. "Limit reached" alone is neither: a step
+# or length limit says that too.
+_USAGE_LIMIT = re.compile(
+    r"usage[ _-]?limit|(?<!disk )quota|\b(?:hit|reached|exceeded) your\b[^\n]{0,60}?\blimit\b|exceeded your current|"
+    r"\b(?:hourly|daily|weekly|monthly|session|plan) limit (?:was |is )?(?:reached|exceeded)|\bout of (?:extra )?usage\b|exhausted your capacity", re.I)
+_RATE_LIMIT = re.compile(r"\b429\b|rate[ _-]?limit|too many requests|resource[ _]?exhausted", re.I)
+
+
+def limit_kind(detail: str) -> Optional[str]:
+    """"usage" when the words say the account's limit is reached, "rate" when it was asked too often, else None. One
+    reading of every provider's words, for the chat's failure line and for a brain that must not start again."""
+    text = detail or ""
+    if error_class(text) == "overflow":
+        return None
+    return "usage" if _USAGE_LIMIT.search(text) else "rate" if _RATE_LIMIT.search(text) else None
+
+
 def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopResult] = None,
            detail: str = "") -> None:
     """The run's row in the session store (core/session_manager_store.py
@@ -560,6 +686,11 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
     if tally.dropped:
         timeline.append({"at": time.time(), "kind": "truncated", "name": None, "ok": None,
                          "detail": f"{tally.dropped} more steps were not kept", "seconds": None})
+    made = context.counters.get("model_pick")
+    if made:   # a bot that picks its model: which one ran, on which account, why, and who decided
+        timeline.insert(0, {"at": context.started_at, "kind": "model_pick", "name": made.get("name"), "ok": None,
+                            "detail": " · ".join(str(made[k]) for k in ("reason", "account") if made.get(k))
+                                      + PICKED_BY.get(made.get("by"), ""), "seconds": None})
     ended = {"stopped": ("stopped", None if stop is None else stop.confirmed, stop.how if stop else ""),
              "failed": ("failed", False, detail)}.get(outcome)
     if ended:
@@ -590,11 +721,14 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
             "retries": context.counters.get("retries"),
             "tool_quality": json.dumps(tally.tool_quality, sort_keys=True) if tally.tool_quality else None,
             "compaction": json.dumps(context.counters["compaction"]) if context.counters.get("compaction") else None,
+            # 2.4.0 (Token and Context §1): which chain, what started it, which kind of connection carried it.
+            "root_id": context.root_run_id, "trigger_kind": context.trigger,
+            "transport": context.actual_model.get("kind") or context.model_kind,
         }
         # Unit 4: priced now, so a later price change does not rewrite history.
         from core import run_cost
         row.update(run_cost.for_record(row, context))
-        session_manager_store.record_run(row, timeline)
+        session_manager_store.record_run(row, timeline, attempts(context, tally))
     except Exception:
         logger.exception("could not record run %s", context.run_id)
     _observe(context, tally)
@@ -604,6 +738,95 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
             observe(row, timeline, context)
         except Exception:
             logger.exception("could not queue usage for run %s", context.run_id)
+
+
+def _purpose(context: RunContext, call: dict, n: int) -> str:
+    """What one provider call was for: a side run's own purpose (compact, chat_summary ...), else the reply's first
+    call, a tool round (the call that reads tool results back) or a continuation."""
+    if context.purpose:
+        return context.purpose
+    if n == 0:
+        return "reply"
+    return "tool_round" if call.get("after_tool") else "continue"
+
+
+def _attempt_row(context: RunContext, tally: Tally, n: int) -> dict:
+    usage = tally.usages[n]
+    call = tally.calls[n] if n < len(tally.calls) else {}
+    response = call.get("response_id")
+    began = call.get("began") or context.started_at
+    at = call.get("at")
+    return {
+        "id": f"{context.run_id}:{response}" if response else f"{context.run_id}:{n}",
+        "run_id": context.run_id, "seq": n, "response_id": response, "at": at,
+        "model": call.get("model") or context.actual_model.get("model") or tally.model or context.model,
+        "transport": context.actual_model.get("kind") or context.model_kind,
+        "input_tokens": usage.prompt_tokens, "fresh_input_tokens": usage.uncached_input_tokens,
+        "output_tokens": usage.output_tokens, "cache_read_tokens": usage.cache_read_tokens,
+        "cache_write_tokens": usage.cache_write_tokens, "reasoning_tokens": usage.reasoning_tokens,
+        "total_tokens": usage.total_tokens,
+        # 2.4.0 Token §1: how the call ended, how long it took (from the run's start or the end of the call or tool
+        # before it to its usage), and what it was for.
+        "status": "ok", "seconds": round(max(0.0, at - began), 3) if at and began else None,
+        "purpose": _purpose(context, call, n),
+    }
+
+
+def note_failed_call(context: Optional[RunContext], reason: str, began: Optional[float] = None) -> None:
+    """A provider call that failed before reporting any usage (the primary of a recovered turn, say): it leaves an
+    attempt row with status "failed", every token count null, so a retry is never mistaken for one clean call."""
+    if context is None:
+        return
+    calls = context.counters.setdefault("failed_calls", [])
+    if len(calls) < 32:
+        calls.append({"at": time.time(), "began": began, "reason": clip(error_class(reason) if reason else "other", 40)})
+
+
+def attempts(context: RunContext, tally: Tally) -> list[dict]:
+    """The run's provider calls, one row each, in the order their usage arrived (2.4.0, Token and Context §1). The
+    id is the provider's response id when it gave one, else local: run id and call number, so recording the same run
+    again replaces its rows instead of adding to them. A field the provider did not report stays None; a call that
+    reported nothing at all leaves no row unless it is known to have failed (note_failed_call), and the run's
+    usage_complete says so. Numbers only, never content."""
+    rows = [_attempt_row(context, tally, n) for n in range(len(tally.usages))]
+    for k, failed in enumerate(context.counters.get("failed_calls") or ()):
+        began = failed.get("began") or context.started_at
+        rows.append({"id": f"{context.run_id}:failed:{k}", "run_id": context.run_id, "seq": len(tally.usages) + k,
+                     "response_id": None, "at": failed["at"], "model": context.model,
+                     "transport": context.model_kind, "status": "failed", "purpose": failed.get("reason"),
+                     "seconds": round(max(0.0, failed["at"] - began), 3) if began else None,
+                     **{c: None for c in ("input_tokens", "fresh_input_tokens", "output_tokens", "cache_read_tokens",
+                                          "cache_write_tokens", "reasoning_tokens", "total_tokens")}})
+    return rows
+
+
+def _write_live_attempt(context: RunContext, tally: Tally) -> None:
+    """With attempt_rows_live on, the newest call's attempt row is saved now. The run's own record later rewrites
+    every row under the same ids, so a call is never counted twice. Never fails the run."""
+    try:
+        from core import host_features
+        if not host_features.enabled("attempt_rows_live"):
+            return
+        from core import session_manager_store
+        session_manager_store.write_attempt(_attempt_row(context, tally, len(tally.usages) - 1))
+    except Exception:
+        logger.exception("could not write an attempt row of run %s", context.run_id)
+
+
+def _write_live_step(context: Optional[RunContext], seq: int, step: dict) -> None:
+    """With rerun_guard on, a step is saved as it begins: a run that Kairos is closed or killed in never reaches record().
+    Never fails the run."""
+    if context is None:
+        return
+    try:
+        from core import host_features
+        if not host_features.enabled("rerun_guard"):
+            return
+        from core import session_manager_store
+        session_manager_store.write_live_step({"id": context.run_id, "session_id": context.session_id, "task_id": context.task_id,
+                                               "parent_id": context.parent_run_id, "started_at": context.started_at}, seq, step)
+    except Exception:
+        logger.exception("could not save a step of run %s", context.run_id)
 
 
 def _observe(context: RunContext, tally: Tally) -> None:
@@ -626,8 +849,10 @@ async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Opti
     the caller's, which knows the endpoint. A caller that passes its own
     tally still has what a stopped or failed run used (2026-10-06)."""
     tally = Tally() if tally is None else tally
+    tally.live = context
+    tally._call_began = tally._call_began or context.started_at
     token = CURRENT.set(context)
-    if context.session_id and context.surface == "chat":
+    if context.session_id and context.surface in ("chat", "agent"):
         _BY_SESSION[context.session_id] = context
     try:
         async with contextlib.aclosing(adapter.events(prompt, stream=False)) as items:

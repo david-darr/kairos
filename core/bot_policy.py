@@ -48,8 +48,9 @@ from typing import Callable, Optional
 
 from core import bot_outbound
 from core import bot_tool_catalog as catalog
-from core.atomic_io import write_json_atomic
+from core.atomic_io import read_text, write_json_atomic, write_text_atomic
 from core import accounts
+from core import chat_bot
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +68,21 @@ MODE_BLURB = {
 SCOPES = ("bot", "thread", "all_threads")
 
 
-def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", access: str = "normal") -> dict:
+def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", access: str = "normal",
+                   autonomous: bool = False) -> dict:
     """What an approval level lets a bot do without asking, for the sentence in its prompt. The table
     authorize_operation applies, written down once for words: reads always; drafts at Edits, Auto and Full; Kairos's
     own data and the bot's own folders at Edits and Full; commands, outside edits and deletions at Full only; sends at
     Full, else within the allowance when the person allows one, else asking; and Auto's reviewer only while someone is
     there for it (a routine, card or goal has nobody, so every step but a read or a draft asks). Reaching the person
     themselves goes ahead below Full. `reviewer`: Auto decides each other step by judgement, so no promise is made.
-    scripts/test_bots_background_context.py checks every cell against authorize_operation."""
+    scripts/test_bots_background_context.py checks every cell against authorize_operation. `autonomous`: the bot works
+    under core/full_autonomy.py, where only that module's table asks."""
+    if autonomous and access != "read-and-draft":
+        return {**approval_facts("full"), "outside_content_asks": False, "phone_asks": False, "autonomous": True}
+    from core import host_features
+    # A run's own notebook (_own_notes, host feature routine_own_notes): at every level, a read-and-draft run too.
+    notes = (unattended or access == "read-and-draft") and host_features.enabled("routine_own_notes")
     full = mode == "full"
     own = mode in ("edits", "full")
     if access == "read-and-draft":
@@ -82,7 +90,7 @@ def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", a
         return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": False,
                 "outside_edit": False, "command": False, "destructive": False, "send": "no", "reach_person": False,
                 "command_rules": False, "outside_content_asks": True, "phone_asks": True, "reviewer": False,
-                "read_and_draft": True}
+                "read_and_draft": True, "own_notes": notes}
     return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": own,
             "outside_edit": full, "command": full, "destructive": full,
             "send": "go" if full else ("allowance" if outbound == "allow" else "ask"),
@@ -92,7 +100,7 @@ def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", a
             # After outside content, the explicit-review steps (a send, a post, a hand-off ...) ask at every level,
             # before any allowance is looked at. Phoning someone asks on every call.
             "outside_content_asks": True, "phone_asks": True,
-            "reviewer": mode == "auto" and not unattended, "read_and_draft": False}
+            "reviewer": mode == "auto" and not unattended, "read_and_draft": False, "own_notes": notes}
 
 STATE_FILE: Optional[str] = None  # a test can point it at its own file
 DECISIONS_DIR: Optional[str] = None  # a test can point it at its own folder
@@ -217,7 +225,8 @@ def _empty_state() -> dict:
 
 def _read_state() -> tuple[dict, bool]:
     """(state, corrupt). A file that exists but will not parse disables remembered grants and
-    refuses writes: it is never silently replaced with an empty one."""
+    refuses writes: it is never silently replaced with an empty one. So does one another program
+    holds, but only until it can be read: that answer is never kept."""
     path = state_file()
     try:
         stamp = os.stat(path).st_mtime_ns
@@ -228,8 +237,7 @@ def _read_state() -> tuple[dict, bool]:
     data, corrupt = _empty_state(), False
     if stamp is not None:
         try:
-            with open(path, "r", encoding="utf-8-sig") as handle:
-                loaded = json.load(handle)
+            loaded = json.loads(read_text(path))
             if not isinstance(loaded, dict) or not isinstance(loaded.get("version"), int):
                 raise ValueError("not a state file")
             data = {**_empty_state(), **loaded}
@@ -237,7 +245,10 @@ def _read_state() -> tuple[dict, bool]:
                               ("elevations", dict), ("migrated", list)):
                 if not isinstance(data[key], kind):
                     raise ValueError(f"{key} is damaged")
-        except (OSError, ValueError):
+        except OSError as problem:
+            logger.warning("bot approval state is in use by another program (%s); remembered grants wait", problem)
+            return _empty_state(), True
+        except ValueError:
             data, corrupt = _empty_state(), True
             logger.error("bot approval state is unreadable; remembered grants are off and writes are refused")
     _state_cache.update(path=path, mtime=stamp, data=data, corrupt=corrupt)
@@ -264,6 +275,9 @@ def _mutate():
     with _LOCK:
         data, corrupt = _read_state()
         if corrupt:
+            if _state_cache["path"] != state_file() or not _state_cache["corrupt"]:   # held, not broken
+                raise StateCorrupt("Approval settings are in use by another program. Nothing was changed. "
+                                   "Try again in a moment.")
             raise StateCorrupt("Approval settings could not be read, so changes are paused. "
                                "Restore or remove bot_approval_state.json and try again.")
         data = json.loads(json.dumps(data))
@@ -303,6 +317,19 @@ def revoke_incomplete_elevations() -> int:
 
 def revision(bot_id: str) -> int:
     return int(_read_state()[0]["revisions"].get(bot_id, 0))
+
+
+def chosen_by_person(bot_id: str) -> bool:
+    """Whether the person ever set this bot's own level (change_mode or the desktop handshake both record it)."""
+    return bot_id in _read_state()[0]["committed"]
+
+
+def person_chose(bot_id: str, mode: str) -> None:
+    """The person saved this level with the bot's own settings (PATCH /api/agents/{id}), which checked that it is no raise.
+    It counts as their choice, as one made with change_mode does: for Kip that is what takes him off the Full he starts with."""
+    with _mutate() as data:
+        data["revisions"][bot_id] = int(data["revisions"].get(bot_id, 0)) + 1
+        data["committed"][bot_id] = mode
 
 
 def _key(bot_id: str, thread_id: Optional[str]) -> str:
@@ -478,7 +505,7 @@ def effective_policy(bot_id: str, thread_id: Optional[str] = None, provider: Opt
     if agent is None:
         return Policy(bot_id, thread_id, "ask", None, "missing", rev, "This bot no longer exists.", provider=provider)
     session = _session(thread_id) if thread_id else None
-    if session is not None and session.get("agent_id") != bot_id:
+    if session is not None and not chat_bot.speaks_for(session, bot_id):
         session = None
     committed = _read_state()[0]["committed"]
     reason = ""
@@ -571,11 +598,15 @@ SELF_ONLY_TOOLS = frozenset({"ring_me", "message_me", "ask_me_by_call", "notify_
 # Making a bot the person asked for in their own account (core/bot_maker_tools.py: Kip's create_bot and update_bot).
 # Below Full they never ask: the tool holds the limits itself (the new bot starts at Ask with paused routines, a cap an
 # hour, a live conversation only, never on a turn that read outside content) and refuses before this gate otherwise.
+# archive_chats (core/chat_archive_tools.py) only shows a card below Full; the person's press archives.
 # draft_bot_team (core/bot_team_maker.py) only keeps a draft; the person's Install click makes the team.
-PERSON_REQUESTED_TOOLS = frozenset({"create_bot", "update_bot", "draft_bot_team"})
+PERSON_REQUESTED_TOOLS = frozenset({"create_bot", "update_bot", "draft_bot_team", "manage_bots", "archive_chats"})
 # Asking the person a question (agent_ask puts it in their Inbox, or with the requesting bot). Asking is how a bot
 # reaches the person when it is unsure, so it never needs an approval of its own (Bot team approvals, 2026-11-11).
 PERSON_ASK_TOOLS = frozenset({"agent_ask"})
+# A routine's own notes (2.4.0 field runs, item 31, host feature routine_own_notes): writing to the bot's own notebook
+# changes nothing outside it, so a routine run needs no approval for it at any level.
+ROUTINE_OWN_NOTE_TOOLS = frozenset({"agent_remember", "notebook_action"})
 # Content Studio tools that only read or write Kairos's own Content Studio record (core/bot_content_studio_tools.py;
 # each is also gated to its team role there). Below Full they go ahead without a prompt and are still logged. An
 # explicit name list on purpose: a new content_studio_* tool asks until someone adds it here. Never here: preparing
@@ -624,6 +655,19 @@ def _arg_path(arguments: dict) -> Optional[str]:
         if isinstance(value, str) and value.strip():
             return value
     return None
+
+
+def _own_notes(run, op, mcp) -> bool:
+    """A routine run writing the bot's own notebook (host feature routine_own_notes)."""
+    if not run or mcp is not None or op.tool not in ROUTINE_OWN_NOTE_TOOLS:
+        return False
+    from core import host_features
+    return host_features.enabled("routine_own_notes")
+
+
+def _shares_by_level() -> bool:
+    from services import bot_skill_origin
+    return bot_skill_origin.enabled()
 
 
 def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operation:
@@ -682,10 +726,16 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
         return build(DESTRUCTIVE, "computer")
     if name.startswith("computer"):
         return build(READ if name == "computer" and action in ("screenshot", "read", "list") else EXECUTE, "computer")
+    if name == "video_record_screen":
+        return build(EXECUTE, "computer")   # it clicks and types in a closed browser (core/video_screen_gate.py)
     if name.startswith("mcp__"):
         return build(OPAQUE, "external")
     if name in SEND_TOOLS:
         return build(OUTBOUND, "external")
+    if name == "skill_share" and _shares_by_level():
+        return build(EDIT, "internal")   # it reaches the person's own bots, nobody outside Kairos
+    if unpacks_zip(name, args):
+        return build(EDIT, "internal")   # it writes files into the person's own folder; reading the attachment does not
     try:
         from core import tool_registry
         spec = tool_registry._REGISTRY.get(name)
@@ -709,6 +759,12 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
     if re.fullmatch(r"google_[a-z]+_[a-z_]+", name) or guess != catalog.UNKNOWN or effect == catalog.WRITE:
         return _by_words(build, words, catalog.WRITE, "external")
     return build(OPAQUE, "external")
+
+
+def unpacks_zip(name: str, args) -> bool:
+    """read_email_attachment with zip_extract, while that is on (off, a zip is only saved unopened): its handler asks."""
+    from core import host_features
+    return name == "read_email_attachment" and bool((args or {}).get("zip_extract")) and host_features.enabled("email_zip_open")
 
 
 def _batch_deletes(args: dict) -> bool:
@@ -948,6 +1004,7 @@ class Outcome:
     policy_revision: int = 0
     route: Optional[dict] = None
     arguments_key: str = ""
+    hold: str = ""                    # at Full: what a check found and the person must see, one a line (_at_full)
 
 
 _inflight: dict = {}
@@ -1219,15 +1276,17 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
                         session_id: Optional[str] = None, provider: Optional[str] = None,
                         force_prompt: bool = False, explicit_review: bool = False,
                         invocation_id: Optional[str] = None, outer: bool = False,
-                        cwd: Optional[str] = None, is_admin: bool = True) -> Outcome:
+                        cwd: Optional[str] = None, is_admin: bool = True, tainted: bool = False,
+                        facts: Optional[dict] = None) -> Outcome:
     """The approval level's answer for one call. The grant ceiling has already been applied by the
-    caller (core/permissions.py). Never executes anything and never asks anyone."""
+    caller (core/permissions.py). Never executes anything and never asks anyone. `facts` is trusted caller state read
+    only by core/full_autonomy.py: hold, send_facts, turn, and whether the turn's taint is known."""
     install_run_hooks()
     ensure_migrated()
     args = arguments if isinstance(arguments, dict) else {}
     session_id = session_id or _session_from_surface(surface)
     session = _session(session_id)
-    if session is not None and session.get("agent_id") != bot_id:
+    if session is not None and not chat_bot.speaks_for(session, bot_id):
         session = None
     turn = current_turn() or {}
     provider = provider or turn.get("provider") or provider_for(bot_id, session)
@@ -1255,16 +1314,28 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
 
     if policy.source == "missing":
         return done("deny", policy.reason, "missing")
+    # Kip's own Settings (services/kip_settings.py, host feature kip_settings_v2): his safety switches at every level,
+    # and his Never rules at Custom, before anything can allow the call.
+    from services import kip_settings
+    kip = kip_settings.judge(bot_id, op, policy.mode, "first")
+    from core import full_autonomy
+    autonomous = full_autonomy.applies(bot_id, policy)     # False with the host feature off: nothing below changes
+    asks_anyway = bool((facts or {}).get("hold"))       # what the caller's own check found (core/app_spend.py): looked at before every short way
+    if kip and not (kip[0] == "ask" and op.tool in PERSON_ASK_TOOLS | SELF_ONLY_TOOLS):
+        if not (autonomous and kip[0] == "ask"):
+            return done(kip[0], kip[1], "kip-settings")
+        # At Full the switch that asks is the "asked to be asked" row, judged with the others below.
+        facts = {**(facts or {}), "hold": "\n".join(filter(None, ((facts or {}).get("hold"), kip[1])))}
     if op.tool == "agent_ask" and (run or route):
         from services.content_studio import team as studio_team
         if studio_team.without_prompts(bot_id, True):
             return done("deny", studio_team.DEFER_WITHOUT_PROMPT, "studio-unattended")
     # 2. A read-and-draft run reads and drafts, whatever its level; Full does not lift that.
-    if run and run.get("access") == "read-and-draft" and op.kind not in (READ, DRAFT):
+    if run and run.get("access") == "read-and-draft" and op.kind not in (READ, DRAFT) and not _own_notes(run, op, mcp):
         verb = {OUTBOUND: "send", EDIT: "change things", EXECUTE: "run things", DESTRUCTIVE: "delete things"}.get(
             op.kind, "do that")
         return done("deny", f"This routine can only read and draft. It cannot {verb}.", "read-and-draft")
-    if op.kind == READ:
+    if op.kind == READ and not asks_anyway:
         return done("allow", "Reading needs no approval.", "read")
     # Pause team (2026-11-11): one switch stops every step of the team's bots that is not a read, at every level.
     # Kept on purpose (coordinator's call after the third review): asking the person (agent_ask) and the self-only
@@ -1289,6 +1360,11 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
     # Third review (2026-11-11): a context variable is inherited by tasks started later, so the mark also names the task
     # that owns it, and covers only that task's own check of the same tool or of the very same arguments.
     mark = _OUTER.get() if not outer else None
+    if autonomous and mark and _covered(mark, bot_id, op, facts):
+        # At Full the call was judged once, by the table; its handler's own check of the same tool is that call again.
+        mark["used"] = True
+        _inflight.pop((bot_id, session_id), None)
+        return done("allow", "Covered by the approval of the call it belongs to.", "outer", invocation_id=mark.get("id"))
     if mark and not explicit_review and not force_prompt and not mark["used"] \
             and _inflight.get((bot_id, session_id)) is mark and mark["bot_id"] == bot_id \
             and mark.get("task") is not None and mark.get("task") is _current_task() \
@@ -1312,20 +1388,59 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
     why = team_handoff(bot_id, op.tool, args, mcp) or team_internal(bot_id, op.tool, mcp, op, args)
     if why:
         return remember(done("allow", why, "team"))
+    # Sharing its own skill (services/bot_skill_shares.py, skill_sharing_by_level): below Full the tool only leaves a line
+    # in the person's Inbox, which is the approval, and at Full it shares inside Kairos with an Undo. A card here would
+    # ask twice, and in the conversation.
+    if mcp is None and op.tool == "skill_share" and _shares_by_level():
+        return remember(done("allow", "It shares inside Kairos, or asks you in your Inbox.", "skill-share"))
     # Asking the person a question is how a bot reaches them; it needs no approval of its own.
     if mcp is None and op.tool in PERSON_ASK_TOOLS:
         return remember(done("allow", "It only asks you a question in your Inbox.", "asks-person"))
+    if autonomous and not (mcp is None and op.tool in full_autonomy.LIVE_ONLY):
+        return remember(_at_full(done, full_autonomy, result, args, mcp, session_id if session else None,
+                                 _judged_taint(facts, tainted, force_prompt), facts or {}))
     # 4. Explicit-review tools ask at every level, Full included.
     if explicit_review:
         return done("ask", "This kind of action always needs your review.", "explicit-review")
     mode = policy.mode
+    kip = kip_settings.judge(bot_id, op, mode, "level")
+    if kip:
+        return remember(done(kip[0], kip[1], "kip-settings"))
     # Reaching the person themselves goes ahead at every level that can send at all (their own caps apply
     # inside the tool). The grant ceiling and a read-and-draft routine were judged before this point.
     if mode != "full" and op.kind == OUTBOUND and mcp is None and op.tool in SELF_ONLY_TOOLS:
         return remember(done("allow", "It only reaches you, within its daily limits.", "self-only"))
+    if _own_notes(run, op, mcp):
+        return remember(done("allow", "A routine writes its own notes.", "routine-own-notes"))
     if mode != "full" and mcp is None and op.tool in PERSON_REQUESTED_TOOLS:
         return remember(done("allow", "Making the bot you asked for, at the Ask level.", "person-requested"))
-    # Sends: Full bypasses the allowance; below Full they draw on it or ask.
+    if mode == "full" and op.kind == OUTBOUND and asks_before_sends(bot_id) and not (mcp is None and op.tool in SELF_ONLY_TOOLS):
+        return done("ask", "You told it to ask before each outside message.", "outbound-ask")
+    # Full and sends (host feature full_tainted_sends): a turn that read outside content asks before any send or unknown
+    # action, and the daily allowance still counts for sends. The owner's own reach (SELF_ONLY_TOOLS) goes on, within Reach me's caps.
+    from core import host_features
+    if (mode == "full" and op.kind in (OUTBOUND, OPAQUE) and host_features.enabled("full_tainted_sends")
+            and not (mcp is None and op.tool in SELF_ONLY_TOOLS)):
+        # An action Kairos cannot name (a connector tool like text_message) may be a send, so it asks too.
+        if tainted:
+            return done("ask", "This turn read outside content, so a send needs your OK, even at Full.", "full-tainted")
+    if (mode == "full" and op.kind == OUTBOUND and host_features.enabled("full_tainted_sends")
+            and not (mcp is None and op.tool in SELF_ONLY_TOOLS)):
+        outbound = (_agent(bot_id) or {}).get("outbound") or {}
+        cap = int(outbound.get("daily_cap") or 25)
+        ident = invocation_id or _fallback_invocation(session_id, tool, args)
+        try:
+            taken = bot_outbound.reserve(owner, bot_id, ident, cap, tool=op.tool)
+        except Exception:
+            logger.exception("outbound reservation failed at Full; asking instead")
+            taken = {"ok": False, "error": True}
+        if taken.get("ok"):
+            return remember(done("allow", f"Allowed at Full, within today's allowance of {cap} sends.", "full-allowance",
+                                 invocation_id=ident, reservation=taken))
+        return done("ask", f"Today's allowance of {cap} sends is used up, so this needs your OK, even at Full."
+                    if not taken.get("error") else "The send allowance could not be checked, so this needs your OK.",
+                    "allowance-exhausted")
+    # Sends: Full bypasses the allowance (unless full_tainted_sends); below Full they draw on it or ask.
     if op.kind == OUTBOUND and mode != "full":
         outbound = (_agent(bot_id) or {}).get("outbound") or {}
         cap = int(outbound.get("daily_cap") or 25)
@@ -1379,6 +1494,87 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
     return done("ask", "This approval level asks.", "default")
 
 
+def _judged_taint(facts: Optional[dict], tainted: bool, force_prompt: bool) -> bool:
+    """Whether this call's turn read outside content. A caller that does not know counts as one that did."""
+    facts = facts or {}
+    turn = facts.get("turn")
+    if turn is not None:
+        return bool(tainted or getattr(turn, "tainted", True))
+    return bool(tainted or force_prompt) if facts.get("taint_known") else True
+
+
+def _covered(mark: dict, bot_id: str, op: Operation, facts: Optional[dict]) -> bool:
+    """A handler's own check of the very tool this task was just allowed to call (core/full_autonomy.py). A check that
+    found something to hold is a new question, unless the person approved this step with that very warning in front of them."""
+    if mark["used"] or mark["bot_id"] != bot_id or mark["expires"] < time.time() or mark.get("task") is None \
+            or mark.get("task") is not _current_task() or mark.get("tool") != op.tool:
+        return False
+    hold = str((facts or {}).get("hold") or "")
+    if mark.get("source") == "person":
+        from services.task_park import covers
+        return covers({"hold": mark.get("shown")}, hold)
+    return mark.get("source") == "full-autonomy" and not hold
+
+
+def asks_before_sends(bot_id: Optional[str]) -> bool:
+    """The person chose Ask for this bot's outside messages, so it asks at Full too. Never the starting value alone."""
+    outbound = (_agent(bot_id) or {}).get("outbound") or {}
+    return outbound.get("policy") != "allow" and outbound.get("always_ask") is True
+
+
+# Mail that goes out later, one approval for the whole list: each message takes a unit of the day's allowance.
+_LATER_MAIL = frozenset({"schedule_email", "send_email_batch"})
+
+
+def _at_full(done, full_autonomy, result: Outcome, args: dict, mcp, session_id, tainted: bool, facts: dict) -> Outcome:
+    """Full with the host feature full_autonomy on: a row of core/full_autonomy.py's table asks (core/permissions.py
+    parks it), and everything else goes ahead."""
+    op = result.op
+    result.hold = str(facts.get("hold") or "")
+    known = full_autonomy.Facts(
+        bot_id=result.bot_id, op=op, args=args, mcp=mcp, owner=result.owner, session_id=session_id, run=result.run,
+        route=result.route, tainted=tainted, hold=str(facts.get("hold") or ""), send_facts=facts.get("send_facts"),
+        turn=facts.get("turn"))
+    found = full_autonomy.judge(known)
+    because = full_autonomy.WHY[full_autonomy.why(known)]     # in the decision history, beside what was done
+    if found:
+        return done("ask", found.reason, found.source)
+    if (op.kind == OUTBOUND or op.tool in _LATER_MAIL) and not (mcp is None and op.tool in SELF_ONLY_TOOLS):
+        outbound = (_agent(result.bot_id) or {}).get("outbound") or {}
+        cap = int(outbound.get("daily_cap") or 25)
+        ident = result.invocation_id or _fallback_invocation(session_id, op.tool, args)
+        messages = args.get("messages") if op.tool == "send_email_batch" else None
+        units = max(1, len(messages)) if isinstance(messages, list) else 1
+        try:
+            taken = _take_units(result.owner, result.bot_id, ident, cap, op.tool, units)
+        except Exception:
+            logger.exception("outbound reservation failed at Full; asking instead")
+            taken = {"ok": False, "error": True}
+        if not taken.get("ok"):
+            row = full_autonomy.verdict("allowance", "The allowance could not be checked." if taken.get("error")
+                                        else f"It is {cap} a day.")
+            return done("ask", row.reason, row.source)
+        return done("allow", f"Allowed at Full ({because}), within today's allowance of {cap} sends.", "full-autonomy",
+                    invocation_id=ident, reservation=taken)
+    return done("allow", f"Allowed at Full ({because}).", "full-autonomy")
+
+
+def _take_units(owner, bot_id: str, ident: str, cap: int, tool: str, units: int) -> dict:
+    """One unit for each message, all of them or none."""
+    taken = bot_outbound.reserve(owner, bot_id, ident, cap, tool=tool)
+    if not taken.get("ok") or taken.get("reused"):
+        return taken
+    held = [ident]
+    for number in range(1, units):
+        more = bot_outbound.reserve(owner, bot_id, f"{ident}#{number}", cap, tool=tool)
+        if not more.get("ok"):
+            for name in held:
+                bot_outbound.finalize(owner, bot_id, name, bot_outbound.RELEASED)
+            return more
+        held.append(f"{ident}#{number}")
+    return taken
+
+
 def _current_task():
     import asyncio
     try:
@@ -1406,13 +1602,14 @@ def arguments_key(args) -> str:
         return ""
 
 
-def mark_inflight(outcome: Outcome, source: Optional[str] = None) -> None:
+def mark_inflight(outcome: Outcome, source: Optional[str] = None, shown: str = "") -> None:
     """An outer approval of a registry call stands for the one check its own handler makes inside it:
-    the same kind of action, for this bot and conversation, once, for a couple of minutes."""
+    the same kind of action, for this bot and conversation, once, for a couple of minutes. `shown`: the warnings on
+    the card when they said yes, one a line."""
     if outcome.bot_id and outcome.op is not None:
         mark = {"kind": outcome.op.kind, "tool": outcome.op.tool, "expires": time.time() + INFLIGHT_SECONDS,
                 "id": outcome.invocation_id, "bot_id": outcome.bot_id, "used": False, "source": source or outcome.source,
-                "task": _current_task(), "args": outcome.arguments_key}
+                "task": _current_task(), "args": outcome.arguments_key, "shown": shown}
         _inflight[(outcome.bot_id, outcome.thread_id)] = mark
         _OUTER.set(mark)   # visible only in this task: the approved call's own handler
 
@@ -1453,7 +1650,7 @@ def finish(owner: Optional[str], bot_id: str, invocation_id: Optional[str], resu
 
 # How a call was let through, when the person stands behind it: their own answer, Full, their send allowance or a rule
 # they saved. Anything else (a team rule, hands-off posting) holds only while that rule still holds.
-PERSON_BACKED = frozenset({"person", "full", "allowance", "saved-rule", "command-rule"})
+PERSON_BACKED = frozenset({"person", "full", "full-autonomy", "allowance", "saved-rule", "command-rule"})
 
 
 def admission(bot_id: Optional[str], tool: str) -> Optional[str]:
@@ -1610,8 +1807,7 @@ def _trim_month(path: str, cutoff: float) -> None:
             except ValueError:
                 continue
         if len(kept) != len(lines):
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.writelines(kept)
+            write_text_atomic(path, "".join(kept))
     except OSError:
         pass
 

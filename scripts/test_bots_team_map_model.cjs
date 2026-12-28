@@ -17,6 +17,8 @@ const assert = require('node:assert/strict');
   const data = m.mapData({ departments: [{ id: 'team', name: 'Design', chief_bot_id: 'bot', members: [{ id: 'bot', name: 'Bee' }] }], bots: [{ id: 'loose', name: 'Loose' }, { id: 'hidden', hidden: true }] });
   assert.equal(data.departments[0].members[0].chief, true); assert.equal(data.bots.length, 2);
   assert.deepEqual(m.taggedBots('@Design @Bee', [], data).map(b => b.id), ['bot']); assert.equal(m.taggedBots('@everyone', ['bot'], data).length, 2);
+  for (const text of ['Write to info@design.com', 'x@everyone.org', 'ada@bee', '@design.com', 'npm i @bee/core', '@bee@2', 'a/@bee', 'mail:<x@bee>']) assert.deepEqual(m.taggedBots(text, [], data), [], text);
+  for (const text of ['@bee', 'Hi (@bee) there', 'Ask @bee.', '@bee, please', '[@bee]', 'one\n@bee: go', '@bee?', "@bee's list"]) assert.deepEqual(m.taggedBots(text, [], data).map(b => b.id), ['bot'], text);
   const layout = m.readLayout(JSON.parse('{"x":1e30,"teams":{"__proto__":{"x":9},"a":{"x":-1e30,"y":4}}}'));
   assert.equal(layout.x, 99999); assert.equal(layout.teams.a.x, -99999); assert.equal({}.x, undefined);
   const sidebar = await import('../static/js/botsSidebarModel.js'); const prefs = sidebar.teamSidebarPreferences({ sections: ['bots', 'channels'], closedTeams: ['a'], teamOrder: ['b', 'a'] });

@@ -137,7 +137,7 @@ async def pick(bot_id, thread_id, text, user):
         teams.save(_path(), data)
     if text is not None:
         from services import bot_chat_service
-        result = await bot_chat_service.send(user, thread_id, {"send_id": "setup:" + row["id"],
+        result = await bot_chat_service.send(user, thread_id, {"send_id": "setup:" + row["id"], "persons_job": True,
                      "text": "/setup " + text.strip(), "expected_leaf_id": (session.get("thread") or {}).get("active_leaf_id")})
         with teams.LOCK:
             data = _read()

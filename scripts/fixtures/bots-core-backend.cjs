@@ -94,9 +94,10 @@ function clean(key, value, current) {
   if (key === 'thread_limit') return whole(value, 1, 16, 'thread_limit');
   if (key === 'approval_mode') return approval(value);
   if (key === 'outbound') {
-    if (typeof value !== 'object' || Object.keys(value).some(k => !['policy', 'daily_cap'].includes(k))) throw bad('outbound is {policy, daily_cap}');
-    const merged = { ...(current?.outbound || DEFAULTS().outbound), ...value };
-    return { policy: choice(merged.policy, ['ask', 'allow'], 'outbound policy'), daily_cap: whole(merged.daily_cap, 1, 1000, 'outbound daily_cap') };
+    if (typeof value !== 'object' || Object.keys(value).some(k => !['policy', 'daily_cap', 'always_ask'].includes(k))) throw bad('outbound is {policy, daily_cap, always_ask}');
+    const before = current?.outbound || DEFAULTS().outbound, merged = { ...before, ...value };
+    const clean = { policy: choice(merged.policy, ['ask', 'allow'], 'outbound policy'), daily_cap: whole(merged.daily_cap, 1, 1000, 'outbound daily_cap') };
+    return clean.policy === 'ask' && (merged.always_ask || (before.policy === 'allow' && !('always_ask' in value))) ? { ...clean, always_ask: true } : clean;
   }
   if (key === 'fallback') {
     if (!Array.isArray(value) || value.length > 5 || value.some(f => !f || !f.endpoint_id)) throw bad('fallback is a list of up to 5 models');
@@ -320,7 +321,7 @@ module.exports = ({ state, data, now }) => {
     return { name, role: p.role || '', blurb: p.blurb || '', soul: p.soul || '', avatar: p.avatar ?? null, routines: (p.routines || []).map(routine), memory_seed: seedNotes(p.memory_seed || []) };
   };
   const defaultsView = () => ({ defaults: seeded().defaults, model_selection: { endpoint_id: 'm1', model_override: null, model_effort: null,
-    source: 'the first Claude connection until a bot picks its own' }, suggested_name: suggestName() });
+    source: 'Claude until a bot picks its own' }, suggested_name: suggestName() });
   const DEFAULT_FIELDS = ['role', 'blurb', 'soul', 'color', 'section', 'daily_run_cap', 'memory_upkeep', 'keep_signed_in', 'cache_keep_warm', 'place', 'thread_limit', 'memory_seed', 'routines',
     'reply_style', 'notifications', 'speak_replies', 'voice_id', 'call_mode', 'skill_selection', 'mascot_expression'];
 
@@ -422,6 +423,10 @@ module.exports = ({ state, data, now }) => {
         'reply_style', 'notifications', 'speak_replies', 'voice_id', 'call_mode', 'skill_selection', 'mascot_expression']) if (a[k] !== undefined && a[k] !== null) copy[k] = JSON.parse(JSON.stringify(a[k]));
       return summary(newBot({ name }, { ...copy, origin: { kind: 'duplicate', from_agent_id: a.id } }));
     }
+    // Start a conversation (routes/agent_routes.py start_chat): always answered with its id. Without this the general fixture said
+    // { ok: true } and the page asked for the conversation "undefined".
+    if ((m = route.match(/^\/api\/agents\/([^/]+)\/chat$/)) && method === 'POST' && seeded().agents.some(a => a.id === m[1])) return handle(`/api/agents/${m[1]}/threads`, 'POST', {});
+    if ((m = route.match(/^\/api\/sessions\/(bots-t\d+)$/)) && method === 'DELETE' && seeded().threads.some(t => t.id === m[1])) { store.threads = store.threads.filter(t => t.id !== m[1]); return { ok: true }; }
     if ((m = route.match(/^\/api\/agents\/([^/]+)\/threads$/)) && method === 'POST') {
       const a = need(m[1]);
       if (body.folder_id && !a.folders.some(f => f.id === body.folder_id)) throw bad('that folder does not exist');
@@ -456,6 +461,11 @@ module.exports = ({ state, data, now }) => {
       for (const [key, value] of Object.entries(body)) {
         if (key === 'title') { const title = String(value || '').split(/\s+/).filter(Boolean).join(' '); if (!title || title.length > 200) throw bad('a title is 1 to 200 characters'); t.title = title; t.thread.title_source = 'person'; }
         else if (key === 'folder_id') { if (value && !a.folders.some(f => f.id === value)) throw bad('that folder does not exist'); t.thread.folder_id = value || null; }
+        else if (key === 'main') {   // as services/bot_threads.py: only another one can take its place, and it comes back from the archive
+          if (value !== true) throw bad('Promote another conversation to change the main conversation');
+          for (const other of threadsOf(a.id)) other.thread.main = other.id === t.id;
+          t.thread.archived_at = null;
+        }
         else if (key === 'pinned' || key === 'unread') { if (typeof value !== 'boolean') throw bad(`${key} is true or false`); t.thread[key] = value; }
         else if (key === 'archived') { if (value && t.thread.main) throw new Refusal(409, 'this is the main conversation; make another one the main first'); t.thread.archived_at = value ? clock() : null; }
         else if (key === 'snooze') {

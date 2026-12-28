@@ -8,6 +8,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'data', 'ui-review', 'roblox-' + Date.now());
+require('./run-isolation.cjs').sweepOldRuns(output);
 const writes = [], errors = [], clients = new Set();
 const pid = 'a'.repeat(32);
 let failValidation = true, upload = 0;

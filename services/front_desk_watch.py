@@ -157,6 +157,50 @@ def ensure_watch():
         return announce(stamp)
 
 
+# What his Settings offer (kip_settings_v2). Nothing here reads chats in the background, so there is no switch for them.
+SOURCE_NAMES = ("mail", "calendar", "files")
+HOURLY = 3600 - 5 * 60          # the routine wakes every 15 minutes: the fourth wake counts, though a few seconds early
+MORNING_LEAD, MORNING_KEEP = 3600, 4 * 3600      # "Morning note only": from an hour before the note until its window ends
+
+
+def _choices():
+    from core import host_features
+    return read("watch-settings") if host_features.enabled("kip_settings_v2") else {}
+
+
+def watched(kind):
+    """Whether the person left this source on under "What Kip watches". Anything without a switch is watched."""
+    return kind not in SOURCE_NAMES or (_choices().get("sources") or {}).get(kind, True) is not False
+
+
+def cadence():
+    return _choices().get("cadence") or "live"
+
+
+def due(kind, now):
+    """Whether the watch may look at this source now, under "How often". The person's own "Check now" always may."""
+    chosen, checks = cadence(), read("checks")
+    last = (checks.get("observed") or {}).get(kind) or 0
+    if chosen == "live" or (checks.get("last_manual_run_at") or 0) > last:
+        return True
+    if now - last < HOURLY:
+        return False
+    if chosen == "hourly":
+        return True
+    from services.front_desk_proactive import morning_window
+    saved = settings()
+    begin, _ = morning_window(now, saved.get("time", "08:00"), saved.get("zone", "UTC"))
+    later, _ = morning_window(now + MORNING_LEAD, saved.get("time", "08:00"), saved.get("zone", "UTC"))
+    return begin - MORNING_LEAD <= now < begin + MORNING_KEEP or later - MORNING_LEAD <= now < later
+
+
+def observed(kind, now):
+    with LOCK:
+        checks = read("checks")
+        checks["observed"] = {**(checks.get("observed") or {}), kind: now}
+        write("checks", checks)
+
+
 def state():
     from core import front_desk_watch_adapter as adapter
     with LOCK:
@@ -168,14 +212,21 @@ def state():
         status = "working" if enabled else "paused" if routine else "off" if stamp else "not_connected"
         if not stamp and any(sources.values()):
             status = "off"
-        return {"routine_id": stamp.get("routine_id"), "enabled": enabled, "state": status,
+        morning = read("watch-settings", {"on": True, "time": "08:00", "zone": "UTC"})
+        extra = {}
+        from core import host_features
+        if host_features.enabled("kip_settings_v2"):
+            # Kip's Settings cards (2.4.0): what he watches and how often, with their defaults before the first save.
+            extra = {"sources": {**{name: True for name in SOURCE_NAMES}, **(morning.get("sources") or {})},
+                     "cadence": morning.get("cadence") or "live"}
+        return {**extra, "routine_id": stamp.get("routine_id"), "enabled": enabled, "state": status,
                 "revision": config.get("revision"), "last_check_at": checks.get("last_check_at"),
                 "last_result": checks.get("last_result"), "next_at": config.get("next_at"), "connected": sources,
                 "available": adapter.available(), "edited": bool(routine and fingerprint(routine) != stamp.get("as_made")),
-                "morning": read("watch-settings", {"on": True, "time": "08:00", "zone": "UTC"})}
+                "morning": morning}
 
 
-def settings(*, morning_on=None, morning_time=None, zone=None, language=None, enabled=None):
+def settings(*, morning_on=None, morning_time=None, zone=None, language=None, enabled=None, sources=None, cadence=None):
     if morning_time is not None and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", morning_time):
         raise ValueError("Choose a time from 00:00 to 23:59")
     if zone is not None:
@@ -188,10 +239,20 @@ def settings(*, morning_on=None, morning_time=None, zone=None, language=None, en
             routine = adapter.get(ident, owner=owner()) if ident else None
             if routine and routine["enabled"] != enabled:
                 adapter.patch(ident, {"enabled": enabled}, owner=owner(), revision=routine["revision"])
+        # What Kip watches and how often (kip_settings_v2): mail, calendar, files; live, hourly or morning only.
+        if sources is not None:
+            sources = {**{name: True for name in SOURCE_NAMES}, **value.get("sources", {}), **sources}
         updated = {**value, **{k: v for k, v in {"on": morning_on, "time": morning_time, "zone": zone,
-                                               "language": language, "enabled": enabled}.items() if v is not None}}
+                                               "language": language, "enabled": enabled, "sources": sources,
+                                               "cadence": cadence}.items() if v is not None}}
         if updated != value:
             write("watch-settings", updated)
+        off = {name for name in SOURCE_NAMES if not watched(name)}
+        if sources is not None and off:         # what he had already found there goes with the switch
+            found = read("proactive")
+            kept = [row for row in found.get("findings", ()) if row.get("source") not in off]
+            if len(kept) != len(found.get("findings", ())):
+                write("proactive", {**found, "findings": kept})
         return updated
 
 
@@ -200,7 +261,8 @@ def run_now():
     with LOCK:
         value, stamp = read("checks"), read("watch")
         if not settings().get("enabled", True):
-            raise ValueError("Kip's watch is paused")
+            from services.front_desk import called
+            raise ValueError(f"{called()}'s watch is paused")
         if not stamp.get("routine_id"):
             raise ValueError("Connect mail or calendar to start watching")
         now = time.time()

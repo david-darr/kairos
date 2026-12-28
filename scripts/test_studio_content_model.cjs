@@ -270,6 +270,8 @@ const { pathToFileURL } = require('node:url');
   for (const [, text] of M.packFacts(packSpec)) assert.ok(!text.includes('—'), 'no em-dashes');
   assert.deepEqual(M.packOptions([{ id: 'motion-type', name: 'Motion type' }, { id: 'flat-2d', name: 'Flat 2D explainer' }, { id: 'abcdefabcdef', name: 'Mine' }]),
     [['', 'Motion type (default)'], ['flat-2d', 'Flat 2D explainer'], ['abcdefabcdef', 'Mine']]);
+  assert.deepEqual(M.packOptions([{ id: 'motion-type', name: 'Motion type' }, { id: 'flat-2d', name: 'Flat 2D explainer' }], true),
+    [['', 'None: each film its own'], ['motion-type', 'Motion type'], ['flat-2d', 'Flat 2D explainer']], 'without a style each film has its own direction, and Motion type can be picked');
   assert.equal(M.channelLookText({ style_pack: 'abcdefabcdef', look: 'sport' }, [{ id: 'abcdefabcdef', name: 'Mine' }]), 'style Mine, look sport');
 
   // Publishing: states, the week calendar, the fill's words, the schedule field, the page-read lines.
@@ -419,6 +421,12 @@ const { pathToFileURL } = require('node:url');
   const base = { setup: { team: teamFacts }, channels: [tube], yt: { configured: false, channels: [] }, pubItems: [], approvals: [] };
   let steps = M.setupSteps(base);
   const get = id => steps.find(s => s.id === id);
+  const said = (channels, own) => M.setupSteps({ ...base, channels, own }).find(s => s.id === 'approve');
+  assert.equal(said([tube]).text, 'Your channels use the built-in Motion type, which needs no approval.');
+  assert.deepEqual([said([tube], true).text, said([tube], true).state], ['Each film has its own direction, which needs no approval.', 'done']);
+  assert.equal(said([{ ...tube, style_pack: 'motion-type' }], true).text, 'Your channels use the built-in Motion type, which needs no approval.');
+  assert.equal(said([{ ...tube, look: 'sport' }], true).text, 'Your channels use the built-in Motion type, which needs no approval.', 'a picked look is Motion type in that look');
+  assert.equal(said([tube, { ...tube, id: 2, style_pack: 'motion-type' }], true).text, 'Your channels use the built-in Motion type or give each film its own direction. Neither needs approval.');
   assert.equal(get('team').text, '7 bots, all at Ask; routines paused.');
   assert.deepEqual([get('look').state, get('look').channel], ['todo', 1]);
   assert.equal(get('approve').state, 'done', 'Motion type (the default) needs no approval');
@@ -459,6 +467,50 @@ const { pathToFileURL } = require('node:url');
   assert.ok(get('post').why.startsWith('Hands-off posting is on') && !get('post').why.includes('waits for your OK'));
   assert.ok(get('start').why.includes('the Producer approves posts'));
   for (const f of [fix, both, wrong, refused, ...['signed_out', 'quota', 'scopes', 'not_owned', 'other'].map(kind => M.problemFix({ kind }))]) assert.ok(!f.text.includes('—') && !f.title.includes('—'));
+
+  // Gaps: a reference's reading, traits, matched points, notes, the drawn confirms, Recently deleted and Edit post.
+  assert.deepEqual(M.referenceProgress({ status: 'analyzing', progress: 0.4, analyzed_seconds: 120, duration: 750 }), { pct: 40, live: true, ended: false, tone: 'accent', text: 'Reading 40% · 2:00 of 12:30' });
+  assert.equal(M.referenceProgress({ status: 'queued' }).text, 'Waiting to start');
+  assert.equal(M.referenceProgress({ status: 'ready', reused: true }).text, 'Read before, kept');
+  assert.equal(M.referenceProgress({ status: 'cancelled', progress: 0.5 }).text, 'Cancelled');
+  assert.equal(M.referenceProgress({ status: 'failed', error: 'No video stream.' }).tone, 'error');
+  assert.equal(M.referenceRange({ exceeds_limit: true, analyzed_range: { start: 0, end: 300 }, duration: 750 }), 'Read 0:00 to 5:00 of 12:30. The rest is past the limit.');
+  assert.equal(M.referenceRange({ exceeds_limit: false, analyzed_range: { start: 0, end: 300 }, duration: 200 }), '', 'nothing to say inside the limit');
+  assert.equal(M.referenceRange({ exceeds_limit: false, analyzed_range: { start: 90, end: 200 }, duration: 200 }), 'Read 1:30 to 3:20 of 3:20.', 'a chosen start is said');
+  assert.deepEqual(['', '90', '1:30', '1:02:05', ' 0:05 '].map(M.parseMoment), [0, 90, 90, 3725, 5]);
+  assert.deepEqual(['abc', '1:75', '-3', '1:2:3:4', '1.5'].map(M.parseMoment), [null, null, null, null, null]);
+  const catalog = { kairos: [{ id: 'eve', name: 'Eve', kind: 'Woman' }], kokoro: [{ id: 'af_heart', name: 'Heart' }] };
+  assert.deepEqual(M.voiceGroups(catalog, 'eve', 'The first video sets it'), [['', [['', 'The first video sets it']]], ['Kairos voices', [['eve', 'Eve · Woman']]], ['Kokoro', [['af_heart', 'Heart']]]]);
+  assert.deepEqual(M.voiceGroups({ kairos: catalog.kairos, kokoro: [] }, 'bm_george'), [['', [['bm_george', 'bm_george']]], ['Kairos voices', [['eve', 'Eve · Woman']]]], 'a voice set earlier stays when it is not listed');
+  assert.ok(M.isContextOnly({ kind: 'link', context_only: true }) && !M.isContextOnly({ kind: 'link' }) && !M.isContextOnly({ kind: 'file', context_only: true }));
+  assert.equal(M.LINK_NOTE, 'Links are read as context only. Attach a video to use its style.');
+  const traitList = M.traitRows({ colour: { basis: 'measured', summary: { colours: ['#111111'] } }, pacing: { basis: 'estimated', summary: { median_shot_seconds: 2.44 } }, captions: { basis: 'unknown', summary: {} } }, { pacing: false });
+  assert.deepEqual(traitList.map(r => [r.key, r.basisLabel, r.on, r.unknown]), [['colour', 'Measured', true, false], ['pacing', 'Estimated', false, false], ['camera', 'Unknown', false, true],
+    ['transitions', 'Unknown', false, true], ['captions', 'Unknown', false, true], ['sound', 'Unknown', false, true]], 'six traits; unknown ones are off and cannot be on');
+  assert.equal(traitList[1].text, '2.4 s a shot');
+  assert.deepEqual(M.lockLines(['Format 16:9'], ['captions', 'Format 16:9']), ['Format 16:9', 'Captions'], "the person's own words first, once each");
+  const matched = M.comparePairs({ points: [{ t: 0.1, source_time: 75, sample_time: 2.8, source_frame: '/a.jpg', sample_frame: '/b.jpg', measures: { source: { colours: [{ hex: '#173d7a' }], luma: 0.31 }, sample: { colours: [{ hex: '#183e7b' }], luma: 0.33 }, colour_distance: 4.2, close: true, luma_gap: 0.02 }, uncertain: false },
+    { t: 0.5, source_time: 375, sample_time: 14, source_frame: null, measures: null, uncertain: true, why_uncertain: ['No frame.'] }] });
+  assert.deepEqual(matched.map(p => [p.at, p.sourceTime, p.sampleTime, p.uncertain, p.measures.length]), [['10%', '1:15', '0:03', false, 2], ['50%', '6:15', '0:14', true, 0]]);
+  assert.deepEqual(matched[0].measures.map(m => [m.label, m.source, m.sample, m.word]), [['Colour', '#173d7a', '#183e7b', 'Close'], ['Light', '31%', '33%', 'Close']]);
+  assert.deepEqual(M.scoreLabels([{ measure: 'Palette', reference: 'a', sample: 'b', close: false, uncertain: true, label: 'Estimated' }])[0], { measure: 'Palette', reference: 'a', sample: 'b', close: false, label: 'Estimated', uncertain: true });
+  const noteList = [{ id: 3, at_s: 21, kind: 'edit', sent_at: null }, { id: 2, at_s: 4, kind: 'comment', sent_at: null }, { id: 1, at_s: 21, kind: 'edit', sent_at: 9 }];
+  assert.deepEqual(M.sortNotes(noteList).map(n => n.id), [2, 1, 3], 'by moment, then by when it was left');
+  assert.equal(M.unsentEdits(noteList).length, 1, 'only edits not yet sent, comments never');
+  assert.deepEqual([M.sendEditsLabel(1), M.sendEditsLabel(2)], ['Send 1 edit', 'Send 2 edits']);
+  assert.deepEqual(M.noteDots(noteList, 42).map(d => [d.id, d.left]), [[2, (4 / 42) * 100], [1, 50], [3, 50]]);
+  assert.equal(M.noteDots([{ id: 1, at_s: 90, kind: 'edit' }], 42)[0].left, 100, 'kept inside the bar');
+  assert.deepEqual(['youtube', 'instagram', 'resume', 'archive', 'remove-app'].map(k => M.confirmSheet(k).sentence.length > 0), [true, true, true, true, true]);
+  assert.equal(M.confirmSheet('youtube', { privacy: 'unlisted' }).sentence, "Uploads as approved, as Unlisted, with YouTube's AI label.");
+  assert.deepEqual([M.confirmSheet('archive').tone, M.confirmSheet('remove-app').tone], ['gold', 'danger']);
+  for (const k of ['youtube', 'instagram', 'resume', 'archive', 'remove-app']) assert.ok(!M.confirmSheet(k).sentence.includes('\u2014'), 'no em-dash');
+  assert.equal(M.confirmSheet('nope'), null);
+  assert.equal(M.trashRow({ name: 'Night mode', days_left: 12 }).text, '12 days left');
+  assert.equal(M.trashRow({ name: 'Night mode', days_left: 0 }).text, 'Past 30 days');
+  assert.equal(M.trashExpired([{ days_left: 0 }, { days_left: 3 }]), 1);
+  assert.deepEqual(M.postChanges({ title: 'A', caption: 'c', script_ref: 's', made_for_kids: '' }, { title: 'B', caption: 'c', script: 's', kids: '' }), { title: 'B' }, 'only what changed');
+  assert.equal(M.playableSource('/api/videos/abc/renders/final.mp4'), '/api/videos/abc/renders/final.mp4');
+  assert.equal(M.playableSource('Studio video 12'), '');
 
   console.log('studio content model ok');
 })().catch(error => { console.error(error); process.exit(1); });

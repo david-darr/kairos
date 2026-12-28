@@ -37,7 +37,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from core import bot_schedules
+from core import bot_schedules, full_autonomy
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from core.bot_routine_checks import CHECK_KINDS
@@ -72,13 +72,15 @@ def backup_file() -> str:
 # the revision are not configuration.
 CONFIG_KEYS = ("name", "prompt", "enabled", "report_when", "schedule", "overlap", "access", "deliver",
                "duration_minutes", "timeout_minutes", "continuity", "call", "run_on_startup", "attachments",
-               "checks", "source_thread_id", "results_thread_id", "multi_step")
+               "checks", "source_thread_id", "results_thread_id", "multi_step", "model")
 # What a bot's own request may set (U5 enforces the same list on its side).
 BOT_KEYS = ("name", "prompt", "enabled", "report_when", "schedule", "overlap", "access", "duration_minutes",
             "timeout_minutes", "continuity", "call")
 DEFAULTS = {"overlap": "skip", "access": "normal", "deliver": "normal", "duration_minutes": 30, "timeout_minutes": None,
             "continuity": False, "call": False, "run_on_startup": False, "attachments": [], "checks": [],
             "source_thread_id": None, "results_thread_id": None,
+            # For a bot that picks its model (services/bot_model_choice.py): one model of its list, or None, "Pia picks".
+            "model": None,
             # Saved routines that never had the setting stay single-shot; create() turns it on for a new one.
             "multi_step": False}
 
@@ -154,9 +156,18 @@ def bounded(text, limit: int):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
-def run_view(run: dict) -> dict:
+def _pick_shown(run: dict) -> Optional[dict]:
+    from services import bot_model_choice
+    task = task_service.get_task(run.get("task_id") or "") if run.get("model_pick") else None
+    return bot_model_choice.shown(task and task.get("agent_id"), run.get("model_pick"))
+
+
+def run_view(run: dict, person: bool = False) -> dict:
     """One run as the API returns it: the canonical status and the legacy
-    outcome side by side, output and error bounded."""
+    outcome side by side, output and error bounded. `person`: for the page where its person reads it."""
+    if person:
+        from core import older_accounts
+        run = older_accounts.shown(run)
     status = task_module.automation_status(run)
     ran_at = run.get("ran_at")
     return {"id": run["id"], "routine_id": run.get("task_id"), "name": run.get("task_name"), "status": status,
@@ -172,15 +183,18 @@ def run_view(run: dict) -> dict:
             "summary": bounded(run.get("summary"), 280) or None,
             "output": bounded(run.get("output"), OUTPUT_BOUND), "error": bounded(run.get("error"), ERROR_BOUND) or None,
             "missed_occurrences": run.get("missed_occurrences"), "run_id": run.get("run_id"),
-            "steps": run.get("steps")}
+            "steps": run.get("steps"), "model_pick": _pick_shown(run)}
 
 
 def _runs_for(task_id: str) -> list[dict]:
     return task_service.list_runs(task_id)
 
 
-def view(task: dict, runs: int = 5) -> dict:
-    """The routine as the API and the editor see it."""
+def view(task: dict, runs: int = 5, person: Optional[str] = None) -> dict:
+    """The routine as the API and the editor see it. `person`: who reads it on a page of their own."""
+    from core import older_accounts
+    from services import routine_access
+    theirs = older_accounts.reads(task, person)
     config = config_of(task)
     schedule = config["schedule"]
     history = _runs_for(task["id"])
@@ -210,21 +224,37 @@ def view(task: dict, runs: int = 5) -> dict:
             "multi_step": config["multi_step"],
             "attachments": config["attachments"], "checks": config["checks"],
             "source_thread_id": config["source_thread_id"], "results_thread_id": config["results_thread_id"],
+            **_model_view(task, config),
             "revision": revision_of(task), "legacy": not task.get("routine"), "state": state,
             "status": _status_of(task), "running": working, "waiting": waiting,
-            "recent_runs": [run_view(r) for r in history[:runs]],
-            "last_run": run_view(history[0]) if history else None, "created_at": task.get("created_at")}
+            "recent_runs": [run_view(r, theirs) for r in history[:runs]],
+            "last_run": run_view(history[0], theirs) if history else None, "created_at": task.get("created_at"),
+            "access_check": routine_access.for_person(task, task.get("access_check"), person),
+            "access_paused": bool(task.get("access_paused"))}
+
+
+def _model_view(task: dict, config: dict) -> dict:
+    """The routine's model and what it waits for, for a bot that picks its model. Nothing while that is off."""
+    from services import bot_model_choice, bot_model_holds
+    from services.agent_service import agent_service
+    bot = agent_service.get(task.get("agent_id"))
+    hold = bot_model_holds.view(bot_model_holds.find(task_id=task["id"]))
+    if not bot_model_choice.on(bot):
+        return {"model_hold": hold} if hold else {}
+    models = [bot_model_choice.describe(e) for e in bot_model_choice.allowed(bot)]
+    picked = config.get("model") if any(m["key"] == config.get("model") for m in models) else None
+    return {"model": picked, "models": models, "model_hold": hold}
 
 
 def list_routines(owner: str, is_admin: bool, bot_id: Optional[str] = None, start: Optional[float] = None,
-                  end: Optional[float] = None) -> list[dict]:
+                  end: Optional[float] = None, person: bool = False) -> list[dict]:
     """The caller's routines (newest first). With a time range, each also
-    lists its occurrences inside it, for the calendar."""
+    lists its occurrences inside it, for the calendar. `person`: for the page where its person reads them."""
     out = []
     for task in task_service.list_tasks():
         if not is_routine(task) or not owned_by(task, owner, is_admin) or (bot_id and task.get("agent_id") != bot_id):
             continue
-        row = view(task)
+        row = view(task, person=owner if person else None)
         if start is not None and end is not None and row["schedule"] and row["enabled"]:
             row["occurrences"] = occurrences(row["schedule"], start, end)
         out.append(row)
@@ -241,11 +271,19 @@ def occurrences(schedule: dict, start: float, end: float, limit: int = 300) -> l
     return [m.isoformat() for m in bot_schedules.occurrences_between(schedule, start - 1, end, limit)]
 
 
-def get_routine(owner: str, is_admin: bool, routine_id: str) -> dict:
+def get_routine(owner: str, is_admin: bool, routine_id: str, person: bool = False) -> dict:
     task = task_service.get_task(routine_id)
     if not is_routine(task) or not owned_by(task, owner, is_admin):
         raise RoutineError("routine not found", 404, "not_found")
-    return view(task, runs=20)
+    return view(task, runs=20, person=owner if person else None)
+
+
+def get_routine_task(owner: str, is_admin: bool, routine_id: str) -> dict:
+    """The routine's own record, for services that act on it (owner checked, 404 as get_routine)."""
+    task = task_service.get_task(routine_id)
+    if not is_routine(task) or not owned_by(task, owner, is_admin):
+        raise KeyError(routine_id)
+    return task
 
 
 # -- validating ---------------------------------------------------------------------------
@@ -280,6 +318,18 @@ def _attachments(values) -> list[str]:
     if missing:
         raise RoutineError("One of the attached files is no longer available.", 400, field="attachments")
     return list(dict.fromkeys(values))
+
+
+def _model(bot_id: Optional[str], value) -> Optional[str]:
+    from services import bot_model_choice
+    from services.agent_service import agent_service
+    if value is None:
+        return None
+    bot = agent_service.get(bot_id) if bot_id else None
+    if not isinstance(value, str) or not bot_model_choice.on(bot) or \
+            not any(bot_model_choice.key(e) == value for e in bot_model_choice.allowed(bot)):
+        raise RoutineError("Pick a model that is on this bot's list, or let it pick.", 400, field="model")
+    return value
 
 
 def normalize_config(raw: dict, *, partial: bool = False, owner: Optional[str] = None, bot_id: Optional[str] = None,
@@ -341,6 +391,8 @@ def normalize_config(raw: dict, *, partial: bool = False, owner: Optional[str] =
         if not isinstance(checks, list) or any(c not in CHECK_KINDS for c in checks):
             raise RoutineError(f"Checks are any of: {', '.join(CHECK_KINDS)}.", 400, field="checks")
         out["checks"] = list(dict.fromkeys(checks))
+    if "model" in raw:
+        out["model"] = _model(bot_id, raw["model"])
     if "attachments" in raw:
         out["attachments"] = _attachments(raw["attachments"])
     for key in ("source_thread_id", "results_thread_id"):
@@ -385,6 +437,25 @@ def _sync_legacy(task: dict) -> None:
         task["weekdays"] = list(schedule["weekdays"])
 
 
+def repeats(task: dict) -> bool:
+    """Not a one-time routine, which is already off while its one run goes on."""
+    schedule = (task.get("routine") or {}).get("schedule") or {}
+    return schedule.get("kind") != "once" and (schedule.get("kind") != "limit_reset" or schedule.get("repeat") == "every_reset")
+
+
+def drop_waiting(task: dict) -> None:
+    """A routine that is paused: a run queued behind another one, or waiting to be tried again, is dropped with it. Only
+    when it is paused: a one-time routine is already off while its retry waits. An answer the retry held is let go, with a note."""
+    if not repeats(task):   # its editor sends "off" with every save, also with a corrected instruction
+        return
+    status = task["routine"].setdefault("status", {})
+    status.pop("queued", None)
+    retry = status.pop("retry", None)
+    if retry and (retry.get("resume") or (status.get("resume") or {}).get("after_retry")):
+        from core import bot_routine_resume
+        bot_routine_resume.refused(task, "the routine was paused")
+
+
 def _apply(task: dict, changes: dict, *, bump: bool = True, reset_next: Optional[bool] = None) -> None:
     routine = _materialize(task)
     for key in ("name", "prompt", "enabled", "report_when"):
@@ -402,13 +473,18 @@ def _apply(task: dict, changes: dict, *, bump: bool = True, reset_next: Optional
         elif "schedule" in changes:
             task["next_run_at"] = None
     if changes.get("enabled") is False:
-        routine.setdefault("status", {}).pop("queued", None)
+        drop_waiting(task)
     if bump:
         routine["revision"] = int(routine.get("revision") or 0) + 1
     task_service._save_tasks()
 
 
 def _check_once_enable(config: dict, task: dict) -> None:
+    from services import bot_routine_dry_run
+    try:
+        bot_routine_dry_run.require_before_enable(task, config)   # routine_dry_run; nothing while off
+    except bot_routine_dry_run.DryRunRequired as error:
+        raise RoutineError(str(error), 409, "dry_run_required")
     schedule = config.get("schedule") or (config_of(task)["schedule"])
     if config.get("enabled") is True and schedule and schedule["kind"] == "once":
         at = datetime.fromisoformat(schedule["at"]).timestamp()
@@ -468,6 +544,9 @@ def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str]
         if first is None and config["enabled"] and config["schedule"]["kind"] != "limit_reset":
             task_service.delete_task(task["id"])
             raise RoutineError("This schedule has no upcoming time.", 400, field="schedule")
+        if config["enabled"]:
+            from services import routine_access
+            routine_access.on_enable(task["id"])
         return task
 
 
@@ -483,7 +562,7 @@ def create_for_owner(owner: str, bot_id: str, raw: dict, origin_session_id: Opti
     """as_person=True only from the person's own routine form; every other caller (Kip, setup, imports)
     leaves it off, and the routine's words are then not treated as the person's."""
     spec = normalize_config(raw, owner=owner, bot_id=bot_id)
-    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id, as_person=as_person))
+    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id, as_person=as_person), person=owner if as_person else None)
 
 
 def _writable(owner: str, is_admin: bool, routine_id: str, expected_revision: Optional[str]) -> dict:
@@ -495,17 +574,24 @@ def _writable(owner: str, is_admin: bool, routine_id: str, expected_revision: Op
     return task
 
 
-def patch(owner: str, is_admin: bool, routine_id: str, raw: dict, expected_revision: Optional[str] = None) -> dict:
+def patch(owner: str, is_admin: bool, routine_id: str, raw: dict, expected_revision: Optional[str] = None, person: bool = False) -> dict:
     with _LOCK:
         task = _writable(owner, is_admin, routine_id, expected_revision)
         changes = normalize_config(raw, partial=True, owner=owner, bot_id=task["agent_id"])
         _check_once_enable(changes, task)
+        old_prompt = task.get("prompt")
         _apply(task, changes)
-        if "prompt" in changes:   # the person's own edit of the instructions
-            task["authored_by"] = "person"
-            task.pop("authored_before", None)
+        if changes.get("enabled") is True:
+            from services import routine_access
+            routine_access.on_enable(task["id"])   # what it cannot reach, kept and shown (routine_access_check)
+        # The person's own edit of the instructions. What a bot wrote stays the bot's until its words are gone from them.
+        if "prompt" in changes:
+            if not full_autonomy.bots_words(task, changes["prompt"], old_prompt):
+                task["authored_by"] = "person"
+                full_autonomy.carry_taint(task, by_person=True)
+                task.pop("authored_before", None)
             task_service._save_tasks()
-        return view(task)
+        return view(task, person=owner if person else None)
 
 
 def delete(owner: str, is_admin: bool, routine_id: str, expected_revision: Optional[str] = None) -> dict:
@@ -575,8 +661,10 @@ def preview(raw_schedule: dict, count: int = 3) -> dict:
 
 # -- running by hand -------------------------------------------------------------------------
 
-async def run_now(owner: str, is_admin: bool, routine_id: str, request_id: Optional[str] = None) -> dict:
-    """Start a run now. The same request id twice starts one run."""
+async def run_now(owner: str, is_admin: bool, routine_id: str, request_id: Optional[str] = None,
+                  model_key: Optional[str] = None) -> dict:
+    """Start a run now. The same request id twice starts one run. model_key: this run only uses that model of the
+    bot's list ("Run again with…")."""
     from core import task_scheduler
     task = _writable(owner, is_admin, routine_id, None)
     now = time.time()
@@ -588,6 +676,9 @@ async def run_now(owner: str, is_admin: bool, routine_id: str, request_id: Optio
         return {"started": False, "duplicate": True, "run": run_view(found) if found else None}
     if task_scheduler.run_in_progress(routine_id):
         raise RoutineError("This routine is already running.", 409, "running")
+    if model_key:
+        from services import bot_model_turn
+        bot_model_turn.next_run_with(routine_id, _model(task.get("agent_id"), model_key))
     work = task_scheduler.start_in_background(task, "manual")
     for _ in range(40):
         live = task_service.get_task(routine_id) or {}
@@ -689,11 +780,13 @@ def seen_all(owner: str, is_admin: bool, bot_id: Optional[str] = None) -> dict:
     return {"ok": True, "marked": changed}
 
 
-def list_runs(owner: str, is_admin: bool, routine_id: str, limit: int = 30) -> list[dict]:
+def list_runs(owner: str, is_admin: bool, routine_id: str, limit: int = 30, person: bool = False) -> list[dict]:
     task = task_service.get_task(routine_id)
     if not is_routine(task) or not owned_by(task, owner, is_admin):
         raise RoutineError("routine not found", 404, "not_found")
-    return [run_view(r) for r in _runs_for(routine_id)[:limit]]
+    from core import older_accounts
+    theirs = person and older_accounts.reads(task, owner)
+    return [run_view(r, theirs) for r in _runs_for(routine_id)[:limit]]
 
 
 # -- events (webhooks and connected apps, unit U4) -----------------------------------------------
@@ -761,6 +854,72 @@ def _card_for_events(owner, bot_id, name, instructions, events, source) -> dict:
     return {"status": "queued", "run_id": card["id"], "run_ref": f"card:{card['id']}"}
 
 
+def drop_events(source: str) -> int:
+    """The trigger of these events was deleted: what still waits for it (`source` is "webhook:<id>" or "app:<id>") goes with
+    it, and so does a pause or a wait for a model that was only for them. A run that has begun is left alone. Returns how
+    many batches went."""
+    from core import bot_app_events
+    from services import bot_model_holds
+    gone = []
+    with _LOCK:
+        for task in task_service.list_tasks():
+            routine = task.get("routine") or {}
+            if routine.get("kind") != "event" or routine.get("source") != source:
+                continue
+            status = routine.setdefault("status", {})
+            gone += [p for p in status.get("pending") or [] if not p.get("started")]
+            status["pending"] = [p for p in status.get("pending") or [] if p.get("started")]
+            status.pop("events_held", None)
+            task.pop("access_paused", None)
+            waits = bot_model_holds.find(task_id=task["id"])
+            if waits is not None and bot_model_holds.drop(waits["id"]) is not None:
+                bot_model_holds._announce(None, gone=waits)
+        task_service._save_tasks()
+    for batch in gone:
+        for receipt in batch.get("receipts") or []:
+            bot_app_events.settle(receipt, "dropped", "its source is removed")
+    return len(gone)
+
+
+VERSIONS_KEPT = 200
+
+
+def _source_version(event) -> Optional[tuple]:
+    """(type, the item's id, its version) when the event names both, else None: an event without a version is
+    unproven and never merged away. The version is the source's own (version, revision, etag or updated)."""
+    data = event.get("data") if isinstance(event, dict) else None
+    if not isinstance(data, dict):
+        return None
+    item = data.get("id") or data.get("object_id")
+    version = next((data[k] for k in ("version", "revision", "etag", "updated") if data.get(k) not in (None, "")), None)
+    if item in (None, "") or version is None:
+        return None
+    return str(event.get("type") or ""), str(item)[:200], str(version)[:200]
+
+
+def _coalesce_versions(status: dict, events: list) -> tuple[list, int]:
+    """2.4.0 Token §2 (host feature event_version_coalesce): events about an item at a version this routine already
+    queued or handled merge into that one, by routine and source version, whatever their delivery id. Returns the
+    events left and how many merged; the count and the reason are kept on the routine's status."""
+    seen = status.setdefault("versions", [])
+    known = {tuple(v) for v in seen}
+    kept, merged = [], 0
+    for event in events:
+        key = _source_version(event)
+        if key is not None and key in known:
+            merged += 1
+            continue
+        if key is not None:
+            known.add(key)
+            seen.append(list(key))
+        kept.append(event)
+    del seen[:-VERSIONS_KEPT]
+    if merged:
+        status["coalesced"] = int(status.get("coalesced") or 0) + merged
+        status["coalesce_reason"] = "same_source_version"
+    return kept, merged
+
+
 def _enqueue_batch(source: str, receipt_id: str, events: list, *, owner: str, bot_id: str, name: str,
                    instructions: str, access: str = "normal", results_thread_id: Optional[str] = None) -> dict:
     """A batch of events from a webhook or connected app (U4) asks a bot to act.
@@ -777,6 +936,15 @@ def _enqueue_batch(source: str, receipt_id: str, events: list, *, owner: str, bo
         status = task["routine"].setdefault("status", {})
         if receipt_id in status.setdefault("receipts", []):
             return {"outcome": "duplicate", "task_id": task["id"]}
+        from core import host_features
+        versions_before = list(status.get("versions") or [])
+        if host_features.enabled("event_version_coalesce"):
+            events, merged = _coalesce_versions(status, events)
+            if not events:
+                status["receipts"] = (status["receipts"] + [receipt_id])[-RECEIPTS_KEPT:]
+                task_service._save_tasks()
+                return {"outcome": "duplicate", "reason": "same_source_version", "coalesced": merged,
+                        "task_id": task["id"]}
         pending = status.setdefault("pending", [])
         size = len(json.dumps(events, default=str))
         outcome = "queued"
@@ -787,6 +955,8 @@ def _enqueue_batch(source: str, receipt_id: str, events: list, *, owner: str, bo
             pending[-1]["receipts"].append(receipt_id)
             outcome = "merged"
         elif len([p for p in pending if not p.get("started")]) >= EVENT_MAX_PENDING:
+            if "versions" in status:   # not taken, so not known either: the sender's next try must be heard
+                status["versions"] = versions_before
             task_service._save_tasks()
             return {"outcome": "skipped", "reason": "too many waiting", "task_id": task["id"]}
         else:
@@ -799,12 +969,12 @@ def _enqueue_batch(source: str, receipt_id: str, events: list, *, owner: str, bo
 
 # -- summaries -------------------------------------------------------------------------------------
 
-def routine_summaries(owner: str, is_admin: bool) -> list[dict]:
+def routine_summaries(owner: str, is_admin: bool, person: bool = False) -> list[dict]:
     """One row per routine for the unified Automations list (U3 joins webhooks
     and app events to these): a plain sentence, a status word and the one fix
     that applies."""
     rows = []
-    for row in list_routines(owner, is_admin):
+    for row in list_routines(owner, is_admin, person=person):
         fix = None
         if row["state"] == "needs_you":
             last = row["last_run"] or {}
@@ -895,6 +1065,8 @@ class AutomationBackend:
                 # other toggle keeps whose words they are. Undo puts the earlier authorship back (replace).
                 task["authored_before"] = {"by": task.get("authored_by"), "prompt": old_prompt}
                 task["authored_by"] = "bot"
+                task.pop("bots_text", None)     # what it wrote now is its last text
+                full_autonomy.carry_taint(task)
             task["routine"].setdefault("status", {})["last_application_id"] = application_id
             task_service._save_tasks()
             return task

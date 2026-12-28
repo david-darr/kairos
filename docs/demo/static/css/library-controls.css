@@ -95,7 +95,7 @@
 .kc-select { display: inline-flex; min-width: 140px; }
 .kc-select .custom-select-btn {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 12px;
-  border: 1px solid var(--rd-line-strong); border-radius: 12px; background: var(--rd-surface-solid);
+  border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid);
   color: var(--rd-ink); font-size: 13px; text-align: left;
   transition: border-color var(--rd-dur-tap) var(--rd-ease), background-color var(--rd-dur-tap) var(--rd-ease);
 }
@@ -111,13 +111,13 @@
 :is(.kc-select .custom-select-btn, .kc-select-menu) .custom-select-icon svg { width: 100%; height: 100%; }
 
 .custom-select-menu.kc-select-menu {
-  min-width: 200px; max-width: 340px; padding: 6px; border: 1px solid var(--rd-line-strong); border-radius: 16px;
+  min-width: 200px; max-width: 340px; padding: 6px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
   background: var(--rd-surface-solid); color: var(--rd-ink); font-family: var(--rd-font-ui); box-shadow: var(--rd-elev-panel);
   animation: rd-menu var(--rd-dur-menu) var(--rd-ease) backwards; transform-origin: top left;
 }
 .kc-select-menu .custom-select-heading { padding: 10px 10px 4px; font-size: var(--rd-label-size); letter-spacing: var(--rd-label-tracking); text-transform: uppercase; color: var(--rd-ink-faint); }
 .kc-select-menu .custom-select-item {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: 10px;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: var(--k-r);
   color: var(--rd-ink); font-size: 13px; text-align: left; white-space: normal;
   transition: background-color var(--rd-dur-tap) var(--rd-ease);
 }
@@ -137,14 +137,14 @@
 /* -- Menu and context menu (botsUi.js Menu with the Library's look) ------------------------------- */
 .bots-menu.kc-menu {
   position: fixed; z-index: 2600; min-width: 200px; max-width: 320px; overflow-y: auto; padding: 6px;
-  border: 1px solid var(--rd-line-strong); border-radius: 16px; background: var(--rd-surface-solid); color: var(--rd-ink);
+  border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid); color: var(--rd-ink);
   font-family: var(--rd-font-ui); font-size: 13px; box-shadow: var(--rd-elev-panel);
   transform-origin: var(--menu-origin, top left); animation: rd-menu var(--rd-dur-menu) var(--rd-ease) backwards;
 }
 .bots-menu.kc-menu[data-closing] { animation: kc-menu-out var(--rd-dur-fade) var(--rd-ease-in) forwards; pointer-events: none; }
 @keyframes kc-menu-out { to { opacity: 0; transform: scale(.97); } }
 .kc-menu .bots-menu-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: 10px;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: var(--k-r);
   color: var(--rd-ink); text-align: left; transition: background-color var(--rd-dur-tap) var(--rd-ease);
 }
 .kc-menu .bots-menu-row svg { width: 16px; height: 16px; flex: none; color: var(--rd-ink-dim); }
@@ -178,7 +178,7 @@
 .kc-switch[aria-checked="true"]:active:not(:disabled)::after { transform: translateX(13px); }
 .kc-switch:disabled { opacity: .4; }
 .kc-switch[aria-busy="true"]::after { border: 2px solid color-mix(in srgb, var(--rd-ink) 20%, transparent); border-top-color: var(--rd-gold); animation: kc-spin 800ms linear infinite; }
-.kc-switch-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 12px; border-radius: 12px; cursor: pointer; transition: background-color var(--rd-dur-tap) var(--rd-ease); }
+.kc-switch-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 12px; border-radius: var(--k-r); cursor: pointer; transition: background-color var(--rd-dur-tap) var(--rd-ease); }
 .kc-switch-row:hover:not(.is-disabled) { background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
 .kc-switch-row.is-disabled { cursor: default; }
 .kc-row-text { display: grid; flex: 1; min-width: 0; gap: 2px; }
@@ -207,7 +207,7 @@
 .kc-number.is-disabled .kc-number-label { cursor: default; }
 .kc-number.is-scrubbing .kc-number-label { color: var(--rd-ink); }
 .kc-number-box {
-  display: flex; align-items: center; height: 34px; padding: 0 3px; border: 1px solid var(--rd-line-strong); border-radius: 12px;
+  display: flex; align-items: center; height: 34px; padding: 0 3px; border: 1px solid var(--rd-line-strong); border-radius: var(--k-r);
   background: var(--rd-surface-solid); transition: border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .kc-number-box:hover { border-color: var(--rd-ink-faint); }
@@ -217,7 +217,7 @@
 }
 .kc-number-input::selection { background: color-mix(in srgb, var(--rd-gold) 35%, transparent); }
 .kc-number-unit { font-size: 12px; color: var(--rd-ink-faint); padding-right: 4px; }
-.kc-number-step { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 8px; color: var(--rd-ink-dim); transition: background-color var(--rd-dur-tap) var(--rd-ease); }
+.kc-number-step { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: var(--k-r); color: var(--rd-ink-dim); transition: background-color var(--rd-dur-tap) var(--rd-ease); }
 .kc-number-step .kc-icon { width: 14px; height: 14px; }
 .kc-number-step:hover:not(:disabled) { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
 .kc-number-step:active:not(:disabled) { background: color-mix(in srgb, var(--rd-ink) 14%, transparent); }
@@ -337,7 +337,7 @@
 
 /* -- Disclosure section ------------------------------------------------------------------------- */
 .kc-disclosure { border-bottom: 1px solid var(--rd-line); }
-.kc-disclosure-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 4px; border-radius: 8px; color: var(--rd-ink); font-size: 13px; font-weight: 600; text-align: left; transition: background-color var(--rd-dur-tap) var(--rd-ease); }
+.kc-disclosure-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 4px; border-radius: var(--k-r); color: var(--rd-ink); font-size: 13px; font-weight: 600; text-align: left; transition: background-color var(--rd-dur-tap) var(--rd-ease); }
 .kc-disclosure-btn:hover { background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
 .kc-disclosure-btn:active { background: color-mix(in srgb, var(--rd-ink) 9%, transparent); }
 .kc-disclosure-btn .kc-icon { width: 14px; height: 14px; color: var(--rd-ink-dim); transform: rotate(-90deg); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
@@ -356,7 +356,7 @@
 }
 .kc-popover[data-closing] { animation: kc-menu-out var(--rd-dur-fade) var(--rd-ease-in) forwards; pointer-events: none; }
 .kc-tooltip {
-  position: fixed; z-index: 2700; max-width: 260px; padding: 5px 9px; border-radius: 8px; pointer-events: none;
+  position: fixed; z-index: 2700; max-width: 260px; padding: 5px 9px; border-radius: var(--k-r); pointer-events: none;
   background: var(--rd-ink); color: var(--rd-surface-solid); font: 500 12px/1.35 var(--rd-font-ui);
   animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both;
 }
@@ -366,7 +366,7 @@
 .kc-field { display: grid; gap: 6px; min-width: 0; }
 .kc-field-box {
   display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 6px 0 12px;
-  border: 1px solid var(--rd-line-strong); border-radius: 12px; background: var(--rd-surface-solid);
+  border: 1px solid var(--rd-line-strong); border-radius: var(--k-r); background: var(--rd-surface-solid);
   transition: border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .kc-field-box.is-search { border-radius: var(--rd-radius-pill); padding-left: 12px; }

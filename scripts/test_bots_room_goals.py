@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _DATA = tempfile.TemporaryDirectory(prefix="kairos-bots-room-goals-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fastapi import HTTPException  # noqa: E402
 
 from bots_chat_harness import OWNER, Harness  # noqa: E402
-from core import bot_rooms_store as store  # noqa: E402
+from core import bot_rooms_store as store, host_features, runs  # noqa: E402
 from services import (bot_goal_runs as goals, bot_room_events as feed, bot_room_goals as room_goals,  # noqa: E402
                       bot_room_guard as guard, bot_room_turns as turns, bot_rooms as rooms)
 
@@ -38,6 +39,8 @@ class GoalCase(unittest.IsolatedAsyncioTestCase):
         goals._RUNS.clear()
         self.addCleanup(turns.reset)
         self.addCleanup(goals._RUNS.clear)
+        # These are a team's goals. A small goal that goes to one bot instead (room_simple_work): test_bots_gaps_rooms.py.
+        self.enterContext(patch.dict(host_features.FEATURES, {"room_simple_work": False}))
         self.a, self.b = self.h.bot("Lead"), self.h.bot("Helper")
         self.room = rooms.create(OWNER, "Goals", bot_ids=[self.a["id"], self.b["id"]], setup_done=True,
                                  default_responder={"kind": "member", "bot_id": self.a["id"]})
@@ -113,6 +116,32 @@ class RoomGoalTests(GoalCase):
         run = await self.finished()
         self.assertEqual(run["status"], "blocked")
         self.assertIn("control line", run["detail"])
+
+    async def late_stop(self, name, *replies):
+        """A goal whose second step takes this step and then fails. (the goal's run, how many turns it had)."""
+        original, prompts = self.h.brain.events, []
+        self.h.replies[:] = replies
+
+        async def stops_late(prompt, stream=True):
+            prompts.append(prompt)
+            if len(prompts) == 2:
+                yield runs.tool_started("1", name, {"text": "Lantern is out."})
+                raise RuntimeError("provider down")
+            async for item in original(prompt, stream):
+                yield item
+
+        self.h.brain.events = stops_late
+        self.goal()
+        return await self.finished(), len(prompts)
+
+    async def test_a_failed_step_that_may_have_acted_outside_is_not_started_again(self):
+        run, turns_taken = await self.late_stop("mcp__linkedin__create_post", "first " + line("continue", "second"))
+        self.assertEqual((run["status"], turns_taken), ("failed", 2))
+        self.assertIn("It had already used: create post.", run["detail"])
+
+    async def test_a_failed_step_that_only_read_is_tried_once_more(self):
+        run, turns_taken = await self.late_stop("Read", "first " + line("continue", "second"), "second " + line("completed", "", "done"))
+        self.assertEqual((run["status"], turns_taken), ("completed", 3))
 
     async def test_one_live_goal_per_thread_and_a_second_thread_is_free(self):
         self.goal("first [hold]")

@@ -7,7 +7,8 @@ still goes to the bot through <kairos-work> (services/agent_calls.py delegate); 
   (tools=[], no MCP, no settings files, an empty working folder), opened at prepare(). Each turn sends only what is new
   since the last one, so the process keeps the conversation and its prompt cache. Text streams as it is written.
 - Codex and Antigravity have no input mode that stays open between turns here (codex exec answers once; agy needs end
-  of input before it starts), so each turn is one short read-only process given the whole call so far. Codex sends its
+  of input before it starts), so each turn is one short process given the whole call so far, locked to text as every
+  text-only answer is (core/codex_frames.py, core/antigravity_frames.py: no commands, files or web). Codex sends its
   reply whole. Both are listed as slower (SLOWER) and never picked as the default when an API or local model exists.
 """
 import asyncio
@@ -59,9 +60,9 @@ class ClaudeConversation:
     """One warm Claude Code process for the whole call."""
     kind = 'claude_cli'
 
-    def __init__(self, endpoint, model):
+    def __init__(self, endpoint, model, exact=False):
         self.endpoint_id = endpoint['id']
-        self.model = model or CLAUDE_CALL_MODEL
+        self.model = model or (None if exact else CLAUDE_CALL_MODEL)
         self.account = cli_env.account_for_endpoint(endpoint)
         self.local = False
         self._client = None
@@ -80,7 +81,8 @@ class ClaudeConversation:
         return ClaudeAgentOptions(cli_path=claude_cli.preferred_cli_path(), cwd=self._folder.name, model=self.model,
                                   tools=[], allowed_tools=[], mcp_servers={}, strict_mcp_config=True, setting_sources=[],
                                   can_use_tool=deny, permission_mode='default', include_partial_messages=True,
-                                  system_prompt=system, env=cli_env.homes(self.account))
+                                  system_prompt=system, env=cli_env.homes(self.account),
+                                  verbatim_prompts=True)   # what callers said is read as it is, never expanded
 
     async def _connect(self):
         from claude_agent_sdk import ClaudeSDKClient
@@ -208,13 +210,13 @@ async def _kill(proc):
 
 
 class ProcessConversation:
-    """Codex or Antigravity: one read-only process per turn, given the whole call so far."""
+    """Codex or Antigravity: one text-only process per turn, given the whole call so far."""
 
     def __init__(self, endpoint, model):
         self.kind = endpoint['kind']
         self.endpoint_id = endpoint['id']
         self.model = model or endpoint.get('model') or None
-        self.account = cli_env.account_for_endpoint(endpoint)
+        self.endpoint = endpoint
         self.local = False
 
     async def prepare(self):
@@ -227,25 +229,23 @@ class ProcessConversation:
             if not antigravity_cli.find_antigravity():
                 raise ValueError('Antigravity is not installed on this computer. Choose another conversation model.')
 
-    def _args(self, folder):
-        if self.kind == 'codex_cli':
-            from core import codex_cli
-            from core.codex_features import disabled_feature_args
-            # Codex's own tools cannot be removed: an empty folder, read-only, never asking, nothing saved.
-            args = [codex_cli.find_codex(), 'exec', *disabled_feature_args(), '--json', '--skip-git-repo-check', '--ephemeral',
-                    '--ignore-user-config', '--ignore-rules', '-c', 'approval_policy="never"', '-s', 'read-only', '-C', folder]
-            return args + (['-m', self.model] if self.model else []) + ['-']
-        from core import antigravity_cli
-        args = [antigravity_cli.find_antigravity(), '-p', '', '--input-format', 'stream-json', '--output-format', 'stream-json',
-                '--disable-slash-commands', '--mode', 'plan', '--sandbox']
-        return args + (['--model', self.model] if self.model else [])
-
-    async def stream(self, messages, max_tokens=320, oneshot=False):
-        prompt = render(messages)
+    @contextlib.contextmanager
+    def _run(self):
+        """(arguments, environment, folder, what reads each step or None), in a folder that goes with the turn."""
+        from core import antigravity_frames, codex_cli, codex_frames
+        if self.kind != 'codex_cli':
+            with antigravity_frames.text_only(self.model) as run:
+                yield run
+            return
         # A process tree that just stopped can hold its folder for a moment on Windows: never fail the turn on that.
         with tempfile.TemporaryDirectory(prefix='kairos-call-', ignore_cleanup_errors=True) as folder:
-            env = {k: v for k, v in cli_env.env_for(self.account).items() if k not in ('JARVIS_TOOL_TOKEN', 'JARVIS_API_BASE')}
-            proc = await asyncio.create_subprocess_exec(*self._args(folder), cwd=folder, env=env,
+            yield codex_frames.text_command(codex_cli.find_codex(), self.model, folder), codex_frames._env(self.endpoint), folder, None
+
+    async def stream(self, messages, max_tokens=320, oneshot=False, prompt=None):
+        prompt = prompt or render(messages)
+        from core.antigravity_frames import Strayed
+        with self._run() as (args, env, folder, steps):
+            proc = await asyncio.create_subprocess_exec(*args, cwd=folder, env=env,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 limit=10 * 1024 * 1024, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             try:
@@ -256,6 +256,11 @@ class ProcessConversation:
                     line = await asyncio.wait_for(proc.stdout.readline(), timeout=TURN_TIMEOUT)
                     if not line:
                         break
+                    if steps is not None:
+                        try:
+                            steps.read(line)
+                        except Strayed as problem:
+                            raise ValueError(str(problem)) from problem
                     try:
                         event = json.loads(line)
                     except ValueError:
@@ -282,5 +287,6 @@ class ProcessConversation:
         return None
 
 
-def conversation_for(endpoint, model):
-    return ClaudeConversation(endpoint, model) if endpoint['kind'] == 'claude_cli' else ProcessConversation(endpoint, model)
+def conversation_for(endpoint, model, exact=False):
+    """`exact`: a bot that keeps to its own list of models; no model named is then Claude Code's own default, never Haiku."""
+    return ClaudeConversation(endpoint, model, exact) if endpoint['kind'] == 'claude_cli' else ProcessConversation(endpoint, model)

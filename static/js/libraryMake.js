@@ -25,6 +25,8 @@ import { relativeTime } from './vaultStore.js';
 import { go } from './mobileShared.js';
 import { openShareSheet } from './libraryShareSheet.js';
 import { mountMakeEdit } from './libraryMakeEdit.js';
+import { restorePath, stepWords, versionTags } from './makesSideCardModel.js';
+import { deliverableKind, revisionName } from './chatDeliverableModel.js';
 
 const TYPE_NAMES = { app: 'App', document: 'Document', diagram: 'Diagram', code: 'Code' };
 // Each type's board: the size the make is drawn at on the canvas (it scrolls inside when it is taller).
@@ -58,6 +60,7 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
   // The Library closes the tab through `closing`, at once (review 4a M1): a make in full screen leaves <body> before its
   // host is replaced, and a make still loading never calls onBack afterwards.
   closing?.addEventListener('abort', () => dispose(), { once: true });
+  const named = n => revisionName(deliverableKind(meta?.type), n);
   let meta = null, chatTitle = null, drawer = null, compare = null, zoom = 'fit', scale = 1, tx = 0, ty = 0, asking = null;
 
   // -- the header ---------------------------------------------------------------------------------------------------
@@ -197,7 +200,7 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
     root.classList.toggle('is-code', content.views?.mode === 'code' || meta.type === 'code');
     controls.setDownload(tab.download?.href ? tab.download : null);
     const shownVersion = meta.versions.find(x => x.n === make.shown);
-    detail.textContent = [TYPE_NAMES[meta.type], make.shown ? `v${make.shown} of ${meta.latest}` : '', meta.updated ? `Edited ${relativeTime(meta.updated)}` : '',
+    detail.textContent = [TYPE_NAMES[meta.type], make.shown ? stepWords(make.shown, meta.latest, deliverableKind(meta.type)) : '', meta.updated ? `Edited ${relativeTime(meta.updated)}` : '',
       shownVersion?.by ? `by ${shownVersion.by}` : ''].filter(Boolean).join(' · ');
     if (!owner.firstChild) owner.append(avatarStack({ people: [{ name: 'You' }], size: 'sm' }));
     compareButton.disabled = meta.versions.length < 2;
@@ -322,12 +325,12 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
     const again = focused ? { n: focused.closest('[data-version]')?.dataset.version, label: focused.textContent } : null;
     const rows = [...meta.versions].reverse().map(v => {
       const shown = v.n === make.shown, latest = v.n === meta.latest;
-      const tags = [latest ? 'Latest' : '', shown ? 'Showing' : ''].filter(Boolean);
+      const tags = versionTags(v, meta.latest, make.shown);
       const showButton = textButton({ label: 'Show', kind: 'quiet', disabled: shown, onClick: () => showVersion(v.n) });
       const compareThis = textButton({ label: 'Compare', kind: 'quiet', disabled: shown, onClick: () => openCompare(v.n) });
       const restore = textButton({ label: 'Restore', kind: 'quiet', disabled: latest || meta.can_edit === false, onClick: () => restoreVersion(v.n, restore) });
       return el('li', { class: `lib-make-version${shown ? ' is-shown' : ''}`, 'data-version': String(v.n) }, [
-        el('div', { class: 'lib-make-version-line' }, [el('strong', { text: v.name ? `v${v.n} · ${v.name}` : `Version ${v.n}` }),
+        el('div', { class: 'lib-make-version-line' }, [el('strong', { text: v.name ? `${named(v.n)} · ${v.name}` : `Version ${v.n}` }),
           ...tags.map(t => el('span', { class: 'lib-make-tag', text: t }))]),
         el('span', { class: 'lib-make-version-meta', text: [v.by ? `by ${v.by}` : '', relativeTime(v.at), v.bytes ? `${Math.max(1, Math.round(v.bytes / 1024))} KB` : ''].filter(Boolean).join(' · ') }),
         el('div', { class: 'lib-make-version-actions' }, [showButton, compareThis, restore]),
@@ -348,7 +351,7 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
   async function restoreVersion(n, button) {
     button.setBusy(true);
     try {
-      const result = await api(`/api/makes/${makeId}/versions/${n}/restore`, { method: 'POST', body: '{}' });
+      const result = await api(restorePath(makeId, meta.versions.find(v => v.n === n) || { n }), { method: 'POST', body: '{}' });
       if (result.unchanged) toast(`Version ${n} is the same as the latest.`);
       else { await make.refresh({ version: result.version }); await showVersion(result.version); toast(`Restored version ${n} as version ${result.version}.`, 'success'); }
     } catch (error) { toast(error.message || 'Could not restore that version.', 'error'); } finally { if (button.isConnected) button.setBusy(false); }
@@ -398,7 +401,7 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
         const where = c.pin ? `${c.pin.name || 'A part'} · ` : '';
         const item = el('li', { class: `lib-make-comment${c.pin ? ' has-pin' : ''}`, 'data-comment': c.id }, [
           el('p', { class: 'lib-make-comment-text', text: c.text }),
-          el('span', { class: 'lib-make-comment-meta', text: `${where}on v${c.version} · ${c.by} · ${relativeTime(c.at)}` }),
+          el('span', { class: 'lib-make-comment-meta', text: `${where}on ${named(c.version)} · ${c.by} · ${relativeTime(c.at)}` }),
           el('div', { class: 'lib-make-comment-actions' }, [c.pin && view.showPin ? textButton({ label: 'Show', kind: 'quiet', onClick: () => view.showPin(c) }) : null, resolve, remove].filter(Boolean)),
         ]);
         return item;
@@ -420,7 +423,7 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
     let left = other && other !== shownN ? other : Number(options.find(o => Number(o.value) < shownN)?.value || options[0].value);
     let mode = 'side';
     const leftHost = el('div', { class: 'lib-make-compare-board' }), rightHost = el('div', { class: 'lib-make-compare-board' });
-    const leftCaption = el('figcaption'), rightCaption = el('figcaption', { text: `v${shownN} · Showing` });
+    const leftCaption = el('figcaption'), rightCaption = el('figcaption', { text: `${named(shownN)} · Showing` });
     const leftPane = el('figure', { class: 'lib-make-compare-pane is-left' }, [leftCaption, leftHost]);
     const rightPane = el('figure', { class: 'lib-make-compare-pane is-right' }, [rightCaption, rightHost]);
     const panes = el('div', { class: 'lib-make-compare-panes', 'data-mode': mode }, [leftPane, rightPane]);
@@ -431,11 +434,11 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
     const modes = segmented({ label: 'Compare as', value: mode, options: [{ value: 'side', text: 'Side by side' }, { value: 'slider', text: 'Slider' }],
       onChange: value => { mode = value; panes.dataset.mode = value; range.hidden = value !== 'slider'; } });
     const closeButton = textButton({ label: 'Close compare', kind: 'quiet', iconName: 'close', onClick: () => closeCompare() });
-    compareHost.replaceChildren(el('div', { class: 'lib-make-compare-bar' }, [el('strong', { text: 'Compare' }), pick, el('span', { text: 'with' }), el('span', { class: 'lib-make-tag', text: `v${shownN}` }), modes, range, el('span', { class: 'lib-make-spacer' }), closeButton]), panes);
+    compareHost.replaceChildren(el('div', { class: 'lib-make-compare-bar' }, [el('strong', { text: 'Compare' }), pick, el('span', { text: 'with' }), el('span', { class: 'lib-make-tag', text: named(shownN) }), modes, range, el('span', { class: 'lib-make-spacer' }), closeButton]), panes);
     panes.style.setProperty('--lib-make-split', '50%');
     function draw() {
       compareDispose.forEach(fn => fn());
-      leftCaption.textContent = `v${left}${meta.versions.find(v => v.n === left)?.by ? ` · by ${meta.versions.find(v => v.n === left).by}` : ''}`;
+      leftCaption.textContent = `${named(left)}${meta.versions.find(v => v.n === left)?.by ? ` · by ${meta.versions.find(v => v.n === left).by}` : ''}`;
       compareDispose = [mountStill(leftHost, makeId, left), mountStill(rightHost, makeId, shownN)];
     }
     draw();
@@ -505,7 +508,7 @@ export async function openLibraryMake(host, makeId, { version = null, onTitle, o
     askButton.setBusy(false); root.classList.remove('is-asking');
     status.textContent = `Version ${n} is ready.`;
     const undo = textButton({ label: 'Undo', kind: 'quiet', onClick: async () => { await restoreVersion(from, undo); after.replaceChildren(); status.textContent = ''; } });
-    after.replaceChildren(undo, textButton({ label: `Compare with v${from}`, kind: 'quiet', onClick: () => openCompare(from) }));
+    after.replaceChildren(undo, textButton({ label: `Compare with ${named(from)}`, kind: 'quiet', onClick: () => openCompare(from) }));
   }
 
   // A new version from the chat (Ask Kairos, Try fixing, the model on its own): the make follows the latest it was on.

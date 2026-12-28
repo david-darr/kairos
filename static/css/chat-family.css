@@ -35,6 +35,13 @@
 #rd-history .rd-history-row:has(> .chat-family-fold):has(.rd-history-dot:is(.is-working, .is-needs)) > .chat-family-fold { color: var(--rd-working); }
 @media (max-width: 768px) {
   .chat-family-fold { width: 44px; height: 44px; min-width: 44px; margin-inline-end: 0; }
+  /* In a phone's lists the fold stands at the row's end, so a chat with children starts where every other row does and is no
+     taller: under the age on the Chats page (its hidden menu button moves aside), after the time in the drawer. */
+  .kairos-redesign .ms-history-row > .chat-family-fold { position: absolute; z-index: 1; inset-inline-end: 0; bottom: 0; justify-content: flex-end; padding-inline-end: 2px; }
+  .kairos-redesign .ms-history-row.ms-actions-open > .chat-family-fold { display: none; }
+  .kairos-redesign .ms-history-row:has(> .chat-family-fold) .ms-row-more { right: 44px; }
+  .kairos-redesign .ms-history-row:has(> .chat-family-fold) .ms-history-main small { margin-inline-end: 28px; }
+  .kairos-redesign #sessions-list .session-item > .chat-family-fold { order: 1; margin-inline-start: -12px; justify-content: flex-end; }
   /* The phone's Chats list draws a row separator in ::before (and one rule hides it) and clips overflow; a child's elbow replaces it. */
   .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-history-row.is-nested-chat { overflow: visible; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-history-row.is-nested-chat::before { display: block; top: -3px; inset-inline-start: -11px; right: auto; width: 10px; height: calc(50% + 3px); background: none; }
@@ -52,7 +59,7 @@
 
 /* -- the header button ------------------------------------------------------------------------------------- */
 .chat-family-toggle { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0;
-  border: 0; border-radius: 8px; background: transparent; color: var(--rd-ink-dim, var(--text-dim)); cursor: pointer; }
+  border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink-dim, var(--text-dim)); cursor: pointer; }
 .chat-family-toggle[hidden] { display: none; }
 .chat-family-toggle:hover, .chat-family-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--rd-ink, var(--text)) 10%, transparent); color: var(--rd-ink, var(--text)); }
 .chat-family-toggle:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
@@ -85,7 +92,7 @@
 .csr-path { color: var(--text-faint); }
 .csr-connector { gap: 11px; }
 .csr-ok { flex: none; font-size: 13px; color: var(--success); }
-.csr-pill { flex: none; min-height: 28px; padding: 3px 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent);
+.csr-pill { flex: none; min-height: 28px; padding: 3px 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent);
   color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .csr-pill:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 12%, transparent); }
 /* Context (R2, chatRailContext.js): how full, one bar by part with the room kept for compaction at its end, a row per part,
@@ -135,7 +142,7 @@
 .csr-more { display: block; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; text-align: left; }
 .csr-more:hover { color: var(--text); }
 .csr-list { display: flex; flex-direction: column; }
-.csr-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding-left: calc(var(--csr-depth, 0) * 14px); }
+.csr-row { display: flex; align-items: baseline; gap: 12px; min-width: 0; min-height: 32px; padding-left: calc(var(--csr-depth, 0) * 14px); }
 .csr-open { display: flex; flex: 1 1 auto; min-width: 0; min-height: 32px; align-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); text-align: left; font: inherit; cursor: pointer; }
 button.csr-open:hover { color: var(--text); }
 .csr-open.is-here { cursor: default; color: var(--text); }
@@ -150,6 +157,8 @@ button.csr-open:hover { color: var(--text); }
 .csr-dot.is-failed { background: var(--danger); }
 .csr-row[data-status="waiting"] .csr-state { color: var(--warn); }
 .csr-row[data-status="failed"] .csr-state { color: var(--danger); }
+/* The name, its state and Stop share the first line, also over a second one. */
+.csr-row > .csr-open { align-items: baseline; padding-top: 6px; }
 /* What a chat is doing right now: a second, quieter line under its name, only when there is one. */
 .csr-line { grid-column: 1 / -1; padding-bottom: 5px; font-size: 12.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .csr-stop { flex: none; min-height: 24px; padding: 2px 9px; border: 1px solid var(--rd-line, var(--border)); border-radius: 6px;
@@ -163,6 +172,7 @@ button.csr-open:hover { color: var(--text); }
 /* -- on a phone the Session view is a sheet from the bottom: 44 px targets ------------------------------------ */
 @media (max-width: 768px) {
   .csr-open, .csr-row { min-height: 44px; }
+  .csr-row > .csr-open { padding-top: 12px; }
   .csr-stop { min-height: 44px; min-width: 64px; }
   .csr-body :is(.csr-pill, .csr-task, .csr-more, .csr-link) { min-height: 44px; }
   .csr-task-stop { width: 44px; height: 44px; }
@@ -177,7 +187,7 @@ button.csr-open:hover { color: var(--text); }
 .chat-trash-status { margin: 12px 6px; }
 .chat-trash-retry { align-self: flex-start; }
 .chat-trash-list { display: flex; flex-direction: column; gap: 8px; }
-.chat-trash-row { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: 14px; background: var(--rd-glass-tint, transparent); }
+.chat-trash-row { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--k-r); background: var(--rd-glass-tint, transparent); }
 .chat-trash-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .chat-trash-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chat-trash-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px var(--rd-font-ui, inherit); color: var(--rd-ink, var(--text)); }
@@ -203,5 +213,5 @@ button.csr-open:hover { color: var(--text); }
   .chat-trash-row { padding: 14px; background: var(--rd-surface-solid, var(--bg-panel-solid)); }   /* opaque, as the phone chat list: never the photo behind the text */
   .btn.quiet:is(.chat-trash-toggle, .chat-trash-retry) { min-height: 44px; }
   .ms-history-trash { padding: 0 0 12px; }
-  .chat-trash :is(.chat-trash-status, .rd-empty-state) { margin: 0; padding: 18px; border: 1px solid var(--rd-line, var(--border)); border-radius: 20px; background: var(--rd-surface-solid, var(--bg-panel-solid)); }
+  .chat-trash :is(.chat-trash-status, .rd-empty-state) { margin: 0; padding: 18px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--k-r); background: var(--rd-surface-solid, var(--bg-panel-solid)); }
 }

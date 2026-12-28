@@ -108,7 +108,7 @@ export async function renderSkillManager(container, focusSlug = null, dialog = n
   if (focusSlug) {
     const focused = Array.from(list.children).find((node) => node.dataset.skill === focusSlug);
     focused?.scrollIntoView({ block: "nearest" });
-    focused?.querySelector('button[aria-label="Edit skill"]')?.focus();
+    focused?.querySelector('button[aria-label="Edit skill"]')?.focus({ focusVisible: true });   // framed after a mouse press too
   }
 }
 

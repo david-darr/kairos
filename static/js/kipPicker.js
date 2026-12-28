@@ -66,7 +66,7 @@ export function openKipMenu(opener, { needs } = {}) {
   const place = () => {
     const box = opener.getBoundingClientRect(), width = pop.offsetWidth, height = pop.offsetHeight;
     pop.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, box.right - width))}px`;
-    pop.style.top = `${box.bottom + 8 + height > innerHeight - 8 && box.top - 8 - height > 8 ? box.top - 8 - height : box.bottom + 8}px`;
+    pop.style.top = `${box.bottom + 8 + height > innerHeight - 8 && box.top - 8 - height > 8 ? box.top - 8 - height : Math.max(8, Math.min(innerHeight - height - 8, box.bottom + 8))}px`;
   };
   place();
   opener.setAttribute('aria-expanded', 'true');

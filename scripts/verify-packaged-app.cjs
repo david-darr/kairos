@@ -29,6 +29,8 @@
 //   5. restore          the packaged runtime backs that profile up
 //                       (core/backup.py); a fresh profile restores it at
 //                       start and holds the same chats
+// Before these, without starting the app: main.js's modules are in the asar,
+// and the terminal command `kairos` starts (packaged-cli-check.cjs).
 // The first stage alone (the original check) runs with --first-start-only.
 //
 // --port=N runs the package as a named test instance (default name "verify",
@@ -40,6 +42,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const os = require('node:os');
+const { checkTerminalCommand } = require('./packaged-cli-check.cjs');
 
 const root = path.resolve(__dirname, '..');
 const appExe = path.join(root, 'dist', 'win-unpacked', 'Kairos.exe');
@@ -230,6 +233,9 @@ function checkProfile(profile, stage) {
   );
   if (missing.length) fail('main.js requires modules that are NOT in the package: ' + missing.join(', '));
   console.log('packaged modules OK (main.js requires: ' + (required.join(', ') || 'none') + ')');
+
+  // The terminal command, as the installer places it (it did not start in 2.3).
+  console.log('terminal command OK (' + checkTerminalCommand(backendDir) + ')');
 
   baseline = bundledBackends(realRuntime);
 

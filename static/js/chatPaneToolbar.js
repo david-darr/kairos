@@ -92,7 +92,7 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   // chat changes and when one of them changes, not every second. On a chat change the counts come with the Session Rail's
   // family read (`kairos:chat-outputs`, chatSessionRail.js), so a switch costs no requests here (g2's switch budget); only
   // when that answer does not come (an older server, no rail) are the two lists read after a short wait.
-  let fallback = 0;
+  let fallback = 0, changedAt = -1;   // changedAt: when a design or make last changed here
   async function refresh(force = false) {
     const sid = getSessionId();
     if (sid !== session && !force) {
@@ -119,11 +119,13 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   const changedDesign = event => {
     const sid = event.detail?.sessionId;
     if ((event.type === 'kairos:design-changed' || event.type === 'kairos:make-changed') && sid && sid !== getSessionId()) return;
+    changedAt = performance.now();
     refresh(true);
   };
   const outputs = event => {
-    const { sessionId: sid, designs: d, makes: m } = event.detail || {};
+    const { sessionId: sid, designs: d, makes: m, asked } = event.detail || {};
     if (disposed || !sid || sid !== getSessionId()) return;
+    if (asked < changedAt) return;   // asked before the last change: its counts are the old ones, and that change reads its own
     session = sid; ++revision; clearTimeout(fallback);
     designs = Number.isFinite(d) ? d : 0;
     makes = Number.isFinite(m) ? m : 0;

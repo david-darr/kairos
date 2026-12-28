@@ -18,6 +18,7 @@ from core.logs import scrub_credentials
 
 logger = logging.getLogger(__name__)
 _RESPOND_LOCK = threading.RLock()
+_ANSWERING: set = set()      # (user, row) being answered on the loop
 NOTIFICATION_KINDS = {"approval", "question", "done", "routine-failed", "routine-deferred", "turn-failed",
                       "incident", "sign-in", "delegation-settled", "mention", "spend", "brief", "missed-call",
                       "message"}
@@ -46,7 +47,9 @@ def owner_of(record):
 
 
 def owns(record, user):
-    return (owner_of(record) or legacy_owner()) == user
+    from core import accounts
+    owner = owner_of(record) or legacy_owner()
+    return owner == user or accounts.same_person(owner, user)
 
 
 def require_bot(ident, user):
@@ -62,10 +65,26 @@ def require_bot(ident, user):
 def require_thread(ident, user):
     from core.session_manager import session_manager
     session = session_manager.get_session(ident)
-    if not session or not session.get("agent_id") or not owns(session, user):
+    if not session or not _bot_in(session) or not owns(session, user):
         raise HTTPException(404, "Conversation not found")
-    require_bot(session["agent_id"], user)
+    require_bot(_bot_in(session), user)
     return session
+
+
+def _bot_in(session):
+    """The bot of a conversation: its own, or the ordinary chat it answers in (core/chat_bot.py)."""
+    from core import chat_bot
+    return session.get("agent_id") or chat_bot.attached(session)
+
+
+def _attached(user):
+    """This person's ordinary chats that a bot answers in and that ask something right now. What waits there shows on the
+    chat's own row and once here, under the bot."""
+    from core import permissions
+    chats = {r.surface.removeprefix("chat:") for r in list(permissions._pending.values())
+             if r.surface.startswith("chat:") and not r.background and r.own is None}
+    found = [_session_doc(sid) for sid in chats]
+    return [s for s in found if s and not s.get("agent_id") and _bot_in(s) and owns(s, user)]
 
 
 def _session_doc(sid):
@@ -138,6 +157,10 @@ def target_for(agent_id, user, source=None, sessions=None):
             return {"tab": "botsRoom", "roomId": found[0]}
     sessions = sessions.get(agent_id, []) if sessions is not None else _sessions(user, agent_id)
     chosen = next((s for s in sessions if s["id"] == direct), None)
+    if direct and not chosen:
+        found = _session_doc(direct)   # an ordinary chat this bot answers in opens in Chats, not the bot's own conversation
+        if found and not found.get("agent_id") and _bot_in(found) == agent_id and owns(found, user):
+            return {"tab": "chat", "sessionId": direct}
     if not chosen:
         chosen = next((s for s in sessions if (s.get("thread") or {}).get("main")), None)
     if not chosen and sessions:
@@ -153,17 +176,41 @@ def target_for(agent_id, user, source=None, sessions=None):
 
 def _row(user, source_id, kind, source, agent, *, actions, open=True, sessions=None):
     subject = clean(source.get("title") or source.get("name") or "Waiting for you", 200)
+    from core import accounts
     body = source.get("body") or source.get("description") or ""
+    whose, page = source.get("for_person") or (None, "")
     if kind == "review":
         body = next((c.get("text") for c in reversed(source.get("comments") or []) if c.get("kind") == "result"), body)
     revision = store.stable_id(source_id, source.get("status"), source.get("answer"), subject, body,
                                source.get("expires_at"), actions, source.get("questions"), source.get("run_count"))
     return {"id": source_id, "source_id": source_id, "kind": kind, "sender": {"id": agent["id"], "name": clean(agent.get("name"), 100)},
-            "subject": subject, "snippet": clean(" ".join(str(body).split()), 240), "body": clean(body, 16000),
+            "subject": subject, "snippet": clean(" ".join(str(body).split()), 240), "body": clean(page if accounts.same_person(whose, user) else body, 16000),
             "at": source.get("created_at") or source.get("updated_at") or 0, "status": "open" if open else "resolved",
             "target": target_for(agent["id"], user, source, sessions), "actions": actions if open else [], "revision": revision,
             "answer": clean(source.get("answer"), 4000) or None, "questions": source.get("questions") or [],
-            "runs": source.get("run_count") if (source.get("run_count") or 0) > 1 else None}
+            "runs": source.get("run_count") if (source.get("run_count") or 0) > 1 and not source.get("topic") else None,   # a routine's
+            "times": int(source.get("run_count") or 1), **({"problem": True} if source.get("problem") else {}),
+            "_outcome": _source_outcome(kind, source, open)}
+
+
+# The Done line's outcome (bots_briefing): what the person did, recorded when they acted, else read from the source.
+ACTION_LABELS = {"allow": "Allowed", "deny": "Denied", "respond": "Answered", "skip": "Skipped", "close": "Dismissed",
+                 "approve": "Approved", "save": "Saved", "dismiss": "Dismissed"}
+
+
+def _source_outcome(kind, source, is_open):
+    if is_open:
+        return None
+    status = source.get("status")
+    if kind == "review":
+        return "Approved" if status == "done" else None
+    return {"answered": "Answered", "dismissed": "Dismissed"}.get(status, "Closed")
+
+
+def _action_label(kind, action):
+    if action == "reply":
+        return "Answered" if kind == "question" else "Sent back" if kind == "review" else "Replied"
+    return ACTION_LABELS.get(action)
 
 
 def inbox(user):
@@ -171,6 +218,7 @@ def inbox(user):
     from services.agent_service import agent_service
     from services.agent_handoff import person_inbox
     from services.task_service import task_service
+    from services import bot_model_holds, bot_room_review
     preferences = store.inbox_preferences(user)
     rows = []
     visible_open = {i["id"] for i in person_inbox()}
@@ -188,21 +236,27 @@ def inbox(user):
         if (item.get("created_at") or 0) < cutoff and not (is_open and item.get("kind") == "question"):
             continue
         actions = ["reply", "close"] if item.get("kind") == "question" else ["reply", "open"]
-        rows.append(_row(user, "item:" + item["id"], item["kind"], item, agent, actions=actions, open=is_open,
-                         sessions=by_agent))
+        waiting = item.get("model_hold") and is_open
+        row = _row(user, "item:" + item["id"], "model-hold" if waiting else item["kind"], item, agent,
+                   actions=[] if waiting else actions, open=is_open, sessions=by_agent)
+        if waiting:   # a job waiting for one of its bot's models: answered with /api/bot-model-holds, not here
+            row["model_hold"] = bot_model_holds.inbox_view(item["model_hold"])
+        rows.append(row)
     for card in task_service.list_tasks():
         agent = agent_service.get(card.get("agent_id"))
         if not agent or (owner_of(agent) and not owns(agent, user)) or card.get("schedule_kind") != "card" or not _source_visible(card, user, agent, docs):
             continue
-        if card.get("status") not in ("review", "done") or (card.get("updated_at") or card.get("created_at") or 0) < cutoff:
+        if card.get("status") not in ("review", "done"):
+            continue
+        if (card.get("updated_at") or card.get("created_at") or 0) < cutoff and not bot_room_review.card_waits(card):
             continue
         from services.agent_handoff import delegated_by_bot
         if delegated_by_bot(card):                # a teammate's result for another bot, not the person's to review
             continue
         rows.append(_row(user, "review:" + card["id"], "review", card, agent,
                          actions=["approve", "reply", "open"], open=card.get("status") == "review", sessions=by_agent))
-    for session in mine:
-        agent = agent_service.get(session["agent_id"])
+    for session in mine + _attached(user):
+        agent = agent_service.get(_bot_in(session))
         if not agent or (owner_of(agent) and not owns(agent, user)):
             continue
         for request in permissions.pending_for("chat:" + session["id"]):
@@ -212,17 +266,30 @@ def inbox(user):
                           else permissions.DEFAULT_TIMEOUT_SECONDS)}
             kind = "question" if request.get("kind") == "question" else "approval"
             row = _row(user, "permission:" + request["id"], kind, source, agent,
-                       actions=["respond", "skip"] if kind == "question" else ["allow", "deny"], sessions=by_agent)
+                       actions=["respond", "skip"] if kind == "question" else _answers(request), sessions=by_agent)
             row["questions"] = json.loads(clean(json.dumps(request.get("questions") or []), 32000))
+            _add_whole(row, request)
             rows.append(row)
-    from services import front_desk_proactive
+    from services import bots_briefing, front_desk_proactive
     rows.extend(front_desk_proactive.project_inbox(user))
-    rows.extend(_background_rows(user))
+    rows.extend(background_rows(user))
     rows.extend(channel_rows(user))
+    briefing = bots_briefing.enabled()
+    if briefing:
+        rows.extend(bots_briefing.memory_rows(user))
+    from services import bot_skill_shares
+    rows.extend(bot_skill_shares.inbox_rows(user))
+    acted = store.outcomes(user) if briefing else {}
     for row in rows:
         pref = preferences.get(row["id"], {})
         row.update(read=pref.get("read", False), done=pref.get("done", False))
         row["bucket"] = "done" if row["done"] or row["status"] != "open" else "news" if row["kind"] == "report" else "needs-you"
+        derived = row.pop("_outcome", None)
+        if briefing:
+            row["picture"] = bots_briefing.picture_for(row) if row["status"] == "open" else None
+            row["outcome_label"] = (acted.get(row["id"]) or derived or "Done") if row["bucket"] == "done" else None
+    if briefing:
+        bots_briefing.apply_later(user, rows)
     rows.sort(key=lambda r: (r["at"], r["id"]), reverse=True)
     # Never let a news backlog hide live requests. The sources still own older
     # unresolved questions; retain them ahead of ordinary historical rows.
@@ -230,7 +297,8 @@ def inbox(user):
     live_ids = {id(r) for r in live}
     ordinary = [r for r in rows if id(r) not in live_ids]  # by identity: comparing whole rows was O(rows x live)
     rows = (live + ordinary)[:2000]
-    counts = {key: sum(r["bucket"] == key for r in rows) for key in ("needs-you", "news", "done")}
+    counts = {key: sum(r["bucket"] == key for r in rows) for key in ("needs-you", "news", "done")
+              + (("later",) if briefing else ())}
     # Reports are news, never needs-you; the unread ones are counted on their own.
     unread = sum(r["kind"] == "report" and r["status"] == "open" and not r["read"] and not r["done"] for r in rows)
     return {"rows": rows, "counts": counts, "count": counts["needs-you"], "unread_reports": unread}
@@ -255,7 +323,19 @@ def channel_rows(user):
     return [{**row, "target": None, "links": found["links"]}]
 
 
-def _background_rows(user):
+def _answers(asked):
+    """The buttons of a request or a kept step: no Allow where a yes cannot be given (core/permissions.py `only_no`)."""
+    choices = asked.get("choices")
+    return ["deny"] if asked.get("only_no") or choices and all(c.get("behavior") == "deny" for c in choices) else ["allow", "deny"]
+
+
+def _add_whole(row, source):
+    if source.get("whole"):
+        row["whole"] = source["whole"]      # behind Show all, whatever the row's own text had room for
+
+
+def background_rows(user):
+    """Steps of work nobody watches that wait for this person's answer: here, and as Kip's notices (services/kip_notices.py)."""
     from core import permissions
     rows = []
     for request in permissions.background_requests(user):
@@ -270,12 +350,63 @@ def _background_rows(user):
                   "created_at": request.get("created_at"), "expires_at": request.get("expires_at"),
                   "questions": request.get("questions")}
         row = _row(user, "permission:" + request["id"], "question" if question else "approval", source, KAIROS_SENDER,
-                   actions=["respond", "skip"] if question else ["allow", "deny"], sessions={})
+                   actions=["respond", "skip"] if question else _answers(request), sessions={})
         surface = request.get("surface") or ""
         row["target"] = {"tab": "chat", "sessionId": surface.removeprefix("chat:")} if surface.startswith("chat:") else None
         row["questions"] = json.loads(clean(json.dumps(request.get("questions") or []), 32000))
         row["background"] = True
+        _add_whole(row, request)
         rows.append(row)
+    from services import task_park
+    if task_park.enabled():
+        # A scheduled task's step parked after its hour (services/task_park.py): an OK resumes the run.
+        for parked in task_park.waiting_for(user):
+            body = (f"{parked.get('description') or ''}\n\nFrom {parked.get('origin') or 'a scheduled task'}. Nobody "
+                    "answered within the hour, so the run is parked with its work so far."
+                    + ("" if parked.get("only_no") else f" Approve to carry on from there; it waits up to {task_park.PARK_DAYS} days.")).strip()
+            source = {"title": parked.get("title"), "body": body, "created_at": parked.get("created_at"),
+                      "expires_at": parked.get("created_at", 0) + task_park.PARK_DAYS * 86400}
+            row = _row(user, "parked:" + parked["id"], "approval", source, KAIROS_SENDER, actions=_answers(parked),
+                       sessions={})
+            row["target"], row["background"], row["parked"] = None, True, True
+            row["pills"] = ["Parked"]
+            _add_whole(row, parked)
+            if parked.get("typed"):
+                row["typed"] = str(parked["typed"])
+            rows.append(row)
+    from services import parked_steps
+    from services.agent_service import agent_service
+    # A bot's step parked at Full while the rest of its work went on (services/parked_steps.py, full_autonomy).
+    for step in parked_steps.waiting_for(user):
+        what = parked_steps.in_words(step)
+        body = (f"{step.get('description') or ''}\n\n{what + chr(10) * 2 if what else ''}The rest of the work went on without it."
+                + ("" if step.get("only_no") else " Approve to have it done now.")).strip()
+        source = {"title": step.get("title"), "body": body, "created_at": step.get("created_at"),
+                  "session_id": step.get("thread_id")}
+        row = _row(user, "step:" + step["id"], "approval", source, agent_service.get(step["bot_id"]),
+                   actions=_answers(step), sessions=None)
+        row["background"], row["parked"], row["pills"] = True, True, ["Parked"]
+        long = parked_steps.whole(step)
+        if long:
+            row["whole"] = long         # behind Show all, whatever the row's own text had room for
+        rows.append(row)
+    from services import chat_card_inbox
+    if chat_card_inbox.enabled():
+        # A chat's card nobody answered in time (services/chat_card_inbox.py): an OK carries the chat on.
+        for kept in chat_card_inbox.waiting_for(user):
+            body = (f"{kept.get('description') or ''}\n\nFrom the chat \"{kept.get('chat_title') or 'a chat'}\". Its "
+                    "card was not answered in time, so the step did not run." + ("" if kept.get("only_no") else " Approve to have the chat do it now.")).strip()
+            source = {"title": kept.get("title"), "body": body, "created_at": kept.get("created_at"),
+                      "expires_at": kept.get("created_at", 0) + chat_card_inbox.KEEP_DAYS * 86400}
+            row = _row(user, "expired:" + kept["id"], "approval", source, KAIROS_SENDER, actions=_answers(kept),
+                       sessions={})
+            row["target"] = {"tab": "chat", "sessionId": kept["session_id"]}
+            row["background"], row["expired_card"] = True, True
+            row["pills"] = ["Expired"]
+            _add_whole(row, kept)
+            if kept.get("typed"):
+                row["typed"] = str(kept["typed"])
+            rows.append(row)
     return rows
 
 
@@ -311,57 +442,145 @@ def file_done(user, ident, expected_revision=None, expected_runs=None):
         store.set_inbox(user, ident, read=True, done=True)
 
 
+GONE = "That request is no longer available. Reload and try again."
+
+
 def respond(user, ident, *, action, text="", expected_revision, answers=None, request=None):
-    from core import permissions
+    """The person's answer to an Inbox row. What it starts needs a running loop: the route uses `respond_here`."""
+    with _RESPOND_LOCK:
+        row = _open_row(user, ident, action, expected_revision)
+        if row["kind"] == "skill":
+            return _respond_skill(user, row, action, expected_revision, request)
+        return _settle(user, row, action, text, answers)
+
+
+async def respond_here(user, ident, *, action, text="", expected_revision, answers=None, request=None):
+    """The same on the app's loop, where a yes can start the bot, the chat, the task or the team it is for. Building the
+    Inbox (and a skill's own checks) is the slow part and stays off the loop."""
+    from starlette.concurrency import run_in_threadpool
+    key = (user, ident)
+    if key in _ANSWERING:       # pressed twice, or on two devices at once
+        raise HTTPException(409, GONE)
+    _ANSWERING.add(key)
+    try:
+        row = await run_in_threadpool(_open_row, user, ident, action, expected_revision)
+        if row["kind"] == "skill":
+            return await run_in_threadpool(_respond_skill, user, row, action, expected_revision, request)
+        return _settle(user, row, action, text, answers)
+    finally:
+        _ANSWERING.discard(key)
+
+
+def _open_row(user, ident, action, expected_revision):
+    row = inbox_row(user, ident)
+    # A bot's skill waiting to be shared checks its own: its answers can also be undone.
+    if row["kind"] != "skill" and (row["revision"] != expected_revision or row["status"] != "open"
+                                   or action not in row["actions"] or action == "open"):
+        raise HTTPException(409, GONE)
+    return row
+
+
+def _settle(user, row, action, text, answers):
+    """Give the answer to what asked. Each source refuses one that was answered meanwhile."""
+    from core import accounts, permissions
     from services.agent_service import agent_service
     from services import chat_live
-    with _RESPOND_LOCK:
-        row = inbox_row(user, ident)
-        if row["revision"] != expected_revision or row["status"] != "open" or action not in row["actions"] or action == "open":
-            raise HTTPException(409, "That request is no longer available. Reload and try again.")
-        lane, source_id = ident.split(":", 1)
-        try:
-            if lane == "permission":
-                pending = permissions.pending_request(source_id)
-                if not pending or not (pending.background or pending.surface.startswith("chat:")):
-                    raise ValueError("That request is no longer available.")
-                if pending.background:
-                    if pending.owner != user:   # someone else's run: not found, never answered
-                        raise HTTPException(404, "Inbox item not found")
-                else:
-                    require_thread(pending.surface.removeprefix("chat:"), user)
-                if pending.tool == "creative_tools" and pending.arguments.get("account_owner") != user:
+    ident = row["id"]
+    lane, source_id = ident.split(":", 1)
+    try:
+        if lane == "permission":
+            pending = permissions.pending_request(source_id)
+            if not pending or not (pending.background or pending.surface.startswith("chat:")):
+                raise ValueError("That request is no longer available.")
+            if pending.background:
+                if not accounts.same_person(pending.owner, user):   # someone else's run: not found, never answered
                     raise HTTPException(404, "Inbox item not found")
-                if row["kind"] == "question":
-                    error = permissions.respond(source_id, answers=answers, skip=action == "skip", user=user)
-                    if error:
-                        raise ValueError(error)
-                elif not permissions.answer(source_id, "once" if action == "allow" else "reject", user):
-                    raise ValueError("That request is no longer available.")
-                chat_live.permission_answered(source_id)
-                result = "answered"
-            elif lane == "review":
-                if action == "reply" and not text.strip():
-                    raise ValueError("Write a reply first.")
-                result = agent_service.review(source_id, "approve" if action == "approve" else text)
             else:
-                # Snapshot the one authoritative item. A synchronous delivery
-                # failure must reopen it; async team delivery already does so.
-                item = agent_service.get_item(source_id)
-                before = copy.deepcopy(item)
-                try:
-                    result = agent_service.answer_item(source_id, "dismiss" if action == "close" else "reply", text)
-                except Exception:
-                    item.clear()
-                    item.update(before)
-                    agent_service._save_inbox()
-                    raise
-        except (ValueError, KeyError) as error:
-            raise HTTPException(409, clean(error, 300)) from error
-        store.set_inbox(user, ident, read=True)
-        # Do not set Done: an async failed answer reopening its source must
-        # automatically return to Needs you on the next projection.
-        return {"ok": True, "result": clean(result, 300)}
+                require_thread(pending.surface.removeprefix("chat:"), user)
+            if pending.tool == "creative_tools" and pending.arguments.get("account_owner") != user:
+                raise HTTPException(404, "Inbox item not found")
+            if row["kind"] == "question":
+                error = permissions.respond(source_id, answers=answers, skip=action == "skip", user=user)
+                if error:
+                    raise ValueError(error)
+            elif not permissions.answer(source_id, "once" if action == "allow" else "reject", user):
+                raise ValueError("That request is no longer available.")
+            chat_live.permission_answered(source_id)
+            result = "answered"
+        elif lane == "memory":
+            from services import bots_briefing
+            result = bots_briefing.respond_memory(user, row, action)
+        elif lane == "parked":
+            from services import task_park
+            try:
+                task_park.answer(source_id, action == "allow", user)
+            except KeyError:   # someone else's run: not found, never answered
+                raise HTTPException(404, "Inbox item not found") from None
+            result = "answered"
+        elif lane == "step":
+            from services import parked_steps
+            try:
+                parked_steps.answer(source_id, action == "allow", user)
+            except KeyError:   # someone else's bot: not found, never answered
+                raise HTTPException(404, "Inbox item not found") from None
+            result = "answered"
+        elif lane == "expired":
+            from services import chat_card_inbox
+            try:
+                chat_card_inbox.answer(source_id, action == "allow", user)
+            except KeyError:   # someone else's chat: not found, never answered
+                raise HTTPException(404, "Inbox item not found") from None
+            result = "answered"
+        elif lane == "review":
+            if action == "reply" and not text.strip():
+                raise ValueError("Write a reply first.")
+            result = agent_service.review(source_id, "approve" if action == "approve" else text)
+        else:
+            # Snapshot the one authoritative item. A synchronous delivery
+            # failure must reopen it; async team delivery already does so.
+            item = agent_service.get_item(source_id)
+            if item and int(item.get("run_count") or 1) != int(row.get("times") or 1):
+                raise ValueError("That report changed while you were reading it. Reload to see the newer one.")
+            before = copy.deepcopy(item)
+            try:
+                result = agent_service.answer_item(source_id, "dismiss" if action == "close" else "reply", text)
+            except Exception:
+                item.clear()
+                item.update(before)
+                agent_service._save_inbox()
+                raise
+    except (ValueError, KeyError) as error:
+        raise HTTPException(409, clean(error, 300)) from error
+    store.set_inbox(user, ident, read=True)
+    label = _action_label(row["kind"], action)
+    from services import bots_briefing
+    if label and bots_briefing.enabled():
+        store.set_outcome(user, ident, label)
+    # Do not set Done: an async failed answer reopening its source must
+    # automatically return to Needs you on the next projection.
+    return {"ok": True, "result": clean(result, 300)}
+
+
+def _respond_skill(user, row, action, expected_revision, request):
+    from core.middleware import phone_device
+    from services import bot_skill_shares
+    from services.bot_skills import SkillError
+    if row["revision"] != expected_revision or action not in row["actions"]:
+        raise HTTPException(409, "That request is no longer available. Reload and try again.")
+    device = phone_device(request) if request is not None else None
+    try:
+        result = bot_skill_shares.answer(row["id"].split(":", 1)[1], action,
+                                         on="phone" if (device or {}).get("kind") == "phone" else "computer")
+    except SkillError as error:
+        raise HTTPException(error.status, clean(error, 300)) from error
+    store.set_inbox(user, row["id"], read=True, done=False)
+    fresh = next((r for r in inbox(user)["rows"] if r["id"] == row["id"]), None)
+    return {"ok": True, "result": result.get("state"), "row": fresh, **({"card": result} if action == "read" else {})}
+
+
+def _report_kind(report):
+    """A report in the feed: "done", or "incident" when it says something could not be done (add_item's `problem`)."""
+    return "incident" if report.get("problem") else "done"
 
 
 def rebuild(user):
@@ -369,9 +588,10 @@ def rebuild(user):
     them (it was a connection a row, on every notifications read)."""
     items = []
     for row in inbox(user)["rows"]:
-        if row["status"] != "open" or row.get("background"):   # Kairos's own asks are not a bot's notification
+        if row["status"] != "open" or row.get("background") or row["kind"] in ("memory", "skill"):   # Kairos's own
+            # asks, a team's proposed fact and a skill to share are not a bot's notification
             continue
-        kind = "approval" if row["kind"] == "review" else "done" if row["kind"] == "report" else row["kind"]
+        kind = "approval" if row["kind"] == "review" else _report_kind(row) if row["kind"] == "report" else row["kind"]
         source = row["source_id"]
         items.append((source, {"kind": kind, "agent_id": row["sender"]["id"], "title": row["subject"],
                                "body": row["snippet"], "target": row["target"], "at": row["at"],
@@ -403,10 +623,10 @@ def notifications(user):
 def _thread_visible(sid, user):
     """require_thread's answer, from the conversation's document alone."""
     session = _session_doc(sid)
-    if not session or not session.get("agent_id") or not owns(session, user):
+    if not session or not _bot_in(session) or not owns(session, user):
         return False
     try:
-        require_bot(session["agent_id"], user)
+        require_bot(_bot_in(session), user)
     except HTTPException:
         return False
     return True
@@ -436,7 +656,7 @@ def ingest_event(event):
         return []
     sid = event.get("session_id")
     source = session_manager.get_session(sid) if sid else None
-    if sid and (not source or source.get("agent_id") != agent_id):
+    if sid and (not source or _bot_in(source) != agent_id):
         return []
     item = agent_service.get_item(event.get("item_id")) if event.get("item_id") else None
     task = task_service.get_task(event.get("task_id")) if event.get("task_id") else None
@@ -467,7 +687,7 @@ def ingest_event(event):
         from services.agent_handoff import person_inbox
         if item["id"] not in {i["id"] for i in person_inbox()}:
             return []
-        notification_kind = "question" if item.get("kind") == "question" else "done"
+        notification_kind = "question" if item.get("kind") == "question" else _report_kind(item)
         inbox_id = "item:" + item["id"]
     elif kind == "agent.review" and task and task.get("status") == "review":
         notification_kind, inbox_id = "approval", "review:" + task["id"]
@@ -518,10 +738,13 @@ def thread_events(user, sid, limit=400):
     entries = [_scrubbed(e) for e in projected["entries"]]
     # Existing persisted run timelines are actual Kairos adapter observations,
     # clearly labelled. They are never claimed to be native provider traces.
+    from services.bot_activity_report import model_line
+    from services.bot_model_choice import shown
     runs = sessions.find_runs(session_id=sid, limit=100)
     count = projected["total"]
     for run in runs:
         timeline = sessions.run_events(run["id"])
+        run["model_line"] = shown(run.get("agent_id"), model_line(timeline))
         count += len(timeline)
         entries.extend({"id": f"run:{run['id']}:{n}", "kind": "runtime", "at": e["at"],
                         "source": "kairos-run-timeline", "data": {k: clean(v, 1000) if isinstance(v, str) else v
@@ -529,7 +752,7 @@ def thread_events(user, sid, limit=400):
                        for n, e in enumerate(timeline))
     entries.sort(key=lambda e: (e["at"], e["id"]), reverse=True)
     return {"entries": entries[:limit], "total": count, "runs": [{k: r.get(k) for k in
-            ("id", "started_at", "ended_at", "outcome", "model", "input_tokens", "output_tokens")} for r in runs]}
+            ("id", "started_at", "ended_at", "outcome", "model", "model_line", "input_tokens", "output_tokens")} for r in runs]}
 
 
 def activity(user, agent_id, limit=300):
@@ -541,6 +764,8 @@ def activity(user, agent_id, limit=300):
     # Include persisted source observations without a conversation (reports).
     seen = {r["id"] for r in rows}
     rows.extend(_scrubbed(e) for e in store.observations(user, bot=agent_id)["entries"] if e["id"] not in seen)
+    from services import bot_skill_shares
+    rows.extend(bot_skill_shares.activity(agent_id))
     rows.sort(key=lambda e: (e["at"], e["id"]), reverse=True)
     return {"entries": rows[:limit], "total": len(rows)}
 

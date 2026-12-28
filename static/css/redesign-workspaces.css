@@ -17,7 +17,7 @@
 .kairos-redesign [data-view="calendar"] .cal-range-switch { display: inline-grid; gap: 0; order: 2; margin-left: auto; }
 .kairos-redesign [data-view="calendar"] .cal-range-switch button { padding: 0 16px; font-size: 14px; }
 .kairos-redesign [data-view="calendar"] .cal-month-label { text-shadow: none; }
-.kairos-redesign [data-view="calendar"] .cal-week-event { border-radius: 12px; }
+.kairos-redesign [data-view="calendar"] .cal-week-event { border-radius: var(--k-r); }
 .kairos-redesign [data-view="calendar"] .cal-event-time { display: block; font-size: 11px; opacity: .8; }
 .kairos-redesign [data-view="calendar"] .cal-day-panel .rd-empty-state { padding: 22px 8px; border: 0; background: transparent; }
 .kairos-redesign [data-view="calendar"] .cal-account-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--rd-line); }
@@ -28,7 +28,7 @@
 .kairos-redesign [data-view="calendar"].cal-event-dialog > .row-actions { display: flex; opacity: 1; visibility: visible; pointer-events: auto; position: sticky; bottom: 0; padding-top: 12px; background: var(--rd-surface-solid); }
 .kairos-redesign [data-view="calendar"].cal-event-dialog input:not([type="checkbox"]),
 .kairos-redesign [data-view="calendar"].cal-event-dialog select,
-.kairos-redesign [data-view="calendar"].cal-event-dialog textarea { background: var(--rd-ground); border-radius: 16px; }
+.kairos-redesign [data-view="calendar"].cal-event-dialog textarea { background: var(--rd-ground); border-radius: var(--k-r); }
 
 /* Library: three principal sections, with the existing Google browser kept. */
 .kairos-redesign [data-view="library"] .library-section-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; }
@@ -39,7 +39,7 @@
 .kairos-redesign [data-view="library"] .design-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 18px; }
 .kairos-redesign [data-view="library"] .design-card { display: flex; flex-direction: column; padding: 10px; min-width: 0; gap: 10px; text-align: left; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-card); background: var(--rd-surface-solid); color: var(--rd-ink); box-shadow: var(--rd-shadow); transition: border-color var(--rd-dur-fade) var(--rd-ease); }
 .kairos-redesign [data-view="library"] .design-card:hover { border-color: var(--rd-line-strong); }
-.kairos-redesign [data-view="library"] .design-card-preview { display: grid; place-items: center; height: 180px; width: 100%; overflow: hidden; border-radius: 18px; background: var(--rd-surface-2); }
+.kairos-redesign [data-view="library"] .design-card-preview { display: grid; place-items: center; height: 180px; width: 100%; overflow: hidden; border-radius: var(--k-r); background: var(--rd-surface-2); }
 .kairos-redesign [data-view="library"] .design-card-preview img { width: 100%; height: 100%; object-fit: contain; }
 .kairos-redesign [data-view="library"] .design-card-copy { display: grid; gap: 5px; padding: 0 4px 6px; min-width: 0; }
 .kairos-redesign [data-view="library"] .design-card-copy strong { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
@@ -66,7 +66,7 @@
 /* Email keeps real triage fields; there are no fabricated reply/file totals. */
 .kairos-redesign [data-view="email"] .email-item-avatar { width: 42px; height: 42px; flex-basis: 42px; }
 .kairos-redesign [data-view="email"] .email-triage-card .workspace-stats { margin-top: 16px; }
-.kairos-redesign [data-view="email"] .email-triage-card .workspace-stat { padding: 12px; border: 0; border-radius: 16px; background: var(--rd-ground); }
+.kairos-redesign [data-view="email"] .email-triage-card .workspace-stat { padding: 12px; border: 0; border-radius: var(--k-r); background: var(--rd-ground); }
 .kairos-redesign [data-view="email"] .email-item-reason { padding: 0; background: transparent; color: var(--rd-ink-dim) !important; }
 .kairos-redesign [data-view="email"] .email-accounts-trigger { min-height: 46px; border-radius: var(--rd-radius-pill); }
 
@@ -140,7 +140,7 @@
   .kairos-redesign [data-view="calendar"] .cal-left > .view-header > div { grid-column: 1; padding-bottom: 16px; }
   .kairos-redesign [data-view="calendar"] .cal-left > .view-header .cal-calendars-trigger { grid-column: 2; grid-row: 1; width: 46px; height: 46px; padding: 0; font-size: 0; margin-bottom: 16px; }
   .kairos-redesign [data-view="calendar"] .cal-left > .cal-create-bar { grid-column: 3; grid-row: 1; margin-bottom: 16px; }
-  .kairos-redesign [data-view="calendar"] .cal-create-bar .btn { display: inline-flex !important; justify-content: center; width: 46px; height: 46px; padding: 0; font-size: 0; border-radius: 50%; }
+  .kairos-redesign [data-view="calendar"] .cal-create-bar .btn { display: inline-flex !important; justify-content: center; width: 46px; height: 46px; padding: 0; font-size: 0; border-radius: var(--k-r); }
   .kairos-redesign [data-view="calendar"] .view-header .sub { display: none; }
   .kairos-redesign [data-view="calendar"] .cal-nav { display: flex; flex-wrap: wrap; }
   .kairos-redesign [data-view="calendar"] .cal-nav .btn { border-radius: var(--rd-radius-pill); margin-left: 0; }
@@ -222,7 +222,7 @@
   }
   .kairos-redesign [data-view][data-custom-tab="true"]:not([data-tab-style="own"]) :is(.danger, .btn-danger) { color: var(--danger); }
   .kairos-redesign [data-view][data-custom-tab="true"]:not([data-tab-style="own"]) :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
-    background: var(--rd-ground); color: var(--ink); border: 1px solid var(--line); border-radius: 16px;
+    background: var(--rd-ground); color: var(--ink); border: 1px solid var(--line); border-radius: var(--k-r);
     padding: 12px 14px; font: inherit; min-height: 44px; min-width: 0; max-width: 100%; box-sizing: border-box;
   }
   .kairos-redesign [data-view][data-custom-tab="true"]:not([data-tab-style="own"]) :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--rd-primary-bg); }
@@ -298,7 +298,7 @@
   }
   .kairos-redesign :is([data-view="notes"], [data-view="library"], [data-view="email"], [data-view="cookbook"]) .workspace-round svg { width: 20px; height: 20px; }
   .kairos-redesign :is([data-view="notes"]) .workspace-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
-  .kairos-redesign :is([data-view="notes"]) .workspace-stat { padding: 16px 18px; gap: 5px; border-radius: 26px; }
+  .kairos-redesign :is([data-view="notes"]) .workspace-stat { padding: 16px 18px; gap: 5px; border-radius: var(--k-r); }
   .kairos-redesign :is([data-view="notes"]) .workspace-stat::before { content: '✓'; display: grid; place-items: center; width: 26px; height: 26px; margin-bottom: 9px; border-radius: 50%; background: var(--rd-primary-bg); color: var(--rd-primary-fg); font-size: 17px; }
   .kairos-redesign :is([data-view="notes"]) .workspace-stat:nth-child(2)::before { content: '◷'; background: transparent; color: var(--rd-ink); border: 1px solid var(--rd-ink); box-sizing: border-box; }
   .kairos-redesign :is([data-view="notes"]) .workspace-stat > strong { font-size: 22px; font-weight: 600; }
@@ -310,7 +310,7 @@
   .kairos-redesign #view-content[data-view="notes"] .view-constrained > .glass.card { padding: 16px; margin: 0 0 18px; }
   .kairos-redesign #view-content[data-view="notes"] .form-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 8px; }
   .kairos-redesign #view-content[data-view="notes"] .form-grid .field-grow { grid-column: 1 / -1; }
-  .kairos-redesign #view-content[data-view="notes"] .form-grid .field-grow input { height: 46px; background: var(--rd-ground); border-radius: 16px; padding: 0 14px; font-size: 15px; }
+  .kairos-redesign #view-content[data-view="notes"] .form-grid .field-grow input { height: 46px; background: var(--rd-ground); border-radius: var(--k-r); padding: 0 14px; font-size: 15px; }
   .kairos-redesign #view-content[data-view="notes"] .form-grid .notes-due-field { display: none; grid-column: 1 / -1; grid-row: 3; }
   .kairos-redesign #view-content[data-view="notes"] .notes-due-open .notes-due-field { display: flex; }
   .kairos-redesign #view-content[data-view="notes"] .form-grid .btn { width: auto; padding-inline: 14px; font-size: 13px; }
@@ -327,22 +327,22 @@
   .kairos-redesign #view-content[data-view="calendar"] .cal-range-switch button { min-height: 44px; height: 44px; padding: 0 12px; }
   .kairos-redesign [data-view="calendar"] .cal-phone-days { grid-column: 1 / -1; display: none; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding-bottom: 14px; border-bottom: 1px solid var(--rd-line); }
   .kairos-redesign [data-view="calendar"] [data-calendar-range="day"] .cal-phone-days { display: grid; }
-  .kairos-redesign [data-view="calendar"] .cal-phone-days button { height: 68px; border: 0; border-radius: 20px; background: transparent; color: var(--rd-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: 500 17px var(--rd-font-ui); }
+  .kairos-redesign [data-view="calendar"] .cal-phone-days button { height: 68px; border: 0; border-radius: var(--k-r); background: transparent; color: var(--rd-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: 500 17px var(--rd-font-ui); }
   .kairos-redesign [data-view="calendar"] .cal-phone-days small { font-size: 12px; font-weight: 400; color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="calendar"] .cal-phone-days [aria-pressed="true"] { background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); outline: 1px solid var(--rd-line); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-single-day { display: none; }
-  .kairos-redesign #view-content[data-view="calendar"] .cal-grid:not(.cal-week-grid) { padding: 12px 10px; gap: 4px 0; grid-template-rows: auto repeat(6, 46px); border-radius: 24px; background: var(--rd-surface-solid); }
-  .kairos-redesign #view-content[data-view="calendar"] .cal-day { align-items: center; justify-content: center; flex-wrap: wrap; flex-direction: row; align-content: center; gap: 3px; border: 0; border-radius: 14px; }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-grid:not(.cal-week-grid) { padding: 12px 10px; gap: 4px 0; grid-template-rows: auto repeat(6, 46px); border-radius: var(--k-r); background: var(--rd-surface-solid); }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-day { align-items: center; justify-content: center; flex-wrap: wrap; flex-direction: row; align-content: center; gap: 3px; border: 0; border-radius: var(--k-r); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-num { width: 100%; font-size: 14px; text-align: center; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day.selected { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day .cal-event-pill { font-size: 0; width: 5px; height: 5px; padding: 0; border: 0; border-radius: 50%; background: var(--rd-ink); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day .cal-event-pill.cal-src-note { background: var(--accent); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day.other-month { opacity: .35; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-weekday { border: 0; font-size: 11px; letter-spacing: 0; }
-  .kairos-redesign #view-content[data-view="calendar"] .cal-week-grid { border-radius: 24px; min-height: 420px; max-height: 470px; background: var(--rd-surface-solid); }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-week-grid { border-radius: var(--k-r); min-height: 420px; max-height: 470px; background: var(--rd-surface-solid); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel { padding: 0; border: 0; background: transparent; box-shadow: none; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel-title { font-size: 24px; margin: 0 0 10px; }
-  .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel > .card { margin-bottom: 10px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: 22px; background: var(--rd-surface-solid); }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel > .card { margin-bottom: 10px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel .card .title { font-size: 15px; font-weight: 500; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px 8px; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-sheet-grabber { grid-column: 1 / -1; margin-bottom: 0; }
@@ -360,7 +360,7 @@
   .kairos-redesign [data-view="calendar"].cal-event-dialog [aria-label="Event title"] { height: 56px; font-size: 17px; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-checkbox-label { order: -1; min-height: 52px; font-size: 15px; }
   .kairos-redesign [data-view="calendar"].cal-calendars-dialog { width: 100%; max-height: 100dvh; border-radius: 0; padding: calc(16px + var(--mobile-safe-top, env(safe-area-inset-top, 0px))) 20px 140px; background: var(--rd-ground); }
-  .kairos-redesign [data-view="calendar"] .cal-calendar-list { border-radius: 26px; padding: 4px 18px; background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="calendar"] .cal-calendar-list { border-radius: var(--k-r); padding: 4px 18px; background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="calendar"] .cal-calendar-choice input { order: 2; margin-left: auto; }
 
   /* Library's phone section chips coexist with the desktop segmented control. */
@@ -369,7 +369,7 @@
   .kairos-redesign #view-content[data-view="library"] .library-phone-sections .btn { flex: none; padding: 0 16px; height: 44px; min-height: 44px; font-size: 14px; border-color: var(--rd-line); white-space: nowrap; }
   .kairos-redesign #view-content[data-view="library"] .library-phone-sections [aria-pressed="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign [data-view="library"] .library-overview-search { width: 100%; height: 54px; border-radius: var(--rd-radius-pill); padding: 0 18px; margin-bottom: 18px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); font-size: 15px; }
-  .kairos-redesign [data-view="library"] :is(.vault-overview-card, .library-recent-list) { width: 100%; padding: 18px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); color: var(--rd-ink); text-align: left; }
+  .kairos-redesign [data-view="library"] :is(.vault-overview-card, .library-recent-list) { width: 100%; padding: 18px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); color: var(--rd-ink); text-align: left; }
   .kairos-redesign [data-view="library"] .vault-overview-card { display: flex; flex-direction: column; gap: 8px; font-family: var(--rd-font-ui); }
   .kairos-redesign [data-view="library"] .vault-overview-card small { font-size: 11px; text-transform: uppercase; letter-spacing: .16em; color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="library"] .vault-overview-card strong { font: 600 22px var(--rd-font-title); }
@@ -387,12 +387,12 @@
   .kairos-redesign [data-view="library"] .google-browser { display: flex; flex-direction: column; background: transparent; border: 0; box-shadow: none; }
   .kairos-redesign [data-view="library"] .google-rail { flex-direction: row; overflow-x: auto; flex-wrap: wrap; border: 0; padding: 0 0 12px; }
   .kairos-redesign [data-view="library"] .google-file-list { display: flex; flex-direction: column; gap: 0; max-height: none; overflow: visible; padding: 0; border: 0; background: transparent; }
-  .kairos-redesign [data-view="library"] .google-file-list .drive-files { display: block; padding: 2px 16px; border-radius: 26px; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="library"] .google-file-list .drive-files { display: block; padding: 2px 16px; border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="library"] .google-file-list .drive-files .google-file-row { border: 0; border-bottom: 1px solid var(--rd-line); border-radius: 0; background: transparent; padding: 12px 0; }
   .kairos-redesign [data-view="library"] .google-file-list .drive-files .google-file-row:last-child { border-bottom: 0; }
   .kairos-redesign [data-view="library"] .google-file-list .drive-files .google-file-row > input { order: 1; }
   .kairos-redesign [data-view="library"] .google-file-list .drive-folders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 4px; }
-  .kairos-redesign [data-view="library"] .google-file-list .drive-folders .google-file-row { position: relative; min-height: 64px; padding: 10px 52px 10px 12px; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="library"] .google-file-list .drive-folders .google-file-row { position: relative; min-height: 64px; padding: 10px 52px 10px 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="library"] .google-file-list .drive-folders .google-file-row > input { position: absolute; top: 10px; right: 6px; }
   .kairos-redesign [data-view="library"] .google-file-list .drive-folders .google-thumbnail { width: 36px; flex-basis: 36px; height: 40px; }
   .kairos-redesign [data-view="library"] .google-file-list .drive-folders .google-file-copy small { display: none; }
@@ -407,19 +407,19 @@
   .kairos-redesign [data-view="library"] .vault-ask { order: -1; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign [data-view="library"] .design-page-header { gap: 8px; padding: 12px 0; }
   .kairos-redesign [data-view="library"] .design-page-identity strong { font-size: 22px; }
-  .kairos-redesign [data-view="library"] .design-page-composer { border-radius: 30px; }
+  .kairos-redesign [data-view="library"] .design-page-composer { border-radius: var(--k-r); }
 
   /* Email uses its real unread/important counts, with grouped sender rows. */
   .kairos-redesign [data-view="email"] .email-accounts-trigger { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; font-size: 0; }
   .kairos-redesign [data-view="email"] .email-accounts-trigger svg { width: 20px; height: 20px; }
   .kairos-redesign [data-view="email"] .email-triage-card { padding: 0; background: transparent; border: 0; box-shadow: none; }
-  .kairos-redesign [data-view="email"] .email-summary { display: block; padding: 18px; border-radius: 26px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); }
+  .kairos-redesign [data-view="email"] .email-summary { display: block; padding: 18px; border-radius: var(--k-r); background: var(--rd-surface-solid); border: 1px solid var(--rd-line); }
   .kairos-redesign [data-view="email"] .email-summary > .card-row { gap: 12px; flex-wrap: wrap; }
   .kairos-redesign [data-view="email"] .email-summary .workspace-stats { text-align: center; margin: 14px 0 0; }
   .kairos-redesign [data-view="email"] .email-summary .workspace-stat { flex-direction: column-reverse; gap: 4px; }
   .kairos-redesign [data-view="email"] .email-summary .workspace-stat strong { font-size: 18px; font-weight: 600; }
   .kairos-redesign [data-view="email"] .email-triage-card > h3 { font: italic 600 26px var(--rd-font-title); margin: 18px 0 12px; }
-  .kairos-redesign [data-view="email"] .email-needs-list { display: block; padding: 4px 16px; border-radius: 26px; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="email"] .email-needs-list { display: block; padding: 4px 16px; border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="email"] .email-item { padding: 13px 0 !important; align-items: flex-start; }
   .kairos-redesign [data-view="email"] .email-item:first-child { border-top: 0 !important; }
   .kairos-redesign [data-view="email"] .email-item-body { display: flex; flex-direction: column; }
@@ -456,17 +456,17 @@
   /* Cookbook is model management. Retain every start/register/delete action. */
   .kairos-redesign #view-content[data-view="cookbook"] .view-header .sub { margin-top: 4px; font-size: 13px; }
   .kairos-redesign [data-view="cookbook"] .segmented-tabs, .kairos-redesign [data-view="cookbook"] .rd-segmented { width: 100%; box-sizing: border-box; }
-  .kairos-redesign [data-view="cookbook"] .cookbook-status { display: flex; flex-direction: column; gap: 12px; padding: 18px; margin-bottom: 18px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="cookbook"] .cookbook-status { display: flex; flex-direction: column; gap: 12px; padding: 18px; margin-bottom: 18px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="cookbook"] .cookbook-status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
   .kairos-redesign [data-view="cookbook"] .cookbook-status-line strong { flex: 1; font-size: 14px; font-weight: 500; }
   .kairos-redesign [data-view="cookbook"] .cookbook-status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--success); }
   .kairos-redesign [data-view="cookbook"] code { font: 11px var(--font-mono, monospace); color: var(--rd-ink-dim); overflow-wrap: anywhere; }
-  .kairos-redesign [data-view="cookbook"] .cookbook-running { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 18px; background: var(--rd-ground); }
+  .kairos-redesign [data-view="cookbook"] .cookbook-running { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: var(--k-r); background: var(--rd-ground); }
   .kairos-redesign [data-view="cookbook"] .cookbook-running > div { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
   .kairos-redesign [data-view="cookbook"] :is(.cookbook-running small, .cookbook-running-label) { font-size: 10px; text-transform: uppercase; letter-spacing: .16em; color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="cookbook"] .cookbook-running strong { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
   .kairos-redesign #view-content[data-view="cookbook"] :is(.cookbook-installed, .cookbook-catalog) > .title { font: italic 600 26px var(--rd-font-title); text-transform: none; letter-spacing: 0; color: var(--rd-ink); }
-  .kairos-redesign [data-view="cookbook"] :is(.cookbook-installed, .cookbook-catalog-list) { border-radius: 26px; }
+  .kairos-redesign [data-view="cookbook"] :is(.cookbook-installed, .cookbook-catalog-list) { border-radius: var(--k-r); }
   .kairos-redesign [data-view="cookbook"] .cookbook-catalog-list { display: flex !important; flex-direction: column; gap: 0 !important; padding: 2px 16px; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="cookbook"] .cookbook-catalog-list > .card { margin: 0; padding: 12px 0; border: 0; border-bottom: 1px solid var(--rd-line); border-radius: 0; box-shadow: none; }
   .kairos-redesign [data-view="cookbook"] .cookbook-catalog-list > .card:last-child { border-bottom: 0; }
@@ -488,11 +488,11 @@
   .kairos-redesign [data-view="library"] .design-page-options > .btn { order: 2; }
 }
 @media (max-width: 768px) {
-  .kairos-redesign #view-content:is([data-view="calendar"], [data-view="library"], [data-view="notes"], [data-view="email"], [data-view="tasks"], [data-view="tool-store"], [data-view="cookbook"], [data-view="school"]) { --rd-radius-card: 26px; }
+  .kairos-redesign #view-content:is([data-view="calendar"], [data-view="library"], [data-view="notes"], [data-view="email"], [data-view="tasks"], [data-view="tool-store"], [data-view="cookbook"], [data-view="school"]) { --rd-radius-card: var(--k-r); }
   .kairos-redesign [data-view="calendar"] .cal-left { column-gap: 8px; }
   .kairos-redesign [data-view="calendar"] .cal-nav { grid-column: 1 / -1; }
   .kairos-redesign [data-view="calendar"] .cal-nav > .btn { min-height: 44px; font-size: 12px; padding: 0 12px; }
-  .kairos-redesign [data-view="calendar"] .cal-calendars-trigger { border-radius: 50%; }
+  .kairos-redesign [data-view="calendar"] .cal-calendars-trigger { border-radius: var(--k-r); }
   .kairos-redesign [data-view="calendar"] .cal-calendars-trigger svg { width: 20px; height: 20px; }
   .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="day"]) .cal-day-panel-title { display: none; }
   .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="day"]) .cal-agenda-card { position: relative; margin-left: 68px; }
@@ -517,7 +517,7 @@
   .kairos-redesign #view-content[data-view="library"] .design-page-identity h2 { position: static; inset: auto; height: 46px; margin: 0; padding: 0; text-align: left; font: italic 600 40px/46px var(--rd-font-title); }
   .kairos-redesign [data-view="library"] .design-page-identity strong { grid-column: 1 / -1; grid-row: 2; white-space: normal; font: 12px/1.5 var(--rd-font-ui); color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="library"] .design-page-identity small { display: none; }
-  .kairos-redesign [data-view="library"] .design-page-header > .design-back { width: 46px; height: 46px; padding: 0; border-radius: 50%; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); font-size: 0; }
+  .kairos-redesign [data-view="library"] .design-page-header > .design-back { width: 46px; height: 46px; padding: 0; border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-surface-solid); font-size: 0; }
   .kairos-redesign [data-view="library"] .design-page-header > .design-page-options { display: none; }
   .kairos-redesign [data-view="library"].panel-dialog .design-page-options { display: flex; flex-wrap: wrap; gap: 12px; }
   .kairos-redesign [data-view="library"] .design-model-host { flex: none; min-width: 0; }
@@ -540,7 +540,7 @@
   .kairos-redesign [data-view="library"] .vault-phone-detail .library-vault-reader-actions .btn { font-size: 14px; min-height: 46px; }
   .kairos-redesign [data-view="library"] .vault-phone-detail .vault-links-pill { order: 2; }
   .kairos-redesign [data-view="email"] .email-summary .workspace-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .kairos-redesign [data-view="email"] .email-summary .workspace-stat { border: 0; border-radius: 16px; padding: 10px 0; background: var(--rd-ground); }
+  .kairos-redesign [data-view="email"] .email-summary .workspace-stat { border: 0; border-radius: var(--k-r); padding: 10px 0; background: var(--rd-ground); }
   .kairos-redesign [data-view="email"] .email-item-avatar { width: 42px; height: 42px; flex: 0 0 42px; border-radius: 50%; }
   .kairos-redesign [data-view="email"] .email-item-reason { color: var(--rd-ink-dim) !important; }
   .kairos-redesign [data-view="tasks"] .tasks-workspace { display: flex; flex-direction: column; gap: 16px; }
@@ -552,9 +552,9 @@
   .kairos-redesign [data-view="tasks"] .task-activity { order: -4; }
   .kairos-redesign [data-view="tasks"] .tasks-routines-heading { order: -3; margin: 0; font: italic 600 26px/1.15 var(--rd-font-title); }
   .kairos-redesign #view-content[data-view="tasks"] #tasks-list { order: -2; margin-top: 0 !important; }
-  .kairos-redesign [data-view="tasks"] .view-header > .workspace-round { display: inline-flex; align-items: center; justify-content: center; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: 50%; }
+  .kairos-redesign [data-view="tasks"] .view-header > .workspace-round { display: inline-flex; align-items: center; justify-content: center; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: var(--k-r); }
   .kairos-redesign [data-view="tasks"] .workspace-round svg { width: 20px; height: 20px; }
-  .kairos-redesign [data-view="cookbook"] .cookbook-installed-list { display: flex; flex-direction: column; padding: 2px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="cookbook"] .cookbook-installed-list { display: flex; flex-direction: column; padding: 2px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list > .card { margin: 0 !important; padding: 12px 0; border: 0; border-bottom: 1px solid var(--rd-line); border-radius: 0; background: transparent; box-shadow: none; }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list > .card:last-child { border-bottom: 0; }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list .card-row { flex-wrap: wrap; }
@@ -572,7 +572,7 @@
 }
 @media (max-width: 768px) {
   .kairos-redesign #view-content:is([data-view="notes"]) .workspace-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .kairos-redesign #view-content:is([data-view="notes"]) .workspace-stat { padding: 16px 18px; gap: 5px; border-radius: 26px; }
+  .kairos-redesign #view-content:is([data-view="notes"]) .workspace-stat { padding: 16px 18px; gap: 5px; border-radius: var(--k-r); }
   .kairos-redesign #view-content:is([data-view="notes"]) .workspace-stat > strong { font-size: 22px; font-weight: 600; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-range-switch button { display: block !important; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-nav > .cal-view-switch { display: inline-grid !important; }
@@ -641,7 +641,7 @@
     /* Own the target geometry here, above desktop pill and flex sizing. */
     box-sizing: border-box; flex: 0 0 46px; width: 46px; height: 46px;
     min-width: 46px !important; min-height: 46px !important;
-    max-width: 46px; max-height: 46px; margin: 0; padding: 0; border-radius: 50%;
+    max-width: 46px; max-height: 46px; margin: 0; padding: 0; border-radius: var(--k-r);
   }
   .kairos-redesign #view-content[data-view="calendar"] .cal-left > .view-header > .cal-create-bar {
     /* Keep the header action visible when the dock hides its source controls. */
@@ -661,7 +661,7 @@
   }
   .kairos-redesign [data-view="tool-store"] .view-header > .ts-plus {
     width: 46px; height: 46px; min-width: 46px; min-height: 46px;
-    border-radius: 50%; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); color: var(--rd-ink);
+    border-radius: var(--k-r); border: 1px solid var(--rd-line); background: var(--rd-surface-solid); color: var(--rd-ink);
   }
 
   /* Installed tabs may supply any number of labelled controls. Give their
@@ -704,6 +704,11 @@
 .kairos-redesign :is(input[type="search"], .settings-search, .design-search, .library-overview-search, .rd-chat-search) {
   appearance: none; border-radius: var(--rd-radius-pill);
 }
+/* The cross that clears a search is Kairos's own, in the field's ink: the browser's is blue in a light look. */
+.kairos-redesign input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none; appearance: none; flex: none; width: 16px; height: 16px; margin: 0 0 0 6px; cursor: pointer; background: currentColor; opacity: .7;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 6 6 18M6 6l12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .kairos-redesign :is(.rd-conversations-search, .rd-model-search-row, .ms-history-search, .rd-chat-search-row):focus-within,
 .kairos-redesign :is(input[type="search"], .settings-search, .design-search, .library-overview-search, .rd-chat-search):focus-visible {
   outline: 2px solid var(--rd-focus); outline-offset: 2px;
@@ -714,17 +719,17 @@
 .kairos-redesign .cal-week-heading.is-today .cal-week-date,
 .kairos-redesign [data-view="calendar"] .cal-phone-days [aria-current="date"] > span {
   display: grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px;
-  min-width: 32px; padding: 0; margin-inline: auto; border: 0; border-radius: 10px;
+  min-width: 32px; padding: 0; margin-inline: auto; border: 0; border-radius: var(--k-r);
   background: var(--rd-ink); color: var(--rd-surface-solid); box-shadow: none; outline: 0;
 }
 @media (max-width: 768px) {
-  .kairos-redesign #view-content[data-view="calendar"] .cal-day.today .cal-day-num { width: 32px; height: 32px; border-radius: 10px; }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-day.today .cal-day-num { width: 32px; height: 32px; border-radius: var(--k-r); }
   /* Italic N has a left overhang. Give the glyph real space inside the scroll clip. */
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel-title {
     padding: 2px 4px; line-height: 1.25; overflow: visible;
   }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel > .card {
-    box-sizing: border-box; min-height: 44px; padding: 6px 12px; margin-bottom: 6px; border-radius: 16px;
+    box-sizing: border-box; min-height: 44px; padding: 6px 12px; margin-bottom: 6px; border-radius: var(--k-r);
   }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel .card .title { font-size: 13px; line-height: 1.25; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel .card .meta { font-size: 10px; line-height: 1.2; margin-top: 2px; }
@@ -736,7 +741,7 @@
 .kairos-redesign .cal-week-heading .cal-week-date { display: inline-grid; place-items: center; width: 32px; height: 32px; }
 .kairos-redesign .cal-week-heading .cal-week-weekday { display: block; font-size: 10px; font-weight: 400; }
 .kairos-redesign .cal-week-heading .btn.quiet { line-height: 1; }
-.kairos-redesign .cal-week-heading.is-today .btn.quiet { background: transparent; color: var(--rd-ink); border-radius: 10px; }
+.kairos-redesign .cal-week-heading.is-today .btn.quiet { background: transparent; color: var(--rd-ink); border-radius: var(--k-r); }
 
 /* Shared phone icon geometry, including SVG and generated +/back icons. :where() keeps it weaker than
    every button's own rules, so a button its own CSS hides or lays out stays that way. */
@@ -852,7 +857,7 @@
   .kairos-redesign #view-content[data-view="calendar"] .cal-workspace > .view-header { grid-column: 1 / -1; padding-bottom: 6px; margin-bottom: 4px; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-workspace > .view-header h2 { font-size: clamp(38px, 4.6vw, 52px); }
   .kairos-redesign #view-content[data-view="calendar"] .view-header > div:first-child { flex: 1; }
-  .kairos-redesign #view-content[data-view="calendar"] .view-header .cal-calendars-trigger { font-size: 0; width: 42px; height: 42px; padding: 0; margin: 0; border-radius: 50%; justify-content: center; }
+  .kairos-redesign #view-content[data-view="calendar"] .view-header .cal-calendars-trigger { font-size: 0; width: 42px; height: 42px; padding: 0; margin: 0; border-radius: var(--k-r); justify-content: center; }
   .kairos-redesign #view-content[data-view="calendar"] .view-header .cal-create-bar { margin: 0; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-grid-toolbar .cal-nav { flex: none; margin: 0; }
 
@@ -911,9 +916,9 @@
   .kairos-redesign #view-content[data-view="calendar"] .cal-nav > .btn { flex: none; width: 34px; height: 34px; min-height: 34px; padding: 0; margin: 0; border: 1px solid var(--rd-line); border-radius: 50%; background: var(--rd-surface-solid); color: var(--rd-ink); font-size: 24px; }
 }
 .kairos-redesign #view-content[data-view="calendar"] .cal-nav .cal-range-switch { margin-left: auto; }
-.kairos-redesign #view-content[data-view="calendar"] .cal-grid:not(.cal-week-grid) { grid-template-rows: auto repeat(var(--calendar-weeks, 5), minmax(92px, 1fr)); border-radius: 26px; }
+.kairos-redesign #view-content[data-view="calendar"] .cal-grid:not(.cal-week-grid) { grid-template-rows: auto repeat(var(--calendar-weeks, 5), minmax(92px, 1fr)); border-radius: var(--k-r); }
 .kairos-redesign #view-content[data-view="calendar"] :is(.cal-week-header, .cal-week-timeline) { min-width: 0; grid-template-columns: 52px repeat(7, minmax(0, 1fr)); }
-.kairos-redesign #view-content[data-view="calendar"] .cal-week-grid { width: 100%; overflow-x: hidden; border-radius: 26px; }
+.kairos-redesign #view-content[data-view="calendar"] .cal-week-grid { width: 100%; overflow-x: hidden; border-radius: var(--k-r); }
 .kairos-redesign #view-content[data-view="calendar"] .cal-week-heading { min-width: 0; }
 .kairos-redesign #view-content[data-view="calendar"] :is(.cal-week-event, .cal-event-pill):not(.overflow) { border: 0; background: var(--rdc-kairos-fill); }
 .kairos-redesign #view-content[data-view="calendar"] :is(.cal-week-event, .cal-event-pill).cal-google-event { border: 0; background: color-mix(in srgb, var(--calendar-color) 38%, var(--rd-surface-solid)); }
@@ -923,14 +928,14 @@
 .kairos-redesign #view-content[data-view="calendar"] .cal-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .kairos-redesign #view-content[data-view="calendar"] .cal-legend-item::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--calendar-color, var(--rdc-kairos-fill)); }
 .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel { background: transparent; border: 0; box-shadow: none; padding: 62px 0 0; flex: 0 0 360px; }
-.kairos-redesign #view-content[data-view="calendar"] :is(.cal-selected-agenda, .cal-calendars-card, .cal-upcoming) { padding: 20px 22px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); margin-bottom: 14px; }
+.kairos-redesign #view-content[data-view="calendar"] :is(.cal-selected-agenda, .cal-calendars-card, .cal-upcoming) { padding: 20px 22px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); margin-bottom: 14px; }
 .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel-title { font: 500 11px var(--rd-font-ui); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 10px; }
 .kairos-redesign #view-content[data-view="calendar"] :is(.cal-day-count, .cal-calendars-card h3) { font: italic 600 26px var(--rd-font-title); margin: 0 0 12px; }
-.kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda .card { padding: 10px 12px; border: 0; border-radius: 14px; background: var(--rd-ground); margin-bottom: 8px; }
+.kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda .card { padding: 10px 12px; border: 0; border-radius: var(--k-r); background: var(--rd-ground); margin-bottom: 8px; }
 .kairos-redesign #view-content[data-view="calendar"] .cal-calendar-choice { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
 .kairos-redesign #view-content[data-view="calendar"] .cal-connect { padding: 0; text-decoration: underline; }
 .kairos-redesign #view-content[data-view="calendar"] :is(.cal-agenda-source, .cal-agenda-clock) { display: none; }
-.kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group { border: 1px solid var(--rd-line); border-radius: 22px; overflow: hidden; min-width: 0; }
+.kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group { border: 1px solid var(--rd-line); border-radius: var(--k-r); overflow: hidden; min-width: 0; }
 @media (max-width: 768px) {
   .kairos-redesign #view-content[data-view="calendar"] .cal-nav { margin-bottom: 14px; gap: 4px; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-month-label { flex: 0 1 auto; font-size: 18px; text-align: left; }
@@ -948,7 +953,7 @@
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-panel-title { font: italic 600 24px var(--rd-font-title); text-transform: none; letter-spacing: 0; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda { padding: 0; border: 0; background: transparent; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-day-count { display: none; }
-  .kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda .card { padding: 14px 16px; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); border-radius: 22px; }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda .card { padding: 14px 16px; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); border-radius: var(--k-r); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda .card .title { font-size: 15px; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-selected-agenda .card .meta { font-size: 13px; }
   .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="day"]) .cal-selected-agenda > .cal-day-panel-title { display: none; }
@@ -962,7 +967,7 @@
   .kairos-redesign #view-content[data-view="calendar"] .cal-week-heading .btn.quiet { display: flex; gap: 2px; align-items: center; padding: 0; min-height: 28px; font-size: 11px; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-week-heading .cal-week-date { width: 20px; height: 24px; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-week-day { background-size: 100% 28px; background-image: linear-gradient(to bottom, var(--rd-line) 1px, transparent 1px); }
-  .kairos-redesign #view-content[data-view="calendar"] .cal-week-event { padding: 4px 2px; font-size: 9px; line-height: 1.2; border-radius: 8px; }
+  .kairos-redesign #view-content[data-view="calendar"] .cal-week-event { padding: 4px 2px; font-size: 9px; line-height: 1.2; border-radius: var(--k-r); }
   .kairos-redesign #view-content[data-view="calendar"] .cal-event-time { display: none; }
   .kairos-redesign #view-content[data-view="calendar"] .cal-week-hours span { right: 4px; font-size: 9px; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog { display: grid; grid-template-rows: auto auto auto auto; align-content: start; gap: 14px 8px; padding-top: 0; }
@@ -970,19 +975,19 @@
   .kairos-redesign [data-view="calendar"].cal-event-dialog > .form-grid { grid-row: 3; gap: 14px; margin: 0; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog > .meta { grid-row: 4; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-title-field { padding: 0; order: 0; }
-  .kairos-redesign [data-view="calendar"].cal-event-dialog [aria-label="Event title"] { background: var(--rd-ground); border: 1px solid var(--rd-line); border-radius: 18px; box-shadow: none; }
+  .kairos-redesign [data-view="calendar"].cal-event-dialog [aria-label="Event title"] { background: var(--rd-ground); border: 1px solid var(--rd-line); border-radius: var(--k-r); box-shadow: none; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog [aria-label="Event title"]:focus { outline: 2px solid var(--rd-focus); outline-offset: 2px; box-shadow: none; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group > .field,
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group .cal-checkbox-label,
   .kairos-redesign [data-view="calendar"].cal-event-dialog [data-repeat-controls] > .field { box-sizing: border-box; min-height: 52px; margin: 0; padding: 4px 16px; border-bottom: 1px solid var(--rd-line); }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group > :last-child { border-bottom: 0; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog [data-repeat-controls] { display: flex; flex-direction: column; gap: 0; }
-  .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group :is(input:not([type="checkbox"]), select, textarea) { width: 0; min-width: 0; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 10px; background: var(--rd-surface-2); font-size: 13px; }
+  .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group :is(input:not([type="checkbox"]), select, textarea) { width: 0; min-width: 0; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--k-r); background: var(--rd-surface-2); font-size: 13px; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-checkbox-label input { width: 20px; height: 20px; }
 }
 
 @media (max-width: 768px) {
-  .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="month"]) .cal-selected-events { padding: 4px 16px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: 22px; }
+  .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="month"]) .cal-selected-events { padding: 4px 16px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: var(--k-r); }
   .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="month"]) .cal-selected-events .card { padding: 12px 0; margin: 0; border: 0; border-bottom: 1px solid var(--rd-line); border-radius: 0; background: transparent; }
   .kairos-redesign #view-content[data-view="calendar"]:has([data-calendar-range="month"]) .cal-selected-events .card:last-child { border-bottom: 0; }
 }
@@ -1007,12 +1012,12 @@
   .kairos-redesign [data-view] .phone-section-link { border: 0; background: transparent; color: var(--rd-ink-dim); font: 14px var(--rd-font-ui); padding: 0; box-shadow: none; letter-spacing: 0; text-transform: none; }
   .kairos-redesign #view-content[data-view="tasks"] .tasks-routines-heading { display: flex; justify-content: space-between; align-items: center; }
   .kairos-redesign #view-content[data-view="tasks"] #tasks-list::before { content: none; }
-  .kairos-redesign #view-content[data-view="tasks"] #tasks-list:has(> .card) { padding: 4px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign #view-content[data-view="tasks"] #tasks-list:has(> .card) { padding: 4px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign #view-content[data-view="tasks"] #tasks-list > .card { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
   .kairos-redesign #view-content[data-view="tasks"] #tasks-list > .card + .card { border-top: 1px solid var(--rd-line); }
   .kairos-redesign [data-view="tasks"] #tasks-list .task-row-details { display: none; }
   .kairos-redesign [data-view="tasks"] .task-routine-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 70px; padding: 13px 0; border: 0; border-radius: 0; background: transparent; color: var(--rd-ink); text-align: left; font: 500 15px var(--rd-font-ui); }
-  .kairos-redesign [data-view="tasks"] .task-schedule-icon { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; border-radius: 14px; background: var(--rd-ground); }
+  .kairos-redesign [data-view="tasks"] .task-schedule-icon { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; border-radius: var(--k-r); background: var(--rd-ground); }
   .kairos-redesign [data-view="tasks"] .task-schedule-icon svg { width: 22px; height: 22px; }
   .kairos-redesign [data-view="tasks"] .task-routine-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .kairos-redesign [data-view="tasks"] .task-routine-next { flex: 0 1 100px; text-align: right; font-size: 13px; font-weight: 400; color: var(--rd-ink-dim); }
@@ -1023,7 +1028,7 @@
   .kairos-redesign [data-view="tasks"] .task-activity-count > small { max-width: 170px; font-size: 12px; border-radius: var(--rd-radius-pill); padding: 6px 10px; background: var(--rd-surface-2); }
   .kairos-redesign #view-content[data-view="notes"] .notes-due-toggle.btn { border: 1px solid var(--rd-line-strong); background: transparent; border-radius: var(--rd-radius-pill); justify-self: start; }
   .kairos-redesign #view-content[data-view="notes"] .notes-list-heading > select { display: none; }
-  .kairos-redesign #view-content[data-view="notes"] #notes-list { border-radius: 26px; padding: 4px 16px; }
+  .kairos-redesign #view-content[data-view="notes"] #notes-list { border-radius: var(--k-r); padding: 4px 16px; }
   .kairos-redesign #view-content[data-view="notes"] #notes-list > .card { padding: 13px 0; align-items: flex-start; }
   .kairos-redesign #view-content[data-view="notes"] #notes-list > .card > .card-row > .card-row { align-items: flex-start; }
   .kairos-redesign #view-content[data-view="notes"] #notes-list > .card > .card-row > .card-row > div { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
@@ -1034,7 +1039,7 @@
   .kairos-redesign [data-view="library"] .google-browser > .google-rail,
   .kairos-redesign [data-view="library"] .google-main > .google-toolbar,
   .kairos-redesign [data-view="library"] .google-account-line > :is(strong, .btn:not(.library-drive-options)) { display: none; }
-  .kairos-redesign [data-view="library"] .google-account-line { display: flex; align-items: center; padding: 14px 16px; gap: 8px; margin: 0 0 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="library"] .google-account-line { display: flex; align-items: center; padding: 14px 16px; gap: 8px; margin: 0 0 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="library"] .drive-account-copy { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
   .kairos-redesign [data-view="library"] .drive-account-copy > div { flex: 1; min-width: 0; }
   .kairos-redesign [data-view="library"] .drive-account-copy strong { display: block; font-size: 15px; font-weight: 500; }
@@ -1046,7 +1051,7 @@
   .kairos-redesign [data-view="library"] .google-file-row { display: flex; align-items: center; gap: 6px; }
   .kairos-redesign [data-view="library"] .google-file-row > input { flex: 0 0 22px; min-width: 22px !important; min-height: 22px !important; width: 22px; height: 22px; }
   .kairos-redesign [data-view="library"] .google-file-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-align: left; }
-  .kairos-redesign [data-view="library"] .google-thumbnail { display: grid; place-items: end center; flex: 0 0 40px; width: 40px; height: 44px; padding-bottom: 6px; box-sizing: border-box; background: var(--rd-ground); border: 1px solid var(--rd-line); border-radius: 10px; }
+  .kairos-redesign [data-view="library"] .google-thumbnail { display: grid; place-items: end center; flex: 0 0 40px; width: 40px; height: 44px; padding-bottom: 6px; box-sizing: border-box; background: var(--rd-ground); border: 1px solid var(--rd-line); border-radius: var(--k-r); }
   .kairos-redesign [data-view="library"] .google-thumbnail > :is(img, .google-type) { display: none; }
   .kairos-redesign [data-view="library"] .drive-file-extension { font: 9px var(--font-mono, monospace); }
   .kairos-redesign [data-view="library"] .google-file-copy { min-width: 0; }
@@ -1061,8 +1066,8 @@
   .kairos-redesign [data-view="library"] .drive-quick[hidden] { display: none; }
   .kairos-redesign [data-view="library"] .drive-quick .drive-group-title { margin-top: 4px; }
   .kairos-redesign [data-view="library"] .drive-quick-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; scroll-snap-type: x proximity; }
-  .kairos-redesign [data-view="library"] .drive-quick-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 0 0 132px; min-height: 132px; padding: 12px; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface-solid); color: var(--rd-ink); text-align: left; font: inherit; scroll-snap-align: start; }
-  .kairos-redesign [data-view="library"] .drive-quick-type { display: grid; place-items: end center; width: 40px; height: 44px; margin-bottom: auto; padding-bottom: 6px; box-sizing: border-box; border: 1px solid var(--rd-line); border-radius: 10px; background: var(--rd-ground); font: 9px var(--font-mono, monospace); color: var(--rd-ink-dim); }
+  .kairos-redesign [data-view="library"] .drive-quick-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 0 0 132px; min-height: 132px; padding: 12px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); color: var(--rd-ink); text-align: left; font: inherit; scroll-snap-align: start; }
+  .kairos-redesign [data-view="library"] .drive-quick-type { display: grid; place-items: end center; width: 40px; height: 44px; margin-bottom: auto; padding-bottom: 6px; box-sizing: border-box; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-ground); font: 9px var(--font-mono, monospace); color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="library"] .drive-quick-tile strong { width: 100%; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kairos-redesign [data-view="library"] .drive-quick-tile small { font-size: 12px; color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="library"] .google-breadcrumbs:not(:has(.google-crumb-sep)) { display: none; }
@@ -1078,7 +1083,7 @@
   .kairos-redesign [data-view="library"] .drive-connected-dot.drive-account-error { background: var(--danger); }
   .kairos-redesign .drive-account-sheet { display: grid; gap: 12px; }
   .kairos-redesign .drive-account-list { display: grid; gap: 8px; }
-  .kairos-redesign .drive-account-choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; border: 1px solid var(--rd-line); border-radius: 18px; background: var(--rd-surface-solid); color: var(--rd-ink); font: inherit; text-align: left; }
+  .kairos-redesign .drive-account-choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); color: var(--rd-ink); font: inherit; text-align: left; }
   .kairos-redesign .drive-account-choice[aria-pressed="true"] { border-color: var(--rd-line-strong); background: var(--rd-surface-2); }
   .kairos-redesign .drive-account-choice > span:last-child { flex: 1; min-width: 0; }
   .kairos-redesign .drive-account-choice strong { display: block; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
@@ -1094,11 +1099,11 @@
   .kairos-redesign [data-view="email"] .email-item-time { flex: none; max-width: 42%; font-size: 12px; font-weight: 400; color: var(--rd-ink-dim); }
   .kairos-redesign [data-view="email"] .email-item-time::before { content: none; }
   .kairos-redesign [data-view="email"] .email-item-reason { display: block; padding: 0; border-radius: 0; background: transparent; color: var(--rd-ink-dim) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .kairos-redesign [data-view="cookbook"] .cookbook-installed-list { display: block; padding: 2px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign [data-view="cookbook"] .cookbook-installed-list { display: block; padding: 2px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list > .card { margin: 0 !important; padding: 12px 0; border: 0; border-bottom: 1px solid var(--rd-line); border-radius: 0; box-shadow: none; background: transparent; }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list > .card:last-child { border-bottom: 0; }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list > .card > .card-row { flex-wrap: nowrap; }
-  .kairos-redesign [data-view="cookbook"] .cookbook-model-tile { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 14px; background: var(--rd-surface-2); font: italic 600 18px var(--rd-font-title); }
+  .kairos-redesign [data-view="cookbook"] .cookbook-model-tile { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: var(--k-r); background: var(--rd-surface-2); font: italic 600 18px var(--rd-font-title); }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list .card-row > div:first-of-type { flex: 1; min-width: 0; }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list .card-row > div:last-child { flex: none; display: flex; flex-wrap: nowrap; gap: 4px; }
   .kairos-redesign [data-view="cookbook"] .cookbook-installed-list .title { font: 500 15px var(--rd-font-ui) !important; }
@@ -1120,7 +1125,7 @@
 @media (max-width: 768px) {
   .kairos-redesign [data-view="library"] .drive-desktop-meta { display: none; }
   .kairos-redesign [data-view="tool-store"] .tool-store-card:not(.ts-in-sheet) { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 1px 12px; padding: 12px 16px; }
-  .kairos-redesign [data-view="tool-store"] .tool-store-card:not(.ts-in-sheet) > .ts-row-tile { width: 44px; height: 44px; border-radius: 14px; background: var(--rd-ground); }
+  .kairos-redesign [data-view="tool-store"] .tool-store-card:not(.ts-in-sheet) > .ts-row-tile { width: 44px; height: 44px; border-radius: var(--k-r); background: var(--rd-ground); }
 }
 
 @media (max-width: 768px) {
@@ -1155,9 +1160,9 @@
   .kairos-redesign [data-view="calendar"].cal-calendars-dialog .cal-calendars-card { padding: 0; border: 0; background: transparent; margin: 0; }
   .kairos-redesign [data-view="calendar"].cal-calendars-dialog .cal-calendars-card > h3 { display: none; }
   .kairos-redesign [data-view="calendar"].cal-calendars-dialog .cal-calendar-list { display: flex; flex-direction: column; align-items: stretch; gap: 18px; width: 100%; padding: 0; border-radius: 0; background: transparent; box-sizing: border-box; }
-  .kairos-redesign [data-view="calendar"] .cal-account-card { padding: 16px 18px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); min-width: 0; }
+  .kairos-redesign [data-view="calendar"] .cal-account-card { padding: 16px 18px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-surface-solid); min-width: 0; }
   .kairos-redesign [data-view="calendar"] .cal-provider-heading { display: flex; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign [data-view="calendar"] .cal-provider-tile { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border: 1px solid var(--rd-line); border-radius: 12px; background: var(--rd-ground); color: var(--rd-ink); font-weight: 600; }
+  .kairos-redesign [data-view="calendar"] .cal-provider-tile { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink); font-weight: 600; }
   .kairos-redesign [data-view="calendar"] .cal-account-name { flex: 1; min-width: 0; }
   .kairos-redesign [data-view="calendar"] .cal-account-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kairos-redesign [data-view="calendar"] .cal-sync-status { padding: 5px 10px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); color: var(--rd-ink); font-size: 12px; }
@@ -1187,7 +1192,7 @@
   .kairos-redesign [data-view="calendar"].cal-event-dialog > .meta:empty { display: none; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group [hidden] { display: none !important; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-date-pills { display: flex; flex: 1; justify-content: flex-end; gap: 6px; min-width: 0; }
-  .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-native-pill { position: relative; display: inline-flex; flex: none; align-items: center; min-height: 44px; padding: 0 8px; border-radius: 10px; background: var(--rd-surface-2); font: 13px var(--rd-font-ui); white-space: nowrap; }
+  .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-native-pill { position: relative; display: inline-flex; flex: none; align-items: center; min-height: 44px; padding: 0 8px; border-radius: var(--k-r); background: var(--rd-surface-2); font: 13px var(--rd-font-ui); white-space: nowrap; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-field-group .cal-native-pill > input { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-native-pill input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; }
   .kairos-redesign [data-view="calendar"].cal-event-dialog .cal-native-pill:focus-within { outline: 2px solid var(--rd-focus); outline-offset: 2px; }

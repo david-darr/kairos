@@ -23,6 +23,7 @@ import time
 from collections import deque
 from typing import Any, Awaitable, Callable, Optional
 
+from core.frame_style import FRAME_SCROLLBARS
 from core.logs import scrub_credentials
 from services import bot_widgets
 from services.bot_widgets import WidgetError
@@ -235,7 +236,7 @@ def frame_document(html: str, policy: str, channel: str) -> str:
     forbids inline scripts, and a srcdoc frame would inherit it)."""
     escaped = policy.replace("&", "&amp;").replace('"', "&quot;")
     head = ('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + escaped + '">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1"><script>' + shim(channel) + "</script>")
+            '<meta name="viewport" content="width=device-width, initial-scale=1"><style>' + FRAME_SCROLLBARS + "</style><script>" + shim(channel) + "</script>")
     head_tag = re.search(r"<head(?=[\s>])[^>]*>", html, re.IGNORECASE)
     if head_tag:
         return html[:head_tag.end()] + head + html[head_tag.end():]

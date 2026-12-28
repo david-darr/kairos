@@ -60,7 +60,8 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     assert.equal(await run("return getComputedStyle(document.querySelector('#app-switcher')).webkitAppRegion;"), 'no-drag', 'the switcher is clickable, not a drag area');
     assert.deepEqual(await run("return ['#sidebar .sidebar-header #brand', '#sidebar #rd-search-row #rd-search', '#sidebar #sidebar-toggle', '#sidebar-footer .sidebar-user-card', '#sidebar-footer .sidebar-settings-btn'].filter(s => !document.querySelector(s));"), [], 'the header, Search with the collapse button, the profile row and Settings are the app\'s');
     assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).borderTopLeftRadius;"),
-      await run("return getComputedStyle(document.documentElement).getPropertyValue('--rd-r-panel').trim();"), 'the same glass panel as Kairos and Forge (the panel role, --rd-r-panel)');
+      await run("return getComputedStyle(document.querySelector('#sidebar')).getPropertyValue('--rd-r-panel').trim();"), 'the same glass panel as Kairos and Forge (the panel role, --rd-r-panel, which the sidebar keeps at its 2.3 value)');
+    assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).borderTopLeftRadius;"), '22px', 'the 2.3 panel corner, 22 px');
     await shot('sidebar');
     // The menu drops over the page, so the native view steps aside while it is open (OVERLAYS in views/browse.js).
     await run("document.querySelector('#app-switcher').click();");

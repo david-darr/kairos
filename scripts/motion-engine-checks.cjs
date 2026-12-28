@@ -13,6 +13,7 @@ if (!process.versions.electron) {
   process.exit(result.status ?? 1);
 }
 const { app, BrowserWindow, session } = require('electron');
+require('./electron-exit.cjs');   // an uncaught error fails the run instead of opening an error box
 const http = require('node:http');
 const assert = require('node:assert/strict');
 // Caller owns the shared machine-wide Electron lock; this suite never touches it.

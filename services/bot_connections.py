@@ -263,7 +263,7 @@ def inventory(owner: str, *, query: str = "", category: str = "", mcp_only: bool
     rank = {"expired": 0, "failed": 1, "pending": 2, "connected": 3, "off": 4, "added": 4, "available": 5, "unavailable": 6}
     apps.sort(key=lambda a: (rank.get(a["state"], 7), a["label"].lower()))
     without = [{"id": a["id"], "name": a.get("name")} for a in agents if a.get("integration_ids") == []]
-    return {"apps": apps, "categories": catalog.CATEGORIES,
+    return {"apps": apps, "categories": catalog.categories(),
             "counts": {"connected": sum(1 for a in apps if a["state"] == "connected"), "total": len(apps)},
             "bots_without_apps": without}
 

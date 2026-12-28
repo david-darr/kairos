@@ -63,13 +63,18 @@ class OwnerTests(Patched):
 
 
 class CardOwnerTests(Patched):
+    def setUp(self):
+        # "local" and the account that took that folder over are one person (core/accounts.py same_person).
+        self.use([patch("core.accounts.account_for_owner", side_effect={SINGLE_USER: "a1", "david": "a1", "eve": "a2"}.get)])
+
     def test_an_old_card_shows_to_the_only_account(self):
         self.use(accounts(True, ["david"]))
         self.assertTrue(bot_cards._mine(SINGLE_USER, "david"))
         self.assertTrue(bot_cards._mine("david", "david"))
 
-    def test_an_old_card_never_shows_once_there_are_two_accounts(self):
+    def test_with_two_accounts_an_old_card_shows_to_its_own_person_only(self):
         self.use(accounts(True, ["david", "eve"]))
+        self.assertTrue(bot_cards._mine(SINGLE_USER, "david"))
         self.assertFalse(bot_cards._mine(SINGLE_USER, "eve"))
         self.assertFalse(bot_cards._mine("david", "eve"))
 

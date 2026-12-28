@@ -30,7 +30,10 @@ class SignatureError(Exception):
 
 
 class ProviderError(Exception):
-    """A provider call that failed. Never carries the request (it holds keys)."""
+    """A provider call that failed. Never carries the request (it holds keys). `status`: what it answered with, when it did."""
+    def __init__(self, *args, status: Optional[int] = None):
+        super().__init__(*args)
+        self.status = status
 
 
 def _header(headers: dict, name: str) -> str:
@@ -121,7 +124,7 @@ class Provider:
 
     def _checked(self, response: httpx.Response, what: str) -> dict:
         if response.status_code >= 400:
-            raise ProviderError(f"{what} failed ({response.status_code})")
+            raise ProviderError(f"{what} failed ({response.status_code})", status=response.status_code)
         try:
             return response.json() if response.content else {}
         except ValueError:

@@ -327,6 +327,135 @@ class Restore(Base):
         self.assertEqual(session_manager.get_session(child)["parent_id"], None, "restoring the parent does not take it back")
         self.assertEqual(store.children_of(root), [])
 
+    def channel_family(self, key="conn:t1:55"):
+        root, child, grandchild = self.family_of_three()     # made before nested chats were marked: none is
+        store.set_channel_session(key, root)
+        return root, child, grandchild
+
+    def marks(self, *ids):
+        return [store.get_session(i, include_trashed=True).get("untrusted_context") for i in ids]
+
+    def test_chats_kept_when_a_channels_chat_is_deleted_still_say_a_channel_wrote_there(self):
+        """2026-12-23: only the chat at the top said it, so a chat moved out from under it no longer did."""
+        for key, mark in (("conn:t1:55", store.OUTSIDERS), ("school:c1", None)):
+            root, child, grandchild = self.channel_family(key)
+            self.assertEqual(self.delete(root, children="keep").status_code, 200)
+            self.assertEqual(self.marks(root, child, grandchild), [None, mark, mark], key)
+
+    def test_a_child_restored_alone_says_it_too_also_after_the_channel_has_a_new_chat(self):
+        for replaced in (False, True):
+            root, child, grandchild = self.channel_family(f"discord:b{replaced}")
+            self.assertEqual(self.delete(root, children="delete").status_code, 200)
+            if replaced:
+                store.set_channel_session(f"discord:b{replaced}", self.chat("Its new chat"))
+            self.assertEqual(self.restore(child).status_code, 200)
+            self.assertIsNone(session_manager.get_session(child)["parent_id"])
+            self.assertEqual(self.marks(child, grandchild), [store.OUTSIDERS] * 2)
+            store.delete_all_sessions()
+
+    def test_older_chats_of_a_channel_are_marked_once_and_nothing_else_in_them_changes(self):
+        old, old_child, _ = self.family_of_three()
+        new, child, grandchild = self.family_of_three()
+        other, tab, tab_child = self.chat("Root"), self.chat("School"), None
+        tab_child = self.chat("Below the tab's", parent=tab)
+        for i, sid in enumerate((old, new, other)):                # `other` is newer than the channel's chat: not one it had before
+            with store._LOCK, store._connect() as conn:
+                conn.execute("UPDATE sessions SET created_at = ? WHERE id = ?", (100 + i, sid))
+        apart = self.chat("Something else")
+        with store._LOCK, store._connect() as conn:                # as an older Kairos left it: no mark anywhere
+            conn.execute("INSERT INTO channel_sessions (channel_key, session_id) VALUES ('conn:t1:9', ?), ('school:c9', ?)", (new, tab))
+        self.assertEqual(self.delete(old, children="delete").status_code, 200)
+        everything = (old, old_child, new, child, grandchild, other, tab, tab_child, apart)
+        before = {i: store.get_session(i, include_trashed=True) for i in everything}
+        with store._LOCK, store._connect() as conn:
+            conn.execute("DELETE FROM meta WHERE key = ?", (store.CHANNEL_MARKER,))
+            store._mark_channel_families(conn)
+        self.assertEqual(self.marks(*everything), [store.OUTSIDERS, store.OUTSIDERS, None, store.OUTSIDERS, store.OUTSIDERS, None, None, None, None])
+        for i in everything:
+            now = store.get_session(i, include_trashed=True); now.pop("untrusted_context", None); before[i].pop("untrusted_context", None)
+            self.assertEqual(now, before[i])
+        store.update_document(child, lambda doc: doc.pop("untrusted_context"))
+        with store._LOCK, store._connect() as conn:
+            store._mark_channel_families(conn)
+        self.assertEqual(self.marks(child), [None], "done once: it is not looked for again")
+        with store._LOCK, store._connect() as conn:                # an older Kairos gave the channel another chat, and marked nothing
+            conn.execute("UPDATE channel_sessions SET session_id = ? WHERE channel_key = 'conn:t1:9'", (apart,))
+            store._mark_channel_families(conn)
+            conn.execute("UPDATE channel_sessions SET session_id = ? WHERE channel_key = 'conn:t1:9'", (new,))
+            store._mark_channel_families(conn)
+        self.assertEqual(self.marks(child), [store.OUTSIDERS], "looked for again once a channel's chat is another one")
+
+    def as_an_older_kairos_left_it(self, *unmarked):
+        """No mark on these chats and the one pass not done: what the first start of this version finds."""
+        for sid in unmarked:
+            store.update_document(sid, lambda doc: doc.pop("untrusted_context", None), include_trashed=True)
+        with store._LOCK, store._connect() as conn:
+            conn.execute("DELETE FROM meta WHERE key = ?", (store.CHANNEL_MARKER,))
+
+    def start_again(self):
+        """The store's first use in a new process: a new connection, with everything it does when it opens."""
+        with store._LOCK:
+            store.close()
+            store._connect()
+
+    def test_older_copies_and_continued_chats_of_a_channels_chat_are_marked_too(self):
+        root, child, _ = self.channel_family()
+        for sid in (root, child):
+            session_manager.append_message(sid, "user", "hello")
+        plain = self.chat("Plain")
+        session_manager.append_message(plain, "user", "hello")
+        def copy(of):
+            sid = session_manager.fork_session(of, 0)["id"]
+            session_manager.append_message(sid, "user", "more")
+            return sid
+        copied, of_child = copy(root), copy(child)
+        again, below = copy(copied), self.chat("Below the copy", parent=copied)
+        continued, after = self.chat("Continued"), self.chat("Continued again")
+        session_manager.set_thread(continued, continued_from=root)
+        session_manager.set_thread(after, continued_from=continued)
+        apart = copy(plain)
+        self.as_an_older_kairos_left_it(copied, of_child, again, below, continued, after)
+        self.start_again()
+        for name, sid in dict(copied=copied, of_child=of_child, again=again, below=below, continued=continued, after=after).items():
+            self.assertEqual(self.marks(sid), [store.OUTSIDERS], name)
+        self.assertEqual(self.marks(root, plain, apart), [None] * 3)
+
+    def test_a_copy_of_a_chat_the_channel_had_before_is_marked_too(self):
+        old, new = self.chat("Home"), self.chat("Home")
+        session_manager.append_message(old, "user", "hello")
+        copied = session_manager.fork_session(old, 0)["id"]
+        with store._LOCK, store._connect() as conn:
+            conn.execute("UPDATE sessions SET created_at = 100 WHERE id = ?", (old,))
+            conn.execute("INSERT INTO channel_sessions (channel_key, session_id) VALUES ('discord:b1', ?)", (new,))
+        self.as_an_older_kairos_left_it()
+        self.start_again()
+        self.assertEqual(self.marks(old, copied, new), [store.OUTSIDERS, store.OUTSIDERS, None])
+
+    def test_one_damaged_chat_does_not_stop_the_marking_or_the_start(self):
+        for bad in ("{not json", "", "[1]"):
+            root, child, grandchild = self.channel_family()
+            broken = self.chat("Broken", parent=root)
+            with store._LOCK, store._connect() as conn:
+                conn.execute("UPDATE sessions SET doc = ? WHERE id = ?", (bad, broken))
+            self.as_an_older_kairos_left_it()
+            self.start_again()
+            self.assertEqual(self.marks(child, grandchild), [store.OUTSIDERS] * 2, bad)
+            with store._LOCK, store._connect() as conn:
+                self.assertTrue(conn.execute("SELECT 1 FROM meta WHERE key = ?", (store.CHANNEL_MARKER,)).fetchone(), "done")
+                self.assertEqual(conn.execute("SELECT doc FROM sessions WHERE id = ?", (broken,)).fetchone()["doc"], bad, "left as it is")
+                conn.execute("DELETE FROM sessions")
+                conn.execute("DELETE FROM channel_sessions")
+
+    def test_a_failure_in_the_marking_does_not_stop_the_start_and_is_tried_again(self):
+        _, child, _ = self.channel_family()
+        self.as_an_older_kairos_left_it()
+        with patch.object(store, "_channel_descendants", side_effect=store.sqlite3.OperationalError("disk I/O error")), \
+                self.assertLogs(store.logger, "ERROR"):
+            self.start_again()
+        self.assertEqual(self.marks(child), [None])
+        self.start_again()
+        self.assertEqual(self.marks(child), [store.OUTSIDERS])
+
     def test_restoring_a_child_whose_parent_is_still_in_the_trash_makes_it_top_level(self):
         root, child, grandchild = self.family_of_three()
         self.assertEqual(self.delete(root, children="delete").status_code, 200)
@@ -800,6 +929,27 @@ class ReviewFixes(Base):
         self.assertEqual(self.delete(sid).status_code, 200)
         self.assertTrue(store.run_of_trashed_chat("parent-run"))
         self.assertTrue(store.run_of_trashed_chat("helper-run"))
+
+    def test_n1_the_runs_page_neither_lists_nor_opens_it_and_a_restore_brings_it_back(self):
+        sid, other = self.bot_chat(agent="bot-helper"), self.bot_chat("Still here", agent="bot-helper")
+        rows = ({"id": "chat-run", "session_id": sid}, {"id": "its-helper", "session_id": None, "parent_id": "chat-run"},
+                {"id": "handed-on", "session_id": other, "parent_id": "chat-run"},      # work done in a chat that stays
+                {"id": "handed-helper", "session_id": None, "parent_id": "handed-on"})
+        for run in rows:
+            store.record_run({**run, "agent_id": "bot-helper", "started_at": 1.0, "ended_at": 2.0, "outcome": "finished",
+                              "surface": "chat"})
+        client = self.clients["david"]
+
+        def seen():
+            listed = {r["id"] for r in client.get("/api/runs?agent_id=bot-helper&limit=500").json()}
+            return {r["id"] for r in rows if r["id"] in listed}, {r["id"] for r in rows
+                                                                 if client.get(f"/api/runs/{r['id']}").status_code == 200}
+        everything = {r["id"] for r in rows}
+        self.assertEqual(seen(), (everything, everything))
+        self.assertEqual(self.delete(sid).status_code, 200)
+        self.assertEqual(seen(), ({"handed-on", "handed-helper"},) * 2)
+        self.assertEqual(self.restore(sid).status_code, 200)
+        self.assertEqual(seen(), (everything, everything))
 
     def test_n4_a_due_timer_does_not_rewrite_a_forgotten_chats_task_file(self):
         from core import chat_tasks

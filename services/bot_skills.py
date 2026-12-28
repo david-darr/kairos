@@ -16,6 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
+from core import atomic_io
 from core.constants import DATA_DIR
 
 LOCK = threading.RLock()
@@ -108,7 +109,7 @@ def atomic(path, data):
             stream.flush()
             os.fsync(stream.fileno())
         checked(path)
-        os.replace(tmp, path)
+        atomic_io._replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -228,13 +229,16 @@ def project(bot_id, value):
 
 
 def install(bot_id, skill_name, skill_md, *, expected_revision=ABSENT, source="imported",
-            references=None, tags=None, skipped_files=None, reviewed=False, applied_stage_id=None):
+            references=None, tags=None, skipped_files=None, reviewed=False, applied_stage_id=None,
+            outside=None):
     """Publish a new immutable revision. Unreviewed text always lands disabled."""
     value = bundle(skill_name, skill_md, references, tags)
     value.update(warnings=scan(value), source=redact(str(source))[:2048], origin="private", enabled=bool(reviewed),
                  reviewed_sha256=value["sha256"] if reviewed else None, retired=False, imported_at=time.time(),
                  storage_revision=uuid.uuid4().hex, skipped_files=(skipped_files or [])[:200],
                  applied_stage_id=applied_stage_id)
+    if outside is not None:
+        value["outside"] = outside   # was outside text in the turn that wrote it (services/bot_skill_origin.py)
     with LOCK:
         state = manifest(bot_id)
         current = state["skills"].get(skill_name)

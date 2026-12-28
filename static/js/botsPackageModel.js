@@ -22,4 +22,10 @@ export function failure(error) {
   const detail = error?.detail || error?.message || error;
   return typeof detail === 'object' ? [detail.message, ...(detail.cleanup_errors || [])].filter(Boolean).join('. ') : String(detail || 'Could not finish. Try again.');
 }
+// What a press on Download package does: the first shows what travels (`shown`: the preview of exactly this choice), and one with a
+// secret in it cannot be saved, so the person sees where the secret is.
+export const downloadStep = shown => !shown ? 'preview' : shown.redacted?.length ? 'blocked' : 'save';
+// After a download was handed over. Only the save itself knows where the file goes, or whether it was cancelled: the desktop app asks
+// for the place, a browser keeps its own list. So this never says that the file is saved, nor its name.
+export const readyWords = (desktop = !!globalThis.window?.jarvis) => desktop ? 'The file is ready: choose where to save it.' : "The file is ready. Look for it in your browser's downloads.";
 export const canRestore = (password, confirm) => password.length >= 12 && confirm === 'REPLACE';

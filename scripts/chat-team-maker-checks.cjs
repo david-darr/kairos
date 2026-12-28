@@ -7,6 +7,7 @@
 //   node scripts/run-electron-test.cjs chat-team-maker-checks
 const { app, BrowserWindow } = require('electron');
 const { exitAfterFlush } = require('./electron-exit.cjs');
+const { botPageShows } = require('./bot-page-name.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -128,8 +129,8 @@ app.whenReady().then(async () => {
 
     // 3. Open team shows the lead in the Bots tab.
     await js("document.querySelector('#chat-messages .bot-team-open').click(); true");
-    await waitFor("document.querySelector('.bots-head-name')?.textContent === 'Iris'", 20000);
-    checks.push('Open team shows Iris, the lead, in the Bots tab');
+    await botPageShows({ js, waitFor, bot: agents.find(a => a.name === 'Iris'), welcome: true });
+    checks.push('Open team shows Iris, the lead, in the Bots tab, with the name in view');
     await shot('bots-tab');
 
     // 4. Undo asks, removes the team, and the card says so.

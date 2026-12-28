@@ -71,6 +71,19 @@ function groupNode(group, detailFor, onOpenFile) {
   return disclosure(el('details', { class: `work-group${group.failed ? ' is-error' : ''}`, 'data-key': group.key }, [summary, inner]), summary);
 }
 
+// The first lines of a long turn, folded into one: "264 earlier steps". They are drawn when it is opened.
+function earlierNode(groups, rowOf, open) {
+  const steps = groups.flatMap(group => group.steps), failed = steps.filter(step => step.ok === false).length;
+  const summary = el('summary', {}, [kindIcon(groups[0].kind, steps[0].chip), el('span', { class: 'work-step-verb', text: `${steps.length} earlier steps` }),
+    failed ? el('span', { class: 'work-step-failed', text: `${failed} failed` }) : null, glyph('work-chev', CHEVRON)].filter(Boolean));
+  const inner = el('div', { class: 'work-earlier-steps' });
+  const node = el('details', { class: 'work-group work-earlier', 'data-key': 'earlier' }, [summary, inner]);
+  node.draw = () => { if (!inner.childElementCount) inner.append(...groups.map(rowOf)); };
+  if (open) node.draw();
+  node.addEventListener('toggle', () => { if (node.open) node.draw(); });
+  return disclosure(node, summary);
+}
+
 /** The file cards under a reply: `onOpen(path)` opens one. On a phone (chat P1, 2026-12-05) one card stands for them all,
  * "3 files changed · View", and opens the workspace at its Changes view (`onOpen(path, 'changes')`): it never opens by itself. */
 export function fileCardsNode(steps, onOpen) {
@@ -79,7 +92,8 @@ export function fileCardsNode(steps, onOpen) {
   const count = `${cards.length} ${cards.length === 1 ? 'file' : 'files'} changed`;
   const summary = el('button', { type: 'button', class: 'work-files-summary', 'aria-label': `${count}. View them in the workspace`, onclick: () => onOpen?.(cards[0].path, 'changes') },
     [builtinMark('edit', 16), el('span', { class: 'work-file-name', text: count }), el('span', { class: 'work-files-view', text: '· View' })]);
-  return el('div', { class: 'work-files', role: 'group', 'aria-label': 'Files this reply wrote' }, [summary, ...cards.map(card =>
+  const many = cards.length > model.MOST_CARDS;
+  return el('div', { class: `work-files${many ? ' is-many' : ''}`, role: 'group', 'aria-label': 'Files this reply wrote' }, [summary, ...(many ? [] : cards).map(card =>
     el('button', { type: 'button', class: 'work-file', title: card.path, 'aria-label': `Open ${card.path}`, onclick: () => onOpen?.(card.path) },
       [builtinMark('edit', 16), el('span', { class: 'work-file-name', text: card.name })]))]);
 }
@@ -111,8 +125,10 @@ function paintHeader(parts, line, steps) {
 
 function drawBody(parts, steps, notes, detailFor, interim = [], onOpenFile = null) {
   const opened = new Set([...parts.body.querySelectorAll('details[open]')].map(n => n.dataset.key));
-  const rows = model.stepGroups(steps).map(group => (group.steps.length > 1 ? groupNode(group, detailFor, onOpenFile)
-    : stepNode(group.steps[0], detailFor, `s${group.steps[0].id}`, onOpenFile)));
+  const rowOf = group => (group.steps.length > 1 ? groupNode(group, detailFor, onOpenFile)
+    : stepNode(group.steps[0], detailFor, `s${group.steps[0].id}`, onOpenFile));
+  const { earlier, shown } = model.foldEarlier(model.stepGroups(steps));
+  const rows = [...(earlier.length ? [earlierNode(earlier, rowOf, opened.has('earlier'))] : []), ...shown.map(rowOf)];
   // What the model said between tools and the server marked as narration (an `interim` packet): one quiet line each.
   const said = interim.map(line => el('div', { class: 'work-interim', text: line, title: line }));
   parts.body.replaceChildren(...said, ...(notes ? [el('div', { class: 'work-notes', text: notes })] : []), ...rows);

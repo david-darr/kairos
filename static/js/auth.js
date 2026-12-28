@@ -1,4 +1,4 @@
-import { api, el } from "./api.js";
+import { api, el, clearSharedReads } from "./api.js";
 import { restoreWelcomeAppearance } from "./appearance.js";
 
 // Real gap found live, 2026-08-31: AUTH_ENABLED=true (the Tailscale remote
@@ -35,8 +35,10 @@ export async function run(overlay) {
   if (!status.auth_enabled || status.username) return;
 
   await new Promise((resolve) => {
-    if (status.setup_required) renderSetup(overlay, resolve);
-    else renderLogin(overlay, resolve, { chooser: true });
+    // The sign-in itself is a plain fetch, so the status read shared from before it must not answer the read that follows it.
+    const done = () => { clearSharedReads(); resolve(); };
+    if (status.setup_required) renderSetup(overlay, done);
+    else renderLogin(overlay, done, { chooser: true });
   });
 }
 
@@ -112,24 +114,29 @@ function renderLogin(overlay, onDone, { chooser = false, username = '', reason =
   const userInput = el("input", { placeholder: "Username", autocomplete: "username" });
   userInput.value = username;
   const passInput = el("input", { type: "password", placeholder: "Password", autocomplete: "current-password" });
-  const totpInput = el("input", { placeholder: "2FA code", style: "display:none;" });
+  const totpInput = el("input", { placeholder: "2FA code", class: "welcome-field-off", style: "display:none;" });
   const err = el("div", { class: "meta", style: "color: var(--danger); min-height: 18px; margin-top: 8px;" });
 
   const submit = async () => {
     err.textContent = "";
     try {
-      await api("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({
-          username: userInput.value.trim(),
-          password: passInput.value,
-          totp_code: totpInput.value.trim() || null,
-        }),
-      });
+      const username = userInput.value.trim(), password = passInput.value;
+      const { signIn, needsSecondStep, renderSecondStep } = await import("./twoStepSignIn.js");
+      const { response, data } = await signIn({ username, password, totp_code: totpInput.value.trim() || null });
+      if (needsSecondStep(response)) {
+        // Two-step sign-in (host feature two_step_signin): the code screens. Not you? comes back here.
+        renderSecondStep(overlay, { username, password, onDone: () => onDone(),
+          onBack: (message) => renderLogin(overlay, onDone, { chooser, username: message ? username : "", reason: message, title, onCancel }) });
+        return;
+      }
+      if (!response.ok) {
+        const detail = data?.detail;
+        throw new Error(`${response.status}: ${typeof detail === "string" ? detail : response.statusText}`);
+      }
       onDone();
     } catch (e) {
       const msg = e.message.replace(/^\d+: /, "");
-      if (msg.includes("2FA")) totpInput.style.display = "";
+      if (msg.includes("2FA")) { totpInput.style.display = ""; totpInput.classList.remove("welcome-field-off"); }
       err.textContent = msg;
     }
   };

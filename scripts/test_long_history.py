@@ -105,7 +105,7 @@ class ChunkedCompaction(unittest.TestCase):
     def setUp(self):
         self.sid = session_manager.create_session("compact")["id"]
         self.brain = Scripted()
-        patcher = patch.object(chat_service, "_build_brain", side_effect=lambda *a, **k: self.brain)
+        patcher = patch.object(chat_service, "_words_only", side_effect=lambda *a, **k: self.brain)
         patcher.start()
         self.addCleanup(patcher.stop)
 

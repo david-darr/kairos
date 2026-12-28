@@ -98,7 +98,7 @@
 [data-app-mode="bots"] .fd-make-fan { position:fixed; right:24px; bottom:94px; z-index:8; display:flex; flex-direction:column; align-items:flex-end; gap:10px; }
 [data-app-mode="bots"] :is(.fd-make-fan,.fd-make-veil)[hidden] { display:none; }
 [data-app-mode="bots"] .fd-make-fan button { animation:fd-build var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay:var(--fd-delay); box-shadow:var(--bots-shadow-float); }
-[data-app-mode="bots"] :is(.fd-newtask,.fd-viewer) { width:min(560px,calc(100% - 32px)); box-sizing:border-box; max-height:calc(100dvh - 32px); padding:20px; color:var(--bots-ink); background:var(--bots-panel); border:1px solid var(--bots-hairline); border-radius:28px; font-family:var(--bots-font-sans); box-shadow:var(--bots-shadow-float); }
+[data-app-mode="bots"] :is(.fd-newtask,.fd-viewer) { width:min(560px,calc(100% - 32px)); box-sizing:border-box; max-height:calc(100dvh - 32px); padding:20px; color:var(--bots-ink); background:var(--bots-panel); border:1px solid var(--bots-hairline); border-radius:var(--k-r); font-family:var(--bots-font-sans); box-shadow:var(--bots-shadow-float); }
 [data-app-mode="bots"] :is(.fd-newtask,.fd-viewer)::backdrop { background:color-mix(in srgb,var(--bots-ink) 25%,transparent); }
 [data-app-mode="bots"] .fd-newtask textarea { display:block; width:100%; box-sizing:border-box; margin:12px 0; padding:12px; min-height:112px; resize:vertical; color:var(--bots-ink); background:var(--bots-composer); border:1px solid var(--bots-control-line); border-radius:var(--bots-radius-card); font:400 16px/1.5 var(--bots-font-prose); }
 [data-app-mode="bots"] .fd-viewer { width:min(1000px,calc(100% - 24px)); height:calc(100dvh - 24px); }
@@ -145,7 +145,7 @@
   /* The page already keeps the status bar clear (bots-shell.css), so the header only clears Kip and its buttons. */
   [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-pages { padding:0 0 78px; box-sizing:border-box; }
   [data-app-mode="bots"] .bots-frontdesk .bots-msg[data-role="assistant"] .bots-msg-bubble { font-size:18px; line-height:1.5; }
-  [data-app-mode="bots"] .fd-card { border-radius:24px; }
+  [data-app-mode="bots"] .fd-card { border-radius:var(--k-r); }
   [data-app-mode="bots"] .fd-proactive-item .fd-card-actions { display:grid; grid-template-columns:1fr; }
   [data-app-mode="bots"] .fd-proactive-item .fd-card-actions .bots-btn { min-height:48px; justify-content:center; }
   [data-app-mode="bots"] .fd-card-suggestion .fd-card-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }

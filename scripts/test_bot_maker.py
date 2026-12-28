@@ -305,6 +305,26 @@ class WhereItRuns(Base):
         text = await call("create_bot", {"name": "Nova", "role": "x"}, tool_registry.ToolContext(session_id=sid, turn_taint=taint))
         self.assertTrue(text.startswith("Not made: this turn read outside content"), text)
 
+    async def test_a_command_lines_own_web_search_counts_the_same_for_every_bot_tool(self):
+        from core import tool_access
+        sid = chat()
+        await call("create_bot", {"name": "Nova", "role": "x"}, ctx(sid))
+        nova = next(a for a in agent_service.list_agents() if a["name"] == "Nova")
+        for look in ("web_search", "search_web", "read_url_content"):
+            say(sid, "Search the web, then change my bot nova and make a team of bots")
+            token = tool_access.issue(sid, True)
+            self.addCleanup(tool_access.revoke, token)
+            tool_access.own_tool_ran(token, look)
+            looked = lambda: tool_registry.ToolContext(session_id=sid, is_admin=True, turn_taint=tool_access.resolve(token).turn_taint)
+            for tool, args in (("create_bot", {"name": "Lark", "role": "x"}), ("update_bot", {"bot_id": nova["id"], "name": "Wren"}),
+                               ("draft_bot_team", {}), ("manage_bots", {})):
+                text = await call(tool, args, looked())
+                self.assertIn("this turn read outside content", text, (look, tool))
+                self.assertIn("when the person asks again in a new message", text, (look, tool))
+        self.assertEqual([a["name"] for a in agent_service.list_agents() if a["name"] in ("Lark", "Wren")], [])
+        say(sid, "Make the bot Lark")       # the next message is a turn of its own
+        self.assertTrue((await call("create_bot", {"name": "Lark", "role": "x"}, ctx(sid))).startswith("Made"))
+
     async def test_not_without_a_live_conversation(self):
         sid = chat()
         self.assertTrue((await call("create_bot", {"name": "Nova", "role": "x"}, ctx(None))).startswith("Not made"))

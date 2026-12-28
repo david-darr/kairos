@@ -135,6 +135,27 @@
    "eyes": "<circle class=\"aj-eye\" cx=\"55\" cy=\"75\" r=\"4.2\"/><circle class=\"aj-eye\" cx=\"79\" cy=\"75\" r=\"4.2\"/>",
    "happy": "<path class=\"aj-happy\" d=\"M50 79 q5 -9.3 10 0 M74 79 q5 -9.3 10 0\"/>",
    "shut": "<path class=\"aj-shut\" d=\"M50 78 h10 M74 78 h10\"/>"
+  },
+  {
+   "id": "determined",
+   "name": "Determined",
+   "eyes": "<path class=\"aj-eye\" d=\"M49 65l12 6V81a6 6 0 0 1-12 0Z\"/><path class=\"aj-eye\" d=\"M73 71l12 -6V81a6 6 0 0 1-12 0Z\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M48 79 q7 -13 14 0 M72 79 q7 -13 14 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M48 78 h14 M72 78 h14\"/>"
+  },
+  {
+   "id": "curious",
+   "name": "Curious",
+   "eyes": "<circle class=\"aj-eye\" cx=\"55\" cy=\"75\" r=\"5\"/><circle class=\"aj-eye\" cx=\"79\" cy=\"75\" r=\"9\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M48 79 q7 -13 14 0 M72 79 q7 -13 14 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M48 78 h14 M72 78 h14\"/>"
+  },
+  {
+   "id": "robotic",
+   "name": "Robotic",
+   "eyes": "<rect class=\"aj-eye\" x=\"46\" y=\"71\" width=\"18\" height=\"8\" rx=\"2\"/><rect class=\"aj-eye\" x=\"70\" y=\"71\" width=\"18\" height=\"8\" rx=\"2\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M47 79 q8 -14.9 16 0 M71 79 q8 -14.9 16 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M47 78 h16 M71 78 h16\"/>"
   }
  ],
  "glasses": [
@@ -162,6 +183,21 @@
    "id": "visor",
    "name": "Visor",
    "markup": "<g class=\"acc acc-glasses\"><rect class=\"tint\" x=\"40\" y=\"64\" width=\"54\" height=\"22\" rx=\"11\"/><rect x=\"40\" y=\"64\" width=\"54\" height=\"22\" rx=\"11\"/></g>"
+  },
+  {
+   "id": "shades",
+   "name": "Shades",
+   "markup": "<g class=\"acc\"><path fill=\"var(--m-art-0)\" opacity=\".84\" d=\"M40 65H94L91 81Q81 95 70 82L67 73L64 82Q53 95 43 81Z\"/><path stroke=\"var(--m-art-1)\" stroke-width=\"2\" d=\"M48 74l5-5m20 5 5-5\"/></g>"
+  },
+  {
+   "id": "monocle",
+   "name": "Monocle",
+   "markup": "<g class=\"acc acc-glasses\"><circle cx=\"79\" cy=\"75\" r=\"13\"/><path d=\"M91 78q8 8 4 23\"/></g>"
+  },
+  {
+   "id": "square",
+   "name": "Square",
+   "markup": "<path class=\"acc acc-glasses\" d=\"M44 63h22v24H44ZM68 63h22v24H68ZM66 73h2\"/>"
   }
  ],
  "extras": [
@@ -212,6 +248,54 @@
    "name": "Sprig",
    "layer": "front",
    "markup": "<g class=\"acc acc-sprig\"><path class=\"stem\" d=\"M58 36 C56 26 58 18 64 12\"/><ellipse cx=\"52\" cy=\"24\" rx=\"6\" ry=\"3\" transform=\"rotate(30 52 24)\"/><ellipse cx=\"66\" cy=\"22\" rx=\"6\" ry=\"3\" transform=\"rotate(-35 66 22)\"/><ellipse cx=\"62\" cy=\"11\" rx=\"5\" ry=\"2.6\" transform=\"rotate(-60 62 11)\"/></g>"
+  },
+  {
+   "id": "beanie",
+   "name": "Beanie",
+   "layer": "front",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><circle cx=\"45\" cy=\"14\" r=\"8\"/><path fill=\"var(--m-art-3)\" d=\"M23 52Q26 2 65 23L79 44Z\"/><path d=\"M22 46L78 36L79 47L23 58Z\"/></g>"
+  },
+  {
+   "id": "crown",
+   "name": "Crown",
+   "layer": "front",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><path d=\"M32 47L25 22L43 30L50 10L60 28L77 17L74 42Z\"/><circle fill=\"var(--m-art-2)\" cx=\"51\" cy=\"34\" r=\"4\"/></g>"
+  },
+  {
+   "id": "headphones",
+   "name": "Headphones",
+   "layer": "front",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><path fill=\"none\" stroke-width=\"6\" d=\"M23 76Q21 18 79 26M118 76Q117 58 111 54\"/><rect x=\"16\" y=\"63\" width=\"14\" height=\"30\" rx=\"7\"/><rect x=\"110\" y=\"63\" width=\"14\" height=\"30\" rx=\"7\"/></g>"
+  },
+  {
+   "id": "wizard",
+   "name": "Wizard",
+   "layer": "front",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><path fill=\"var(--m-art-4)\" d=\"M23 47L52 7L74 15L55 18L74 44Z\"/><path d=\"M14 46L79 38L78 47L16 55Z\"/></g>"
+  },
+  {
+   "id": "halo",
+   "name": "Halo",
+   "layer": "front",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><ellipse fill=\"none\" stroke=\"var(--m-art-5)\" stroke-width=\"5\" cx=\"63\" cy=\"15\" rx=\"30\" ry=\"7\"/></g>"
+  },
+  {
+   "id": "bowtie",
+   "name": "Bow tie",
+   "layer": "front",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><path fill=\"var(--m-art-6)\" d=\"M49 103L88 120V103L49 120Z\"/><circle cx=\"69\" cy=\"111\" r=\"5\"/></g>"
+  },
+  {
+   "id": "cape",
+   "name": "Cape",
+   "layer": "back",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><path fill=\"var(--m-art-7)\" d=\"M38 74L7 126Q70 115 131 126L102 74Z\"/></g>"
+  },
+  {
+   "id": "backpack",
+   "name": "Backpack",
+   "layer": "back",
+   "markup": "<g class=\"acc\" fill=\"var(--m-art-9)\" stroke=\"var(--m-art-10)\" stroke-width=\"2.4\" stroke-linejoin=\"round\"><rect fill=\"var(--m-art-8)\" x=\"11\" y=\"57\" width=\"60\" height=\"56\" rx=\"13\"/><rect x=\"8\" y=\"80\" width=\"18\" height=\"26\" rx=\"5\"/></g>"
   }
  ],
  "textures": [
@@ -221,24 +305,59 @@
    "pattern": ""
   },
   {
-   "id": "halftone",
-   "name": "Halftone",
-   "pattern": ""
-  },
-  {
    "id": "pixel",
    "name": "Pixel",
    "pattern": ""
   },
   {
-   "id": "engraved",
-   "name": "Engraved",
-   "pattern": "<pattern id=\"{id}\" width=\"6\" height=\"6\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(40)\"><line class=\"aj-tx-line\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"6\"/></pattern>"
+   "id": "soft3d",
+   "name": "Soft 3D",
+   "pattern": ""
   },
   {
-   "id": "grain",
-   "name": "Grain",
-   "pattern": "<pattern id=\"{id}\" width=\"17\" height=\"17\" patternUnits=\"userSpaceOnUse\"><g class=\"aj-tx-dot\"><circle cx=\"3\" cy=\"4\" r=\"1\"/><circle cx=\"11\" cy=\"2\" r=\".8\"/><circle cx=\"14\" cy=\"10\" r=\"1.1\"/><circle cx=\"6\" cy=\"12\" r=\".8\"/><circle cx=\"9\" cy=\"7\" r=\".6\"/></g></pattern>"
+   "id": "fluffy",
+   "name": "Fluffy 3D",
+   "pattern": ""
+  },
+  {
+   "id": "clay",
+   "name": "Clay",
+   "pattern": ""
+  },
+  {
+   "id": "glass",
+   "name": "Glass",
+   "pattern": ""
+  },
+  {
+   "id": "sketch",
+   "name": "Sketch",
+   "pattern": ""
+  },
+  {
+   "id": "plush",
+   "name": "Plush",
+   "pattern": ""
+  },
+  {
+   "id": "neon",
+   "name": "Neon",
+   "pattern": ""
+  },
+  {
+   "id": "paper",
+   "name": "Paper",
+   "pattern": ""
+  },
+  {
+   "id": "retro",
+   "name": "Retro 2D",
+   "pattern": ""
+  },
+  {
+   "id": "mono",
+   "name": "Mono",
+   "pattern": ""
   }
  ],
  "legacy": {

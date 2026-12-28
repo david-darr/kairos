@@ -24,9 +24,10 @@ export async function createRealtimeOpenMic(sessionId, { onState, onError } = {}
   const own = prefs?.bots?.[agent.id] || {};
   const choice = mode.endpoint ? (choices || []).find(item => item.id === mode.endpoint)
     : (choices || []).find(item => item.id === (own.endpoint_id || prefs?.endpoint_id));
-  // The call's summary is written by the chat's own model, as for any call.
-  const summaryEndpoint = session.model_endpoint_id || agent.endpoint_id;
-  if (!choice || !summaryEndpoint) return null;
+  // The call's summary is written by the chat's own model, as for any call. A bot with its own list of models picks it itself.
+  const picks = agent.model_choice === 'on' && (await api(`/api/agent-calls/choices?agent_id=${encodeURIComponent(agent.id)}`, { toast: false }).catch(() => [])).some(row => row.listed);
+  const summaryEndpoint = picks ? '' : session.model_endpoint_id || agent.endpoint_id;
+  if (!choice || !picks && !summaryEndpoint) return null;
   let callId = null, ended = false;
   const voice = realtimeVoice(
     next => { if (next === 'ended') { ended = true; onState?.('idle'); } else onState?.(next === 'speaking' ? 'speaking' : 'listening'); },
@@ -37,7 +38,7 @@ export async function createRealtimeOpenMic(sessionId, { onState, onError } = {}
     // Choosing Realtime for this bot and a connection, or GPT-Live as the Voice, is the person's paid consent.
     async start() {
       try {
-        const call = await api('/api/agent-calls', { method: 'POST', body: JSON.stringify({ parent_id: sessionId, agent_id: agent.id, endpoint_id: summaryEndpoint, model: session.model || null }) });
+        const call = await api('/api/agent-calls', { method: 'POST', body: JSON.stringify({ parent_id: sessionId, agent_id: agent.id, endpoint_id: summaryEndpoint, model: picks ? null : session.model || null }) });
         callId = call.id;
         await voice.start(call.id, choice.id, [own.voice, prefs?.voice].find(name => name && (choice.voices || []).includes(name)) || choice.default_voice, true);
         onState?.('listening');

@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.frame_style import FRAME_SCROLLBARS
 from core import accounts
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import STATIC_DIR
@@ -158,6 +159,34 @@ def get(make_id: str) -> dict:
     data = read_json(str(_folder(make_id) / "make.json"), None)
     if not isinstance(data, dict):
         raise LookupError("No such make.")
+    return _number_apart(make_id, data)
+
+
+def _kept_copy(folder: Path, n: int) -> Path:
+    """A branch's own second copy, under a name an older Kairos never writes."""
+    return folder / "v" / f"kept-{int(n)}.txt"
+
+
+def _number_apart(make_id: str, data: dict) -> dict:
+    """A Kairos from before branches (2.3) numbers its next version one after `latest`, so it can take a branch's number
+    and write over its file. The branch then gets a free number and its text back from its second copy."""
+    ordinary = {v["n"] for v in data["versions"] if not v.get("branch")}
+    if not any(v.get("branch") and v["n"] in ordinary for v in data["versions"]):
+        return data
+    folder = _folder(make_id)
+    with _lock(make_id):
+        data = read_json(str(folder / "make.json"), None) or data
+        ordinary = {v["n"] for v in data["versions"] if not v.get("branch")}
+        for v in [v for v in data["versions"] if v.get("branch") and v["n"] in ordinary]:
+            copy = _kept_copy(folder, v["n"])
+            if not copy.is_file():
+                data["versions"].remove(v)   # its text is gone: a row that would show another version's text is worse
+                continue
+            n = max(x["n"] for x in data["versions"]) + 1
+            _write_version(folder, n, copy.read_text(encoding="utf-8"))
+            copy.replace(_kept_copy(folder, n))
+            v["n"] = n
+        write_json_atomic(str(folder / "make.json"), data)
     return data
 
 
@@ -174,7 +203,8 @@ def summary(data: dict) -> dict:
     return {"id": data["id"], "session_id": data.get("session_id"), "type": data["type"], "title": data["title"],
             "language": data.get("language"), "created": data["created"], "updated": data["updated"],
             "latest": data["latest"], "url": f"/makes/{data['id']}",
-            "versions": [{k: v.get(k) for k in ("n", "at", "by", "bytes", "name", "pinned")} for v in data["versions"]]}
+            "versions": [{k: v.get(k) for k in ("n", "at", "by", "bytes", "name", "pinned")}
+                         | {k: v[k] for k in ("parent", "branch", "restored_from") if k in v} for v in data["versions"]]}
 
 
 def list_all() -> list[dict]:
@@ -270,7 +300,7 @@ def _prune(folder: Path, data: dict) -> None:
     versions = data["versions"]
     if len(versions) <= VERSIONS_KEPT:
         return
-    keep = {v["n"] for v in versions if v.get("pinned")} | {data["latest"]}
+    keep = {v["n"] for v in versions if v.get("pinned") or v.get("branch")} | {data["latest"]}
     for v in reversed(versions):
         if len(keep) >= VERSIONS_KEPT:
             break
@@ -344,10 +374,12 @@ def apply_edits(text: str, edits) -> str:
     return text
 
 
-def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, title=None, by: str) -> dict:
+def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, title=None, by: str,
+           base: Optional[int] = None, restored_from: Optional[int] = None, by_person: bool = False) -> dict:
     """A new version from whole content or find/replace edits; a new title alone renames it without a version.
     Empty values count as not given ("" content, [] edits, "" title): strict and small models fill every field, so only
-    a real conflict (both content and edits) is refused (review M2). Returns {make, version, notes, unchanged, renamed}."""
+    a real conflict (both content and edits) is refused (review M2). Returns {make, version, notes, unchanged, renamed}.
+    `by_person`: their own save, never held to the part a request in the chat named (core/chat_scope.py)."""
     text = None if text is None or (isinstance(text, str) and not text.strip()) else text
     edits = None if edits is None or (isinstance(edits, (list, dict, str)) and not edits) else edits
     title = None if title is None or not str(title).strip() else title
@@ -359,31 +391,102 @@ def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, ti
             raise MakeError("Pass content (the whole new version) or edits ({find, replace} list), or a new title.")
         if text is not None and edits is not None:
             raise MakeError("Pass content or edits, not both.")
-        current = content(make_id)
+        # One revision model (2.4.0 Chats §4, host feature makes_revisions): a caller that names the revision its change
+        # was built on (`base`) and finds the make has moved on keeps its change as a branch of that revision: the
+        # latest does not move and nothing the other writer made is overwritten. Without `base` it is as it was.
+        conflict = base is not None and base != data["latest"]
+        if conflict and not any(v["n"] == base for v in data["versions"]):
+            raise LookupError(f"Version {base} of this make is not kept.")
+        current = content(make_id, base if conflict else None)
         new = apply_edits(current, edits) if edits is not None else current if text is None else text
         new = validate_content(data["type"], new)
+        scoped = bool(session_id) and not by_person and restored_from is None and _scoped_on()
+        if scoped:
+            from core import chat_scope
+            chat_scope.check_make(session_id, make_id, data["latest"], current, new)
         new_title = _title(title) if title else data["title"]
         if new == current and new_title == data["title"]:
             return {"make": data, "version": data["latest"], "notes": [], "unchanged": True, "renamed": False}
         folder = _folder(make_id)
+        if conflict and new != current:
+            n = max(v["n"] for v in data["versions"]) + 1
+            now = _now()
+            _write_version(folder, n, new)
+            _kept_copy(folder, n).write_text(new, encoding="utf-8")
+            data["versions"].append({"n": n, "at": now, "by": str(by)[:60], "bytes": len(new.encode("utf-8")),
+                                     "name": None, "pinned": False, "parent": base, "branch": True})
+            data["updated"] = now
+            _prune(folder, data)
+            write_json_atomic(str(folder / "make.json"), data)
+            _announce(data, by)
+            return {"make": data, "version": n, "notes": lint(data["type"], new), "unchanged": False,
+                    "renamed": False, "conflict": True, "branch": n, "base": base, "latest": data["latest"]}
         renamed = new == current
         if renamed:
             # Only the title changed: a rename, not a version that looks the same as the one before it (review L6).
             data.update(title=new_title, updated=_now())
             write_json_atomic(str(folder / "make.json"), data)
         else:
-            n = data["latest"] + 1
+            n = max(v["n"] for v in data["versions"]) + 1
             now = _now()
             _write_version(folder, n, new)
-            data["versions"].append({"n": n, "at": now, "by": str(by)[:60], "bytes": len(new.encode("utf-8")), "name": None, "pinned": False})
+            row = {"n": n, "at": now, "by": str(by)[:60], "bytes": len(new.encode("utf-8")), "name": None, "pinned": False}
+            if restored_from is not None:
+                row["restored_from"] = restored_from
+            data["versions"].append(row)
             data.update(latest=n, updated=now, title=new_title)
             _prune(folder, data)
             write_json_atomic(str(folder / "make.json"), data)
+            if scoped:
+                chat_scope.saved(session_id, make_id, n, current, new)
     if renamed:
         _announce(data, by)
         return {"make": data, "version": data["latest"], "notes": [], "unchanged": False, "renamed": True}
     _announce(data, by)
     return {"make": data, "version": n, "notes": lint(data["type"], new), "unchanged": False, "renamed": False}
+
+
+def restore(make_id: str, session_id: Optional[str], n: int, *, by: str) -> dict:
+    """Restore a kept revision: its content becomes a NEW revision on top of the latest, marked `restored_from`. Nothing
+    earlier changes, so a file exported from any revision stays what it was (2.4.0 Chats §4, makes_revisions). Same
+    answer as update(); `unchanged` when the latest already holds that content."""
+    with _lock(make_id):
+        data = require_chat(make_id, session_id)
+        if not any(v["n"] == n for v in data["versions"]):
+            raise LookupError(f"Version {n} of this make is not kept.")
+        return update(make_id, session_id, text=content(make_id, n), by=by, restored_from=n)
+
+
+def adopt_branch(make_id: str, session_id: Optional[str], n: int, *, by: str) -> dict:
+    """Apply a kept branch (a change the person made on an older revision while the make moved on) on top of the latest:
+    its content becomes a new revision, `restored_from` the branch, and the branch stops being one (it stays in the
+    history, no longer protected from pruning). The person has compared them first; this is the person's choice."""
+    with _lock(make_id):
+        data = require_chat(make_id, session_id)
+        row = next((v for v in data["versions"] if v["n"] == n and v.get("branch")), None)
+        if row is None:
+            raise LookupError(f"Version {n} is not a kept branch of this make.")
+        result = update(make_id, session_id, text=content(make_id, n), by=by, restored_from=n)
+        data = get(make_id)
+        for v in data["versions"]:
+            if v["n"] == n:
+                v.pop("branch", None)
+                _kept_copy(_folder(make_id), n).unlink(missing_ok=True)
+        write_json_atomic(str(_folder(make_id) / "make.json"), data)
+        return result | {"make": data}
+
+
+def export_info(make_id: str, n: Optional[int] = None) -> dict:
+    """What an export of one revision is, for the person to see before and after downloading it: the file name, its
+    format, and the revision's status (`latest`, `earlier` or `branch`)."""
+    data = get(make_id)
+    n = data["latest"] if n is None else n
+    row = next((v for v in data["versions"] if v["n"] == n), None)
+    if row is None:
+        raise LookupError(f"Version {n} of this make is not kept.")
+    name, _ = export_html(make_id, n)
+    status = "branch" if row.get("branch") else "latest" if n == data["latest"] else "earlier"
+    return {"revision": n, "filename": name, "format": "html", "status": status}
 
 
 def name_version(make_id: str, n: int, name: Optional[str]) -> dict:
@@ -512,14 +615,13 @@ def _depth_ok(value, depth: int = 0) -> bool:
 def _write_storage(make_id: str, data: bytes) -> None:
     """Atomically replace the storage file with exactly `data`."""
     import os
-    import tempfile
-    from core.atomic_io import _replace
-    folder = _folder(make_id)
-    fd, tmp = tempfile.mkstemp(dir=str(folder), prefix=".tmp_", suffix=".json")
+    from core.atomic_io import _replace, temp_beside
+    path = str(_storage_file(make_id))
+    fd, tmp = temp_beside(path)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        _replace(tmp, str(_storage_file(make_id)))
+        _replace(tmp, path)
     except Exception:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -711,7 +813,7 @@ def picker(channel: str) -> str:
 
 
 # The look an app starts with: the pane's theme (the bridge sets the --k-* variables) under the app's own styles.
-BASE_STYLE = (":root{color-scheme:light dark}html,body{min-height:100%}"
+BASE_STYLE = (FRAME_SCROLLBARS + ":root{color-scheme:light dark}html,body{min-height:100%}"
               "body{margin:0;background:var(--k-bg,Canvas);color:var(--k-text,CanvasText);"
               "font-family:var(--k-font-sans,system-ui,sans-serif)}")
 JSX_SCRIPT = re.compile(r"""<script\b[^>]*\btype\s*=\s*["']?text/(?:jsx|babel|tsx)\b""", re.I)
@@ -842,8 +944,12 @@ def validate_change(reference: dict) -> dict:
     name = reference.get("name")
     name = re.sub(r"\s+", " ", name).strip()[:80] if isinstance(name, str) else ""
     # The chip's label is Kairos's own: the make's title, never words from the page.
-    return {"kind": "make_change", "make_id": make_id, "version": version, "place": place, "name": name,
-            "label": data["title"][:200]}
+    out = {"kind": "make_change", "make_id": make_id, "version": version, "place": place, "name": name,
+           "label": data["title"][:200]}
+    if reference.get("scope") is not None and _scoped_on():
+        from core import chat_scope
+        out["scope"] = chat_scope.validate(data["type"], reference["scope"])
+    return out
 
 
 def prompt_title(data: dict) -> tuple[str, str]:
@@ -856,9 +962,10 @@ def prompt_title(data: dict) -> tuple[str, str]:
     return f"\"{title}\"", ""
 
 
-def resolve_change(session_id: str, reference: dict) -> str:
+def resolve_change(session_id: str, reference: dict, *, limited: bool = True) -> str:
     """The model's view of an Ask Kairos request: which make, which version, and (when the person picked one) the
-    place and its current source, fenced as the make's text."""
+    place and its current source, fenced as the make's text. `limited`: the part it names is the turn's limit, which
+    the turn itself holds (core/chat_scope.py start_turn)."""
     from core.untrusted import wrap_untrusted
     ref = validate_change(reference)
     try:
@@ -882,7 +989,17 @@ def resolve_change(session_id: str, reference: dict) -> str:
         text += ("\n" + wrap_untrusted("the picked part's current source", excerpt[:MAX_ERROR_CHARS]) + "\n") if excerpt else \
             "\nIts source could not be found in that version (the app may build it while it runs).\n"
         text += "Change that part, and only it, unless the request says otherwise. "
+    if ref.get("scope"):
+        from core import chat_scope
+        if ref["scope"]["kind"] == "paragraph" and data["latest"] != ref["version"]:
+            raise ValueError("This document changed since you picked that paragraph. Pick it again.")
+        text += (chat_scope.describe(ref["scope"]) if limited else chat_scope.point_out(ref["scope"])) + " "
     return text + CHANGE_INSTRUCTION
+
+
+def _scoped_on() -> bool:
+    from core import host_features
+    return host_features.enabled("chat_scoped_edits")
 
 
 MESSAGE_LINE = re.compile(r"^@make_message:[^\n]*$", re.M)

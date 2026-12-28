@@ -250,6 +250,40 @@ class Route(unittest.TestCase):
         codex = model_endpoints.create_endpoint("Codex", kind="codex_cli")
         self.assertFalse(video_lookfix.route(codex["id"])["ok"])
 
+    def test_a_file_tool_connection_is_accepted_only_when_its_declared_adapter_is_proven_by_a_fixture(self):
+        # Gaps row 7: the refusal of Codex above stays; a second, supported case sits behind the adapter registry.
+        from core import host_features
+        codex = model_endpoints.create_endpoint("Codex", kind="codex_cli")
+        on = patch.object(host_features, "enabled", side_effect=lambda name: name == "studio_model_probes")
+        with on:
+            unproven = video_lookfix.route(codex["id"])
+            self.assertFalse(unproven["ok"], "a declared but unproven adapter is not accepted")
+            self.assertIn("not proven", unproven["why"])
+            proven = {"yes": False}
+            original = video_lookfix.IMAGE_ADAPTERS["codex_cli"]
+            video_lookfix.declare_image_adapter("codex_cli", "a fixture reader", "file_bridge", lambda e: proven["yes"])
+            try:
+                self.assertFalse(video_lookfix.route(codex["id"])["ok"])
+                proven["yes"] = True      # the local fixture probe proves image input
+                got = video_lookfix.route(codex["id"])
+                self.assertTrue(got["ok"])
+                self.assertEqual((got["kind"], got["transport"]), ("codex_cli", "file_bridge"))
+                video_lookfix.declare_image_adapter("codex_cli", "a fixture reader", "file_bridge", lambda e: 1 / 0)
+                self.assertFalse(video_lookfix.route(codex["id"])["ok"], "a probe that raises proves nothing")
+            finally:
+                video_lookfix.IMAGE_ADAPTERS["codex_cli"] = original
+        self.assertFalse(video_lookfix.route(codex["id"])["ok"], "off, the old refusal holds even for a proven adapter")
+
+    def test_a_kept_probe_result_is_what_proves_the_built_in_codex_adapter(self):
+        from core import host_features, model_capabilities
+        codex = model_endpoints.create_endpoint("Codex", kind="codex_cli")
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "studio_model_probes"):
+            self.assertFalse(video_lookfix.route(codex["id"])["ok"])
+            model_capabilities.record_probe(codex["id"], None, "frame_review", "supported", "A fixture proved a picture reached it.")
+            self.assertTrue(video_lookfix.route(codex["id"])["ok"])
+            model_capabilities.record_probe(codex["id"], None, "frame_review", "unavailable", "The check failed.")
+            self.assertFalse(video_lookfix.route(codex["id"])["ok"])
+
     def test_the_estimate_prices_what_it_can_and_says_unknown_otherwise(self):
         p = make()
         none = video_lookfix.estimate(p["id"], "16:9")
@@ -542,6 +576,55 @@ class Loop(unittest.IsolatedAsyncioTestCase):
         self.assertIn("# Look and fix: Look test", page.text)
         self.assertEqual(client.get(f"/api/videos/{p['id']}/lookfix/nope.md").status_code, 404)
         self.assertEqual(client.post(f"/api/videos/{p['id']}/lookfix", json={"aspect": "16:9", "extra": 1}).status_code, 422)
+
+
+    # Gaps row 18: one evidence record per run (host feature studio_evidence).
+    async def test_a_run_keeps_one_evidence_record_of_the_exact_render_it_checked(self):
+        from core import host_features, video_evidence
+        p = make()
+
+        async def look(system, text, pictures):
+            return answer(finding(severity="minor"))
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "studio_evidence"):
+            job = await self.finish(video_lookfix.start(p["id"], "16:9", look=look))
+        self.assertEqual(job["status"], "ready", job["status"])
+        run = video_lookfix.load(p["id"])["runs"][-1]
+        records = video_evidence.load(p["id"])["records"]
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual((record["run_id"], record["project_revision"], record["aspect"]), (run["id"], p["version"], "16:9"))
+        self.assertEqual(record["render"]["file"], run["final_workprint"])
+        self.assertEqual(len(record["render"]["sha256"]), 64)
+        self.assertTrue(record["inspected"] and record["checks"])
+        self.assertTrue(all(c["source"] == "measured" for c in record["checks"]))
+        self.assertEqual(record["listening"], "not_heard", "nobody listened: the record says so")
+        self.assertEqual([f["source"] for f in record["findings"]], ["looked"])
+        file = video_store._folder(p["id"]) / "renders" / run["final_workprint"]
+        self.assertTrue(video_evidence.certifies(record, file))
+        file.write_bytes(file.read_bytes() + b"x")      # a different file: the old record stays readable but certifies nothing
+        listed = video_evidence.listing(p["id"])["records"]
+        self.assertEqual((len(listed), listed[0]["current"]), (1, False))
+        self.assertEqual(listed[0]["checks"], record["checks"])
+        # the route reads the same
+        app = FastAPI()
+        app.include_router(video_routes.router)
+        app.dependency_overrides[require_user] = lambda: "alice"
+        client = TestClient(app)
+        with patch.object(host_features, "_overrides", return_value={"studio_evidence": False}):
+            self.assertEqual(client.get(f"/api/videos/{p['id']}/evidence").status_code, 404, "off: not found")
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "studio_evidence"):
+            got = client.get(f"/api/videos/{p['id']}/evidence").json()
+        self.assertEqual([r["run_id"] for r in got["records"]], [run["id"]])
+
+    async def test_off_a_run_keeps_no_evidence(self):
+        from core import host_features, video_evidence
+        p = make()
+
+        async def look(system, text, pictures):
+            return answer(finding(severity="minor"))
+        with patch.object(host_features, "_overrides", return_value={"studio_evidence": False}):
+            await self.finish(video_lookfix.start(p["id"], "16:9", look=look))
+        self.assertEqual(video_evidence.load(p["id"])["records"], [])
 
 
 class Tool(unittest.TestCase):

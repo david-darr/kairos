@@ -13,6 +13,7 @@ from pathlib import Path
 DATA = tempfile.TemporaryDirectory(prefix="kairos-bot-report-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = DATA.name
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 
 from fastapi import HTTPException  # noqa: E402
 from core import bot_policy, runs  # noqa: E402
@@ -80,6 +81,13 @@ class Reports(unittest.TestCase):
         text = json.dumps(data)
         self.assertNotIn("https://x", text)        # arguments never appear, only the titles
         self.assertNotIn("â€”", text)
+
+    def test_a_file_change_counts_by_every_command_lines_name_for_it(self):
+        for name, label in (("Write", "Wrote a file"), ("write_to_file", "Wrote a file"), ("replace_file_content", "Edited a file"),
+                            ("multi_replace_file_content", "Edited a file")):
+            run = record_run(self.bot, self.thread, steps=[(name, {"path": "notes.md"}, True, "ok")])
+            said = report.steps_of(run)
+            self.assertEqual((said["steps"], len(said["produced"].get("files", []))), ([label], 1), name)
 
     def test_a_team_report_rolls_its_members_up(self):
         record_run(self.bot, self.thread, steps=[("content_studio_add_topic", {"title": "One"}, True, "{}")])

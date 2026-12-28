@@ -9,9 +9,16 @@ export function dismissQuestionPrompt(requestId = null) {
   current.dismiss();
   current = null;
 }
+/** Another card takes this one's place: how it comes back when that is over (permissionPrompt.js), or null. What was typed is kept
+ *  (questionDraft.js). */
+export function coverQuestionPrompt() {
+  const { id, again } = current || {};
+  dismissQuestionPrompt();
+  return again ? { id, back: again, drop() {} } : null;
+}
 document.addEventListener('kairos:permission-closed', event => { clearDraft(event.detail.id); dismissQuestionPrompt(event.detail.id); });
 
-export function showQuestionPrompt(request, onAnswered, { dock = null, mount = document.body } = {}) {
+export function showQuestionPrompt(request, onAnswered, { dock = null, mount = document.body, returns = false } = {}) {
   dismissQuestionPrompt();
   const phoneSheet = matchMedia('(max-width: 768px)').matches;
   const previous = document.activeElement;
@@ -72,11 +79,31 @@ export function showQuestionPrompt(request, onAnswered, { dock = null, mount = d
     body.append(item);
   });
   update();
+  const actions = el('div', { class: 'question-actions' }, [skip, submit]);
   const footer = el('footer', { class: 'question-footer' }, [error,
     el('p', { class: 'muted', text: request.expires_at ? `Waiting until ${new Date(request.expires_at * 1000).toLocaleTimeString()}` : '' }),
     dock && !phoneSheet ? null : el('p', { class: 'muted', text: 'Closing skips the question.' }),
-    el('div', { class: 'question-actions' }, [skip, submit])]);
+    actions]);
   const card = el('section', { class: 'question-card', role: 'region', 'aria-labelledby': headingId }, [head, body, footer]);
+  // Chats spec 2026-12-16, desktop: the card as drawn. A mark and the question as its title (one question), the answers
+  // as chips (a description in the chip's tooltip), then one line: "Waiting for your response", Skip, and Submit in gold.
+  if (!phoneSheet) {
+    card.classList.add('question-card-look');
+    const mark = el('span', { class: 'question-mark', 'aria-hidden': 'true' });
+    mark.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg>';
+    head.querySelector('.question-pulse')?.replaceWith(mark);
+    if (request.questions.length === 1) {
+      head.querySelector('h2').textContent = request.questions[0].question;
+      body.querySelector('legend')?.classList.add('question-legend-quiet');
+    }
+    for (const row of body.querySelectorAll('.question-option')) {
+      const description = row.querySelector('.question-description');
+      if (description) row.title = description.textContent;
+    }
+    const waiting = request.expires_at ? `Waiting for your response · until ${new Date(request.expires_at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Waiting for your response';
+    footer.querySelectorAll(':scope > p.muted').forEach(p => p.remove());
+    actions.prepend(el('span', { class: 'question-waiting', text: waiting }));
+  }
   const dialog = dock && !phoneSheet ? null : el('dialog', { class: 'question-dialog' }, [card]);
   let disposeSurface = () => {};
   if (dialog && phoneSheet) {
@@ -129,7 +156,9 @@ export function showQuestionPrompt(request, onAnswered, { dock = null, mount = d
     if (dock) { dock.replaceChildren(dialog); dock.hidden = false; } else mount.append(dialog);
     dialog.showModal();
   } else { dock.replaceChildren(card); dock.hidden = false; }
-  current = { id: request.id, dismiss };
+  current = { id: request.id, dismiss, again: returns ? () => {
+    if ((dock || mount).isConnected && !(request.expires_at * 1000 <= Date.now())) showQuestionPrompt(request, onAnswered, { dock, mount, returns });
+  } : null };
   if (request.expires_at) timer = setTimeout(() => {
     expired = true;
     for (const input of card.querySelectorAll('input, button')) if (input.className !== 'ms-sheet-close') input.disabled = true;

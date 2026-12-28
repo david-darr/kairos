@@ -38,6 +38,7 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # thewh1teagle/kokoro-onnx model-files-v1.0 assets, so they were fetched from that release with David's OK on
 # 2026-11-07, matched the sizes listed there (kokoro-v1.0.onnx 325,532,387 bytes, voices-v1.0.bin 28,214,398 bytes),
 # and their sha256 pinned here. Unpinned entries never download.
+_POCKET = "https://github.com/david-darr/kairos/releases/download/kairos-voices-1/"
 CATALOG = [
     {"name": "smart-turn", "label": "Smart Turn", "kind": "turn", "needs": ["onnxruntime"],
      "description": "Decides whether you have finished your sentence, so Kairos answers sooner without cutting you off. Runs on the processor in about 12 ms.",
@@ -52,6 +53,29 @@ CATALOG = [
                {"file": "kokoro-voices.bin", "size_mb": 27,
                 "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
                 "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"}]},
+    # Only with host feature pocket_voice. Kyutai's October 2026 English model, compressed by us (core/pocket_engine.py).
+    # Hosted as a release of our own whose tag holds only a README, so publishing it starts no app build; it is marked a
+    # pre-release so it is never the app's latest version.
+    {"name": "pocket", "label": "Kairos voices", "kind": "voice", "needs": ["onnxruntime"], "feature": "pocket_voice",
+     "description": "Eight natural voices that run on any computer's processor and start speaking at once.",
+     "files": [{"file": "pocket-text.onnx", "size_mb": 16,
+                "url": _POCKET + "pocket-text.onnx",
+                "sha256": "fd566d2f255eace0710a4072f53980649af534beefb8ea9bd3088cbe941a5eed"},
+               {"file": "pocket-main.onnx", "size_mb": 73,
+                "url": _POCKET + "pocket-main.onnx",
+                "sha256": "ae052dc9c621fa7aa6b466a07e99247881f795e96d782e9fafe4b813b943e631"},
+               {"file": "pocket-flow.onnx", "size_mb": 10,
+                "url": _POCKET + "pocket-flow.onnx",
+                "sha256": "bbc7c37a2518c12af71962a2fee7f9d9ff7def9aaa38f274300840fba1320939"},
+               {"file": "pocket-decoder.onnx", "size_mb": 22,
+                "url": _POCKET + "pocket-decoder.onnx",
+                "sha256": "83a58a19800aa603ed33ece588358f8d51427b2fd9cb0711d224846cfdead01f"},
+               {"file": "pocket-config.json", "size_mb": 1,
+                "url": _POCKET + "pocket-config.json",
+                "sha256": "f05628b6ffe158c17d85794a3881e62dfd9bf41088dbefc3537337333b89ad00"},
+               {"file": "pocket-voices.npz", "size_mb": 25,
+                "url": _POCKET + "pocket-voices.npz",
+                "sha256": "053b35f26e03054941397772d0a0eb497239d573475cb17af8270e5371367cf3"}]},
 ]
 
 RUNTIME_NAMES = {"vc_runtime": "the Microsoft Visual C++ runtime", "onnxruntime": "the ONNX runtime", "misaki": "the misaki phonemizer", "spacy": "spaCy",
@@ -136,7 +160,8 @@ def _runs_on(name: str, key: str) -> str | None:
 
 
 def status() -> list[dict]:
-    return [state(item["name"]) for item in CATALOG]
+    from core import host_features
+    return [state(item["name"]) for item in CATALOG if not item.get("feature") or host_features.enabled(item["feature"])]
 
 
 def get_progress(name: str) -> dict:
@@ -182,6 +207,10 @@ async def _run_download(name: str) -> None:
                 os.replace(tmp, target)
                 done_before += completed
         _progress[name].update(status="done", done=True)
+        if name == "pocket":        # time this computer now, so the first call already knows whether it keeps up
+            from core import pocket_voice
+            pocket_voice.reset()
+            asyncio.get_running_loop().run_in_executor(None, pocket_voice.check_speed)
         logger.info("speech: downloaded optional model %s", name)
     except Exception as e:
         logger.exception("speech: optional download failed for %s", name)
@@ -206,6 +235,7 @@ def remove(name: str) -> None:
             pass
     _progress.pop(name, None)
     # Cached sessions and engines must not outlive their files.
-    from core import turn_detect, kokoro_voice
+    from core import turn_detect, kokoro_voice, pocket_voice
     turn_detect.reset()
     kokoro_voice.reset()
+    pocket_voice.reset()

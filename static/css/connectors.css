@@ -115,3 +115,36 @@
 .bots-conn-accountform { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: var(--rd-r-tile, 10px); }
 .bots-conn-accountform .bots-conn-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .bots-conn-mark.has-connector-mark { background: none; padding: 0; }
+
+/* -- a connected app chosen for one message (chatApps.js; Designs/Chats/Connected apps, boards Mention and Pb-chip) ------------
+   The "@" list while host feature chat_app_results is on: 40 px rows of mark, name, what it is, and at the right the account or
+   what the app needs first. Written with the list's id-weight selectors (redesign-parts.css) so one rule holds in every chat. */
+.chat-reference-picker.is-apps:not(#_) { padding: 6px; border-radius: var(--k-r); max-height: min(420px, 52vh); }
+.chat-reference-picker.is-apps:not(#_) .chat-reference-heading { padding: 7px 10px 3px; font: 400 12px/1.45 var(--rd-font-ui, inherit); color: var(--text-faint); }
+.chat-reference-picker.is-apps:not(#_) .chat-reference-option {
+  display: flex; align-items: center; gap: 11px; height: 40px; min-height: 40px; box-sizing: border-box; padding: 0 10px; border-radius: var(--k-r);
+  font: 400 14px/18px var(--rd-font-ui, inherit); color: var(--text);
+}
+.chat-reference-picker.is-apps:not(#_) .chat-reference-option:is(:hover, [aria-selected='true']) { background: rgba(var(--ink-rgb), .12); }
+.chat-reference-picker.is-apps:not(#_) .chat-reference-name { flex: 0 1 auto; min-width: 0; font-weight: 500; }
+.chat-reference-picker.is-apps:not(#_) .chat-reference-detail { flex: 1 1 0; min-width: 0; font-size: 13px; color: var(--text-dim); }
+.chat-reference-picker.is-apps:not(#_) .chat-reference-option .agent-avatar { flex: none; width: 24px; height: 24px; }
+.chat-at-end { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-dim); }
+.chat-at-end.is-need { color: var(--k-gold-text); }
+.chat-reference-picker.is-apps:not(#_) .chat-at-connect:not(:first-child) { margin: 5px 4px 0; padding-top: 5px; border-top: 1px solid var(--hairline-soft); }
+.chat-reference-picker.is-apps:not(#_) .chat-at-connect .chat-reference-option { gap: 12px; height: 36px; min-height: 36px; padding: 0 6px; color: var(--text-dim); }
+.chat-reference-picker.is-apps:not(#_) .chat-at-connect .chat-reference-name { font-weight: 400; }
+.chat-at-plus { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; }
+
+/* The chosen app: in the prompt's first line, whose text starts after it (mountAppChips), and in the sent message's. */
+.chat-app-chips { position: absolute; z-index: 1; display: flex; gap: 6px; min-width: 0; }
+.chat-app-chips[hidden] { display: none; }
+.chat-app-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; box-sizing: border-box; border: 0; border-radius: var(--k-r);
+  color: inherit; line-height: 1; white-space: nowrap;
+}
+.chat-app-chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.chat-app-chips .chat-app-chip { height: 28px; min-height: 28px; padding: 0 10px 0 5px; background: rgba(var(--ink-rgb), .12); color: var(--text); font: 500 14px/1 var(--rd-font-ui, inherit); cursor: pointer; }
+.chat-app-chips .chat-app-chip:hover { background: rgba(var(--ink-rgb), .18); }
+.chat-app-chips .chat-app-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.msg-body .chat-app-chip { height: 24px; max-width: 100%; margin-right: 6px; padding: 0 9px 0 4px; position: relative; top: -1px; vertical-align: middle; background: color-mix(in srgb, var(--k-surface) 34%, transparent); font-weight: 600; }

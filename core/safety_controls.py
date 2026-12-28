@@ -234,6 +234,12 @@ def normalize_entry(raw) -> str:
         raise ValueError("Each entry is an address or a domain.")
     shown = raw.strip()[:80]
     value = unicodedata.normalize("NFKC", raw).strip().strip(",;")
+    from core import send_rules
+    if send_rules.on("send_recipient_lists") and send_rules.looks_like_phone(value):
+        try:
+            return send_rules.normalize_phone(value)   # a phone number, stored as E.164 (field report item 7)
+        except ValueError as problem:
+            raise ValueError(f"'{shown}' is not a usable phone number ({problem}).") from None
     if value.startswith("*@"):
         value = value[1:]
     try:
@@ -309,6 +315,17 @@ def blocked_entry(address: str, user: Optional[str] = None) -> Optional[str]:
         if _matches(entry, canonical):
             return entry
     return None
+
+
+def blocked_phone(number: str, user: Optional[str] = None) -> Optional[str]:
+    """The blocked-list entry for this E.164 number, or None. Fails closed: a number that cannot be read is blocked."""
+    from core import send_rules
+    try:
+        canonical = send_rules.normalize_phone(number)
+    except ValueError:
+        return UNREADABLE
+    entries = list(_account(_account_for(user))["blocked"]) + list(_global()["blocked"])
+    return next((e for e in entries if e.startswith("+") and e == canonical), None)
 
 
 # Fields of a tool or connector call that name people it will reach (review S4).
@@ -455,13 +472,13 @@ def _stop_held_work(scope: str, by: str) -> dict:
     of every account), and every approval or question still waiting for this person (all of them for "all")."""
     stopped = denied = 0
     try:
-        from core import permissions, task_scheduler
+        from core import accounts, permissions, task_scheduler
         from services.task_service import task_service
         for task_id in list(task_scheduler._running):
             if scope == "all" or task_service.get_task(task_id) is not None:
                 stopped += bool(task_scheduler.stop_run(task_id))
         stopped += _stop_bot_work(scope)
-        denied = permissions.cancel_pending(lambda meta: scope == "all" or (bool(by) and meta.get("owner") == by),
+        denied = permissions.cancel_pending(lambda meta: scope == "all" or accounts.same_person(meta.get("owner"), by),
                                             "The kill switch was turned on, so this did not run.")
     except Exception:
         import logging

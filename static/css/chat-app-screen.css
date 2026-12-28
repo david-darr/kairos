@@ -1,0 +1,77 @@
+/* A connected app's own screen in a reply and beside the chat (static/js/chatAppScreen.js, chatAppPane.js; Designs/Chats/Connected
+   apps, section 4). The edge and the header are Kairos's own, always there and never the app's. One 12 px corner. */
+/* It holds the line that is only read out (.ar-said): that one stood outside the conversation, and the page got a scroll bar. */
+.as-place { position: relative; display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-width: 0; }
+.as, .as-pane, .as-beside, .as-note, .as-about { --as-line: var(--rd-line-strong, var(--hairline)); --as-dim: var(--rd-ink-dim, var(--text-dim)); --as-ink: var(--rd-ink, var(--text)); --as-panel: var(--rd-surface-solid, var(--bg-panel-solid)); }
+.as { box-sizing: border-box; width: 100%; max-width: 680px; padding: 5px 8px 8px; border: 1px solid var(--as-line); border-radius: var(--k-r, 12px); background: var(--as-panel); color: var(--as-ink); }
+.as[hidden], .as-beside[hidden], .as [hidden] { display: none !important; }
+.as-head { display: flex; align-items: center; gap: 9px; flex: none; min-height: 40px; min-width: 0; padding: 0 2px 0 4px; font-size: 14px; line-height: 1.3; }
+.as-name { display: inline-flex; align-items: center; gap: 9px; flex: 0 1 auto; min-width: 0; height: 30px; margin-left: -4px; padding: 0 8px 0 4px; border: 0; border-radius: var(--k-r, 12px); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.as-title { flex: 0 1 auto; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-account { flex: 0 1 auto; min-width: 0; font-size: 13px; color: var(--as-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-date { flex: none; font-size: 13px; color: var(--as-dim); }
+.as-icon { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--k-r, 12px); background: transparent; color: var(--as-dim); cursor: pointer; }
+.as-icon svg, .as-glyph svg { display: block; }
+.as-head .as-icon + .as-icon { margin-left: -9px; }
+.as :is(.as-name, .as-icon):hover, .as-pane :is(.as-name, .as-icon):hover, .as-beside:hover, .as-note:hover { background-color: color-mix(in srgb, var(--as-ink) 8%, transparent); }
+.as-icon:hover { color: var(--as-ink); }
+.as-btn { box-sizing: border-box; flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--as-line); border-radius: var(--k-r, 12px); background: transparent; color: var(--as-ink); font: inherit; font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; }
+.as-head .as-btn { height: 28px; }
+.as-btn:hover { background: color-mix(in srgb, var(--as-ink) 7%, transparent); }
+.as-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; margin-right: 4px; padding: 0 10px 0 8px; border-radius: var(--k-r, 12px); background: color-mix(in srgb, var(--as-ink) 12%, transparent); font-size: 12.5px; color: var(--as-dim); white-space: nowrap; }
+.as-glyph { display: inline-grid; place-items: center; flex: none; }
+:is(.as, .as-pane, .as-about, .as-place) :is(button, a):focus-visible, .as-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The app's place: nothing in it scrolls, and nothing of it can leave it. */
+.as-app { position: relative; overflow: hidden; border-radius: 8px; contain: paint; }
+.as-app iframe { display: block; width: 100%; border: 0; background: transparent; color-scheme: normal; }
+.as-app:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.as-app.is-loading { background: color-mix(in srgb, var(--as-ink) 12%, transparent); }
+.as-app.is-loading iframe { opacity: 0; }
+.as-app > .is-ring { position: absolute; inset: 0; color: var(--rd-gold, var(--accent)); }
+.as-app > .is-ring svg { animation: ar-turn 1s linear infinite; }
+.as-app.is-still { filter: saturate(.35); }
+.as-app.is-still img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: cover; object-position: top; opacity: .55; }
+.as-app.is-still:empty { display: none; }
+.as-cut { display: flex; justify-content: flex-end; padding: 8px 2px 0; }
+.as-dead { display: flex; align-items: center; gap: 10px; flex: none; min-height: 30px; padding: 8px 2px 0 6px; font-size: 13.5px; color: var(--as-dim); }
+.as-dead-words { flex: 1 1 0; min-width: 0; }
+.as-dead.is-lit .as-dead-words { animation: as-lit 1.6s ease-out; }
+@keyframes as-lit { 0%, 45% { color: var(--rd-gold-ink, var(--k-gold-text)); } 100% { color: var(--as-dim); } }
+
+/* What the page asks for, as wide as the page it came from. */
+.kairos-redesign .as-place .permission-dialog.permission-card.in-transcript[open] { max-width: 680px; }
+
+/* What stays in the message while the screen is beside the chat, and what an app told the chat. */
+.as-beside { display: inline-flex; align-items: center; gap: 9px; height: 40px; max-width: 100%; padding: 0 14px 0 9px; border: 1px solid var(--as-line); border-radius: var(--k-r, 12px); background: var(--as-panel); color: var(--as-ink); font: inherit; font-size: 14px; cursor: pointer; }
+.as-notes { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.as-place + .as-notes { margin-top: 8px; }
+.as-notes:empty { display: none; }
+.as-note { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; max-width: 100%; box-sizing: border-box; padding: 0 11px 0 6px; border: 1px solid var(--as-line); border-radius: 14px; background: var(--as-panel); color: var(--as-ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.as-note .as-title { flex: none; }
+.as-note-words { min-width: 0; color: var(--as-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-note.is-whole { align-items: baseline; padding-block: 5px; }
+.as-note.is-whole .as-note-words { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Beside the chat. */
+.as-pane { display: flex; flex-direction: column; box-sizing: border-box; padding: 5px 8px 8px; color: var(--as-ink); }
+.as-pane > .as-app { flex: 1 1 0; min-height: 0; }
+.as-pane > .as-app iframe { height: 100%; }
+.as-pane.is-own { position: fixed; z-index: 40; top: calc(var(--window-controls-h, 0px) + 8px); right: 8px; bottom: 8px; width: min(560px, calc(100vw - 16px)); border: 1px solid var(--as-line); border-radius: var(--k-r, 12px); background: var(--as-panel); box-shadow: var(--shadow-elevated); }
+.as-pane.is-own.is-filling { left: 8px; width: auto; }
+
+/* About the app: press its name. */
+.as-about { position: fixed; z-index: 1200; box-sizing: border-box; width: min(330px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--as-line); border-radius: var(--k-r, 12px); background: var(--as-panel); color: var(--as-ink); box-shadow: 0 18px 50px color-mix(in srgb, rgb(var(--on-image-shade)) 50%, transparent); font-family: var(--rd-font-ui, inherit); }
+.as-about-head { display: flex; align-items: center; gap: 11px; padding: 8px 10px 10px; line-height: 1.35; }
+.as-about-head strong { display: block; font-size: 15px; font-weight: 600; }
+.as-about-head small { font-size: 13px; color: var(--as-dim); }
+.as-about-part { padding: 5px 0; border-top: 1px solid color-mix(in srgb, var(--as-ink) 10%, transparent); }
+.as-about-part:last-child { padding-bottom: 0; }
+.as-about-row { display: flex; align-items: center; gap: 11px; box-sizing: border-box; width: 100%; min-height: 38px; padding: 5px 10px; border: 0; border-radius: var(--k-r, 12px); background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
+.as-about-row .as-glyph { color: var(--as-dim); }
+button.as-about-row { cursor: pointer; }
+button.as-about-row:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--as-ink) 8%, transparent); }
+
+@container (max-width: 380px) { .as .as-account { display: none; } .as-dead { flex-wrap: wrap; } }
+@media (max-width: 768px) { .as :is(.as-icon, .as-btn, .as-name), .as-pane :is(.as-icon, .as-btn, .as-name), .as-note { min-height: 44px; } .as-icon { width: 44px; } .as-pane.is-own { inset: var(--window-controls-h, 0px) 0 0; width: auto; border-radius: 0; } }
+@media (prefers-reduced-motion: reduce) { .as-app > .is-ring svg { animation: none; } .as-dead.is-lit .as-dead-words { animation: none; color: var(--rd-gold-ink, var(--k-gold-text)); } }

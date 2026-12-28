@@ -15,7 +15,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   const NOW = Math.floor(Date.now() / 1000);
   const watch = () => ({ state: 'working', enabled: true, routine_id: 'kw1', revision: 3, available: true, last_check_at: NOW - 720, last_result: 'NOTHING NEW',
     morning: { on: true, time: '08:00', zone: 'UTC' }, connected: { mail: true, calendar: true } });
-  const restore = await isolateBotsCheck({ js, demoState }, { botsFdBot: undefined,
+  // The page before the 2.4.0 design (host feature kip_page off); the designed page is bots-kippage-checks.cjs.
+  const restore = await isolateBotsCheck({ js, demoState }, { botsFdBot: undefined, hostFeatures: { ...(demoState.hostFeatures || {}), kip_page: false },
     botsFdWork: { tasks: [], up_next: [], coming_up: [], watch: watch(), log: [] } });
   const call = (route, method = 'GET', body) => js(`fetch(${JSON.stringify(route)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' },
     body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
@@ -185,10 +186,13 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(who.logTop >= who.whoBottom - 1, 'the conversation starts under the identity');
     assert.deepEqual(await underWindowButtons(js, { delay }), [], 'Kip: nothing under the window buttons');
     // The window's tabs take the bar's left (one bar shared with the four buttons), and the page is in the tabs' notch like a chat.
-    if (await js("document.documentElement.classList.contains('wt-on')")) {
-      assert.equal(await js("!!document.querySelector('.kc-head > .rd-bar-lead > .wt-strip') && document.documentElement.classList.contains('wt-in-chat')"), true, 'the tab strip is in Kip\'s top bar');
-      assert.equal(await js("document.querySelectorAll('#wt-bar:not([hidden])').length"), 0, 'so the strip has no bar of its own');
-    }
+    // Read as the app, always: out here there is no strip, or one the window has not yet put away since the reading above.
+    const tabsIn = await inApp(async () => {
+      await waitFor("document.documentElement.classList.contains('wt-on')");
+      return js("({ inHeader: !!document.querySelector('.kc-head > .rd-bar-lead > .wt-strip'), marked: document.documentElement.classList.contains('wt-in-chat'), ownBars: document.querySelectorAll('#wt-bar:not([hidden])').length })");
+    });
+    assert.ok(tabsIn.inHeader && tabsIn.marked, `the tab strip is in Kip's top bar (${JSON.stringify(tabsIn)})`);
+    assert.equal(tabsIn.ownBars, 0, 'so the strip has no bar of its own');
     // The status is never stale (it is in Details now): a check from an earlier day says so plainly, and a Kip that never checked says nothing.
     lane().last_check_at = NOW - 29 * 86400; await reread();
     await waitFor("document.querySelector('.kc-who').getAttribute('aria-label') === 'Juniper, Not checked today, Details'");
@@ -238,6 +242,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(kipBar.dock && chatsBar.dock, 'both sit in the composer dock');
     for (const part of ['bar', 'send', 'mic', 'plus', 'text']) assert.deepEqual(kipBar[part], chatsBar[part], `the ${part} looks the same as in Chats`);
     assert.equal(await js("document.querySelectorAll('.bots-composer-row, .bots-composer-input, .kc-composer').length"), 0, 'no second composer');
+    // Kip spec: the approved Chat bar, one 48 px line (+ | text | Dictate, Send), 680 px at most.
+    assert.deepEqual(await js("(() => { const r = document.querySelector('.chat-input-bar').getBoundingClientRect(); return [Math.round(r.height), r.width <= 680.5]; })()"), [48, true], 'one 48 px line, 680 px at most');
     assert.equal(await js("document.querySelector('#chat-input').placeholder"), 'Message Juniper');
     assert.ok(await js("document.querySelector('.chat-input-bar').getBoundingClientRect().bottom > innerHeight - 60"), 'the bar sits at the bottom');
     assert.equal(await js("document.querySelectorAll('.chat-input-bar .agent-call-open, .bots-composer-call .agent-call-open, .bots-composer-call button').length"), 0, 'no Call button in the prompt bar (Call is in the header)');
@@ -344,7 +350,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelectorAll('#kc-panel .kp-swatch').length"), 10, 'ink and the nine muted colours');
     const partNames = async tab => { await js(`document.querySelector('#kp-tab-${tab}').click()`); await delay(120); return js("[...document.querySelectorAll('#kp-look-tiles .kp-tile')].map(n => n.getAttribute('aria-label'))"); };
     const allParts = [...await partNames('glasses'), ...await partNames('extra')];
-    assert.equal(allParts.some(name => /frog|cloud|bow|beret|headphone|sunglass/i.test(name)), false, `none of the parts David ruled out (${allParts.join(', ')})`);
+    // David, 2026-12-18: Headphones and Bow tie (back with the Codex looks handoff) stay; the rest are still ruled out.
+    assert.equal(allParts.some(name => /frog|cloud|beret|sunglass/i.test(name) || (/bow/i.test(name) && !/^bow tie$/i.test(name))), false, `none of the parts David ruled out (${allParts.join(', ')})`);
     assert.ok(await js("document.querySelector('#kc-panel .sp-btn-primary').disabled"), 'Save waits for a change');
     const eyes = await partNames('eyes');
     assert.ok(eyes.length >= 4, 'Kip\'s own eye styles');
@@ -456,7 +463,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     // The app-wide Kip style is the Appearance setting itself.
     await setSelect('#kp-style', 'pixel');
     assert.equal(await js("import('/static/js/appearance.js').then(m => m.getAppearance().kip)"), 'pixel', 'Kip style is the Appearance setting');
-    await setSelect('#kp-style', 'halftone');
+    await setSelect('#kp-style', 'flat');  // back to the default; Halftone is retired (8d9acf40, 2026-12-18)
     // Settings that live in Details too are the same settings: the daily help switch and the name.
     await js(`${sw('Look for ways to help')}.click()`);
     await waitFor(`${sw('Look for ways to help')}.getAttribute('aria-checked') === 'false'`, 6000);
@@ -715,12 +722,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("window.__kipLimit = false");
     await require('./kip-looks-flow.cjs')({ js, waitFor, delay, win, capture, demoState, call, visible, look, reread });
     await require('./kip-access-flow.cjs')({ js, waitFor, delay, win, capture, demoState, call, visible, look, reread, navigate });
+    await require('./kip-full-access-flow.cjs')({ js, waitFor, delay, win, capture, demoState, call, look });
     // Last, because a turn then runs: typing wakes Send, and sending adds a bubble.
     await js("(() => { const i = document.querySelector('#chat-input'); i.focus(); i.value = 'Move the sync to 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await waitFor("!document.querySelector('#chat-send').disabled");
     await js("document.querySelector('#chat-send').click()");
     await waitFor("[...document.querySelectorAll('.is-companion .bots-msg.user')].some(n => n.textContent.includes('Move the sync to 4'))", 8000);
     await waitFor("document.querySelector('#chat-send').dataset.mode !== 'stop'", 15000).catch(() => {});
+    await require('./draft-keep-flow.cjs')({ js, waitFor, delay, navigate, demoState });
 
   } catch (error) {
     await capture('kip-failure').catch(() => {});  // the page as it was, before the clean-up below reloads it

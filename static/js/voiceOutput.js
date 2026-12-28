@@ -207,7 +207,7 @@ function pickVoice() {
 
 // One speaker per conversation. Holds the sentence buffer and the queue so a
 // barge-in can silence everything at once.
-export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice, onSentenceReady, onSentenceStart } = {}) {
+export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice, getVolume, onSentenceReady, onSentenceStart } = {}) {
   let cancelled = false;
   let speaking = false;
   let queued = 0;
@@ -227,6 +227,7 @@ export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice, o
     const voice = getVoice ? getVoice() : pickVoice();
     if (voice) { utterance.voice = voice; utterance.lang = voice.lang; }
     utterance.rate = 1.02;
+    if (getVolume) { const volume = Number(getVolume()); if (Number.isFinite(volume)) utterance.volume = Math.min(1, Math.max(0, volume)); }
     utterance.addEventListener('start', () => {
       if (cancelled || mine !== generation) return;
       heardSentences.push(text); onSentenceStart?.(index);

@@ -6,6 +6,7 @@
 import { el } from './api.js';
 import { marked } from './vendor/chat-vendor.js';
 import { keepEndAcross } from './chatScrollAnchor.js';
+import { mediaFeatures } from './chatMediaFeatures.js';
 
 let library = null;
 let loadFailures = 0, loadRetryAt = 0;
@@ -47,6 +48,27 @@ function fontStack() {
   return system.join(', ') || 'system-ui, sans-serif';
 }
 
+// Kairos's own colours for a diagram (host feature reply_shapes), whichever model wrote it: the reply's text, tiles of the
+// accent as a note box has them, and quiet lines. Read from the theme on screen, as plain hex: Mermaid mixes its own shades from them.
+function colours() {
+  const probe = document.createElement('i'), canvas = document.createElement('canvas');
+  probe.hidden = true; document.body.append(probe); canvas.width = canvas.height = 1;
+  const ink = canvas.getContext('2d', { willReadFrequently: true });
+  const hex = value => {
+    probe.style.color = ''; probe.style.color = value;
+    ink.clearRect(0, 0, 1, 1); ink.fillStyle = getComputedStyle(probe).color; ink.fillRect(0, 0, 1, 1);
+    return '#' + [...ink.getImageData(0, 0, 1, 1).data].slice(0, 3).map(n => n.toString(16).padStart(2, '0')).join('');
+  };
+  const page = 'var(--bg)', accent = 'var(--point, var(--accent))', mix = (share, over = page) => hex(`color-mix(in srgb, ${accent} ${share}%, ${over})`);
+  const text = hex('var(--text)'), line = hex(`color-mix(in srgb, var(--text) 55%, ${page})`), tile = mix(14), edge = mix(70), paper = hex(page);
+  probe.remove();
+  return { darkMode: dark(), background: paper, primaryColor: tile, primaryTextColor: text, primaryBorderColor: edge, secondaryColor: mix(24), secondaryTextColor: text,
+    secondaryBorderColor: edge, tertiaryColor: mix(6), tertiaryTextColor: text, tertiaryBorderColor: line, lineColor: line, textColor: text, mainBkg: tile, nodeBorder: edge,
+    clusterBkg: mix(6), clusterBorder: line, titleColor: text, edgeLabelBackground: paper, noteBkgColor: mix(24), noteTextColor: text, noteBorderColor: edge,
+    actorBkg: tile, actorBorder: edge, actorTextColor: text, signalColor: line, signalTextColor: text, labelBoxBkgColor: tile, labelTextColor: text, loopTextColor: text,
+    transitionColor: line, transitionLabelColor: text, stateLabelColor: text, specialStateColor: line };
+}
+
 // Least recently used goes first; a diagram still being drawn is never dropped (its finished image would leak).
 function remember(key, value) {
   results.delete(key);
@@ -82,7 +104,7 @@ function sized(svg) {
 
 // One render at a time: Mermaid's settings are global and its renders measure text in the page.
 // A result with `retryIn` (ms) is a library that did not load: it is not kept, so the next render asks again.
-function draw(source, theme) {
+function draw(source, theme, colour = null) {
   const key = theme + '\n' + source;
   const known = recall(key);
   if (known) return Promise.resolve(known);
@@ -96,7 +118,7 @@ function draw(source, theme) {
     const id = `kairos-mermaid-${++counter}`;
     try {
       mermaid.initialize({
-        startOnLoad: false, securityLevel: 'strict', theme, htmlLabels: false,
+        startOnLoad: false, securityLevel: 'strict', theme: colour ? 'base' : theme, themeVariables: colour || {}, htmlLabels: false,
         flowchart: { htmlLabels: false }, fontFamily: fontStack(),
       });
       const drawn = sized((await mermaid.render(id, source)).svg);
@@ -152,10 +174,10 @@ export function mountMermaid(block, source, { open = false } = {}) {
   } });
   block.querySelector('.chat-code-header button')?.before(toggle);
   block.append(el('div', { class: 'chat-mermaid-view' }));
-  const theme = dark() ? 'dark' : 'default';
+  const colour = mediaFeatures().shapes ? colours() : null, theme = colour ? JSON.stringify(colour) : dark() ? 'dark' : 'default';
   const known = recall(theme + '\n' + source);
   if (known && !(known instanceof Promise)) { show(block, known); return; }
-  const attempt = tries => draw(source, theme).then(result => {
+  const attempt = tries => draw(source, theme, colour).then(result => {
     show(block, result);
     // The library did not load: this block asks again by itself once the wait is over, while it is still on screen
     // (a block the next paint replaced has left the page, and its replacement asks for itself).

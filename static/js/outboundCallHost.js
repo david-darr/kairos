@@ -3,6 +3,7 @@
 // it right there; the bot tells the other party), and Hang up. When the call ends the panel says so and shows the summary,
 // which also lands in the bot's conversation. A desktop notification marks a new question when the window is not in front.
 import { api } from './api.js';
+import { callModelLine } from './callSummaryDetails.js';
 
 export const LIVE_POLL_MS = 1500;
 export const IDLE_POLL_MS = 5000;
@@ -92,7 +93,7 @@ export function createOutboundCallHost({ document: doc = document, api: request 
     if (call.status === 'ended') parts.title.textContent = `${call.bot_name || 'Your bot'} called ${call.who}`;
     parts.state.textContent = STATUS[call.status] || call.status;
     parts.state.dataset.state = call.status;
-    parts.meta.textContent = `${call.to} · ${call.topic}`;
+    parts.meta.textContent = [call.to, call.topic, callModelLine(call)].filter(Boolean).join(' · ');
     const lines = call.transcript || [];
     if (lines.length < entry.lines) { parts.transcript.replaceChildren(); entry.lines = 0; }
     for (const line of lines.slice(entry.lines)) {

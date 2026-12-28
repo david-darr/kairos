@@ -155,7 +155,7 @@ class HDCase(unittest.IsolatedAsyncioTestCase):
             patch.object(call_voices, "SETTINGS", os.path.join(self.dir.name, "voice.json")),
             patch.object(pronunciations, "PATH", os.path.join(self.dir.name, "pron.json")),
             patch.object(kokoro_voice, "ready", lambda: (True, None)),
-            patch.object(kokoro_voice, "synthesize", lambda text, voice: b"\x07\x00" * 4800),
+            patch.object(kokoro_voice, "synthesize", lambda text, voice: b"\x07\x07" * 4800),
         ]
         for item in self.patches:
             item.start()
@@ -364,7 +364,7 @@ class SidecarTests(HDCase):
         with self.sidecar():
             self.assertEqual(call_voices.configuration()["protocol"], "hd")
             first = await self.collect(call_voices.pcm("Hello there.", hd_voice.NAME, "iris"))
-            self.assertEqual(b"".join(i.get("audio", b"") for i in first), b"\x07\x00" * 4800)    # Kokoro's bytes
+            self.assertEqual(b"".join(i.get("audio", b"") for i in first), b"\x07\x07" * 4800)    # Kokoro's bytes
             for _ in range(100):
                 if hd_voice._sidecar.warm_kind("iris"):
                     break
@@ -412,13 +412,13 @@ class SidecarTests(HDCase):
                 hd_voice._sidecar.crashes.clear()
                 await hd_voice.warm("iris")
                 items = await self.collect(call_voices.pcm("Hello.", hd_voice.NAME, "iris"))
-                self.assertEqual(b"".join(i.get("audio", b"") for i in items), b"\x07\x00" * 4800, mode)
+                self.assertEqual(b"".join(i.get("audio", b"") for i in items), b"\x07\x07" * 4800, mode)
 
     async def test_a_missing_sidecar_or_install_means_kokoro(self):
         with patch.object(hd_voice, "SIDECAR_COMMAND", [sys.executable, "-I", os.path.join(self.dir.name, "missing.py")]):
             self.assertFalse(await hd_voice.warm("iris"))
             items = await self.collect(call_voices.pcm("Hello.", hd_voice.NAME, "iris"))
-        self.assertEqual(b"".join(i.get("audio", b"") for i in items), b"\x07\x00" * 4800)
+        self.assertEqual(b"".join(i.get("audio", b"") for i in items), b"\x07\x07" * 4800)
         os.remove(os.path.join(self.hd, "installed.json"))
         self.assertEqual(call_voices.configuration()["protocol"], "kokoro")
 
@@ -440,7 +440,7 @@ class SidecarTests(HDCase):
         with self.sidecar("loadfail"):
             self.assertFalse(await hd_voice.warm("iris"))
             items = await self.collect(call_voices.pcm("Hello.", hd_voice.NAME, "iris"))
-        self.assertEqual(b"".join(i.get("audio", b"") for i in items), b"\x07\x00" * 4800)
+        self.assertEqual(b"".join(i.get("audio", b"") for i in items), b"\x07\x07" * 4800)
 
     async def test_it_stops_when_idle(self):
         with self.sidecar(), patch.object(hd_voice, "IDLE_SECONDS", 0.2), patch.object(hd_voice, "WATCH_INTERVAL", 0.1):

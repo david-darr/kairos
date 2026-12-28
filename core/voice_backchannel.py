@@ -22,8 +22,18 @@ TAKES_THE_FLOOR = {"no", "nope", "wait", "stop", "hold", "actually", "but", "how
 MAX_WORDS = 5
 
 
+_PUNCTUATION = str.maketrans({"\u2019": "'", "\u2018": "'", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-"})
+
+
+def _other_language(text) -> bool:
+    """Any letter outside a-z (accents, other scripts): these word lists are English, so what is said is not a nod. A mixed
+    "yeah, <their word for no>" used to lose the foreign word to the clean-up below and pass as "yeah"."""
+    return any(ch.isalpha() and ord(ch) > 127 for ch in str(text or "").translate(_PUNCTUATION))
+
+
 def _words(text):
-    cleaned = " " + re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\- ]+", " ", str(text or "").lower())) + " "
+    text = str(text or "").translate(_PUNCTUATION)
+    cleaned = " " + re.sub(r"\s+", " ", re.sub(r"[^a-z0-9'\- ]+", " ", text.lower())) + " "
     for phrase in PHRASES:
         cleaned = cleaned.replace(" " + phrase + " ", " " + phrase.replace(" ", "-") + " ")
     return [word.strip("-'") for word in cleaned.split() if word.strip("-'")]
@@ -31,6 +41,8 @@ def _words(text):
 
 def is_backchannel(text, asked=False) -> bool:
     """True when `text` is only listener noises. `asked`: Kairos's last spoken sentence was a question."""
+    if _other_language(text):
+        return False
     words = _words(text)
     if not words or len(words) > MAX_WORDS:
         return False

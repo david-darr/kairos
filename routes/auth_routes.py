@@ -5,9 +5,10 @@ default that skips all of this.
 """
 import asyncio
 import logging
+import math
 import re
 import time
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -18,6 +19,7 @@ from core import accounts
 from core import auth as auth_module
 from core import remote_tunnel
 from core import try_limits
+from core.atomic_io import why_not_saved
 from core.auth import auth_manager, auth_enabled, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS, SINGLE_USER, UI_COOKIE_NAME
 from core.auth import ACCOUNT_COLORS, ACCOUNTS_COOKIE_NAME, DEVICE_COOKIE_NAME, MAX_DEVICE_ACCOUNTS, REMEMBER_SHOWN_AFTER_EXPIRY_SECONDS
 from core.middleware import get_current_user, require_admin, require_recent_auth, require_user
@@ -89,8 +91,9 @@ def _from_the_app(request: Request) -> None:
         raise HTTPException(status_code=403, detail="This request must come from the Kairos app.")
 
 
-def _sign_in_here(request: Request, response: Response, username: str) -> None:
-    """A password sign-in on this device: the account joins the device's switcher and becomes the open one."""
+def _sign_in_here(request: Request, response: Response, username: str) -> str:
+    """A password sign-in on this device: the account joins the device's switcher and becomes the open one. Answers the
+    new session."""
     device, session, _ = _device(request)
     others = [r for r in auth_manager.device_accounts(device) if r["username"] != username]
     if len(others) >= MAX_DEVICE_ACCOUNTS:
@@ -99,6 +102,7 @@ def _sign_in_here(request: Request, response: Response, username: str) -> None:
     device, token = auth_manager.device_sign_in(device, username, session)
     _store_session(response, token)
     _store_device(response, device)
+    return token
 
 
 def _switch_refused(status: int, code: str, detail: str, **extra) -> JSONResponse:
@@ -125,6 +129,15 @@ async def device_accounts(request: Request, response: Response) -> dict:
          "expired": r["expired"], "pin": auth_manager.has_switch_pin(r["username"])} for r in auth_manager.device_accounts(device)]}
 
 
+def _revoke_reference_frames(username) -> None:
+    """Studio's temporary reference frames of an account that signed out or was switched away from (core/style_compare.py)."""
+    try:
+        from core import style_compare
+        style_compare.revoke_user(username)
+    except Exception:
+        pass
+
+
 @router.post("/switch")
 async def switch_account(body: SwitchRequest, request: Request) -> Response:
     """Makes another account signed in on this device the open one, with no password: only an account this
@@ -147,6 +160,8 @@ async def switch_account(body: SwitchRequest, request: Request) -> Response:
         raise HTTPException(status_code=403, detail=ADMIN_NEEDS_TWO_STEP)
     result = auth_manager.device_switch(device, body.username, body.pin, session)
     if result["ok"]:
+        if current:
+            _revoke_reference_frames(current["username"])     # the account switched away from keeps no temporary frames
         answer = JSONResponse({"username": body.username, "color": auth_manager.account_color(body.username)})
         _store_session(answer, result["session"])
         _store_device(answer, result["device"])
@@ -186,6 +201,7 @@ async def sign_out_account(body: SignOutAccountRequest, request: Request, respon
         raise HTTPException(status_code=404, detail="That account is not signed in on this device.")
     was_open = target["id"] == _open_remember(session)
     mobile_activity.revoke(session_binding=mobile_activity.binding(target["id"]))
+    _revoke_reference_frames(body.username)
     _store_device(response, auth_manager.device_sign_out(device, body.username))
     if was_open:
         response.delete_cookie(SESSION_COOKIE_NAME)
@@ -200,6 +216,7 @@ async def logout_all(request: Request, response: Response) -> dict:
     device, session, _ = _device(request)
     for row in auth_manager.device_accounts(device):
         mobile_activity.revoke(session_binding=mobile_activity.binding(row["id"]))
+        _revoke_reference_frames(row["username"])
     auth_manager.device_sign_out(device)
     if session:
         mobile_activity.revoke(session_binding=mobile_activity.binding(session))
@@ -276,6 +293,66 @@ class LoginRequest(BaseModel):
     username: str
     password: str
     totp_code: str | None = None
+    recovery_code: str | None = Field(default=None, max_length=32)   # two_step_signin: instead of the app's code
+    remember_browser: bool = False                                    # two_step_signin: 30 days on this browser
+
+
+TRUSTED_COOKIE = "kairos_two_step"
+
+
+def _two_step_on() -> bool:
+    from core import host_features
+    return host_features.enabled("two_step_signin")
+
+
+def _tries_left(request: Request, username: str) -> int:
+    address, name, local = _login_caller(request, username)
+    if local:     # held by its address only (_login_caller)
+        return max(0, LOGIN_TRIES_PER_ADDRESS - _login_by_address.count(address))
+    return max(0, min(LOGIN_TRIES_PER_ADDRESS - _login_by_address.count(address),
+                      LOGIN_TRIES_PER_USERNAME - _login_by_username.count(name)))
+
+
+def _second_step(request: Request, body: "LoginRequest") -> tuple[bool, dict]:
+    """two_step_signin: is the second step met for this sign-in, and what to tell the page. The app's code, a
+    recovery code, or a browser trusted for 30 days. The Kairos computer itself is asked like any other.
+    A code that is sent is always checked and must be right, in a trusted browser too: its 30 days are renewed only by
+    a real one (login)."""
+    if body.recovery_code:
+        if auth_manager.use_recovery_code(body.username, body.recovery_code):
+            return True, {"recovery_used": True, "recovery_left": auth_manager.recovery_codes_left(body.username)}
+        return False, {}
+    if body.totp_code:
+        return auth_manager.verify_totp(body.username, body.totp_code), {}
+    return auth_manager.browser_trusted(body.username, request.cookies.get(TRUSTED_COOKIE)), {}
+
+
+def _signed_in_with(extra: dict, username: str, session: str) -> dict:
+    """What the page is told of the code just used. After the very last recovery code (F108, David, 2026-12-23): this
+    session may begin a new app's set-up with the password alone for five minutes. The page is told the seconds left, to
+    offer it; what counts is what the server keeps."""
+    if extra.get("recovery_used") and not extra.get("recovery_left") and auth_manager.allow_last_code_reset(username, session):
+        return {**extra, "last_code_reset": _last_code_seconds(username, session)}
+    return extra
+
+
+def _last_code_seconds(username: str, session: str | None) -> int:
+    return math.ceil(auth_manager.last_code_reset_left(username, session)) if _two_step_on() else 0
+
+
+LAST_CODE_OVER = "The five minutes after your sign-in are over. Use a code from your authenticator app."
+SET_UP_OVER = "This set-up is over: it lasts five minutes from your password. Use a code from your authenticator app."
+
+
+def _code_refused(request: Request, body: "LoginRequest") -> HTTPException:
+    tried = bool(body.totp_code or body.recovery_code)
+    if tried:
+        _login_failed(request, body.username)
+    left = _tries_left(request, body.username)
+    headers = {"X-Kairos-Two-Step": "code"}
+    if tried:
+        headers["X-Kairos-Tries-Left"] = str(left)
+    return HTTPException(status_code=401, detail="invalid or missing 2FA code", headers=headers)
 
 
 @router.get("/status")
@@ -294,6 +371,8 @@ async def status(request: Request) -> dict:
         "own_sign_in": bool(user) and auth_enabled() and auth_manager.account_id(user) != auth_manager.first_admin_account(),
         # Account > Two-factor shows whether it is on and offers only the matching action.
         "totp_enabled": bool(user) and auth_manager.totp_enabled(user),
+        # The dialog that asks for the password again offers a recovery code while there is one to use.
+        "recovery_codes_left": auth_manager.recovery_codes_left(user) if user and _two_step_on() and auth_manager.totp_enabled(user) else 0,
         "min_password_length": auth_module.MIN_PASSWORD_LENGTH,
         # The account switcher: this account's colour and whether switching into it asks a PIN.
         "color": auth_manager.account_color(user) if user and auth_enabled() else None,
@@ -346,9 +425,11 @@ async def setup(body: SetupRequest, request: Request, response: Response) -> dic
     if auth_manager.has_any_users():
         raise HTTPException(status_code=400, detail="setup already completed")
     try:
-        await run_in_threadpool(auth_manager.create_user, body.username, body.password, is_admin=True)
+        await run_in_threadpool(auth_manager.create_user, body.username, body.password, is_admin=True, first=True)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=f"The account was not made. {why_not_saved(e)}")
     _sign_in_here(request, response, body.username)
     return {"username": body.username, "is_admin": True}
 
@@ -433,11 +514,43 @@ async def slow_wrong_password(request: Request, username: str) -> None:
 class ReauthRequest(BaseModel):
     password: str = Field(max_length=1024)
     totp_code: str | None = Field(default=None, max_length=16)
+    # Two-step's recovery code in place of the app's code, for two things only (David, 2026-12-23): pairing the iPhone
+    # app and setting up a new authenticator. With no purpose a recovery code is not looked at, and the proof it makes
+    # opens nothing but its purpose (core/auth.py consume_recovery_proof).
+    recovery_code: str | None = Field(default=None, max_length=32)
+    purpose: Literal["pairing", "reset"] | None = None
 
 
 _reauth_by_address = try_limits.TryLimit(LOGIN_TRIES_PER_ADDRESS, LOGIN_WINDOW_SECONDS)
 _reauth_by_username = try_limits.TryLimit(LOGIN_TRIES_PER_USERNAME, LOGIN_WINDOW_SECONDS)
 _verification_sends = try_limits.TryLimit(3, 3600)
+
+
+_device_password_lock = asyncio.Lock()
+
+
+async def require_password_from_device(request: Request, user: str, password: str, totp_code: str | None) -> None:
+    """The account's own password (and two-step code, when it has one) from a paired device, which has no browser session
+    for /reauth to tie a proof to. The same wrong-try counts as /reauth, one check at a time, so guesses sent together
+    are counted one by one. Raises 429 when locked and 403 when wrong; nothing is kept when right."""
+    async with _device_password_lock:
+        address, name, local = _login_caller(request, user)
+        wait = max(_reauth_by_address.wait(address), 0 if local else _reauth_by_username.wait(name))
+        if wait:
+            raise HTTPException(status_code=429, detail=LOGIN_LOCKED, headers={"Retry-After": str(wait)})
+
+        def right() -> bool:
+            if not auth_manager.verify_password(user, password):
+                return False
+            return not auth_manager.totp_enabled(user) or bool(totp_code and auth_manager.verify_totp(user, totp_code))
+
+        if await run_in_threadpool(right):
+            return
+        _reauth_by_address.add(address)
+        if not local:
+            _reauth_by_username.add(name)
+    raise HTTPException(status_code=403, detail="Check your password and authenticator code. A code you've already used needs to refresh."
+                        if auth_manager.totp_enabled(user) else "Check your password.")
 
 
 @router.post("/reauth")
@@ -449,14 +562,26 @@ async def reauthenticate(body: ReauthRequest, request: Request, response: Respon
     wait = max(_reauth_by_address.wait(address), 0 if local else _reauth_by_username.wait(name))
     if wait:
         raise HTTPException(status_code=429, detail=LOGIN_LOCKED, headers={"Retry-After": str(wait)})
-    proof = await run_in_threadpool(auth_manager.reauthenticate, user, request.cookies.get(SESSION_COOKIE_NAME) or "",
-                                    body.password, body.totp_code)
+    used_recovery = bool(body.purpose) and _two_step_on() and bool((body.recovery_code or "").strip())
+    session = request.cookies.get(SESSION_COOKIE_NAME) or ""
+    # A new app asked for with the password alone: only for the session that just signed in with the last recovery code (F108).
+    password_only = (body.purpose == "reset" and _two_step_on() and auth_manager.totp_enabled(user)
+                     and not used_recovery and not (body.totp_code or "").strip())
+    minutes_left = password_only and _last_code_seconds(user, session) > 0
+    proof = await run_in_threadpool(auth_manager.reauthenticate, user, session,
+                                    body.password, body.totp_code, body.recovery_code if used_recovery else None, body.purpose or "pairing",
+                                    password_only)
     if not proof:
         _reauth_by_address.add(address)
         if not local:
             _reauth_by_username.add(name)
-        raise HTTPException(status_code=403, detail="Check your password and authenticator code. A code you've already used needs to refresh.")
+        raise HTTPException(status_code=403, detail="Check your password." if not auth_manager.totp_enabled(user) or minutes_left
+                            else LAST_CODE_OVER if password_only
+                            else "Check your password and recovery code. Each recovery code works once." if used_recovery
+                            else "Check your password and authenticator code. A code you've already used needs to refresh.")
     response.headers["Cache-Control"] = "no-store"
+    if used_recovery and body.purpose == "pairing" and auth_manager.totp_enabled(user):   # a reset has not spent it yet
+        return {"proof": proof, "recovery_used": True, "recovery_left": auth_manager.recovery_codes_left(user)}
     return {"proof": proof}
 
 
@@ -470,18 +595,32 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
     if name_wait:
         # Held name: only the password and a current two-step code together get in, and every miss looks the same.
         password_ok = await run_in_threadpool(auth_manager.verify_password, body.username, body.password)
-        if not (password_ok and body.totp_code and auth_manager.totp_enabled(body.username)
-                and auth_manager.verify_totp(body.username, body.totp_code)):
-            if body.totp_code or not password_ok:
+        # The second step only once the password is right: a mistyped password never spends a recovery code.
+        said: dict = {}
+        if password_ok and _two_step_on() and auth_manager.totp_enabled(body.username) and (body.totp_code or body.recovery_code):
+            second, said = _second_step(request, body)
+        else:
+            second = password_ok and bool(body.totp_code) and auth_manager.verify_totp(body.username, body.totp_code)
+        if not (password_ok and auth_manager.totp_enabled(body.username) and second):
+            if body.totp_code or body.recovery_code or not password_ok:
                 _login_by_address.add(_login_caller(request, body.username)[0])
             raise HTTPException(status_code=429, detail=LOGIN_NAME_LOCKED, headers={"Retry-After": str(name_wait)})
-        _sign_in_here(request, response, body.username)
-        return {"username": body.username, "is_admin": auth_manager.is_admin(body.username)}
+        session = _sign_in_here(request, response, body.username)
+        return {"username": body.username, "is_admin": auth_manager.is_admin(body.username), **_signed_in_with(said, body.username, session)}
     if not await run_in_threadpool(auth_manager.verify_password, body.username, body.password):
         _login_failed(request, body.username)
         await slow_wrong_password(request, body.username)
         raise HTTPException(status_code=401, detail="invalid username or password")
-    if auth_manager.totp_enabled(body.username):
+    extra: dict = {}
+    if auth_manager.totp_enabled(body.username) and _two_step_on():
+        met, extra = _second_step(request, body)
+        if not met:
+            raise _code_refused(request, body)
+        if body.remember_browser and (body.totp_code or body.recovery_code):
+            response.set_cookie(TRUSTED_COOKIE, auth_manager.trust_browser(body.username), httponly=True,
+                                samesite="strict", secure=request.url.scheme == "https",
+                                max_age=auth_module.TRUSTED_BROWSER_SECONDS, path="/api/auth")
+    elif auth_manager.totp_enabled(body.username):
         if not body.totp_code or not auth_manager.verify_totp(body.username, body.totp_code):
             # The sign-in page sends the password alone first and shows the code field on this answer, so a
             # missing code is not a wrong try (the password was right; no code was guessed). A wrong code is.
@@ -493,8 +632,8 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
         # the address is not turned on without it, and turning it off later must not open a password-only way in.
         raise HTTPException(status_code=403, detail=ADMIN_NEEDS_TWO_STEP)
     # Joins this device's switcher (signing in with another account open is "Add another account").
-    _sign_in_here(request, response, body.username)
-    return {"username": body.username, "is_admin": auth_manager.is_admin(body.username)}
+    session = _sign_in_here(request, response, body.username)
+    return {"username": body.username, "is_admin": auth_manager.is_admin(body.username), **_signed_in_with(extra, body.username, session)}
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -562,6 +701,9 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(max_length=1024)
 
 
+NOT_CHANGED = "The password was not changed: one of Kairos's files could not be written. Try again in a moment."
+
+
 @router.post("/reset-password")
 async def reset_password(body: ResetPasswordRequest) -> dict:
     if not auth_enabled():
@@ -570,6 +712,8 @@ async def reset_password(body: ResetPasswordRequest) -> dict:
         ok = await run_in_threadpool(auth_manager.redeem_password_reset, body.username, body.code, body.new_password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:        # the code is used up by then
+        raise HTTPException(status_code=503, detail=f"{NOT_CHANGED} You need a new code for it.") from e
     if not ok:
         raise HTTPException(status_code=400, detail="That code is invalid, expired, or already used.")
     return {"ok": True}
@@ -587,6 +731,7 @@ async def logout(request: Request, response: Response) -> dict:
     if remember and any(r["id"] == remember for r in auth_manager.device_accounts(device)):
         mobile_activity.revoke(session_binding=mobile_activity.binding(remember))
         name = auth_manager._sessions.get(remember, {}).get("username")
+        _revoke_reference_frames(name)
         _store_device(response, auth_manager.device_sign_out(device, name))
     elif remember:
         mobile_activity.revoke(session_binding=mobile_activity.binding(remember))
@@ -662,18 +807,110 @@ async def onboarding_complete(user: str = Depends(require_user)) -> dict:
 
 @router.post("/totp/enroll")
 async def totp_enroll(request: Request, response: Response, user: str = Depends(require_user)) -> dict:
-    expires = require_recent_auth(request, user)
-    uri = auth_manager.start_totp_enrollment(user, request.cookies[SESSION_COOKIE_NAME], expires)
+    """The new app's key. The app in use keeps working until the new one is confirmed. Two-step may be reset with the
+    password and one recovery code (David, 2026-12-23), for whoever lost the app; in the five minutes after signing in
+    with the last code, with the password alone (F108). The key ends five minutes after that password, whenever this opens it."""
+    session, proof = request.cookies.get(SESSION_COOKIE_NAME) or "", request.headers.get("X-Kairos-Reauth") or ""
+    reset = auth_manager.consume_recovery_proof(user, session, proof, "reset")
+    expires, recovery = reset or (require_recent_auth(request, user), "")
+    uri = auth_manager.start_totp_enrollment(user, request.cookies[SESSION_COOKIE_NAME], expires, recovery)
     response.headers["Cache-Control"] = "no-store"
     return {"provisioning_uri": uri}
 
 
 @router.post("/totp/confirm")
-async def totp_confirm(body: TotpVerifyRequest, request: Request, user: str = Depends(require_user)) -> dict:
+async def totp_confirm(body: TotpVerifyRequest, request: Request, response: Response,
+                       user: str = Depends(require_user)) -> dict:
     session = request.cookies.get(SESSION_COOKIE_NAME)
+    first = user is not SINGLE_USER and not auth_manager.totp_enabled(user)
+    reset = auth_manager.enrolling_with_recovery(user, session) if user is not SINGLE_USER else ""
+    if reset == "last" and (not _two_step_on() or auth_manager.enrollment_over(user, session)):
+        raise HTTPException(status_code=403, detail=SET_UP_OVER)
     ok = user is not SINGLE_USER and session and auth_manager.confirm_totp_enrollment(user, body.code, session)
     if not ok:
         raise HTTPException(status_code=400, detail="invalid code")
+    if reset:
+        _security_log(user, "new authenticator app set up " + _RESET_WITH[reset])
+    if _two_step_on() and (first or not auth_manager.recovery_codes_left(user)):
+        # Set-up's step 3: the recovery codes, shown this once. A changed app keeps the codes it had; a reset with a recovery code
+        # ended them all, so it gets new ones.
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True, "recovery_codes": auth_manager.make_recovery_codes(user)}
+    return {"ok": True}
+
+
+_RESET_WITH = {"code": "with a recovery code", "last": "with the password, just after signing in with the last recovery code"}
+
+
+def _security_log(user: str, what: str) -> None:
+    """Two-step sign-in was reset: kept with the account's other decisions (Settings > Permissions, Recent decisions)
+    and in the server's log. Never the code."""
+    logger.warning("Two-step sign-in of %s: %s", user, what)
+    try:
+        from core import permissions
+        permissions.record_event({"decision": f"two-step sign-in: {what}", "source": "account", "by": user})
+    except Exception:
+        logger.exception("could not keep a two-step sign-in change with the account's decisions")
+
+
+def _two_step_route() -> None:
+    if not _two_step_on():
+        raise HTTPException(status_code=404, detail="Not available on this Kairos.")
+
+
+@router.get("/two-step")
+async def two_step_status(request: Request, user: str = Depends(require_user)) -> dict:
+    """Settings > Remote access: whether two-step sign-in is on, since when, and recovery codes left; and for how many
+    seconds this session may still begin a new app's set-up with the password alone (F108; 0 for every other)."""
+    _two_step_route()
+    if user is SINGLE_USER:
+        raise HTTPException(status_code=403, detail="Turn on sign-in to use this action.")
+    return {**auth_manager.two_step_status(user), "last_code_reset": _last_code_seconds(user, request.cookies.get(SESSION_COOKIE_NAME)),
+            "admin_should_keep_it": user in auth_manager.admins_without_two_factor() or auth_manager.is_admin(user)}
+
+
+@router.post("/two-step/recovery-codes")
+async def two_step_new_codes(request: Request, response: Response, user: str = Depends(require_user)) -> dict:
+    """Make new codes: asks for the password again, replaces every old code."""
+    _two_step_route()
+    require_recent_auth(request, user)
+    if not auth_manager.totp_enabled(user):
+        raise HTTPException(status_code=409, detail="Turn on two-step sign-in first.")
+    response.headers["Cache-Control"] = "no-store"
+    return {"recovery_codes": auth_manager.make_recovery_codes(user)}
+
+
+class TwoStepOff(BaseModel):
+    password: str = Field(max_length=1024)
+    code: str = Field(default="", max_length=32)     # the app's 6 digits
+    recovery_code: str | None = Field(default=None, max_length=32)     # or one recovery code
+
+
+@router.post("/two-step/disable")
+async def two_step_disable(body: TwoStepOff, request: Request, user: str = Depends(require_user)) -> dict:
+    """Turn it off with the password and the app's code or one recovery code, under the same try limits. The password
+    comes first, so a mistyped one spends no code. The password alone never does it, not even after the last
+    recovery code (F108 is for a new app only)."""
+    _two_step_route()
+    if user is SINGLE_USER:
+        raise HTTPException(status_code=403, detail="Turn on sign-in to use this action.")
+    address, name, local = _login_caller(request, user)
+    wait = max(_reauth_by_address.wait(address), 0 if local else _reauth_by_username.wait(name))
+    if wait:
+        raise HTTPException(status_code=429, detail=LOGIN_LOCKED, headers={"Retry-After": str(wait)})
+    password_ok = await run_in_threadpool(auth_manager.verify_password, user, body.password)
+    recovery = (body.recovery_code or "").strip()
+    code_ok = password_ok and auth_manager.totp_enabled(user) and (
+        auth_manager.use_recovery_code(user, recovery) if recovery else auth_manager.verify_totp(user, body.code.strip()))
+    if not code_ok:
+        _reauth_by_address.add(address)
+        if not local:
+            _reauth_by_username.add(name)
+        raise HTTPException(status_code=403, detail="Check your password and recovery code. Each recovery code works once." if recovery
+                            else "Check your password and code.")
+    auth_manager.disable_totp(user, request.cookies.get(SESSION_COOKIE_NAME))
+    if recovery:
+        _security_log(user, "turned off with a recovery code")
     return {"ok": True}
 
 
@@ -697,6 +934,8 @@ async def change_password(body: ChangePasswordRequest, request: Request, user: s
         await run_in_threadpool(auth_manager.change_password, user, body.new_password, request.cookies[SESSION_COOKIE_NAME])
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=NOT_CHANGED) from e
     return {"ok": True}
 
 
@@ -721,6 +960,8 @@ async def create_user(body: CreateUserRequest, request: Request, user: str = Dep
         await run_in_threadpool(auth_manager.create_user, body.username, body.password, is_admin=body.is_admin)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=f"The account was not made. {why_not_saved(e)}")
     # A new account starts with its own Kip (Multi-Account group 4, decision D7) and the bundled skills (group 7).
     from core import accounts
     from services import front_desk, skills_service
@@ -792,6 +1033,8 @@ async def admin_reset_password(username: str, body: AdminResetPasswordRequest, r
         await run_in_threadpool(auth_manager.change_password, username, body.new_password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=NOT_CHANGED) from e
     return {"ok": True}
 
 
@@ -802,10 +1045,12 @@ async def delete_user(username: str, request: Request, user: str = Depends(requi
     require_recent_auth(request, user)
     try:
         auth_manager.delete_user(username)
-        from core import mobile_activity
-        mobile_activity.revoke(owner=username)
     except KeyError:
         raise HTTPException(status_code=404, detail="user not found")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        raise HTTPException(status_code=503, detail=f"{username} was not deleted. {why_not_saved(e)}")
+    from core import mobile_activity
+    mobile_activity.revoke(owner=username)
     return {"ok": True}

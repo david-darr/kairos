@@ -40,7 +40,8 @@ async def deliver_due(client):
         # Local push records serialize the principal as a string. The binding was checked above.
         owner = SINGLE_USER if item["binding"] == "local" else item["owner"]
         # A bot push has no chat behind it; bots are admin-only (2026-10-14).
-        if item["kind"] in store.BOT_KINDS:
+        about_bot = item["kind"] in store.BOT_KINDS or (item["kind"] == "failed" and not item["run_id"])   # enqueue_bot's failure
+        if about_bot:
             if not auth_manager.is_admin(owner):
                 store.delivery_result(item, 403)
                 continue
@@ -48,7 +49,7 @@ async def deliver_due(client):
         else:
             run = store.read_run(item["run_id"])
             session = _owners_session(item["owner"], run["session_id"]) if run else None
-        if item["kind"] not in ("test", *store.BOT_KINDS) and (not session or (session.get("owner_user") not in (None, item["owner"])
+        if item["kind"] != "test" and not about_bot and (not session or (session.get("owner_user") not in (None, item["owner"])
                             and not auth_manager.is_admin(owner))):
             store.delivery_result(item, 403)
             continue

@@ -19,12 +19,14 @@ from unittest.mock import patch
 _DATA = tempfile.TemporaryDirectory(prefix="jarvis-agents-test-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from core import permissions, runs, task_scheduler, tool_registry  # noqa: E402
 from core.middleware import require_admin, require_user  # noqa: E402
+from core.turn_taint import TurnTaint  # noqa: E402
 from routes import agent_routes  # noqa: E402
 from services.agent_service import agent_service, is_silent  # noqa: E402
 from services.task_service import task_service  # noqa: E402
@@ -108,7 +110,7 @@ class ProfileAndSoulTests(AgentTestCase):
         saved = web.patch(f'/api/agents/{self.agent["id"]}', json={'avatar': {**valid, 'color': '#b5c7a5', 'acc': 'laurel'}})
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()['avatar'], {**valid, 'color': '#B5C7A5', 'acc': 'laurel'})
-        hostile = ({**valid, 'unknown': 'x'}, {**valid, 'shape': 'cloud'}, {**valid, 'acc': 'bow'},
+        hostile = ({**valid, 'unknown': 'x'}, {**valid, 'shape': 'blob'}, {**valid, 'acc': 'bow'},
                    {**valid, 'acc': 'headphones'}, {**valid, 'color': 'ink'}, {**valid, 'color': '#123ABC'},
                    {**valid, 'color': '#D99A92"/><script>alert(1)</script>'}, {**valid, 'color': 7},
                    {**valid, 'finish': 'plush'}, {**valid, 'character': 'crab'}, {**valid, 'version': 4},
@@ -248,7 +250,7 @@ class ProfileAndSoulTests(AgentTestCase):
         from services.agent_service import AgentService, identity_block
         old = {"id": "a" * 10, "name": "Legacy", "role": "R" * 201, "instructions": "Be brief.",
                "created_at": 1, "enabled": True}
-        with patch("services.agent_service.read_json", side_effect=[{old["id"]: old.copy()}, []]), \
+        with patch("services.agent_service.read_store", side_effect=[{old["id"]: old.copy()}, []]), \
              patch.object(AgentService, "_save") as save:
             loaded = AgentService()
         # One load-time write covers the mascot migration (David, 2026-10-22:
@@ -918,11 +920,13 @@ class AutoModeTests(AgentTestCase):
     def ask(self, tool="send_email", target="hr@example.com"):
         async def step():
             decision = await permissions.decide(surface=f"agent:{self.agent['id']}", tool=tool,
-                                                arguments={"to": target}, title="Send email")
+                                                arguments={"to": target}, title="Send email", bot_context={"tainted": False})
             return f"{decision.behavior}: {decision.reason}"
         return step
 
     def test_an_agent_run_is_never_held_for_approval(self):
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": True}))
         card = self.card("Email HR")
         FakeBrain.script = [self.ask()]
         self.dispatch()
@@ -931,7 +935,7 @@ class AutoModeTests(AgentTestCase):
         from core import bot_policy
         entry = bot_policy.decisions("local", bot_id=self.agent["id"])[0]
         self.assertEqual((entry["source"], entry["mode"], entry["tool"]),
-                         ("full", "full", "send_email"), "every decision is audited")
+                         ("full-autonomy", "full", "send_email"), "every decision is audited")
 
     def test_auto_covers_a_tainted_turn_but_nothing_outside_agents(self):
         tainted = asyncio.run(permissions.decide(surface=f"agent:{self.agent['id']}", tool="WebFetch",
@@ -1878,7 +1882,7 @@ class SelfSetupTests(AgentTestCase):
         agent_service.make_agent_chat(self.chat["id"], self.agent)
 
     def call(self, name, args, session_id=None):
-        ctx = tool_registry.ToolContext(agent_id=self.agent["id"], session_id=session_id)
+        ctx = tool_registry.ToolContext(agent_id=self.agent["id"], session_id=session_id, turn_taint=TurnTaint())   # a clean turn
         return asyncio.run(tool_registry.call(name, args, ctx, tool_registry.OPENAI))
 
     def test_setup_changes_only_its_own_description(self):
@@ -2039,6 +2043,16 @@ class AgentModelTests(AgentTestCase):
         self.assertIsNone(changed.get("model_override"))
         self.assertIsNone(changed.get("model_effort"))
 
+    def test_claude_without_a_connection_works_in_the_conversations_folder_like_every_other_model(self):
+        """Where it works is also what its turn watches (services/agent_handoff.py)."""
+        from core import task_scheduler
+        from core.session_manager import session_manager as sessions
+        for folder in ("C:/made-up/folder", None):
+            with patch.object(task_scheduler, "_default_endpoint", return_value=None), \
+                    patch.object(sessions, "get_session", return_value={"workspace_dir": folder}):
+                brain = REAL_TASK_BRAIN({"agent_id": self.agent["id"]}, session_id="made-up")
+            self.assertEqual(brain.cwd_override, folder)
+
     def test_legacy_bot_loads_and_runs_without_new_fields(self):
         self.assertNotIn("model_override", self.agent)
         self.assertNotIn("model_effort", self.agent)
@@ -2048,7 +2062,8 @@ class AgentModelTests(AgentTestCase):
         save.assert_not_called()
         self.assertNotIn("model_override", loaded.get(self.agent["id"]))
         from core.brain import Brain
-        with patch.object(task_scheduler, "_task_brain", REAL_TASK_BRAIN):
+        # Claude Code signed in on the computer, with no connection made for it (core/default_model.py).
+        with patch.object(task_scheduler, "_task_brain", REAL_TASK_BRAIN), patch("core.default_model.claude_here", return_value=True):
             self.assertIsInstance(task_scheduler._task_brain({"agent_id": self.agent["id"]}), Brain)
 
 

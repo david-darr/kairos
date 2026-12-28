@@ -1,4 +1,4 @@
-// The chat workspace tree's rules (static/js/chatWorkspaceTree.js): the changed group, the common parent a vault chat
+// The chat workspace tree's rules (static/js/chatWorkspaceTree.js): each change's note on its row, the common parent a vault chat
 // opens at, status marks, tab opening and closing, and arrow keys. Run: node scripts/test_chat_workspace_tree.cjs
 const assert = require('node:assert'); // loose deepEqual: the code runs in a vm realm, so its arrays have another prototype
 const fs = require('node:fs');
@@ -9,8 +9,33 @@ const source = fs.readFileSync(path.join(__dirname, '../static/js/chatWorkspaceT
   .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 const context = {};
 vm.createContext(context);
-vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree };\nthis.views = { kindOf, viewFor, pickFile, diffRows, blockIsNew };', context);
-const { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree } = context.api;
+vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree, splitWidth, docRows };\nthis.views = { kindOf, viewFor, pickFile, diffRows, blockIsNew };', context);
+const { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree, splitWidth, docRows } = context.api;
+
+// -- the Document view's list: changed documents first (being written, then newest), then the open document tabs --------
+const listed = docRows([
+  { path: 'docs/old.md', status: 'modified', last_changed: 100 },
+  { path: 'src/App.jsx', status: 'modified', last_changed: 900 },
+  { path: 'docs/new.md', status: 'added', last_changed: 300 },
+  { path: 'docs/gone.md', status: 'deleted', last_changed: 500 },
+  { path: 'live.markdown', status: 'modified', last_changed: 1, live: true },
+], [{ root: 'folder', path: 'README.md' }, { root: 'folder', path: 'docs/new.md' }, { root: 'vault', path: 'elsewhere.md' }, { root: 'folder', path: 'site/index.html' }, null], 'folder');
+assert.deepEqual(listed.map(row => [row.path, row.status]), [['live.markdown', 'modified'], ['docs/new.md', 'added'], ['docs/old.md', 'modified'], ['README.md', '']],
+  'documents only: changed ones first, then open tabs of this folder; each once; no deleted file, no other folder\'s tab');
+assert.deepEqual([listed[1].name, listed[1].dir, listed[0].live], ['new.md', 'docs', true]);
+assert.deepEqual(docRows(undefined, undefined, 'folder'), []);
+
+// -- a split's width (the Files tree's drag handle): inside its limits, the default when nothing usable is remembered ----
+const TREE_SPLIT = { min: 140, max: 480, fallback: 208 };
+assert.equal(splitWidth(null, TREE_SPLIT), 208, 'nothing remembered is the board\'s 208 px');
+assert.equal(splitWidth('', TREE_SPLIT), 208);
+assert.equal(splitWidth('wide', TREE_SPLIT), 208, 'a remembered value that is not a number is the default');
+assert.equal(splitWidth('300', TREE_SPLIT), 300, 'a remembered width is read back');
+assert.equal(splitWidth(255.6, TREE_SPLIT), 256, 'whole pixels');
+assert.equal(splitWidth(20, TREE_SPLIT), 140, 'never under the minimum');
+assert.equal(splitWidth(9000, TREE_SPLIT), 480, 'never over the maximum');
+assert.equal(splitWidth(300, { ...TREE_SPLIT, max: 180 }), 180, 'a narrow card lowers the maximum');
+assert.equal(splitWidth(null, { ...TREE_SPLIT, max: 180 }), 180, 'and the default follows it');
 
 // -- status marks --------------------------------------------------------------------------------------------------
 assert.deepEqual([statusMark('added').mark, statusMark('modified').mark, statusMark('deleted').mark], ['A', 'M', 'D']);
@@ -55,20 +80,25 @@ context.el = (tag, attrs = {}) => ({
   contains: () => false,
   addEventListener() {},
 });
-const tree = createTree({});
-tree.setChanges([
-  { path: 'shell.txt', via_shell: true },
-  { path: 'overlap.txt', uncertain: true },
-  { path: 'structured.txt' },
-]);
-const renderedLabels = Object.fromEntries(tree.element.querySelectorAll('.cw-row').map(row => [
-  row.dataset.path, row.children.find(child => child.attrs.class === 'cw-attribution')?.attrs.text,
-]));
-assert.deepEqual(renderedLabels, {
-  'shell.txt': 'via shell',
-  'overlap.txt': 'changed during this reply (not certain)',
-  'structured.txt': undefined,
-});
+// One tree (Chats spec, 2026-12-16): each changed file's note sits on its row where it is in the folder.
+const files = ['overlap.txt', 'shell.txt', 'structured.txt'].map(name => ({ name, path: name, directory: false, changed: 'modified' }));
+const treeCheck = (async () => {
+  const tree = createTree({ load: async () => ({ entries: files, truncated: false }) });
+  await tree.setRoot({ label: 'capstone', start: '' });
+  tree.setChanges([
+    { path: 'shell.txt', via_shell: true },
+    { path: 'overlap.txt', uncertain: true },
+    { path: 'structured.txt' },
+  ]);
+  const renderedLabels = Object.fromEntries(tree.element.querySelectorAll('.cw-row').map(row => [
+    row.dataset.path, row.children.find(child => child.attrs.class === 'cw-attribution')?.attrs.text,
+  ]));
+  assert.deepEqual(renderedLabels, {
+    'shell.txt': 'via shell',
+    'overlap.txt': 'changed during this reply (not certain)',
+    'structured.txt': undefined,
+  });
+})();
 
 // -- where a vault chat's tree opens ------------------------------------------------------------------------------
 assert.equal(commonParent(['12 - Northwind/Week 1/lesson.md', '12 - Northwind/Capstone/plan.md']), '12 - Northwind');
@@ -127,7 +157,7 @@ assert.equal(blockIsNew(3, 5, [6]), false);
 assert.equal(blockIsNew(3, 5, null), false);
 
 async function workspaceRefresh() {
-  const modules = ['chatWorkspacePane', 'chatPaneToolbar'].map(name =>
+  const modules = ['chatWorkspaceKeep', 'chatWorkspacePane', 'chatPaneToolbar'].map(name =>
     fs.readFileSync(path.join(__dirname, `../static/js/${name}.js`), 'utf8')
       .replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''));
   const listeners = new Map(), timers = new Map(), requests = [];
@@ -170,18 +200,24 @@ async function workspaceRefresh() {
   }
   const sandbox = vm.createContext({
     document, CustomEvent, el, URLSearchParams, baseName, closeTab, openTab, tabKey, chatSidePanel: () => side,
-    blockIsNew, diffRows, dirName, kindOf, pickFile, viewFor,
+    blockIsNew, diffRows, dirName, kindOf, pickFile, viewFor, splitWidth, paneStorageKey: base => base, docRows, nextIndex, docRowButton: row => el('button', { 'data-path': row.path }),
     setTimeout(callback) { timers.set(++timer, callback); return timer; },
     clearTimeout(id) { timers.delete(id); },
     window: {}, matchMedia: () => ({ matches: false }), ICONS: {},
     paneIsOpen: () => false, isBrowserOpen: () => false,
     // The one host answer (hostCheck.js, 9bb5d5c6): the test computer is the host, so the Website view is never the far-phone note.
-    isOnHost: () => true,
+    isOnHost: () => true, refusedAway: () => false,
     mountChatPane: () => ({ dispose() {} }),
     // The website view (chatWorkspacePreview.js, wave 4 W5), as far as the pane uses it.
     createWebsitePreview: () => ({ node: el(), show() {}, hide() {}, dispose() {} }),
+    // The Terminal section (chatWorkspaceTerminal.js), as far as the pane uses it: this chat has none.
+    TERMINAL_ICON: '', createWorkspaceTerminal: () => ({ node: el(), show() {}, hide() {}, refresh() {}, focus: () => false, dispose() {} }),
     panelHead: () => ({ head: el(), setSub() {} }),
-    createTree: () => ({ element: el(), select() {}, reveal() {}, focus() {}, setRoot() {},
+    // Kairos working on files (chatWorkingFiles.js), as far as the pane uses it: every screen off, so the pane is as it was.
+    attachWorkingFiles: () => ({ paintChanges: () => false, afterChanges() {}, tabMark: () => null, extensions: () => [], shown() {}, foot() {}, hidden() {}, keep: () => null, restore() {}, holdFocus: () => () => {}, dispose() {} }),
+    // The Workspace filling the window (chatWorkspaceFill.js): off, so Fill the window is as it was.
+    attachFillWindow: () => ({ head: [el(), el()], filled() {}, full: () => false, dispose() {} }),
+    createTree: () => ({ element: el(), select() {}, reveal() {}, focus() {}, setRoot() {}, setRepo() {},
       dispose() {}, refresh() { treeRefreshes++; }, setChanges() {} }),
     forgeVendor: async () => null,
     api: async (url, options) => {
@@ -193,7 +229,7 @@ async function workspaceRefresh() {
       return { name: 'Test', binary: true, size: 1 };
     },
   });
-  vm.runInContext(modules.join('\n') + '\nthis.getPane = () => pane; this.getCount = workspaceChangedCount;', sandbox);
+  vm.runInContext(modules.join('\n') + '\nthis.getPane = () => pane; this.getCount = workspaceChangedCount; this.SPLITS = SPLITS;', sandbox);
   const dispose = sandbox.mountChatPaneToolbar({
     header: el(), host: el(), getSessionId: () => 'mine', getComputer: () => null, menu: el(),
     backgroundTasks: { getState: () => ({ available: false }) },
@@ -241,9 +277,15 @@ async function workspaceRefresh() {
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.deepEqual(open(), [['folder', 'first.txt', 'code'], ['folder', 'selected.txt', 'code'], ['p0123456789ab', 'notes/plan.md', 'document']], 'tabs kept per chat');
   assert.equal(sandbox.getPane().state.active, 'p0123456789ab:notes/plan.md');
+  // Each split inside the card has its own remembered width, the board's default and limits that leave the other side room.
+  const splits = sandbox.SPLITS;
+  assert.deepEqual(Object.keys(splits), ['tree', 'docs'], 'the Files tree and the Documents list each have their own');
+  assert.deepEqual([splits.docs.key, splits.docs.fallback, splits.docs.min, splits.docs.max, splits.docs.rest], ['kairos:workspace-split:docs', 208, 140, 480, 240]);
+  assert.deepEqual([splits.tree.key, splits.tree.fallback, splits.tree.min, splits.tree.max, splits.tree.rest], ['kairos:workspace-split:tree', 208, 140, 480, 240]);
   sandbox.closeChatWorkspace();
   dispose();
 }
 
 workspaceRefresh().then(() => console.log('PASS: chat workspace tree and refresh rules'))
   .catch(error => { console.error(error); process.exitCode = 1; });
+treeCheck.catch(error => { console.error(error); process.exit(1); });

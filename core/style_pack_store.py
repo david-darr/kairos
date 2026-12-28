@@ -86,7 +86,6 @@ PACING_FIELDS = ("words_per_second", "shot_seconds", "hook_seconds")
 HEX = re.compile(r"#[0-9a-f]{6}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 '&(),.:!?+-]{0,59}")
 LOOK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,59}")
-VOICE_ID = re.compile(r"[a-z]{2}_[a-z0-9]{1,30}")
 PACK_ID = re.compile(r"[a-f0-9]{12}")
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _lock = design_store._lock
@@ -261,8 +260,9 @@ def validate(spec: dict) -> dict:
     voice = s.setdefault("voice", {})
     _fields(voice, "voice", ("voice", "speed"))
     voice.setdefault("voice", "af_heart")
-    if not isinstance(voice["voice"], str) or not VOICE_ID.fullmatch(voice["voice"]):
-        _error("voice.voice", "a Kokoro voice id such as af_heart or bm_george.")
+    from core import narrator_voices
+    if not narrator_voices.valid(voice["voice"]):
+        _error("voice.voice", narrator_voices.expected() + ".")
     # The narrator's speed (Reference Video Styles): 1 is Kokoro's own pace (about 2.6 words a second) and is not stored.
     if "speed" in voice:
         _number(voice["speed"], "voice.speed", *character_store.VOICE_SPEED)

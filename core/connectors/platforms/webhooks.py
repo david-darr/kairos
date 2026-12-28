@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
@@ -18,6 +19,8 @@ from urllib.parse import parse_qsl
 
 from core.connectors import register
 from core.connectors.base import Connector, ConnectorError, Field, Inbound, require
+
+logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 24 * 3600
 OUTSIDE_WINDOW_CODE = "131047"   # Meta: "Re-engagement message", more than 24 hours since the person last wrote
@@ -189,17 +192,21 @@ class WhatsAppCloud(Connector):
         for entry in payload.get("entry") or []:
             for change in entry.get("changes") or []:
                 for message in (change.get("value") or {}).get("messages") or []:
-                    if message.get("from"):
-                        try:
-                            self.note_inbound(message["from"])     # any message opens the 24-hour window
-                        except Exception:
-                            pass
+                    if not message.get("from"):     # left out when the writer uses a username: nobody to check or to answer
+                        logger.info("connector %s: skipped a WhatsApp message that came without a number", self.record.get("name"))
+                        continue
+                    try:
+                        self.note_inbound(message["from"])     # any message opens the 24-hour window
+                    except Exception:
+                        pass
                     if message.get("type") != "text":
                         continue
-                    replied = (message.get("context") or {}).get("id")
+                    context = message.get("context") or {}
+                    replied, passed_on = context.get("id"), context.get("forwarded") or context.get("frequently_forwarded")
                     self.hub.spawn(self, Inbound(conversation=message["from"], sender=message["from"],
                                                  text=(message.get("text") or {}).get("body", ""),
-                                                 replying_to=self.sent.text(replied)))
+                                                 # `from` is the writer in a group as well: only group_id tells it.
+                                                 replying_to=self.sent.text(replied), private=not passed_on and not message.get("group_id")))
         return 200, b"ok", "text/plain"
 
     async def send(self, conversation: str, text: str, bot_name: str = "Kairos") -> str:

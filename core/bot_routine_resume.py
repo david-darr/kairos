@@ -44,8 +44,9 @@ def sweep(task: dict) -> None:
     if resume and resume.get("answer") and not _holds_answer(resume):
         status.pop("resume", None)
         task_service._save_tasks()
-        _say(task["id"], resume, "Not resumed: your answer was not used within a day, so it was dropped. "
-                                 "It will see it on its next run.")
+        if not resume.get("failed"):    # that one has been told about already
+            _say(task["id"], resume, "Not resumed: your answer was not used within a day, so it was dropped. "
+                                     "It will see it on its next run.")
 
 
 def _live(task: dict, status: dict) -> bool:
@@ -56,10 +57,24 @@ def _live(task: dict, status: dict) -> bool:
                 or f"{tid}:resume" in runner._inflight or f"{tid}:retry" in runner._inflight)
 
 
+def _did(task: dict, resume: dict) -> list[str]:
+    """What the run that carried the answer used that cannot be taken back (services/task_recovery.py), in words; empty when none
+    began. Looked at once: runs that come later are not this answer's."""
+    from services import task_recovery
+    since = resume.pop("ran_at", None)
+    if since is None:       # begun by an older version, which left no mark
+        last = next(iter(task_service.list_runs(task["id"])), None) or {}
+        began = last.get("started_at") or last.get("admitted_at") or 0
+        if last.get("trigger_type") == "resume" and last.get("outcome") == "lost" and began >= (resume.get("answered_at") or 0):
+            since = began
+    return task_recovery.cut_off(task["id"], since) if since else []
+
+
 def requeue(task: dict, crashed: bool = True) -> str:
     """After a restart (or a lost run): start the held answer's resumed run again. At most once: an answer whose run
     took the app down again is set aside, with a note, so it cannot crash every restart for a day. Once per launch,
-    however many paths ask. "after" means an unrelated retry is pending: the resume goes right behind it."""
+    however many paths ask. "after" means an unrelated retry is pending: the resume goes right behind it. "acted": that run may
+    already have acted outside Kairos, so it is not started again and the person is told."""
     from core import bot_routine_runner as runner
     status = runner._status(task)
     resume = status.get("resume")
@@ -67,6 +82,15 @@ def requeue(task: dict, crashed: bool = True) -> str:
         return "none"
     if crashed and resume.get("requeue_launch") == runner.LAUNCH_ID:
         return "queued"
+    used = _did(task, resume)
+    if used:
+        resume.update(failed=True, used=used)
+        task_service._save_tasks()
+        cause = "restart" if crashed else "superseded"
+        words = f"{runner.not_again(cause)} It had already used: {', '.join(used[:5])}. {runner.CHECK_FIRST}"
+        _say(task["id"], resume, "Not resumed: " + words)
+        runner.leave_to_person(task, words, skip_channel=task.get("deliver_to_channel") if crashed else None)
+        return "acted"
     if crashed and resume.get("requeues", 0) >= 1:
         resume["failed"] = True
         task_service._save_tasks()
@@ -186,6 +210,20 @@ def _say(task_id: str, resume: Optional[dict], text: str) -> None:
             pass
 
 
+def starts(item: dict) -> Optional[dict]:
+    """The routine that an answer to this item would start a run of now, or None (deleted, paused, asked again since)."""
+    from core import bot_routine_runner as runner
+    from services.agent_service import agent_service
+    ref = item.get("resume") or {}
+    task = task_service.get_task(ref.get("task_id") or "")
+    resume = runner._status(task).get("resume") if task is not None and task.get("routine") else None
+    if resume is None or resume.get("run_id") != ref.get("run_id") or _holds_answer(resume):
+        return None
+    if not (task.get("enabled") or _finished_by_design(task)) or not agent_service.can_run(task["agent_id"])[0]:
+        return None
+    return task
+
+
 def answered(item: dict, text: str) -> Optional[str]:
     """The person answered an inbox item. None when it is not a routine's question that can resume (the caller carries
     on as before); else what happens next, in words. Never raises for a routine that is gone."""
@@ -249,6 +287,14 @@ def refused(task: dict, reason: str) -> None:
     status.pop("resume", None)
     task_service._save_tasks()
     _say(task["id"], resume, f"Not resumed: {reason}. It will see your answer on its next run.")
+
+
+def stopped_before(task: dict, asked: dict) -> None:
+    """At startup: a run the person stopped, whose own clean-up never came because the backend was ended first."""
+    from core import bot_routine_runner as runner
+    held = runner._status(task).get("resume") if asked.get("why") == "user" and asked.get("answer_id") else None
+    if held is not None and held.get("answer_id") == asked["answer_id"]:
+        cancelled(task, held)
 
 
 def cancelled(task: dict, resume: Optional[dict]) -> None:

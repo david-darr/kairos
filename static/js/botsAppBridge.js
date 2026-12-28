@@ -9,6 +9,8 @@
 //
 // Pure parts (limits, head building, theme values) load in plain Node; the DOM is touched only by createBridge.
 
+import { FRAME_SCROLLBARS } from './frameScrollbars.js';
+
 export const BRIDGE_LIMITS = {
   maxBytes: 1_000_000,
   message: [{ count: 1, ms: 3000 }, { count: 10, ms: 600_000 }],
@@ -67,7 +69,7 @@ export function watchTheme(post, attributeFilter = ['class', 'data-theme', 'data
 }
 export function themeCss(vars) {
   const rules = Object.entries(vars || {}).filter(([k, v]) => k.startsWith('--k-') && safeCssValue(v)).map(([k, v]) => `${k}:${safeCssValue(v)}`);
-  return `:root{${rules.join(';')}}body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-font-sans,system-ui,sans-serif)}`;
+  return `:root{${rules.join(';')}}body{margin:0;background:var(--k-bg);color:var(--k-text);font-family:var(--k-font-sans,system-ui,sans-serif)}${FRAME_SCROLLBARS}`;
 }
 
 // The script the page runs first: window.kairos {send, open, setContext, theme} plus Point mode. The text between the

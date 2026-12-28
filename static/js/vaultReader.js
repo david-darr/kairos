@@ -138,13 +138,14 @@ export function stripFrontmatter(text) {
 // that repeats the note's name hidden (the header shows it once), callouts
 // and embeds as blocks, wikilinks resolved, remote images click-to-open.
 export function renderVaultBody(body, content, { name, links, store, onOpen }) {
-  renderMessageBody(body, stripFrontmatter(content), null, true, { remoteImage });
-  const first = body.firstElementChild;
-  if (first?.tagName === 'H1' && name && first.textContent.trim().toLowerCase() === name.trim().toLowerCase()) {
-    first.hidden = true; first.classList.add('vault-title-echo');
-  }
-  calloutBlocks(body);
-  linkWikilinks(body, links, store, onOpen);
+  renderMessageBody(body, stripFrontmatter(content), null, true, { remoteImage, finish: () => {
+    const first = body.firstElementChild;
+    if (first?.tagName === 'H1' && name && first.textContent.trim().toLowerCase() === name.trim().toLowerCase()) {
+      first.hidden = true; first.classList.add('vault-title-echo');
+    }
+    calloutBlocks(body);
+    linkWikilinks(body, links, store, onOpen);
+  } });
   return body;
 }
 

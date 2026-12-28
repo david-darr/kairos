@@ -9,6 +9,7 @@ import os
 import sys
 import types
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -19,7 +20,8 @@ from bots_routine_test_support import FakeBrain, RoutineCase, iso  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from core import bot_routine_checks as checks, bot_schedules, task_scope, task_scheduler  # noqa: E402
+from core import bot_routine_checks as checks, bot_schedules, file_checkpoints, host_features, store_writer, task_scope, \
+    task_scheduler  # noqa: E402
 from core.middleware import require_admin  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from routes import task_routes  # noqa: E402
@@ -27,6 +29,9 @@ from services import bot_routines, bot_threads, task_service as task_module  # n
 from services.bot_routines import RoutineError  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
 from services.task_service import task_service  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("routine_access_check")
 
 # U5's change engine lives on another branch; the backend raises its errors.
 try:
@@ -150,6 +155,7 @@ class LegacyTranslation(RoutineCase):
                                         time_zone="America/New_York", weekdays=[0, 2], owner_user="local")
         if os.path.exists(bot_routines.backup_file()):
             os.remove(bot_routines.backup_file())
+        store_writer.flush()        # the save of the goal is written in the background
         before = Path(task_module.tasks_file()).read_bytes()
         view = bot_routines.get_routine("local", True, goal["id"])
         self.assertTrue(view["legacy"])
@@ -229,10 +235,17 @@ class RunsThroughTheScheduler(RoutineCase):
             integration_ids = []
             agent_id = producer
 
+            asked: list = []
+
             def __init__(self, session_id):
                 self.session_id = session_id
 
             async def events(self, prompt, stream=True):
+                ProducerBrain.asked.append((self.session_id, self.is_admin, prompt))
+                if len(ProducerBrain.asked) > 1:
+                    yield runs.text("The topic is in.")
+                    yield runs.result(True)
+                    return
                 reply = await Broker(self).call(CALL, {
                     "name": "coordinate_bots", "arguments": {
                         "bot_ids": [researcher], "message": "Find a sourced topic", "reply": "resume",
@@ -245,7 +258,8 @@ class RunsThroughTheScheduler(RoutineCase):
 
         niche = studio.create_niche("Routine test")
         channel = studio.create_channel(niche["id"], "youtube", "@routinetest")
-        with patch.object(agent_handoff, "schedule_wake"), patch.object(
+        # On Claude Code signed in on this computer, whoever runs the test.
+        with patch.object(agent_handoff, "schedule_wake"), patch("core.default_model.claude_here", return_value=True), patch.object(
                 task_scheduler, "_task_brain", lambda task, *, session_id=None: ProducerBrain(session_id)):
             started = await setup.run_cycle(studio, "local", channel["id"])
             self.assertTrue(started["started"])
@@ -264,13 +278,23 @@ class RunsThroughTheScheduler(RoutineCase):
             # The Producer reviews the Researcher's result first (services/agent_handoff.py); accepted, the batch resumes.
             self.assertEqual(bot_assignments.get(card["assignment_id"])["status"], "reviewing")
             agent_handoff.apply_verdict(card["assignment_id"], "ACCEPT")
-            with patch.object(chat_service, "send_message", new_callable=AsyncMock) as send:
+            watched = []
+
+            def _start(source, workspace, bot=False):
+                watched.append((source, workspace, bot))      # and no snapshot
+
+            with patch.object(chat_service, "send_message", new_callable=AsyncMock) as send, \
+                    patch.object(file_checkpoints, "_start", _start):
                 await agent_handoff.wake_batches()
-                send.assert_awaited_once()
-                self.assertEqual(send.call_args.args[0], thread_id)
-                self.assertIn("Saved candidate 42.", send.call_args.args[1])
-                self.assertFalse(send.call_args.kwargs["is_admin"])
-                self.assertTrue(card.get("batch_resumed_at"))
+                await agent_handoff.wake_batches()      # once, however often it looks
+                send.assert_not_awaited()       # it goes on where the routine ran, not on the conversation's own model (AR212)
+            self.assertEqual(watched, [(f"chat:{thread_id}", None, True)], "a bot's turn watches its working folder only")
+            self.assertEqual(len(ProducerBrain.asked), 2)
+            where, admin, prompt = ProducerBrain.asked[1]
+            self.assertEqual((where, admin), (thread_id, False))
+            self.assertIn("Saved candidate 42.", prompt)
+            self.assertEqual(session_manager.get_session(thread_id)["messages"][-1]["content"], "The topic is in.")
+            self.assertTrue(card.get("batch_resumed_at"))
 
     async def test_the_run_knows_it_is_unattended_and_its_owner_comes_from_the_task(self):
         task = self.routine("Context", access="read-and-draft")
@@ -416,6 +440,173 @@ class ChecksBeforeTheModel(RoutineCase):
         # The owner's instructions sit outside the fence.
         self.assertLess(prompt.index("Do the Watch."), prompt.index("what the checks found"))
         self.assertTrue(bot_routines.run_view(self.runs_of(task["id"])[0])["model_ran"])
+
+    async def _twice(self, revisions, flag=True, name="Watch"):
+        """Two scheduled occurrences whose mail check names `revisions` in turn; how many model runs."""
+        seen = list(revisions)
+        checks.register_check("mail", lambda ctx: {"changed": True, "summary": "A new mail.",
+                                                   "data": ({"revision": seen.pop(0)} if seen[0] else {}) if seen else {}})
+        task = self.routine(name, {"kind": "interval", "every_minutes": 15}, checks=["mail"])
+        FakeBrain.script = ["Read it.", "Read it again."]
+        from core import host_features
+        real = host_features.enabled
+        with patch.object(host_features, "enabled", lambda name: flag if name == "scheduled_check_skip" else real(name)):
+            for _ in range(2):
+                self.make_due(task["id"])
+                await self.tick(task_id=task["id"])
+        return task, FakeBrain.started
+
+    async def _due(self, task):
+        with patch.dict(host_features.FEATURES, {"scheduled_check_skip": True}):
+            self.make_due(task["id"])
+            await self.tick(task_id=task["id"])
+
+    async def test_token2_same_source_revision_skips_the_second_scheduled_run(self):
+        task, started = await self._twice(["m-41", "m-41"])
+        self.assertEqual(started, 1)
+        runs = [bot_routines.run_view(r) for r in self.runs_of(task["id"])]
+        quiet = [r for r in runs if not r["model_ran"]]
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["output"], "NOTHING NEW")
+        raw = [r for r in self.runs_of(task["id"]) if r.get("skip_reason")]
+        self.assertEqual([r["skip_reason"] for r in raw], ["unchanged_source"])
+
+    async def test_token2_an_edited_routine_reads_the_same_mail_again_once(self):
+        """New words have not seen the mail the old words were given. After their own run it is unchanged again."""
+        task, started = await self._twice(["m-41"] * 5)
+        self.assertEqual(started, 1)
+        bot_routines.patch("local", True, task["id"], {"prompt": "Only name what is urgent."})
+        FakeBrain.script = ["Nothing urgent.", "Should not run."]
+        await self._due(task)
+        self.assertEqual(FakeBrain.started, 2, "the edited routine ran on the same unread mail")
+        await self._due(task)
+        self.assertEqual(FakeBrain.started, 2, "and then it is unchanged again")
+
+    async def test_token2_a_routine_edited_while_it_works_reads_the_same_mail_again(self):
+        checks.register_check("mail", lambda ctx: {"changed": True, "summary": "A new mail.", "data": {"revision": "m-41"}})
+        task = self.routine("Edited midway", {"kind": "interval", "every_minutes": 15}, checks=["mail"])
+        FakeBrain.script = ["Read it the old way.", "Read it the new way.", "Should not run."]
+        FakeBrain.gate = asyncio.Event()
+        with patch.dict(host_features.FEATURES, {"scheduled_check_skip": True}):
+            self.make_due(task["id"])
+            await runner_tick_only()
+            await self.until(lambda: FakeBrain.started == 1)
+            bot_routines.patch("local", True, task["id"], {"prompt": "Only name what is urgent."})
+            FakeBrain.gate.set()
+            await self.settle(task["id"])
+            for expected in (2, 2):
+                self.make_due(task["id"])
+                await self.tick(task_id=task["id"])
+                self.assertEqual(FakeBrain.started, expected)
+
+    async def test_token2_a_new_revision_or_none_or_flag_off_always_runs(self):
+        cases = ((["m-41", "m-42"], True), ([None, None], True), (["m-41", "m-41"], False))
+        for n, (revisions, flag) in enumerate(cases):
+            with self.subTest(revisions=revisions, flag=flag):
+                FakeBrain.started = 0
+                _, started = await self._twice(revisions, flag, name=f"Watch {n}")
+                self.assertEqual(started, 2)
+
+    async def test_token2_the_front_desk_adapter_names_a_revision_and_the_repeat_is_skipped(self):
+        """Audit row 11: a registered check that reports its revision makes the skip real. The adapter's mail check,
+        handing the model the same unread mail twice, runs the model once."""
+        from core import front_desk_checks, front_desk_watch_adapter as adapter
+        from services import front_desk_watch as watch
+        plan = {"name": "mail", "needs_model": True,
+                "records": [{"id": "mail:b", "from": "a@example.com", "subject": "Two"},
+                            {"id": "mail:a", "from": "b@example.com", "subject": "One"}]}
+        with patch.object(front_desk_checks, "check_mail", AsyncMock(return_value=plan)), \
+                patch.object(watch, "read", return_value={}), \
+                patch.object(adapter, "_mail_summary", return_value=({"m1": "mail:a"}, "two mails")):
+            first = await adapter._engine_check("mail")(SimpleNamespace(routine_id="r-x", owner="local", now=0))
+            second = await adapter._engine_check("mail")(SimpleNamespace(routine_id="r-x", owner="local", now=1))
+        self.assertTrue(first["changed"])
+        self.assertEqual(first["data"]["revision"], second["data"]["revision"])
+        self.assertTrue(first["data"]["revision"].startswith("mail:"))
+        self.assertIsNone(adapter.plan_revision("mail", {"records": []}))
+        self.assertNotEqual(adapter.plan_revision("mail", plan),
+                            adapter.plan_revision("mail", {"records": plan["records"][:1]}))
+        checks.register_check("mail", lambda ctx: first)
+        task = self.routine("Adapter watch", {"kind": "interval", "every_minutes": 15}, checks=["mail"])
+        FakeBrain.script = ["Sorted.", "Sorted again."]
+        from core import host_features
+        real = host_features.enabled
+        with patch.object(host_features, "enabled", lambda name: name == "scheduled_check_skip" or real(name)):
+            for _ in range(2):
+                self.make_due(task["id"])
+                await self.tick(task_id=task["id"])
+        self.assertEqual(FakeBrain.started, 1)
+        self.assertEqual([r["skip_reason"] for r in self.runs_of(task["id"]) if r.get("skip_reason")],
+                         ["unchanged_source"])
+
+    async def test_token2_findings_the_brief_never_got_are_given_to_the_model_again(self):
+        """The run succeeded but its brief did not take the result: the same mail comes back, and it is not "unchanged"."""
+        from core import host_features
+        checks.register_check("mail", lambda ctx: {"changed": True, "summary": "A new mail.", "data": {"revision": "m-41"}})
+        took = []
+
+        def sink(payload):
+            took.append(payload["text"])
+            if len(took) == 1:
+                raise OSError("the brief could not be written")
+        checks.register_sink("brief", sink)
+        self.addCleanup(lambda: checks.unregister(sink="brief"))
+        task = self.routine("Brief that failed once", {"kind": "interval", "every_minutes": 15}, checks=["mail"], deliver="brief")
+        FakeBrain.script = ["Sorted.", "Sorted again.", "Sorted a third time."]
+        real = host_features.enabled
+        with patch.object(host_features, "enabled", lambda name: name == "scheduled_check_skip" or real(name)):
+            for _ in range(3):
+                self.make_due(task["id"])
+                await self.tick(task_id=task["id"])
+        self.assertEqual(took, ["Sorted.", "Sorted again."], "asked again once, then unchanged")
+        self.assertEqual(FakeBrain.started, 2)
+
+    def test_token2_duplicate_events_merge_by_routine_and_source_version(self):
+        """Audit row 11: the same item at the same version, under a new delivery id, merges with a reason; a new
+        version, or an event with no version, is kept; off, nothing merges."""
+        from core import host_features
+        real = host_features.enabled
+        event = lambda n, version: {"id": f"delivery-{n}", "type": "doc.updated", "summary": "Doc changed",
+                                    "data": {"id": "doc-1", **({"version": version} if version else {})}}
+        with patch.object(host_features, "enabled", lambda name: name == "event_version_coalesce" or real(name)):
+            first = bot_routines._enqueue_batch("app:docs", "rc-1", [event(1, "v1")], owner="local",
+                                                bot_id=self.bot["id"], name="Docs", instructions="Handle it.")
+            again = bot_routines._enqueue_batch("app:docs", "rc-2", [event(2, "v1")], owner="local",
+                                                bot_id=self.bot["id"], name="Docs", instructions="Handle it.")
+            newer = bot_routines._enqueue_batch("app:docs", "rc-3", [event(3, "v2"), event(4, None)], owner="local",
+                                                bot_id=self.bot["id"], name="Docs", instructions="Handle it.")
+        self.assertEqual(first["outcome"], "queued")
+        self.assertEqual((again["outcome"], again["reason"], again["coalesced"]), ("duplicate", "same_source_version", 1))
+        self.assertEqual(newer["outcome"], "merged")
+        status = task_service.get_task(first["task_id"])["routine"]["status"]
+        self.assertEqual((status["coalesced"], status["coalesce_reason"]), (1, "same_source_version"))
+        self.assertEqual(sum(len(p["events"]) for p in status["pending"]), 3)
+        with patch.object(host_features, "enabled", lambda name: name != "event_version_coalesce" and real(name)):
+            off = bot_routines._enqueue_batch("app:docs", "rc-4", [event(5, "v2")], owner="local",
+                                              bot_id=self.bot["id"], name="Docs", instructions="Handle it.")
+        self.assertIn(off["outcome"], ("queued", "merged"))
+
+    def test_an_event_refused_by_a_full_queue_is_heard_when_it_is_sent_again(self):
+        """Only the version of an event that was taken is known: a sender told "too many waiting" sends it again."""
+        from core import host_features
+        event = lambda version: {"id": f"d-{version}", "type": "doc.updated", "summary": "Doc changed",
+                                 "data": {"id": "doc-1", "version": version}}
+        send = lambda receipt, version: bot_routines._enqueue_batch("app:full", receipt, [event(version)], owner="local",
+                                                                    bot_id=self.bot["id"], name="Docs", instructions="Handle it.")
+        with patch.dict(host_features.FEATURES, {"event_version_coalesce": True}), patch.object(bot_routines, "EVENT_MAX_EVENTS", 1):
+            for n in range(bot_routines.EVENT_MAX_PENDING):
+                self.assertEqual(send(f"rc-{n}", f"v{n}")["outcome"], "queued")
+            full = send("rc-late", "v-late")
+            self.assertEqual((full["outcome"], full["reason"]), ("skipped", "too many waiting"))
+            status = task_service.get_task(full["task_id"])["routine"]["status"]
+            status["pending"].pop(0)
+            self.assertEqual(send("rc-late", "v-late")["outcome"], "queued")
+            self.assertEqual(send("rc-again", "v-late")["outcome"], "duplicate", "and once taken it is known")
+
+    def test_token2_checkpoint_moves_only_named_kinds(self):
+        state = checks.checkpoint({"mail": {"failures": 0}}, {"mail": "m-1", "calendar": "c-9"})
+        self.assertEqual((state["mail"]["run_revision"], state["mail"]["failures"], state["calendar"]["run_revision"]),
+                         ("m-1", 0, "c-9"))
 
     async def test_a_failing_check_backs_off_and_is_not_asked_again(self):
         calls = []

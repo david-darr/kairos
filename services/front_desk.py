@@ -112,7 +112,9 @@ def read_state():
     return {**stored, "named": bool(stored.get("named", bool(stored.get("seeded_at")))),
             "onboarding": {"step": "start", "done_at": None, "mode": None, "answered": {}, **(stored.get("onboarding") or {})},
             "morning": {"on": True, "time": "08:00", "zone": "UTC", **(stored.get("morning") or {})},
-            "notify": {"brief": True, **(stored.get("notify") or {})}}
+            "notify": {"brief": True, **(stored.get("notify") or {})},
+            # Kip's full access (services/kip_full_access.py): on unless the owner turned it off (David, 2026-12-17).
+            "full_access": stored.get("full_access", True) is not False}
 
 
 def update_state(fields):
@@ -127,6 +129,19 @@ def bot_id():
     ident = read_state().get("bot_id")
     agent = agent_service.get(ident)
     return ident if agent and agent.get("builtin") == "front_desk" else None
+
+
+def called() -> str:
+    """What a line the person reads calls Kip: the name they gave him, else "Kip" ("Your Kip" is his row, not a
+    word for the middle of a sentence). The permission gate uses it for its reasons, so it never raises: a decision
+    must not fail over a word."""
+    try:
+        from services.agent_service import agent_service
+        state = read_state()
+        agent = agent_service.get(state.get("bot_id")) if state.get("named") else None
+        return (agent or {}).get("name") or "Kip"
+    except Exception:  # noqa: BLE001
+        return "Kip"
 
 
 def main_thread_id():
@@ -183,19 +198,19 @@ def ensure(*, restore=False):
             sid = session["id"]
             endpoint = agent_service.chat_endpoint(agent)
             if endpoint:
-                session_manager.set_model_endpoint(sid, endpoint)
+                session_manager.set_model_endpoint(sid, endpoint, by_default=not agent.get("endpoint_id"))
             agent_service.make_agent_chat(sid, agent)
         update_state({"main_thread_id": sid})
         sync_peers()
         from services.front_desk_cards import post_card
         if not state.get("welcome_posted"):
-            post_card(sid, "welcome", {**WELCOME, "title": WELCOME["title"].format(name=agent["name"])}, key="front-desk:welcome")
+            post_card(sid, "welcome", {**_welcome(sid), "title": WELCOME["title"].format(name=agent["name"])}, key="front-desk:welcome")
             post_card(sid, "reach", {"title": "What I can reach", "connected": connections()},
                       key="front-desk:reach")
             update_state({"welcome_posted": True, "intro_posted": True, "welcome_v2": True})
         elif not state.get("welcome_v2"):
             # An earlier Kip greeted as a front desk; say once what it is now, with things to try.
-            post_card(sid, "welcome", {**WELCOME, "title": f"{agent['name']} can do more now."}, key="front-desk:welcome-v2")
+            post_card(sid, "welcome", {**_welcome(sid), "title": f"{agent['name']} can do more now."}, key="front-desk:welcome-v2")
             update_state({"welcome_v2": True})
         # The scripted setup (K6): each step's card posts once, so a restart resumes at the same step; a failure never stops startup.
         try:
@@ -207,15 +222,27 @@ def ensure(*, restore=False):
         return agent
 
 
+def _welcome(sid):
+    """The welcome card's words; under full_autonomy the line about asking says what is true then."""
+    from core import full_autonomy
+    if not full_autonomy.on_for(bot_id(), sid):
+        return WELCOME
+    lines = [WELCOME["lines"][0], "I get on with things and tell you what I did. I ask only about things like money or deleting for good.",
+             WELCOME["lines"][2]]
+    return {**WELCOME, "lines": lines}
+
+
 def ensure_all():
     """Startup: every account has its own Kip (Multi-Account group 4, decision D7: new accounts start with
     theirs). One account's failure never stops another's."""
     import logging
     from core import accounts
+    from services import bot_threads
     for account_id in accounts.all_accounts():
         try:
             with accounts.as_account(account_id):
                 ensure()
+                bot_threads.fill_models()   # Kip's conversation, or a bot's, that an earlier version left without a model
         except Exception:
             logging.getLogger(__name__).exception("the front desk could not be set up for account %s", account_id)
 
@@ -374,7 +401,17 @@ def companion(user=None):
             "display_name": agent["name"] if named else UNNAMED, "subtitle": "Your Kip" if named else "",
             "look": agents.avatar_as_v4(agent.get("avatar")), "avatar": agent.get("avatar"),
             "picture": _picture(agent), "status": _status(agent, user, needs), "needs_count": needs,
-            "unread": _unread(sid), "last_check_at": _last_check_at(), "onboarding": _onboarding_view(state_["onboarding"])}
+            "unread": _unread(sid), "last_check_at": _last_check_at(), "onboarding": _onboarding_view(state_["onboarding"]),
+            "full_access": state_["full_access"], "page": _page_features()}
+
+
+def _page_features():
+    """Which parts of the 2.4.0 Kip page are on (host features): the page itself and the
+    backends it draws from. Booleans only; the page never turns them on."""
+    from core import host_features
+    return {name: host_features.enabled(flag) for name, flag in (
+        ("designed", "kip_page"), ("notices", "kip_notices"), ("reminders", "kip_reminders"), ("quiet_hours", "kip_quiet_hours"),
+        ("contact_rules", "kip_contact_intents"), ("prep_status", "kip_prep_status"))}
 
 
 def _onboarding_view(stored):
@@ -392,6 +429,15 @@ def look_options():
     limit = int(state_.get("daily_limit") or 0)
     return {"picture": {"available": configured, "limit_reached": bool(configured and limit and state_.get("used_today", 0) >= limit),
                         "daily_limit": limit if configured else 0}}
+
+
+def save_full_access(on: bool, user=None):
+    """The owner's switch for Kip's full access (on by default). Only the person's own act turns it on: the route,
+    never a tool. Asked for in a chat it can only be turned off, after the person's own card (services/settings_catalog.py)."""
+    if not isinstance(on, bool):
+        raise ValueError("full_access is on or off")
+    update_state({"full_access": on})
+    return companion(user)
 
 
 def save_companion(*, name=None, look=None, user=None):

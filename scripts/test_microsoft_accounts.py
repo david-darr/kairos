@@ -181,7 +181,9 @@ class FakeMicrosoft:
                                                         "end": {"dateTime": "2026-12-03T15:15:00"}, "attendees": []}]})
         if path.startswith("/me/events/") and method == "GET":
             attendees = [{"emailAddress": {"address": "boss@company.example"}}] if path.endswith("/meeting") else []
-            return httpx.Response(200, json={"id": path.rsplit("/", 1)[1], "subject": "x", "attendees": attendees})
+            theirs = path.endswith("/their-meeting")
+            attendees = [{"emailAddress": {"address": "boss@company.example"}}] if theirs else attendees
+            return httpx.Response(200, json={"id": path.rsplit("/", 1)[1], "subject": "x", "attendees": attendees, "isOrganizer": not theirs})
         if path == "/me/events" and method == "POST":
             self.sent.append(("event", body))
             return httpx.Response(201, json={"id": "new", **body})
@@ -453,6 +455,50 @@ class Tokens(Fixture):
         self.assertEqual(caught.exception.status, 401)
         self.assertIn("Reconnect", graph.status("riley")["accounts"][0]["error"])
 
+    async def test_a_renewal_that_comes_back_after_a_new_sign_in_leaves_it_alone(self):
+        for mode in ("ok", "revoked"):
+            self.add("m1", "a@company.example", "riley", expires_at=0)
+            self.ms.refresh_mode = mode
+            answers = graph.TRANSPORT.handler
+
+            def slow(request):
+                answer = answers(request)
+                if request.url.host == "login.microsoftonline.com":
+                    graph._mark("m1", refresh_token=encrypt("refresh:again"), access_token=encrypt("acc-again"), expires_at=9e12)
+                return answer
+            with patch.object(graph, "TRANSPORT", httpx.MockTransport(slow)):
+                self.assertEqual(await graph._token("m1"), "acc-again")
+            kept = graph.record("m1")
+            self.assertEqual((decrypt(kept["refresh_token"]), decrypt(kept["access_token"]), kept.get("error")), ("refresh:again", "acc-again", None))
+
+    async def meanwhile(self, change):
+        """What a call gets when `change` happens while its renewal is on its way."""
+        answers = graph.TRANSPORT.handler
+
+        def slow(request):
+            answer = answers(request)
+            if request.url.host == "login.microsoftonline.com":
+                change()
+            return answer
+        with patch.object(graph, "TRANSPORT", httpx.MockTransport(slow)):
+            return await graph._token("m1")
+
+    async def test_an_account_that_was_removed_during_the_renewal_gives_no_token(self):
+        def gone():
+            data = graph._load()
+            data["accounts"].pop("m1")
+            graph._save(data)
+        self.add("m1", "a@company.example", "riley", expires_at=0)
+        with self.assertRaisesRegex(graph.MicrosoftError, "was disconnected"):
+            await self.meanwhile(gone)
+        self.assertEqual(graph.record("m1"), {})
+
+    async def test_a_refusal_another_kairos_got_first_does_not_lose_the_good_answer(self):
+        self.add("m1", "a@company.example", "riley", expires_at=0)
+        self.assertEqual(await self.meanwhile(lambda: graph._mark("m1", error="Reconnect this account.")), "fresh-a@company.example")
+        kept = graph.record("m1")
+        self.assertEqual((decrypt(kept["refresh_token"]), kept.get("error")), ("rotated:a@company.example", None))
+
     async def test_a_refresh_refused_for_consent_marks_needs_admin(self):
         self.add("m1", "a@school.example", "riley", READS, expires_at=0)
         self.ms.refresh_mode = "admin"
@@ -609,12 +655,17 @@ class CalendarAndFiles(Fixture):
                  ("calendar", {"action": "delete", "event_id": "ev1"}, "microsoft_calendar_delete"),
                  ("calendar", {"action": "create", "event": {"subject": "Sync", "start": "2026-12-03T15:00:00", "end": "2026-12-03T16:00:00",
                                                             "attendees": ["boss@company.example"]}}, "microsoft_calendar_invite"),
-                 ("calendar", {"action": "update", "event_id": "meeting", "event": {"subject": "Moved"}}, "microsoft_calendar_invite")]
+                 ("calendar", {"action": "update", "event_id": "meeting", "event": {"subject": "Moved"}}, "microsoft_calendar_invite"),
+                 ("calendar", {"action": "update", "event_id": "meeting", "event": {"attendees": []}}, "microsoft_calendar_cancel"),
+                 ("calendar", {"action": "delete", "event_id": "meeting"}, "microsoft_calendar_cancel"),
+                 ("calendar", {"action": "delete", "event_id": "their-meeting"}, "microsoft_calendar_delete")]
         for area, args, name in cases:
             text, decide = await self.tool(area, args, decide=deny)
             self.assertEqual(decide.call_args.kwargs["tool"], name, name)
             self.assertTrue(decide.call_args.kwargs["force_prompt"], name)
             self.assertIn("always need a person's OK", text)
+            self.assertEqual("It cancels the meeting for its guest: boss@company.example." in decide.call_args.kwargs["description"],
+                             name == "microsoft_calendar_cancel", name)
         self.assertFalse([s for s in self.ms.sent if s[0] in ("delete", "invite", "event", "PATCH", "DELETE")], "nothing ran")
         self.assertEqual(tools.always_ask_name("microsoft_calendar", {"action": "update", "event": {"subject": "x"}}), None)
         self.assertTrue(tools.ALWAYS_ASK <= permissions.EXPLICIT_REVIEW_TOOLS)
@@ -879,6 +930,40 @@ class BotsAndHooks(Fixture):
         self.assertTrue(saved.endswith("setup.exe.blocked"))
         if os.name == "nt":
             self.assertIn("ZoneId=3", Path(saved + ":Zone.Identifier").read_text())
+
+    async def test_an_answer_that_never_comes_may_have_been_made(self):
+        """AF1: "Not run" would invite everyone a second time; an email that got no answer may be out too."""
+        self.add("m1", "riley@company.example", "riley")
+        from core import unconfirmed
+        self.addCleanup(lambda: os.path.exists(unconfirmed._file()) and os.remove(unconfirmed._file()))
+        event = {"subject": "x", "start": "2026-12-03T15:00:00", "end": "2026-12-03T16:00:00"}
+        fail = httpx.ReadTimeout
+
+        def late(request):
+            if request.method != "GET":
+                raise fail("late", request=request)
+            return self.ms(request)
+        with patch.object(graph, "TRANSPORT", httpx.MockTransport(late)):
+            for fail in (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError):
+                for args, told in (({"action": "create", "event": {**event, "attendees": ["a@rival.example"]}}, True), ({"action": "create", "event": event}, False),
+                                   ({"action": "update", "event_id": "meeting", "event": {"subject": "New"}}, True)):
+                    text, _ = await self.tool("calendar", args)
+                    self.assertTrue(text.startswith("Not confirmed:"), text)
+                    self.assertIn("Look at the calendar before you try again", text)
+                    self.assertEqual("its guests told" in text, told, args)
+            message = {"via": "Microsoft", "account_id": "m1", "from": "riley@company.example", "to": ["a@b.example"], "cc": [],
+                       "subject": "s", "body": "b", "in_reply_to": None}
+            with self.assertRaises(email_send.Unconfirmed):
+                await email_send.send(message, "riley")
+            fail = httpx.ConnectError
+            text, _ = await self.tool("calendar", {"action": "create", "event": event})
+            self.assertTrue(text.startswith("Not run:"), "no connection: nothing went out")
+        # The same one again, in other words, is held for the person (AH3); one for somebody else is not.
+        for args, same in (({"action": "create", "event": {**event, "subject": "Other words", "attendees": ["a@rival.example"]}}, True),
+                           ({"action": "update", "event_id": "meeting", "event": {"subject": "Newer"}}, True),
+                           ({"action": "create", "event": {**event, "subject": "Lunch", "attendees": ["b@rival.example"]}}, False)):
+            _, decide = await self.tool("calendar", args)
+            self.assertEqual(bool((decide.call_args.kwargs["bot_context"] or {}).get("hold")), same, args)
 
     async def test_an_invite_is_checked_against_the_blocked_list_again_after_its_card(self):
         self.add("m1", "riley@company.example", "riley")

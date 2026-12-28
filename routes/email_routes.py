@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from core import builtin_tasks, email_triage
+from core.accounts import same_person
 from core.auth import auth_manager
 from core.middleware import require_recent_auth_if_accounts, require_user
 from services.email_service import email_service
@@ -53,7 +54,7 @@ def _can_see(account: dict, user: str) -> bool:
     # Members see only accounts they added; accounts with no owner (made
     # before ownership) belong to admins. Admins, and the single local user,
     # see all.
-    return auth_manager.is_admin(user) or account.get("owner") == user
+    return auth_manager.is_admin(user) or same_person(account.get("owner"), user)
 
 
 def owned_account(account_id: str, user: str = Depends(require_user)) -> str:
@@ -91,13 +92,20 @@ async def sending_accounts(user: str = Depends(require_user)) -> dict:
 # account id by the dynamic path.
 @router.get("/triage")
 async def get_triage(user: str = Depends(require_user)) -> dict:
-    return _triage_for(user, email_triage.load())
+    """`connect`: nothing to run it on, and what to do. `key`: the API key it runs on, which costs money each time."""
+    from core import default_model
+    model = builtin_tasks.triage_model()
+    on = {"connect": default_model.CONNECT} if model is None else {"key": model.get("name")} if model.get("kind") == "api" else {}
+    return {**_triage_for(user, email_triage.load()), **on}
 
 
 @router.post("/triage/run")
 async def run_triage(user: str = Depends(require_user)) -> dict:
     """Run the triage pass now instead of waiting for the 05:50 task — the
     same code the scheduled task runs, so the button can't drift from it."""
+    from core import default_model
+    if builtin_tasks.triage_model() is None:   # the scheduled run stays quiet; a person who presses is told
+        raise HTTPException(status_code=409, detail=default_model.CONNECT)
     try:
         summary = await builtin_tasks.BUILTIN_TASKS["triage_email"]["run"]()
     except Exception as e:

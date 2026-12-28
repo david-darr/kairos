@@ -28,6 +28,8 @@ import re
 
 import numpy as np
 
+from core import engine_idle
+
 CONFIDENT = .8              # the share of script words heard for word captions; below it the line keeps line captions
 HOP = .01                   # the audio envelope's step, seconds
 PAUSE = .05                 # the shortest quiet stretch counted as a pause between two words
@@ -73,6 +75,17 @@ def available() -> tuple[bool, str]:
 
 
 _models = {}
+USE = engine_idle.Use()
+
+
+def idle() -> bool:
+    return bool(_models) and USE.idle()
+
+
+def release_idle() -> bool:
+    """Give the model back when nobody has used it lately (core/engine_idle.py)."""
+    from core import speech
+    return bool(_models) and USE.release(_models.clear, speech.ENGINE_LOCK)
 
 
 def _model(path):
@@ -96,7 +109,7 @@ def heard(samples, rate):
     if not ok:
         raise AlignUnavailable(f"Word captions need local speech recognition: {why}.")
     _, path = model_path()
-    with speech.ENGINE_LOCK:
+    with USE, speech.ENGINE_LOCK:
         segments = _model(path).transcribe(_to16k(samples, rate), token_timestamps=True, max_len=1, split_on_word=True)
     out = []
     for s in segments:

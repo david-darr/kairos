@@ -1727,7 +1727,7 @@ window.REAL_UI=[
         29.0
       ],
       "caption": "Settings > Remote Access",
-      "detail": "Remote Access configures Tailscale, login and HTTPS. Phone UI is the host’s responsive interface.",
+      "detail": "Remote Access sets up a Kairos address or Tailscale, both with sign-in and HTTPS. Phone UI is the host’s responsive interface.",
       "alt": "Real Kairos development interface: Open Kairos on your phone, step 1. Sample data."
     },
     {
@@ -1740,8 +1740,8 @@ window.REAL_UI=[
         44.0,
         25.0
       ],
-      "caption": "Tailscale + login + HTTPS",
-      "detail": "Remote Access configures Tailscale, login and HTTPS. Phone UI is the host’s responsive interface.",
+      "caption": "Kairos address or Tailscale",
+      "detail": "Remote Access sets up a Kairos address or Tailscale, both with sign-in and HTTPS. Phone UI is the host’s responsive interface.",
       "alt": "Real Kairos development interface: Open Kairos on your phone, step 2. Sample data."
     },
     {
@@ -1754,8 +1754,8 @@ window.REAL_UI=[
         95.0,
         92.0
       ],
-      "caption": "Open private URL on phone",
-      "detail": "Remote Access configures Tailscale, login and HTTPS. Phone UI is the host’s responsive interface.",
+      "caption": "Open your address on phone",
+      "detail": "Remote Access sets up a Kairos address or Tailscale, both with sign-in and HTTPS. Phone UI is the host’s responsive interface.",
       "alt": "Real Kairos development interface: Open Kairos on your phone, step 3. Sample data."
     }
   ],

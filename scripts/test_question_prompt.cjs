@@ -8,6 +8,8 @@ class Node {
     this.textContent = attrs.text || ''; this.append(...children);
   }
   append(...nodes) { for (const node of nodes.filter(Boolean)) { node.parent = this; this.children.push(node); } }
+  prepend(...nodes) { for (const node of nodes.filter(Boolean).reverse()) { node.parent = this; this.children.unshift(node); } }
+  get classList() { const names = (this.attrs.class ||= '').split(' ').filter(Boolean); return { add: (...n) => { this.attrs.class = [...names, ...n].join(' '); }, contains: n => names.includes(n) }; }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   addEventListener(name, fn) { this.handlers[name] = fn; }
   remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter(n => n !== this); }

@@ -8,7 +8,7 @@
 //
 // Built only from the Settings kit, like every Settings page. Returns the sections; each keeps itself current.
 import { api, el, toast, confirmDialog } from "./api.js";
-import { group, row, field, pill, note, empty } from "./settingsKit.js";
+import { group, row, field, toggle, pill, note, empty } from "./settingsKit.js";
 import { requestRecentAuth } from "./recentAuth.js";
 
 const WATCH_MS = 3000;   // while a code is showing, look for the phone that claimed it
@@ -41,7 +41,7 @@ export function iphonePairing({ ready, address }) {
   let expiry = null;
   const stopWatching = () => { clearInterval(watch); clearTimeout(expiry); watch = expiry = null; };
   async function makeCode() {
-    const headers = await requestRecentAuth("Pair a device");
+    const headers = await requestRecentAuth("Pair a device", { pairing: true });
     if (headers) showCode(await api("/api/phone/pair/start", { method: "POST", headers }));
   }
 
@@ -138,6 +138,15 @@ export function iphonePairing({ ready, address }) {
     });
   }
 
+  // Whether notifications reach this phone, in one sentence (host feature phone_push_default; without it the server
+  // sends no state and nothing is said).
+  const NOTICE_STATE = {
+    on: "Notifications are on.",
+    off: "Notifications are off for this Kairos.",
+    not_allowed: "No notifications yet: open Kairos on the phone, then You, Notifications, and allow them.",
+    refused: "Notifications do not work: the relay did not accept this phone. Open Kairos on the phone to try again.",
+  };
+
   async function loadPhones() {
     let devices;
     try {
@@ -170,7 +179,7 @@ export function iphonePairing({ ready, address }) {
           await loadPhones();
         } catch { remove.disabled = false; }
       });
-      const details = [`${desktop ? "Signed in" : "Paired"} ${day(new Date(device.created_at))}.`, lastUsed(device.last_seen_at)].filter(Boolean).join(" ");
+      const details = [`${desktop ? "Signed in" : "Paired"} ${day(new Date(device.created_at))}.`, lastUsed(device.last_seen_at), NOTICE_STATE[device.notifications]].filter(Boolean).join(" ");
       const kind = mac ? "Mac" : desktop ? "Kairos on another computer" : device.model;
       return [row({ title: kind ? `${device.name} (${kind})` : device.name, description: details, control: remove }), ...(mac ? sourceRows(device) : [])];
     }));
@@ -181,7 +190,7 @@ export function iphonePairing({ ready, address }) {
   const relayStatus = el("span", { class: "meta" });
   const relaySave = el("button", { class: "btn", text: "Save" });
   let savedRelay = "";
-  relaySave.addEventListener("click", async () => {
+  const saveAddress = async () => {
     relaySave.disabled = true;
     try {
       const saved = await api("/api/phone/push/relay", { method: "PUT", body: JSON.stringify({ url: relayInput.value.trim() }) });
@@ -189,13 +198,51 @@ export function iphonePairing({ ready, address }) {
       relayStatus.textContent = saved.url ? "Saved" : "Saved. Phone notifications are off.";
     } catch { relayStatus.textContent = ""; }
     finally { relaySave.disabled = false; }
-  });
+  };
+  relaySave.addEventListener("click", saveAddress);
   relayInput.addEventListener("input", () => { relayStatus.textContent = relayInput.value.trim() === savedRelay ? "" : "Not saved yet"; });
   relayInput.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); relaySave.click(); } });
   const relaySection = group({ title: "Phone notifications",
-    description: "Notifications reach the iPhone app through the Kairos push relay. It is told only who and what kind, such as \"Kip needs you\". Never a message, and never why a bot is calling." },
+    description: "Notifications reach the iPhone app through the Kairos push relay. It is told who a notification is from, what kind it is and the chat's title (not when the phone is set to Private). Never a message, and never why a bot is calling." },
     [field("Relay address", [relayStatus, relayInput, relaySave], "Leave it empty and no phone notifications are sent. This applies to everyone on this Kairos.")]);
-  api("/api/phone/push/relay").then((relay) => { savedRelay = relayInput.value = relay.url || ""; }).catch(() => {
+  // With the relay Kairos runs (host feature phone_push_default): a switch, a plain word on whether they work, and an
+  // address only for someone who runs their own relay.
+  let ownRelay = "";   // their own relay's address, so off and on again on this page returns to it
+  function showRelay(relay) {
+    savedRelay = relayInput.value = relay.url || "";
+    const on = relay.mode !== "off";
+    if (relay.url) ownRelay = relay.url;
+    const change = async (body, done) => {
+      const saved = await api("/api/phone/push/relay", { method: "PUT", body: JSON.stringify(body) });
+      const again = document.activeElement?.getAttribute("role") === "switch";
+      showRelay(saved);
+      if (again) relaySection.body.querySelector("[role=switch]").focus();
+      relayStatus.textContent = "";
+      toast(done, "success");
+      await loadPhones();
+    };
+    const flip = toggle({ checked: on, label: "Notifications on the iPhone app", disabled: !on && !relay.default_available && !ownRelay,
+      onChange: (next) => change(!next ? { mode: "off" } : ownRelay ? { mode: "own", url: ownRelay } : { mode: "default" }, next ? "Phone notifications are on" : "Phone notifications are off") });
+    relaySave.onclick = async () => {
+      const url = relayInput.value.trim();
+      if (!url) ownRelay = "";
+      relaySave.disabled = true;
+      try { await change(url ? { mode: "own", url } : { mode: relay.default_available ? "default" : "off" }, "Saved"); }
+      catch { /* API shows the error; what was typed stays. */ }
+      finally { relaySave.disabled = false; }
+    };
+    relaySection.body.replaceChildren(
+      row({ title: "Notifications on the iPhone app", control: [pill(on ? "On" : "Off", on ? "accent" : "muted"), flip],
+        description: !on ? "No phone on this Kairos gets notifications. Chats and approvals still show when the app is open."
+          : relay.mode === "own" ? "On, through your own relay. Each phone also has to allow them once."
+            : "On, with nothing to set up here. Each phone also has to allow them once." }),
+      field("Your own relay (optional)", [relayStatus, relayInput, relaySave],
+        "Only for someone who runs their own copy of the relay. Leave it empty to use the one Kairos runs. This applies to everyone on this Kairos."));
+  }
+  api("/api/phone/push/relay").then((relay) => {
+    if (relay.mode) { relaySave.removeEventListener("click", saveAddress); showRelay(relay); }
+    else savedRelay = relayInput.value = relay.url || "";
+  }).catch(() => {
     relayInput.disabled = relaySave.disabled = true;
     relayStatus.textContent = "Only an admin can change this.";
   });

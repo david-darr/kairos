@@ -50,7 +50,7 @@ PRIVATE_TEXT = "(private field)"
 PRIVATE_REASON = "private field"
 # Only these arguments are kept; anything else a model sends is dropped.
 KEPT_ARGS = ("url", "ref", "x", "y", "text", "key", "dx", "dy", "seconds", "desktop", "app", "query", "since",
-             "max_elements", "expect")
+             "max_elements", "expect", "control", "until")
 _lock = threading.Lock()
 _last_sweep = [0.0]
 

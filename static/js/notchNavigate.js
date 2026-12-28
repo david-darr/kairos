@@ -10,6 +10,7 @@ export function notchNavigation(target, detail = {}) {
     case 'notes': return { tab: 'notes', options: {}, then: { selector: 'input[aria-label="New note"]' } };
     case 'talk': return { tab: 'chat', options: {}, then: { selector: '#chat-openmic', click: true } };
     case 'attach': return { tab: 'chat', options: {}, then: { selector: '#overflow-plus-btn', click: true } };
+    case 'inbox': return { tab: 'botsInbox', options: { attentionPanel: 'inbox', attentionArgs: { itemId: detail.itemId || '' } } };
     default: return { tab: target, options: {} };
   }
 }
@@ -28,3 +29,6 @@ export function whenReady({ selector, click = false }) {
   // Already on that view: nothing is redrawn, so use the control that is there.
   timer = setTimeout(() => { observer.disconnect(); const control = document.querySelector(selector); if (control) act(control); }, 4000);
 }
+
+// "Show calls in the notch" (2.4.0 Notch, notch_calls): its row in Call settings and Settings, in the desktop app only.
+if (typeof window !== 'undefined' && window.jarvis?.callFloat?.notchSetting) import('./callNotchSetting.js').then(m => m.register()).catch(() => {});

@@ -112,7 +112,13 @@ async def sign_in_window(kind: Kind, sign_in: str) -> dict:
 async def wait(kind: Kind, sign_in: str, timeout: float = Query(default=120, ge=0, le=300)) -> dict:
     sign_in = _checked(sign_in)
     try:
-        return await model_setup.wait_signed_in(kind, timeout, None if sign_in == cli_sign_ins.FIRST else sign_in)
+        answer = await model_setup.wait_signed_in(kind, timeout, None if sign_in == cli_sign_ins.FIRST else sign_in)
+        if answer.get("signed_in"):   # a bot's job that waits for this sign-in can use it at once
+            from core import model_endpoints
+            from services import bot_model_holds
+            bot_model_holds.clear_down(*[e["id"] for e in model_endpoints.list_endpoints() if e["kind"] == cli_sign_ins.ENDPOINT_KIND.get(kind)
+                                         and (e.get("cli_sign_in") or cli_sign_ins.FIRST) == sign_in])
+        return answer
     except KeyError as error:
         raise HTTPException(404, "sign-in not found") from error
 

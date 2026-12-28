@@ -90,14 +90,14 @@
 /* -- Work board ---------------------------------------------------------------- */
 .kairos-redesign[data-view="tasks"] .task-board { gap: 10px; margin-top: 0; }
 .kairos-redesign[data-view="tasks"] .board-column {
-  padding: 10px; gap: 10px; border-radius: 14px; background: color-mix(in srgb, var(--rd-surface-solid) 70%, transparent);
+  padding: 10px; gap: 10px; border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-surface-solid) 70%, transparent);
   border: 1px solid var(--rdt-divider);
 }
 .kairos-redesign[data-view="tasks"] .board-column-title {
   font-size: var(--rd-label-size); font-weight: 500; letter-spacing: var(--rd-label-tracking); color: var(--rd-ink-dim);
 }
 .kairos-redesign[data-view="tasks"] .board-card {
-  padding: 11px 12px; gap: 7px; border-radius: 12px; background: var(--rd-surface-solid);
+  padding: 11px 12px; gap: 7px; border-radius: var(--k-r); background: var(--rd-surface-solid);
   border: 1px solid var(--rd-line-strong); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .04);
 }
 .kairos-redesign[data-view="tasks"] .board-card-name { font-size: 13.5px; font-weight: 500; color: var(--rd-ink); }
@@ -111,7 +111,7 @@
 .kairos-redesign[data-view="tasks"] .run-history-panel > summary:focus-visible,
 .kairos-redesign[data-view="tasks"] .run-row > summary:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: 6px; }
 .kairos-redesign[data-view="tasks"] .board-card-text {
-  padding: 7px 9px; border-radius: 9px; background: var(--rd-ground); color: var(--rd-ink); font-size: 12px;
+  padding: 7px 9px; border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink); font-size: 12px;
 }
 .kairos-redesign[data-view="tasks"] .board-card-text.is-error { background: var(--rdt-pill-error); color: var(--danger); }
 .kairos-redesign[data-view="tasks"] .board-card-actions { gap: 5px; }
@@ -126,7 +126,7 @@
 .kairos-redesign[data-view="tasks"] .btn.danger, .kairos-redesign[data-view="tasks"] .btn.quiet.danger { color: var(--danger); border-color: rgba(var(--danger-rgb), .45); }
 .kairos-redesign[data-view="tasks"] .btn.danger:hover:not(:disabled) { background: rgba(var(--danger-rgb), .08); }
 .kairos-redesign[data-view="tasks"] .btn.quiet { border-color: var(--rd-line-strong); color: var(--rd-ink); }
-.kairos-redesign[data-view="tasks"] .board-feedback { min-height: 30px; font-size: 12px; border-radius: 10px; }
+.kairos-redesign[data-view="tasks"] .board-feedback { min-height: 30px; font-size: 12px; border-radius: var(--k-r); }
 
 /* -- Scheduled task cards ------------------------------------------------------- */
 .kairos-redesign[data-view="tasks"] #tasks-list > .card { padding: 16px 20px; margin-bottom: 10px; }
@@ -141,8 +141,12 @@
 @media (min-width: 769px) {
   .kairos-redesign[data-view="tasks"] #tasks-list > .card .card-row > .card-row { flex-wrap: nowrap; align-items: center; }
   .kairos-redesign[data-view="tasks"] #tasks-list > .card .card-row > .card-row .custom-select { flex: 0 0 150px; width: 150px; min-width: 0; }
+  .kairos-redesign[data-view="tasks"] #tasks-list > .card .card-row > .card-row .custom-select.task-model { flex: 0 1 auto; width: auto; min-width: 150px; max-width: 340px; }
   .kairos-redesign[data-view="tasks"] #tasks-list > .card .card-row > .card-row .btn { white-space: nowrap; }
 }
+/* The model's name says when it costs money, so it is never cut: it takes a second line instead (also in the phone's sheet). */
+.kairos-redesign .task-model .custom-select-label { white-space: normal; overflow: visible; overflow-wrap: anywhere; padding: 6px 0; line-height: 1.35; }
+.kairos-redesign[data-view="tasks"] #tasks-list > .card .task-model .custom-select-btn { border-radius: 17px; }
 /* Run now is the card's dark pill. Turn on/off and Share stay hairline. */
 .kairos-redesign[data-view="tasks"] #tasks-list > .card .card-row > .card-row > .btn:not(.quiet):not(.danger) {
   background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent;
@@ -156,7 +160,7 @@
 .kairos-redesign[data-view="tasks"] #tasks-list .meta[style*="var(--text-faint)"] { color: var(--rd-ink-dim) !important; }
 /* Delivery and run errors read as a tinted notice, as in the mockup. */
 .kairos-redesign[data-view="tasks"] #tasks-list .meta[style*="var(--danger)"] {
-  padding: 8px 12px; border-radius: 10px; background: var(--rdt-pill-error); color: var(--danger) !important;
+  padding: 8px 12px; border-radius: var(--k-r); background: var(--rdt-pill-error); color: var(--danger) !important;
 }
 .kairos-redesign[data-view="tasks"] #tasks-list .meta[style*="var(--text)"] { color: var(--rd-ink) !important; font-size: 13px; }
 
@@ -175,17 +179,17 @@
 .kairos-redesign[data-view="tasks"] .run-meta { color: var(--rd-ink-dim); }
 .kairos-redesign[data-view="tasks"] .run-delivery { font-size: 12px; color: var(--rd-ink-dim); }
 .kairos-redesign[data-view="tasks"] .run-delivery.is-error {
-  padding: 6px 10px; border-radius: 10px; background: var(--rdt-pill-error); color: var(--danger);
+  padding: 6px 10px; border-radius: var(--k-r); background: var(--rdt-pill-error); color: var(--danger);
 }
 .kairos-redesign[data-view="tasks"] .run-delivery .btn { min-height: 26px; padding: 0 11px; font-size: 11.5px; }
-.kairos-redesign[data-view="tasks"] .run-text { padding: 8px 10px; border-radius: 10px; background: var(--rd-ground); color: var(--rd-ink); font-size: 12px; }
+.kairos-redesign[data-view="tasks"] .run-text { padding: 8px 10px; border-radius: var(--k-r); background: var(--rd-ground); color: var(--rd-ink); font-size: 12px; }
 .kairos-redesign[data-view="tasks"] .run-text.is-error { background: var(--rdt-pill-error); color: var(--danger); }
 .kairos-redesign[data-view="tasks"] .run-steps { min-height: 26px; padding: 0 11px; font-size: 11.5px; }
 .kairos-redesign[data-view="tasks"] .run-more { min-height: 28px; }
 
 /* -- Triggers (built from the Settings kit rows, which are already restyled) ------ */
 .kairos-redesign[data-view="tasks"] .triggers-card .set-group {
-  background-color: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: 18px; box-shadow: var(--rd-shadow);
+  background-color: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--k-r); box-shadow: var(--rd-shadow);
 }
 .kairos-redesign[data-view="tasks"] .triggers-card .set-section-title { margin-bottom: 8px; }
 .kairos-redesign[data-view="tasks"] .triggers-card .set-row { padding: 14px 20px; }
@@ -194,7 +198,7 @@
 .kairos-redesign[data-view="tasks"] .trigger-pending { background: var(--rdt-pill-warn); }
 .kairos-redesign[data-view="tasks"] .trigger-pending .set-row-title { font-size: 14px; font-weight: 400; }
 .kairos-redesign[data-view="tasks"] .trigger-row .set-pill-accent { background: var(--rdt-pill-muted); color: var(--rd-ink); }
-.kairos-redesign[data-view="tasks"] .trigger-row .set-badge { border-radius: 10px; }
+.kairos-redesign[data-view="tasks"] .trigger-row .set-badge { border-radius: var(--k-r); }
 .kairos-redesign[data-view="tasks"] .trigger-event .set-row-title { font-size: 14px; }
 .kairos-redesign[data-view="tasks"] .triggers-card .set-back { min-height: 32px; padding: 0 12px; color: var(--rd-ink-dim); border-color: transparent; }
 /* Trigger details and the add form open as a page of their own: the title is the serif. */
@@ -212,7 +216,7 @@
 
 /* -- Automation library ------------------------------------------------------------- */
 .kairos-redesign[data-view="tasks"] .automation-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
-.kairos-redesign[data-view="tasks"] .automation-card { padding: 16px 18px; gap: 12px; border-radius: 18px; }
+.kairos-redesign[data-view="tasks"] .automation-card { padding: 16px 18px; gap: 12px; border-radius: var(--k-r); }
 .kairos-redesign[data-view="tasks"] .automation-card .title { font-size: 15px !important; font-weight: 500; color: var(--rd-ink); }
 .kairos-redesign[data-view="tasks"] .automation-card .meta { font-size: 13px; color: var(--rd-ink-dim); }
 .kairos-redesign[data-view="tasks"] .automation-card .meta[style*="var(--text-faint)"] { font-size: 12px; color: var(--rd-ink-faint) !important; }

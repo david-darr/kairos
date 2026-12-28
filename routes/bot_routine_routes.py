@@ -56,6 +56,7 @@ class RoutineBody(Strict):
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
     results_thread_id: Optional[str] = Field(default=None, max_length=80)
+    model: Optional[str] = Field(default=None, max_length=400)   # a key of the bot's list; null: the bot picks
 
 
 class PatchBody(Strict):
@@ -78,6 +79,7 @@ class PatchBody(Strict):
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
     results_thread_id: Optional[str] = Field(default=None, max_length=80)
+    model: Optional[str] = Field(default=None, max_length=400)   # a key of the bot's list; null: the bot picks
 
 
 class DeleteBody(Strict):
@@ -86,6 +88,7 @@ class DeleteBody(Strict):
 
 class RunBody(Strict):
     request_id: Optional[str] = Field(default=None, max_length=80)
+    model_key: Optional[str] = Field(default=None, max_length=400)   # "Run again with…": a model on the bot's list
 
 
 class PreviewBody(Strict):
@@ -126,7 +129,7 @@ async def list_routines(bot_id: Optional[str] = Query(default=None, max_length=8
                         start: Optional[float] = None, end: Optional[float] = None, user: str = Depends(require_user)):
     if (start is None) != (end is None) or (start is not None and (end < start or end - start > 70 * 86400)):
         return _fail(RoutineError("Give a start and an end, at most 70 days apart."))
-    return {"routines": bot_routines.list_routines(user, _is_admin(user), bot_id, start, end)}
+    return {"routines": bot_routines.list_routines(user, _is_admin(user), bot_id, start, end, person=True)}
 
 
 @router.post("/api/bot-routines/preview")
@@ -148,7 +151,7 @@ async def create_routine(body: RoutineBody, user: str = Depends(require_user)):
 @router.get("/api/bot-routines/{routine_id}")
 async def get_routine(routine_id: str, user: str = Depends(require_user)):
     try:
-        return bot_routines.get_routine(user, _is_admin(user), routine_id)
+        return bot_routines.get_routine(user, _is_admin(user), routine_id, person=True)
     except RoutineError as error:
         return _fail(error)
 
@@ -156,7 +159,7 @@ async def get_routine(routine_id: str, user: str = Depends(require_user)):
 @router.get("/api/bot-routines/{routine_id}/runs")
 async def routine_runs(routine_id: str, limit: int = Query(default=30, ge=1, le=50), user: str = Depends(require_user)):
     try:
-        return {"runs": bot_routines.list_runs(user, _is_admin(user), routine_id, limit)}
+        return {"runs": bot_routines.list_runs(user, _is_admin(user), routine_id, limit, person=True)}
     except RoutineError as error:
         return _fail(error)
 
@@ -164,7 +167,7 @@ async def routine_runs(routine_id: str, limit: int = Query(default=30, ge=1, le=
 @router.patch("/api/bot-routines/{routine_id}")
 async def patch_routine(routine_id: str, body: PatchBody, user: str = Depends(require_user)):
     try:
-        return bot_routines.patch(user, _is_admin(user), routine_id, _fields(body), body.expected_revision)
+        return bot_routines.patch(user, _is_admin(user), routine_id, _fields(body), body.expected_revision, person=True)
     except RoutineError as error:
         return _fail(error)
 
@@ -188,7 +191,8 @@ async def restore_routine(routine_id: str, user: str = Depends(require_user)):
 @router.post("/api/bot-routines/{routine_id}/run")
 async def run_routine(routine_id: str, body: Optional[RunBody] = None, user: str = Depends(require_user)):
     try:
-        return await bot_routines.run_now(user, _is_admin(user), routine_id, body.request_id if body else None)
+        return await bot_routines.run_now(user, _is_admin(user), routine_id, body.request_id if body else None,
+                                          model_key=body.model_key if body else None)
     except RoutineError as error:
         return _fail(error)
 
@@ -238,7 +242,7 @@ async def seen_run(run_id: str, user: str = Depends(require_user)):
 
 @router.get("/api/bot-automations")
 async def automations(user: str = Depends(require_user)):
-    rows: list[dict] = list(bot_routines.routine_summaries(user, _is_admin(user)))
+    rows: list[dict] = list(bot_routines.routine_summaries(user, _is_admin(user), person=True))
     for source in list(_summary_sources):
         try:
             rows.extend(source(user, _is_admin(user)) or [])

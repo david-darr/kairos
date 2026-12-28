@@ -48,6 +48,17 @@ class StudioTests(unittest.TestCase):
         design_store.change(data["id"], edit, by="You", tool="test")
         return data, asset, raw
 
+    def test_file_cuts_answer_the_owner_only_and_only_when_on(self):
+        mine, theirs = (video_store.create(title="Cuts", look="sport", bpm=120, fps=30, aspects=["16:9"], owner=owner, chat_key_=None,
+                                           beats=[{"id": "a", "kind": "title", "bars": 1, "text": "a"}]) for owner in ("alice", "bea"))
+        path = f"/api/tab-studio/videos/{mine['id']}/cuts"
+        with patch.object(tab_api, "feature_enabled", side_effect=lambda name: False):
+            self.assertEqual(self.client.get(path).status_code, 404, "off")
+        with patch.object(tab_api, "feature_enabled", side_effect=lambda name: name == "studio_file_cuts"):
+            self.assertEqual(self.client.get(path).json(), {"now": 1, "files": {}})
+            self.assertIn(self.client.get(f"/api/tab-studio/videos/{theirs['id']}/cuts").status_code, (403, 404))
+            self.assertEqual(self.client.get("/api/tab-studio/videos/0123456789ab/cuts").status_code, 404)
+
     def test_manifest_real_loader_and_store_offer(self):
         metadata = tab_folders.metadata(str(ROOT / "tabs/studio"))
         self.assertEqual((metadata["slug"], metadata["name"], metadata["version"], metadata["api"]), ("studio", "Studio", "1.0.0", 1))
@@ -214,6 +225,12 @@ class StudioTests(unittest.TestCase):
                      "static/js/studioClipForm.js", "static/motion/overlay.js", "static/css/studio-editor.css"):
             self.assertNotIn("—", (ROOT / path).read_text(encoding="utf-8"), path + " has an em-dash")
 
+    def test_the_editor_prompt_bar_has_no_voice_chat_button(self):
+        """David, 2026-12-19: Studio's prompt bar keeps Dictate and Send; no Voice chat button opening Chats."""
+        view = (ROOT / "tabs/studio/view.js").read_text(encoding="utf-8")
+        self.assertNotIn("'Voice chat'", view)
+        self.assertIn("[mic, sendB]", view)
+
     def test_failed_asset_copy_rolls_back_new_project(self):
         data, _, _ = self.design()
         before = {p["id"] for p in video_store.list_for_user("alice")}
@@ -221,6 +238,395 @@ class StudioTests(unittest.TestCase):
             response = self.client.post('/api/tab-studio/from-design', json={"design_id": data["id"]})
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(before, {p["id"] for p in video_store.list_for_user("alice")})
+
+
+
+class DraftTests(StudioTests):
+    """2.4.0 Studio change set C (host feature studio_drafts). The base class's tests run again."""
+
+    def setUp(self):
+        super().setUp()
+        flag = patch.object(tab_api, "feature_enabled", side_effect=lambda name: name == "studio_drafts")
+        flag.start(); self.addCleanup(flag.stop)
+        import uuid
+        self.draft = "draft-" + uuid.uuid4().hex[:12]
+
+    def put(self, revision, **body):
+        return self.client.put(f"/api/tab-studio/drafts/{self.draft}", json={"expected_revision": revision, **body})
+
+    def test_off_every_draft_route_is_not_found(self):
+        with patch.object(tab_api, "feature_enabled", return_value=False):
+            self.assertEqual(self.put(0, idea="x").status_code, 404)
+            self.assertEqual(self.client.get("/api/tab-studio/capabilities").status_code, 404)
+
+    def test_a_stale_save_is_refused_with_the_current_draft(self):
+        first = self.put(0, idea="Make a 30-second launch film for Kairos")
+        self.assertEqual(first.json()["revision"], 1)
+        self.assertEqual(self.put(1, idea="A 30-second launch film", targets=[{"aspect": "9:16"}]).json()["revision"], 2)
+        stale = self.put(1, idea="Older window")
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["detail"]["current"]["idea"], "A 30-second launch film")
+        self.assertEqual(self.put(2, targets=[{"aspect": "4:3"}]).status_code, 422)
+
+    def test_one_start_request_makes_one_project_and_a_retry_returns_it(self):
+        self.put(0, idea="Make a 30-second launch film for Kairos")
+        before = len(video_store.list_for_user("alice", False))
+        started = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+        self.assertEqual(started.status_code, 200, started.text)
+        again = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+        self.assertTrue(again["replayed"])
+        self.assertEqual((again["video_id"], again["session_id"]), (started.json()["video_id"], started.json()["session_id"]))
+        self.assertEqual(len(video_store.list_for_user("alice", False)), before + 1, "one video, however many retries")
+        self.put(1, idea="Make a 20-second launch film for Kairos")
+        clash = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+        self.assertEqual(clash.status_code, 409, "the same id for a changed draft is a conflict")
+        other = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0002"}).json()
+        self.assertEqual(other["video_id"], started.json()["video_id"], "the draft keeps its one project")
+
+    def test_the_studio_chat_runs_on_the_picked_connection(self):
+        from core import model_endpoints
+        from core.session_manager import session_manager
+        pick = {"id": "picked-connection", "name": "Picked", "kind": "api", "model": "m"}
+        with patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: pick if i == pick["id"] else None):
+            self.put(0, idea="A launch film", binding={"endpoint_id": pick["id"]})
+            started = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+        self.assertEqual(session_manager.get_session(started["session_id"])["model_endpoint_id"], pick["id"])
+        self.assertEqual(started["binding"], {"endpoint_id": pick["id"]}, "the connection only")
+
+    def test_a_model_within_the_connection_runs_the_studio_chat(self):
+        # The model card (as Home's) picks a model within a connection; the Studio chat runs on it for this chat only.
+        from core import model_endpoints
+        from core.session_manager import session_manager
+        pick = {"id": "picked-connection", "name": "Picked", "kind": "api", "model": "m"}
+        with patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: pick if i == pick["id"] else None):
+            self.put(0, idea="A launch film", binding={"endpoint_id": pick["id"], "model": "m-older"})
+            started = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+        session = session_manager.get_session(started["session_id"])
+        self.assertEqual((session["model_endpoint_id"], session.get("model_override")), (pick["id"], "m-older"))
+        self.assertEqual(started["binding"], {"endpoint_id": pick["id"], "model": "m-older"})
+        self.assertEqual(self.put(1, idea="x", binding={"endpoint_id": pick["id"], "model": "m; rm -rf"}).status_code, 422)
+
+    def test_a_save_that_changed_nothing_keeps_a_retry_valid_and_an_edit_is_named(self):
+        self.put(0, idea="A launch film")
+        first = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+        self.put(1, idea="A launch film")                                  # autosave, nothing changed
+        again = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+        self.assertEqual(again.status_code, 200)
+        self.assertFalse(first["edited_since_made"])
+        self.put(2, idea="A shorter launch film")
+        edited = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0002"}).json()
+        self.assertTrue(edited["edited_since_made"])
+        self.assertIn("not in it yet", edited["note"])
+
+    def test_off_the_routes_are_not_found_even_while_studio_is_off(self):
+        with patch.object(tab_api, "feature_enabled", return_value=False), \
+                patch.object(type(routes.api), "is_on", new=property(lambda self: False)):
+            self.assertEqual(self.put(0, idea="x").status_code, 404)
+
+    def test_a_model_pick_that_is_gone_is_refused_not_swapped(self):
+        self.put(0, idea="A launch film", binding={"endpoint_id": "no-such-connection"})
+        before = len(video_store.list_for_user("alice", False))
+        refused = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+        # A product state (studio_states): the screen offers another model, whatever the words say.
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual((refused.json()["detail"]["state"], refused.json()["detail"]["action"]), ("endpoint_unavailable", "reconnect_or_switch"))
+        self.assertIn("No such model connection", refused.json()["detail"]["message"])
+        self.assertEqual(len(video_store.list_for_user("alice", False)), before)
+
+    def test_a_saved_style_pins_only_an_approved_version(self):
+        from core import style_pack_store
+        from core.atomic_io import write_json_atomic
+        pack = style_pack_store.create(style_pack_store.validate({"name": "Draft Pin " + self.draft, "base": "flat-2d"}))
+        self.put(0, idea="A launch film", style={"kind": "saved", "pack_id": pack["id"], "version": 1})
+        before = len(video_store.list_for_user("alice", False))
+        draft = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+        self.assertEqual(draft.status_code, 422)
+        self.assertIn("not approved", draft.text)
+        self.assertEqual(len(video_store.list_for_user("alice", False)), before, "no project for an unapproved style")
+        meta = style_pack_store.get(pack["id"])
+        meta["versions"][0]["status"] = "approved"                       # as decide() leaves it
+        write_json_atomic(str(style_pack_store.folder(pack["id"]) / "meta.json"), meta)
+        started = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0002"}).json()
+        self.assertEqual(video_store.get(started["video_id"])["style_pack"], {"id": pack["id"], "version": 1})
+
+    def test_references_are_checked_kept_and_given_to_the_studio_chat(self):
+        """2.4.0 Studio home: up to three links or uploaded files, the person's own first message in the Studio chat."""
+        from core import attachments
+        from core.session_manager import session_manager
+        self.assertEqual(self.put(0, idea="x", references=[{"kind": "link", "url": "javascript:alert(1)"}]).status_code, 422)
+        self.assertEqual(self.put(0, idea="x", references=[{"kind": "link", "url": f"https://e.com/{i}"} for i in range(4)]).status_code, 422)
+        self.assertEqual(self.put(0, idea="x", references=[{"kind": "file", "id": "../../etc"}]).status_code, 422)
+        staged = attachments.stage_file("sample clip.mp4", b"not really a video")
+        saved = self.put(0, idea="A launch film", references=[{"kind": "link", "url": "https://example.com/look"},
+                                                              {"kind": "file", "id": staged["id"], "filename": "sample clip.mp4"}]).json()
+        self.assertEqual([r["kind"] for r in saved["references"]], ["link", "file"])
+        started = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+        first = session_manager.get_session(started["session_id"])["messages"][0]
+        self.assertEqual(first["role"], "user")
+        self.assertIn("https://example.com/look", first["content"])
+        self.assertIn("sample clip.mp4", first["content"])
+        self.assertEqual([a["id"] for a in first.get("attachments") or (first.get("extra") or {}).get("attachments", [])], [staged["id"]])
+        again = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+        self.assertTrue(again["replayed"])
+        self.assertEqual(len(session_manager.get_session(started["session_id"])["messages"]), 1, "a retry adds no second message")
+        cleared = self.put(1, idea="A launch film", references=[]).json()
+        self.assertEqual(cleared["references"], [])
+
+    def test_a_draft_without_references_or_effort_keeps_its_digest(self):
+        from tabs.studio import drafts
+        old = {"idea": "x", "style": {"kind": "auto"}, "targets": [{"aspect": "16:9"}], "binding": None, "locks": []}
+        self.assertEqual(drafts._digest(old), drafts._digest({**old, "references": []}))
+
+    def test_the_thinking_effort_runs_the_studio_chat_or_is_refused_before_anything_is_made(self):
+        from core import model_endpoints
+        from core.session_manager import session_manager
+        pick = {"id": "picked-connection", "name": "Picked", "kind": "codex_cli", "model": "m"}
+        with patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: pick if i == pick["id"] else None), \
+                patch.object(tab_api, "model_efforts", return_value=["low", "medium", "high"]):
+            self.put(0, idea="A launch film", binding={"endpoint_id": pick["id"], "effort": "ultra"})
+            before = len(video_store.list_for_user("alice", False))
+            refused = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+            self.assertEqual(refused.status_code, 422)
+            self.assertEqual(len(video_store.list_for_user("alice", False)), before, "nothing made for an effort the model lacks")
+            self.put(1, idea="A launch film", binding={"endpoint_id": pick["id"], "effort": "high"})
+            started = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0002"}).json()
+        session = session_manager.get_session(started["session_id"])
+        self.assertEqual((session["model_endpoint_id"], session["model_effort"]), (pick["id"], "high"))
+        self.assertEqual(self.put(2, idea="x", binding={"endpoint_id": pick["id"], "effort": "HIGH; rm"}).status_code, 422)
+
+    def test_the_shot_plan_brief_names_the_references(self):
+        from tabs.studio import drafts
+        self.assertEqual(drafts.references_text([{"kind": "link", "url": "https://a.b/c"}, {"kind": "file", "id": "0" * 12, "filename": "f.mp4"}]),
+                         "References for this video, from the person:\n- https://a.b/c\n- f.mp4 (attached)")
+
+    def test_drafts_are_per_owner(self):
+        self.put(0, idea="Alice's film")
+        self.app.dependency_overrides[require_user] = lambda: "bob"
+        self.assertEqual(self.client.get(f"/api/tab-studio/drafts/{self.draft}").status_code, 404)
+        self.assertEqual(self.put(1, idea="Bob's take").status_code, 404)
+
+    def test_capabilities_name_each_task_and_the_reason(self):
+        rows = [{"id": "codex", "name": "Codex", "kind": "codex_cli", "model": "x"},
+                {"id": "claude", "name": "Claude Code", "kind": "claude_cli", "model": "y"}]
+        from core import model_endpoints
+        with patch.object(model_endpoints, "list_endpoints", return_value=rows), \
+                patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: next((r for r in rows if r["id"] == i), None)):
+            got = {c["id"]: c["tasks"] for c in self.client.get("/api/tab-studio/capabilities").json()["connections"]}
+        self.assertTrue(got["claude"]["frame_review"]["supported"])
+        self.assertFalse(got["codex"]["frame_review"]["supported"])
+        self.assertEqual(got["codex"]["frame_review"]["status"], "unverified")
+        self.assertIn("not been proven on this install yet", got["codex"]["frame_review"]["why"])
+        self.assertTrue(got["codex"]["plan_and_edit"]["supported"])
+
+class ModelGapTests(DraftTests):
+    """Audit gaps, models builder: probed capabilities, the shared binding on style drafts, and failures as product states
+    (host features studio_model_probes, studio_binding, studio_states); `on` leaves only what it names on."""
+
+    def on(self, *names):
+        flag = patch.object(tab_api, "feature_enabled", side_effect=lambda name: name in ("studio_drafts", *names))
+        flag.start(); self.addCleanup(flag.stop)
+        from core import host_features
+        host = patch.object(host_features, "enabled", side_effect=lambda name: name in names)
+        host.start(); self.addCleanup(host.stop)
+
+    def connections(self):
+        from core import model_endpoints
+        rows = [{"id": "codex", "name": "Codex", "kind": "codex_cli", "model": "x"},
+                {"id": "claude", "name": "Claude Code", "kind": "claude_cli", "model": "y"}]
+        for patcher in (patch.object(model_endpoints, "list_endpoints", return_value=rows),
+                        patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: next((r for r in rows if r["id"] == i), None))):
+            patcher.start(); self.addCleanup(patcher.stop)
+
+    def test_off_a_model_pick_that_is_gone_is_the_plain_404(self):
+        self.on()
+        self.put(0, idea="A launch film", binding={"endpoint_id": "no-such-connection"})
+        refused = self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"})
+        self.assertEqual((refused.status_code, "No such model connection" in refused.json()["detail"]), (404, True))
+
+    def test_off_the_capability_read_is_the_older_shape(self):
+        self.on()
+        self.connections()
+        got = self.client.get("/api/tab-studio/capabilities").json()
+        self.assertNotIn("features", got)
+        self.assertNotIn("capability_revision", got["connections"][0])
+        self.assertNotIn("status", got["connections"][0]["tasks"]["frame_review"])
+        self.assertIn("cannot be sent pictures", got["connections"][0]["tasks"]["frame_review"]["why"])
+
+    def test_the_capability_read_carries_status_reason_and_the_revision(self):
+        self.on("studio_model_probes")
+        self.connections()
+        got = self.client.get("/api/tab-studio/capabilities").json()
+        rows = {c["id"]: c for c in got["connections"]}
+        self.assertEqual(rows["claude"]["tasks"]["frame_review"]["status"], "supported")
+        codex = rows["codex"]["tasks"]["frame_review"]
+        self.assertEqual((codex["status"], codex["supported"]), ("unverified", False))
+        self.assertTrue(codex["reason"] and codex["why"] == codex["reason"])
+        self.assertEqual(rows["codex"]["capability_revision"], 0)
+        self.assertTrue(got["features"]["studio_model_probes"])
+        probe = self.client.post("/api/tab-studio/capabilities/probe", json={"endpoint_id": "codex", "task": "frame_review"})
+        self.assertEqual(probe.status_code, 200, probe.text)
+        self.assertEqual(probe.json()["status"], "unverified", "a local probe never proves what only a live run can")
+        self.assertEqual(probe.json()["capability_revision"], 1)
+        again = self.client.post("/api/tab-studio/capabilities/probe", json={"endpoint_id": "codex", "task": "frame_review"}).json()
+        self.assertEqual(again["capability_revision"], 1, "an unchanged result does not move the revision")
+        self.assertEqual(self.client.post("/api/tab-studio/capabilities/probe", json={"endpoint_id": "nothere", "task": "checks_only"}).status_code, 404)
+        self.assertEqual(self.client.post("/api/tab-studio/capabilities/probe", json={"endpoint_id": "codex", "task": "paint"}).status_code, 422)
+        with patch.object(tab_api, "feature_enabled", side_effect=lambda name: name == "studio_drafts"):
+            self.assertEqual(self.client.post("/api/tab-studio/capabilities/probe", json={"endpoint_id": "codex", "task": "checks_only"}).status_code, 404)
+
+    def test_a_draft_binding_is_read_like_ask_and_look_and_fix(self):
+        from core import model_endpoints
+        self.on("studio_binding")
+        pick = {"id": "picked-connection", "name": "Picked", "kind": "api", "model": "m"}
+        with patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: pick if i == pick["id"] else None):
+            saved = self.put(0, idea="A launch film", binding={"endpoint_id": pick["id"], "model_id": "m-older"})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["binding"], {"endpoint_id": pick["id"], "model": "m-older", "model_id": "m-older"})
+            self.assertEqual(self.put(1, idea="x", binding={"endpoint_id": pick["id"], "model_id": "a", "model": "b"}).status_code, 422)
+            self.assertEqual(self.put(1, idea="x", binding={"endpoint_id": pick["id"], "surprise": 1}).status_code, 422)
+            self.assertEqual(self.put(1, idea="x", binding={"endpoint_id": "no-such"}).status_code, 404, "unknown ids are refused when saved")
+            plain = self.put(1, idea="A launch film", binding={"endpoint_id": pick["id"]})
+            self.assertEqual(plain.json()["binding"], {"endpoint_id": pick["id"]}, "an endpoint-only draft keeps working")
+            self.assertEqual(self.client.get(f"/api/tab-studio/drafts/{self.draft}").json()["binding"], {"endpoint_id": pick["id"]})
+
+    def test_a_draft_failure_is_a_product_state_with_no_private_id(self):
+        from core import model_endpoints
+        self.on("studio_binding", "studio_states")
+        pick = {"id": "picked-connection", "name": "Picked", "kind": "api", "model": "m"}
+        with patch.object(model_endpoints, "get_endpoint", side_effect=lambda i: pick if i == pick["id"] else None):
+            self.put(0, idea="A launch film", binding={"endpoint_id": pick["id"]})
+            gone = self.put(1, idea="x", binding={"endpoint_id": "private-connection-id"})
+            self.assertEqual(gone.status_code, 409)
+            self.assertEqual((gone.json()["detail"]["state"], gone.json()["detail"]["action"]), ("endpoint_unavailable", "reconnect_or_switch"))
+            self.assertNotIn("private-connection-id", gone.text)
+            clash = self.put(1, idea="x", binding={"endpoint_id": pick["id"], "model_id": "a", "model": "b"})
+            self.assertEqual((clash.status_code, clash.json()["detail"]["state"], clash.json()["detail"]["field"]), (422, "field_error", "binding"))
+            stale = self.put(7, idea="x")
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual((stale.json()["detail"]["state"], stale.json()["detail"]["action"]), ("stale_revision", "compare"))
+            self.assertIn("current", stale.json()["detail"], "the stale answer still carries the current draft")
+
+
+class StoryboardTests(DraftTests):
+    """2.4.0 Studio E: a started draft planned into shots and applied on the person's yes (studio_storyboard)."""
+
+    def setUp(self):
+        super().setUp()
+        flag = patch.object(tab_api, "feature_enabled", side_effect=lambda name: name in ("studio_drafts", "studio_storyboard"))
+        flag.start(); self.addCleanup(flag.stop)
+
+    def started(self):
+        self.put(0, idea="A 12-second launch film for Kairos", targets=[{"aspect": "16:9", "seconds": 12}])
+        return self.client.post(f"/api/tab-studio/drafts/{self.draft}/start", json={"request_id": "request-0001"}).json()
+
+    def model(self, *answers):
+        from core import video_agent
+        calls = []
+
+        async def answer(text, endpoint_id=None):
+            calls.append(text)
+            item = answers[min(len(calls), len(answers)) - 1]
+            return item if isinstance(item, str) else __import__("json").dumps(item)
+        stub = patch.object(video_agent, "ask_model", answer)
+        stub.start(); self.addCleanup(stub.stop)
+        return calls
+
+    def plan(self, request="plan-0001"):
+        return self.client.post(f"/api/tab-studio/drafts/{self.draft}/plan", json={"request_id": request})
+
+    GOOD = {"version": 1, "shots": [{"id": "open", "kind": "title", "seconds": 6, "text": "Meet Kairos"},
+                                    {"id": "close", "kind": "end", "seconds": 6, "text": "Try it"}]}
+
+    def test_plan_then_apply_once(self):
+        video = self.started()["video_id"]
+        calls = self.model(self.GOOD)
+        planned = self.plan().json()
+        self.assertEqual((planned["status"], planned["seconds"]), ("proposed", 12))
+        self.assertEqual([b["id"] for b in video_store.get(video)["beats"]], ["title", "end"], "planning saves nothing")
+        self.assertTrue(self.plan().json()["replayed"])
+        self.assertEqual(len(calls), 1, "a retried request id never asks the model again")
+        applied = self.client.post(f"/api/tab-studio/drafts/{self.draft}/plans/plan-0001/apply")
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual([b["id"] for b in video_store.get(video)["beats"]], ["open", "close"])
+        self.assertTrue(self.client.post(f"/api/tab-studio/drafts/{self.draft}/plans/plan-0001/apply").json()["replayed"])
+
+    def test_a_project_edited_since_the_plan_is_a_conflict(self):
+        video = self.started()["video_id"]
+        self.model(self.GOOD)
+        self.plan()
+        project = video_store.get(video)
+        project["title"] = "Edited meanwhile"
+        video_store.save(video, project)
+        clash = self.client.post(f"/api/tab-studio/drafts/{self.draft}/plans/plan-0001/apply")
+        self.assertEqual(clash.status_code, 409)
+        self.assertEqual(video_store.get(video)["title"], "Edited meanwhile")
+
+    def test_a_plan_that_never_fits_keeps_the_draft(self):
+        self.started()
+        calls = self.model("not a plan", {"version": 1, "shots": [{"id": "x", "kind": "explosion", "seconds": 4}]})
+        failed = self.plan().json()
+        self.assertEqual(failed["status"], "failed")
+        self.assertTrue(failed["errors"])
+        self.assertEqual(len(calls), 2, "one repair, then stop")
+        self.assertEqual(self.client.post(f"/api/tab-studio/drafts/{self.draft}/plans/plan-0001/apply").status_code, 422)
+        self.assertEqual(self.client.get(f"/api/tab-studio/drafts/{self.draft}").json()["idea"], "A 12-second launch film for Kairos")
+
+    def test_a_failed_model_call_is_recorded_not_left_planning(self):
+        from core import video_agent
+        self.started()
+
+        async def broken(text, endpoint_id=None):
+            raise RuntimeError("provider said something private")
+        with patch.object(video_agent, "ask_model", broken):
+            failed = self.plan().json()
+        self.assertEqual((failed["status"], failed["error_kind"]), ("failed", "RuntimeError"))
+        self.assertNotIn("private", failed["error"])
+        self.assertEqual(self.plan().json()["status"], "failed", "the same id replays the failure, never 'planning'")
+        self.model(self.GOOD)
+        self.assertEqual(self.plan("plan-0002").json()["status"], "proposed", "a new id plans again")
+
+    def test_a_plan_waiting_for_apply_outlives_newer_plans(self):
+        self.started()
+        self.model(self.GOOD)
+        self.plan("plan-first")
+        for i in range(12):
+            self.plan(f"plan-more-{i:02d}")
+        self.assertEqual(self.client.post(f"/api/tab-studio/drafts/{self.draft}/plans/plan-first/apply").status_code, 200)
+
+    def test_plan_again_keeps_the_kept_shots_and_reads_back(self):
+        self.started()
+        self.model(self.GOOD)
+        first = self.plan("plan-first").json()
+        self.assertEqual(self.client.get(f"/api/tab-studio/drafts/{self.draft}/plans/plan-first").json()["status"], "proposed")
+        self.assertEqual(self.client.get(f"/api/tab-studio/drafts/{self.draft}/plans/plan-unknown").status_code, 404)
+        calls = self.model({"version": 1, "shots": [{"id": "open", "kind": "title", "seconds": 6, "text": "Changed words"},
+                                                    {"id": "close", "kind": "end", "seconds": 6, "text": "Try it now"}]})
+        again = self.client.post(f"/api/tab-studio/drafts/{self.draft}/plan",
+                                 json={"request_id": "plan-again", "keep_from": "plan-first", "keep": ["open"]}).json()
+        self.assertEqual(again["status"], "proposed", again)
+        self.assertEqual(again["kept"], ["open"])
+        self.assertEqual(again["shots"][0]["text"], first["shots"][0]["text"], "the kept shot is exactly as it was")
+        self.assertEqual(again["shots"][1]["text"], "Try it now", "the others are planned again")
+        self.assertIn("Meet Kairos", calls[0])
+        bad = self.client.post(f"/api/tab-studio/drafts/{self.draft}/plan", json={"request_id": "plan-bad", "keep_from": "plan-first", "keep": ["nope"]})
+        self.assertEqual(bad.status_code, 422)
+
+    def test_features_say_what_is_on(self):
+        got = self.client.get("/api/tab-studio/features").json()
+        self.assertEqual(got, {"studio_drafts": True, "studio_storyboard": True, "studio_compare": False, "delivery_digest": False, "studio_editor_v2": False, "studio_content_v2": False,
+                               "studio_scoped_edits": False, "studio_clock": False, "studio_jobs": False, "studio_cancel": False, "studio_switch": False,
+                               "studio_sync": False, "studio_audio_edit": False, "studio_delivery_status": False, "studio_camera_checks": False,
+                               "studio_reviewer_packet": False,
+                               "studio_references": False, "studio_reference_start": False, "video_kairos_voices": False, "studio_style_traits": False,
+                               "studio_delete_forever": False, "studio_channel_delete": False, "studio_posts_per_week": False,
+                               "studio_model_probes": False, "studio_binding": False, "studio_evidence": False,
+                               "studio_chat_videos": False, "studio_file_cuts": False, "studio_smooth_film": False, "studio_screen_recordings": False, "studio_free_direction": False})
+
+    def test_plan_needs_a_started_draft_and_the_flag(self):
+        self.put(0, idea="Not started yet")
+        self.assertEqual(self.plan().status_code, 422)
+        with patch.object(tab_api, "feature_enabled", side_effect=lambda name: name == "studio_drafts"):
+            self.assertEqual(self.plan().status_code, 404)
 
 
 if __name__ == "__main__":

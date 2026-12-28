@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from core.providers import picture_parts
 from core.providers.tool_stream import StreamFailed, anthropic_input, sse_data
 
 
@@ -46,7 +47,8 @@ def _anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
                 continue
             blocks: list[dict] = []
             if isinstance(content, list):
-                blocks.extend(content)
+                # Pictures in Chat Completions shape become image blocks (2.4.0, R5); native blocks pass as they are.
+                blocks.extend(picture_parts.convert(content, "anthropic", role))
             elif content:
                 blocks.append({"type": "text", "text": str(content)})
             for call in message.get("tool_calls") or []:
@@ -89,7 +91,7 @@ def _anthropic_shape(data: dict) -> dict:
     the same reply from its events and passes it through here too, so both give the same call."""
     text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
     calls = [{"id": block["id"], "type": "function",
-              "function": {"name": block["name"], "arguments": json.dumps(block.get("input") or {})}}
+              "function": {"name": block["name"], "arguments": json.dumps(block["input"] if isinstance(block.get("input"), dict) else {})}}
              for block in data.get("content", []) if block.get("type") == "tool_use"]
     usage = data.get("usage") or {}
     # Each part only as Anthropic reported it (2026-10-22: per-run in/out
@@ -138,7 +140,8 @@ def _responses_input(messages: list[dict]) -> list[dict]:
                 items.extend(message["_response_items"])
                 continue
             if message.get("content"):
-                items.append({"role": role, "content": message["content"]})
+                # List content takes the Responses part shapes (2.4.0, R5); a string goes as it is.
+                items.append({"role": role, "content": picture_parts.convert(message["content"], "openai", role)})
             for call in message.get("tool_calls") or []:
                 fn = call["function"]
                 items.append({"type": "function_call", "call_id": call["id"],

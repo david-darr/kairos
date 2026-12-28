@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Callable
 
-from core.atomic_io import read_json
+from core.atomic_io import read_store
 from core.constants import DATA_DIR
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ _feeds: dict[str, list] = {}
 def _feed(path: str) -> list:
     held = _feeds.get(path)
     if held is None:
-        loaded = read_json(path, [])
+        loaded = read_store(path, [])
         held = _feeds[path] = loaded if isinstance(loaded, list) else []
     return held
 

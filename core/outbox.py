@@ -11,6 +11,8 @@ queued here instead of sent on the spot, then sent from the queue:
   trigger messages failed without a trace.
 - A row found mid-send when Kairos starts is marked unknown and never sent
   again. The send may well have landed; a second copy is worse than a gap.
+  So is one whose channel took the message and gave no answer. A long message goes in pieces; when it stops on the way,
+  only the pieces that surely did not go out are kept and tried again.
   (Hermes Agent's cron/delivery_queue.py makes the same call.)
 - The same message queued twice (one `key`) is one row, sent once.
 
@@ -145,6 +147,7 @@ async def send_due(now: Optional[float] = None) -> int:
 async def _attempt(row: dict, now: float) -> bool:
     """Claim one due row and send it once: delivered, retried later, or given up after a day."""
     from core.channels import registry
+    from core.email_send import PartSent, Unconfirmed
     with store.transaction() as conn:
         # Marked before the send: a crash from here on leaves it
         # "sending", which the next start reads as unknown.
@@ -159,6 +162,16 @@ async def _attempt(row: dict, now: float) -> bool:
     try:
         ok = await registry.send_to_channel(row["channel"], row["text"])
         error = None if ok else "the channel did not accept it (is it connected and set up?)"
+    except PartSent as e:
+        with store.transaction() as conn:
+            conn.execute("UPDATE deliveries SET text = ? WHERE id = ?", (e.rest, row["id"]))
+        if e.unsure:
+            _report_unknown(row, str(e), part=True)
+        ok, error = False, str(e)
+    except Unconfirmed as e:    # it may have arrived: never sent again by itself, the person may (retry)
+        _finish(row["id"], "unknown", str(e), time.time())
+        _report_unknown(row, str(e))
+        return False
     except Exception as e:  # a send must never take the loop down
         ok, error = False, f"{type(e).__name__}: {e}"
     finished = time.time()
@@ -199,6 +212,19 @@ def _report_failure(row: dict, error: Optional[str]) -> None:
     what = row.get("label") or "A message"
     events.emit("delivery.failed", f"{what}: delivery to {row['channel']} failed for a day and was given up ({error})",
                 level="error", delivery_id=row["id"], channel=row["channel"])
+
+
+def _report_unknown(row: dict, why: str, part: bool = False) -> None:
+    """The owner hears of it once. A message that was itself for the owner (reach:...) only shows in the activity feed: telling
+    them the same way could go on without end."""
+    from core import events
+    from services import field_alerts
+    text = (f"{row.get('label') or 'A message'}: {'a part of it' if part else 'it'} may or may not have arrived. {why} Kairos does not "
+            f"send {'that part' if part else 'it'} again by itself.")
+    if row["channel"].startswith("reach:"):
+        events.emit("delivery.unknown", text, level="warning", delivery_id=row["id"], channel=row["channel"])
+        return
+    field_alerts.tell_owner_soon(f"delivery-unknown:{row['id']}", text)
 
 
 def _prune() -> None:

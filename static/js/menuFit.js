@@ -44,7 +44,8 @@ export function fitMenu(menu, anchor, { prefer = "below", fixed = false, gap = 1
       menu.style.bottom = side === "below" ? "auto" : `${vh - c.top + gap}px`;
       menu.style.right = "auto";
       const w = menu.getBoundingClientRect().width;
-      menu.style.left = `${Math.max(minX, Math.min(align === "start" ? a.left : a.right - w, maxX - w))}px`;
+      // The edge is kept with the menu's whole width: a menu that opens by growing (scale) measures less here, and a wide one ended off a phone.
+      menu.style.left = `${Math.max(minX, Math.min(align === "start" ? a.left : a.right - w, maxX - Math.max(w, menu.offsetWidth)))}px`;
     } else {
       menu.style.position = "absolute";
       menu.style.top = side === "below" ? `calc(100% + ${reachBelow}px)` : "auto";

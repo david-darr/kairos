@@ -90,3 +90,5 @@ small { color: var(--text-faint); }
 #empty { display: none; grid-column: 1 / -1; padding: 32px; text-align: center; color: var(--text-faint); }
 #error { margin-top: 4px; }
 footer { margin: 0 -24px; padding: 11px 24px 14px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 11px; }
+/* The app's scrollbar (static/css/style.css, which this window does not load). */
+*::-webkit-scrollbar{width:12px;height:12px}*::-webkit-scrollbar-track,*::-webkit-scrollbar-corner{background:transparent}*::-webkit-scrollbar-button{display:none;width:0;height:0}*::-webkit-scrollbar-thumb{min-height:40px;border-radius:999px;border:4px solid transparent;background-clip:padding-box;background-color:color-mix(in srgb,currentColor 18%,transparent)}*:hover::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,currentColor 30%,transparent)}*::-webkit-scrollbar-thumb:hover,*::-webkit-scrollbar-thumb:active{border-width:3px;background-color:color-mix(in srgb,currentColor 55%,transparent)}

@@ -17,8 +17,9 @@ import { Card, SwitchRow, Button, IconButton, h, loadBotsCss, onBotsInterface } 
 import { icon } from './botsIcons.js';
 import {
   INDEX_PATH, ARCHIVE_PATH, ABSENT, parseFailure, capacityReport, topicNameError, noteHint, liveNotes, formatBytes,
-  createEditor, actorLabel, undoState, diffRows, whenLabel, createGate,
+  createEditor, actorLabel, undoState, diffRows, whenLabel, createGate, ROOM_NOTES_HINT,
 } from './botsMemoryModel.js';
+import { waitingLine } from './botsMemoryActivityModel.js';
 
 const CSS = '/static/css/bots-memory.css';
 const JOURNAL_ROWS = 30;
@@ -301,13 +302,13 @@ export function mount(host, ctx) {
 
   // -- Advanced: tidy-up and the folder ----------------------------------------------------------------
   const tidyStatus = h('div', { class: 'bots-mem-status', role: 'status', 'aria-live': 'polite' });
-  let upkeepRow = null, roomRow = null, tidyButton = null;
+  let upkeepRow = null, roomRow = null, tidyButton = null, tidySaid = '';
   function paintMaintenance() {
     const s = settings(), last = S.overview?.maintenance?.last;
     if (!upkeepRow) {
       upkeepRow = SwitchRow({ title: 'Keep its notes tidy', hint: 'When it has been quiet, it archives expired and repeated notes. You can undo each pass.', checked: !!s.upkeep,
         onChange: value => { ctx.update?.({ memory_upkeep: value }); if (S.overview) S.overview.settings.upkeep = value; paintMaintenance(); } });
-      roomRow = SwitchRow({ title: 'Learn from rooms', hint: 'Used when rooms arrive in a later update. Saved now.', checked: !!s.room_capture,
+      roomRow = SwitchRow({ title: 'Learn from rooms', hint: ROOM_NOTES_HINT, checked: !!s.room_capture,
         onChange: value => setSetting({ room_capture: value }, 'That setting') });
       tidyButton = Button({ label: 'Tidy now', iconName: 'sparkles', onClick: () => tidyNow() });
       holders.maintenance.append(Card({ label: 'Keeping it tidy', children: [upkeepRow, roomRow,
@@ -318,16 +319,19 @@ export function mount(host, ctx) {
     tidyButton.disabled = !s.upkeep || S.tidying;
     holders.maintenance.querySelector('[data-last]').textContent = s.upkeep
       ? (last ? `Last change: ${last.summary || 'tidied'} (${whenLabel(last.time)})` : 'Nothing tidied yet.') : 'Turn on tidying first.';
+    // What Tidy now said, else why the work that runs by itself waits. Set only when it changes: it is read aloud.
+    const says = tidySaid || waitingLine(S.overview);
+    if (tidyStatus.textContent !== says) tidyStatus.textContent = says;
   }
   async function tidyNow() {
-    S.tidying = true; tidyStatus.textContent = 'Tidying...'; paintMaintenance();
+    S.tidying = true; tidySaid = 'Tidying...'; paintMaintenance();
     try {
       await ctx.flush?.();
       const result = await track(send('/tidy', 'POST'));
       if (!gate.alive()) return;
-      tidyStatus.textContent = (result.passes || []).length ? `Tidied ${result.passes.length} ${result.passes.length === 1 ? 'page' : 'pages'}.` : 'Nothing needed tidying.';
+      tidySaid = (result.passes || []).length ? `Tidied ${result.passes.length} ${result.passes.length === 1 ? 'page' : 'pages'}.` : 'Nothing needed tidying.';
       await reload();
-    } catch (error) { if (gate.alive()) tidyStatus.textContent = parseFailure(error).message; }
+    } catch (error) { tidySaid = parseFailure(error).message; }
     finally { S.tidying = false; if (gate.alive()) paintMaintenance(); }
   }
   const folderStatus = h('div', { class: 'bots-mem-status', role: 'status', 'aria-live': 'polite' });
@@ -364,7 +368,7 @@ export function mount(host, ctx) {
       (diffRows(row.diff).length ? diffRows(row.diff) : [{ kind: 'ctx', text: 'No text changes to show.' }]).map(r => h('span', { class: `bots-mem-diff-${r.kind}`, text: `${r.text}\n` }))) : null;
     return h('div', { class: 'bots-mem-change', 'data-change-id': row.id, 'data-reverted': row.reverted_by ? 'true' : 'false' }, [
       h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: row.summary || 'Changed notes' }),
-        h('span', { class: 'bots-row-hint', text: `${actorLabel(row.actor)} · ${whenLabel(row.time)}${row.reverted_by ? ' · undone' : ''}` })]), toggle, undoButton]), diff]);
+        h('span', { class: 'bots-row-hint', text: `${actorLabel(row.actor)} · ${whenLabel(row.time)}${row.reverted_by ? ' · undone' : ''}` })]), h('span', { class: 'bots-mem-change-actions' }, [toggle, undoButton])]), diff]);
   }
   async function undoChange(row, button) {
     button.disabled = true;

@@ -35,7 +35,7 @@
 
 /* -- The task composer ------------------------------------------------------- */
 .kairos-redesign .forge-composer.chat-input-bar {
-  padding: 16px 12px 10px 18px; border-radius: 22px; border: 1px solid var(--rd-line-strong);
+  padding: 16px 12px 10px 18px; border-radius: var(--k-r); border: 1px solid var(--rd-line-strong);
   background: color-mix(in srgb, var(--rd-surface-solid) 88%, transparent);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   box-shadow: 0 14px 44px rgba(var(--shade-rgb), .12);
@@ -59,7 +59,7 @@
 .kairos-redesign .forge-composer-hint { text-align: center; font-size: 12px; color: var(--rd-ink); }
 .kairos-redesign .forge-composer-hint.forge-in-place-hint { color: var(--danger); }
 .kairos-redesign .forge-warning {
-  border-radius: 12px; background: color-mix(in srgb, var(--point) 14%, var(--rd-surface-solid));
+  border-radius: var(--k-r); background: color-mix(in srgb, var(--point) 14%, var(--rd-surface-solid));
   border-color: var(--rd-line-strong); color: var(--rd-ink);
 }
 .kairos-redesign .forge-first-commit { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -76,7 +76,7 @@
 .kairos-redesign .forge-toolbar .btn:hover:not(:disabled) { background: var(--rd-surface-2); }
 .kairos-redesign .forge-widget-grid { gap: 16px; align-items: start; }
 .kairos-redesign .forge-panel {
-  padding: 16px 18px 12px; border-radius: 18px; border: 1px solid var(--rd-line);
+  padding: 16px 18px 12px; border-radius: var(--k-r); border: 1px solid var(--rd-line);
   background: var(--rd-surface); box-shadow: none;
 }
 .kairos-redesign .forge-lifespan { padding: 18px 20px; }
@@ -99,21 +99,21 @@
 .kairos-redesign .forge-stats {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; border: 0; border-radius: 0; margin: 4px 0 12px; overflow: visible;
 }
-.kairos-redesign .forge-stat { padding: 12px 14px; gap: 2px; border: 0; border-radius: 12px; background: var(--rd-ground); }
+.kairos-redesign .forge-stat { padding: 12px 14px; gap: 2px; border: 0; border-radius: var(--k-r); background: var(--rd-ground); }
 .kairos-redesign .forge-stat > .meta { font-size: 12px; color: var(--rd-ink-dim); }
 .kairos-redesign .forge-stat strong { font-size: 22px; }
 .kairos-redesign .forge-delta { font-size: 11px; color: var(--rd-ink-dim); }
 .kairos-redesign .forge-lifespan h3 { margin: 10px 0 0; font-size: 13px; font-weight: 500; }
 .kairos-redesign .forge-analysis-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 12px; }
-.kairos-redesign .forge-analysis-grid .forge-panel { padding: 14px; border-radius: 12px; background: transparent; border-color: var(--rd-line); }
+.kairos-redesign .forge-analysis-grid .forge-panel { padding: 14px; border-radius: var(--k-r); background: transparent; border-color: var(--rd-line); }
 .kairos-redesign .forge-analysis-grid .forge-panel-header h2 { font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--rd-ink); }
 .kairos-redesign .forge-ranked thead { color: var(--rd-ink-dim); }
 .kairos-redesign .forge-ranked th, .kairos-redesign .forge-ranked td { border-bottom-color: var(--rdf-row-line); }
-.kairos-redesign .forge-chart-tooltip { border-radius: 10px; border-color: var(--rd-line-strong); }
+.kairos-redesign .forge-chart-tooltip { border-radius: var(--k-r); border-color: var(--rd-line-strong); }
 
 /* -- Dialogs opened from Forge (add project, customize, run app, end session) -- */
 .kairos-redesign .panel-dialog:has(.forge-form, .forge-end-options, .forge-app-suggestions, .forge-app-command) {
-  border-radius: 18px; border-color: var(--rd-line-strong); background: var(--rd-surface-solid);
+  border-radius: var(--k-r); border-color: var(--rd-line-strong); background: var(--rd-surface-solid);
 }
 .kairos-redesign .panel-dialog:has(.forge-form, .forge-end-options, .forge-app-suggestions, .forge-app-command) .modal-header > span {
   font-family: var(--rd-font-title); font-style: italic; font-weight: 500; font-size: 26px; line-height: 1.1;
@@ -137,12 +137,12 @@
   background: var(--rd-surface-solid); color: var(--rd-ink); font-weight: 500; box-shadow: 0 1px 2px rgba(var(--shade-rgb), .12);
 }
 .kairos-redesign .forge-sidebar-tab:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-.kairos-redesign .forge-session-search input { border-radius: 10px; border-color: var(--rd-line); background: var(--rd-ground); }
-.kairos-redesign .forge-session-card { padding: 8px 10px; border-radius: 12px; }
+.kairos-redesign .forge-session-search input { border-radius: var(--k-r); border-color: var(--rd-line); background: var(--rd-ground); }
+.kairos-redesign .forge-session-card { padding: 8px 10px; border-radius: var(--k-r); }
 .kairos-redesign .forge-session-card[aria-pressed=true] { background: var(--rd-surface-2); box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
-.kairos-redesign .forge-session-card.status-approval { border-radius: 12px; }
+.kairos-redesign .forge-session-card.status-approval { border-radius: var(--k-r); }
 .kairos-redesign .forge-card-title { font-weight: 500; }
-.kairos-redesign .forge-running-strip button { border-radius: 10px; background: rgba(var(--success-rgb), .12); border: 0; }
+.kairos-redesign .forge-running-strip button { border-radius: var(--k-r); background: rgba(var(--success-rgb), .12); border: 0; }
 .kairos-redesign .forge-sidebar-toolbar { border-bottom-color: var(--rd-line); }
 .kairos-redesign .forge-small-button, .kairos-redesign .forge-git-actions .forge-small-button {
   border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); background: var(--rd-surface); color: var(--rd-ink);
@@ -155,15 +155,15 @@
   height: 28px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; font-weight: 500;
 }
 .kairos-redesign .forge-git-content > textarea + .forge-small-button:disabled { align-self: flex-start; }
-.kairos-redesign .forge-git-content textarea, .kairos-redesign .forge-git-content input { border-radius: 10px; }
+.kairos-redesign .forge-git-content textarea, .kairos-redesign .forge-git-content input { border-radius: var(--k-r); }
 .kairos-redesign .forge-git-files > strong { letter-spacing: var(--rd-label-tracking); text-transform: uppercase; font-size: var(--rd-label-size); font-weight: 500; }
 .kairos-redesign .forge-tree-root > strong { letter-spacing: var(--rd-label-tracking); font-weight: 500; }
 .kairos-redesign .forge-tree-row.selected { background: var(--rd-surface-2); color: var(--rd-ink); }
-.kairos-redesign .forge-tree-row { border-radius: 8px; }
-.kairos-redesign .forge-change-row { border-radius: 10px; margin: 0 6px; }
+.kairos-redesign .forge-tree-row { border-radius: var(--k-r); }
+.kairos-redesign .forge-change-row { border-radius: var(--k-r); margin: 0 6px; }
 .kairos-redesign .forge-project-resizer:hover, .kairos-redesign .forge-project-resizer.dragging { background: var(--rd-line-strong); }
 .kairos-redesign .forge-project-mark { border-radius: 6px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); color: var(--rd-ink); }
-.kairos-redesign .forge-project-row { border-radius: 10px; }
+.kairos-redesign .forge-project-row { border-radius: var(--k-r); }
 .kairos-redesign .forge-project-row:hover, .kairos-redesign .forge-project-row[aria-pressed=true] { background: var(--rd-surface-solid); }
 .kairos-redesign .forge-project-row[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
 .kairos-redesign .forge-project-section > header { letter-spacing: var(--rd-label-tracking); text-transform: uppercase; font-size: var(--rd-label-size); }
@@ -173,7 +173,7 @@
 .kairos-redesign .forge-surface-bar { height: 44px; gap: 4px; padding: 0 8px; border-bottom-color: var(--rd-line); }
 .kairos-redesign .forge-surface-tabs { gap: 4px; }
 .kairos-redesign .forge-surface-tab-group {
-  height: 32px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--rd-surface-solid) 55%, transparent);
+  height: 32px; border: 1px solid transparent; border-radius: var(--k-r); background: color-mix(in srgb, var(--rd-surface-solid) 55%, transparent);
 }
 .kairos-redesign .forge-surface-tab-group.visible {
   border-color: var(--rd-line-strong); background: var(--rd-surface-solid); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .08);
@@ -204,19 +204,19 @@
 }
 .kairos-redesign .forge-work-label { color: var(--rd-ink-dim); }
 .kairos-redesign .forge-work-spine { border-left-color: var(--rd-line-strong); }
-.kairos-redesign .forge-inline-diff { border-radius: 10px; border-color: var(--rd-line-strong); background: var(--rd-ground); }
+.kairos-redesign .forge-inline-diff { border-radius: var(--k-r); border-color: var(--rd-line-strong); background: var(--rd-ground); }
 .kairos-redesign .forge-inline-diff-head { border-bottom-color: var(--rd-line); }
 .kairos-redesign .forge-inline-permission {
-  padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--point) 14%, transparent);
+  padding: 8px 10px; border-radius: var(--k-r); background: color-mix(in srgb, var(--point) 14%, transparent);
 }
 .kairos-redesign .forge-inline-permission .btn { border-radius: var(--rd-radius-pill); }
 .kairos-redesign .forge-turn-review {
-  gap: 6px; margin: 8px 16px 0; padding: 8px 10px; border-radius: 12px; border-color: var(--rd-line-strong); background: var(--rd-surface-solid); color: var(--rd-ink);
+  gap: 6px; margin: 8px 16px 0; padding: 8px 10px; border-radius: var(--k-r); border-color: var(--rd-line-strong); background: var(--rd-surface-solid); color: var(--rd-ink);
 }
 .kairos-redesign .forge-turn-review .forge-small-button, .kairos-redesign .forge-turn-review .btn { height: 28px; padding: 0 12px; }
 .kairos-redesign .forge-turn-review .forge-small-button:nth-last-child(2) { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
 .kairos-redesign .forge-transcript-composer {
-  border-radius: 16px; border-color: var(--rd-line-strong); background: color-mix(in srgb, var(--rd-surface-solid) 92%, transparent);
+  border-radius: var(--k-r); border-color: var(--rd-line-strong); background: color-mix(in srgb, var(--rd-surface-solid) 92%, transparent);
 }
 .kairos-redesign .forge-transcript-composer:focus-within { border-color: var(--rd-focus); }
 .kairos-redesign .forge-composer-chips .custom-select-btn { border-radius: var(--rd-radius-pill); }
@@ -234,16 +234,16 @@
 .kairos-redesign .forge-preview-toolbar, .kairos-redesign .forge-preview-logs, .kairos-redesign .forge-terminal-toolbar { border-color: var(--rd-line); }
 .kairos-redesign .forge-preview-toolbar .btn, .kairos-redesign .forge-preview-log-controls .btn { border-radius: var(--rd-radius-pill); }
 .kairos-redesign .forge-preview-widths [aria-pressed=true] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
-.kairos-redesign .forge-preview-path { border-radius: 10px; }
+.kairos-redesign .forge-preview-path { border-radius: var(--k-r); }
 .kairos-redesign .forge-preview-viewport { background: var(--rd-surface-2); }
 .kairos-redesign .forge-terminal-toolbar .btn { border-radius: var(--rd-radius-pill); height: 30px; min-height: 30px; }
-.kairos-redesign .forge-app-suggestions button { border-radius: 12px; }
+.kairos-redesign .forge-app-suggestions button { border-radius: var(--k-r); }
 
 /* -- Phones ------------------------------------------------------------------------ */
 @media (max-width: 768px) {
   .kairos-redesign .forge-hero { padding: 40px 0 0; }
   .kairos-redesign .forge-hero h1 { font-size: 32px; }
-  .kairos-redesign .forge-composer.chat-input-bar { padding: 12px; border-radius: 20px; }
+  .kairos-redesign .forge-composer.chat-input-bar { padding: 12px; border-radius: var(--k-r); }
   .kairos-redesign .forge-panel { padding: 14px 16px 10px; }
   .kairos-redesign .forge-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kairos-redesign .forge-sidebar-tabs { height: 44px; }
@@ -289,13 +289,13 @@
   .kairos-redesign[data-view="forgeHome"] .mf-page-title { flex: 1; font-size: 40px; }
   .kairos-redesign[data-view="forgeHome"] .mf-icon {
     display: grid; place-items: center; flex: 0 0 46px; width: 46px; height: 46px; padding: 0;
-    border: 1px solid var(--rd-line); border-radius: 999px; background: var(--mf-card); color: var(--rd-ink);
+    border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--mf-card); color: var(--rd-ink);
   }
   .kairos-redesign[data-view="forgeHome"] .mf-icon svg { width: 20px; height: 20px; }
   .kairos-redesign[data-view="forgeHome"] :is(.mf-dashboard, .mf-project) .forge-banner.ms-background { display: none; }
   .kairos-redesign[data-view="forgeHome"] .mf-dashboard-body { padding: 0 20px calc(max(28px, var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px)))); }
   .kairos-redesign[data-view="forgeHome"] .mf-board { display: flex; flex-direction: column; gap: 16px; }
-  .kairos-redesign[data-view="forgeHome"] .mf-card { border: 1px solid var(--rd-line); border-radius: 26px; background: var(--mf-card); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .05); }
+  .kairos-redesign[data-view="forgeHome"] .mf-card { border: 1px solid var(--rd-line); border-radius: var(--k-r); background: var(--mf-card); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .05); }
   .kairos-redesign[data-view="forgeHome"] .mf-workspace-line { justify-content: flex-start; gap: 10px; padding: 12px 16px; border: 1px solid var(--rd-line); border-radius: 999px; background: var(--mf-card); font: 400 13px/1.4 var(--mf-font-mono) !important; color: var(--rd-ink); }
   .kairos-redesign[data-view="forgeHome"] .mf-workspace-line .forge-counts { margin-left: auto; white-space: nowrap; }
   .kairos-redesign[data-view="forgeHome"] .mf-activity { padding: 18px; display: grid; gap: 12px; }
@@ -356,7 +356,7 @@
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .mf-session-heading strong { font: italic 600 24px/1.1 var(--rd-font-title); }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .mf-session-heading small { font: 400 12px/1.5 var(--mf-font-mono); }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .mf-session { animation: rd-push var(--rd-dur-push) var(--rd-ease) backwards; }
-  .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) :is(.forge-transcript-composer, .forge-inline-diff, .forge-turn-review, .forge-inline-permission) { border-radius: 26px; }
+  .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) :is(.forge-transcript-composer, .forge-inline-diff, .forge-turn-review, .forge-inline-permission) { border-radius: var(--k-r); }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-running-strip button { border-radius: 999px; background: var(--rd-surface-solid); border: 1px solid var(--rd-line); }
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"], [data-view="forgeSession"]) :is(.forge-added) { color: var(--success); }
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"], [data-view="forgeSession"]) :is(.forge-removed) { color: var(--danger); }
@@ -372,12 +372,12 @@
   .kairos-redesign[data-view="forgeHome"] .mf-project .mf-mark { opacity: 1; font-size: inherit; }
   .kairos-redesign[data-view="forgeHome"][data-mascot="off"] .mf-mark { display: none; }
   .kairos-redesign[data-view="forgeHome"] .mf-project .ms-intro h1 { font: italic 600 32px/1.1 var(--rd-font-title); }
-  .kairos-redesign[data-view="forgeHome"] .mf-project .forge-composer { border-radius: 26px; background: var(--rd-surface-solid); }
+  .kairos-redesign[data-view="forgeHome"] .mf-project .forge-composer { border-radius: var(--k-r); background: var(--rd-surface-solid); }
   .kairos-redesign[data-view="forgeHome"] .mf-project .ms-page-track { transition: transform var(--rd-dur-tab) var(--rd-ease); }
   .kairos-redesign[data-view="forgeHome"] .mf-activity .rd-dot { border-radius: 3px; }
   .kairos-redesign[data-view="forgeHome"] :is(.mf-see-all, .mf-service-link, .mf-dashboard-extra > summary) { min-height: 44px; min-width: 44px; }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .mf-session .forge-plan-note {
-    display: block; margin: 12px 20px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: 26px;
+    display: block; margin: 12px 20px; padding: 14px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r);
     background: var(--rd-surface-solid); color: var(--rd-ink-dim); font-size: 13px; line-height: 1.5;
   }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .mf-session .forge-transcript-document { padding: 16px 20px 24px; }
@@ -390,7 +390,7 @@
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-widths { padding: 5px; gap: 0; border-radius: 999px; background: var(--rd-surface-2); }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-widths button { border: 0; border-radius: 999px; background: transparent; color: var(--rd-ink-dim); padding-inline: 16px; }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-widths [aria-pressed="true"] { background: var(--rd-surface-solid); color: var(--rd-ink); box-shadow: var(--rd-shadow); }
-  .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-logs { margin: 12px 16px; border: 1px solid var(--rd-line); border-radius: 26px; padding: 12px 16px; background: var(--rd-surface-solid); }
+  .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-logs { margin: 12px 16px; border: 1px solid var(--rd-line); border-radius: var(--k-r); padding: 12px 16px; background: var(--rd-surface-solid); }
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-logs summary { font: italic 600 26px/1.2 var(--rd-font-title); min-height: 44px; }
 }
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
@@ -416,7 +416,7 @@
   .kairos-redesign[data-view="forgeHome"] .mf-session-group .ms-history-age { text-align: right; font-size: 12px; }
   .kairos-redesign[data-view="forgeHome"] .mf-session-group .forge-counts { white-space: nowrap; justify-content: flex-end; }
   .kairos-redesign[data-view="forgeHome"] .mf-projects > div { display: grid; gap: 10px; }
-  .kairos-redesign[data-view="forgeHome"] .mf-projects .mf-project-row > button:first-child { border-radius: 26px; padding: 14px 16px; }
+  .kairos-redesign[data-view="forgeHome"] .mf-projects .mf-project-row > button:first-child { border-radius: var(--k-r); padding: 14px 16px; }
   .kairos-redesign[data-view="forgeHome"] .mf-projects .mf-project-row :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kairos-redesign[data-view="forgeHome"] .mf-projects .mf-project-row strong { font-size: 15px; font-weight: 500; }
   .kairos-redesign[data-view="forgeHome"] .mf-projects .mf-project-row small { font: 400 12px/1.6 var(--mf-font-mono); opacity: .8; }
@@ -442,7 +442,7 @@
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-composer-chips .session-chat-models, .forge-composer-chips .custom-select-btn, .session-chat-permission-pill .custom-select-btn,
     .forge-transcript-footer .btn, .forge-session-header .btn, .forge-running-strip button, .forge-inline-permission .btn, .forge-session-search input, .forge-git-actions .forge-small-button) { border-radius: var(--rd-radius-pill); }
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-icon-button, .forge-tree-row, .forge-change-row, .forge-project-mark, .forge-git-content textarea) { border-radius: var(--rd-r-tile); }
-  .kairos-redesign[data-app-mode="forge"] #sidebar :is(.forge-project-row, .forge-icon-button) { border-radius: 12px; }
+  .kairos-redesign[data-app-mode="forge"] #sidebar :is(.forge-project-row, .forge-icon-button) { border-radius: var(--k-r); }
   .kairos-redesign[data-app-mode="forge"] #sidebar .forge-project-mark { border-radius: 7px; }
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-session-card, .forge-widget, .forge-hero-composer, .forge-pane, .forge-inline-diff, .forge-turn-review, .forge-inline-permission, .forge-transcript-composer) {
     box-shadow: none; border-color: var(--rd-line-strong);
@@ -651,6 +651,12 @@
 /* 2026-11-24: in the Windows app the surface bar's buttons at its right end stop short of the window's own buttons above
    them (style.css --window-controls-w, 0 elsewhere). */
 :root.electron-shell:not(.platform-mac) .forge-workspace > .forge-surface-bar { padding-right: var(--window-controls-w); }
+/* 2026-12-24: with the window's own tabs on, their bar fills that band (window-tabs.css): an open project starts below it, as
+   every page does, so the bar takes no click from Forge's tabs, and nothing of Forge is beside the window's buttons any more. */
+@media (min-width: 769px) {
+  :root.wt-on.electron-shell .forge-shell { box-sizing: border-box; padding-top: var(--top-bar-h); }
+  :root.wt-on.electron-shell .forge-workspace > .forge-surface-bar { padding-right: 0; }
+}
 
 /* 2026-11-30 (David's ask): Dictate is a round glass button immediately left of Send on a desktop, in the Forge Home prompt and in a
    session's prompt. (It was phone-only; mobileDictation.js now places it before Send when the window is wide.) It is the size of the Send

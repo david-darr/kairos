@@ -34,6 +34,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import httpx
 
+from core.accounts import same_person
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from core.secret_storage import decrypt, encrypt
@@ -89,10 +90,19 @@ class MicrosoftOffline(MicrosoftError):
         super().__init__("Microsoft can't be reached right now. Try again when the connection is back.", 503, "offline")
 
 
+NOT_CONFIRMED = ("Microsoft took too long to answer, so the change could not be confirmed. It may still have been made: "
+                 "look before trying again.")
+
+
 @contextmanager
-def _reaching_microsoft():
+def _reaching_microsoft(change: bool = False):
+    """`change`: what is sent changes something, so an answer that never comes leaves open whether it was made."""
     try:
         yield
+    except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError) as error:
+        if change:
+            raise MicrosoftError(NOT_CONFIRMED, 504, "not_confirmed") from error
+        raise MicrosoftOffline() from error
     except httpx.TransportError as error:
         raise MicrosoftOffline() from error
 
@@ -192,30 +202,34 @@ def allowed(item: dict, capability: str) -> bool:
 
 def _mine(data: dict, user: str | None) -> list[dict]:
     items = sorted((data.get("accounts") or {}).values(), key=lambda item: item.get("added_at") or 0)
-    return [item for item in items if user and item.get("owner") == user]
+    from core import accounts
+    return accounts.own_accounts(items, user)
 
 
 def owns(user: str | None, ident: str) -> bool:
-    item = (_load().get("accounts") or {}).get(ident) or {}
-    return bool(user) and item.get("owner") == user
+    from core import accounts
+    return bool(accounts.own_accounts([(_load().get("accounts") or {}).get(ident) or {}], user))
 
 
 def resolve_account(user: str | None, account: str | None = None, capability: str | None = None) -> str:
     """The account a request uses: the one named (its id or address), only if this user owns it; else their default,
     else their first one that can do `capability`. Unknown and someone else's get the same refusal."""
+    from core import older_accounts
     data = _load()
     mine = _mine(data, user)
     if account:
         wanted = str(account).strip().lower()
         match = next((item for item in mine if item["id"] == account or (item.get("email") or "").lower() == wanted), None)
         if match is None:
-            raise MicrosoftError("Unknown Microsoft account", 404)
+            raise MicrosoftError(older_accounts.left_out(user, lambda: _mine(data, user), account) or "Unknown Microsoft account", 404)
         return match["id"]
     if not mine:
-        raise MicrosoftError("Connect a Microsoft account in Library > Microsoft 365 first", 401)
-    usable = [item for item in mine if capability is None or allowed(item, capability)] or mine
-    chosen = (data.get("defaults") or {}).get(user or "")
-    return next((item["id"] for item in usable if item["id"] == chosen), usable[0]["id"])
+        raise MicrosoftError(older_accounts.left_out(user, lambda: _mine(data, user)) or "Connect a Microsoft account in Library > Microsoft 365 first", 401)
+    from core import accounts
+    can = [item for item in mine if capability is None or allowed(item, capability)]
+    # Their choice, else one connected since sign-in was turned on: an older one never steps in for one that is switched off.
+    now = [item for item in mine if not accounts.older(item, user)] or mine
+    return accounts.usual_account(can, user, data.get("defaults")) or next((i for i in now if i in can), now[0])["id"]
 
 
 def record(ident: str) -> dict:
@@ -254,7 +268,7 @@ def status(user: str | None = None) -> dict:
         chosen = resolve_account(user)
     return {"configured": configured(), **app_settings(), "connected": bool(mine),
             "accounts": [_public(item, chosen) for item in mine],
-            "blocked": [note for note in data.get("blocked") or [] if note.get("owner") == user],
+            "blocked": [note for note in data.get("blocked") or [] if same_person(note.get("owner"), user)],
             "capabilities": {cap: {"permission": scope, "words": CAPABILITY_WORDS[cap]} for cap, scope in CAPABILITIES.items()}}
 
 
@@ -294,10 +308,11 @@ def set_switch(account: str, capability: str, enabled: bool, user: str | None) -
 
 
 def disconnect(account: str, user: str | None) -> dict:
+    from core import accounts
     with _lock:
         ident = resolve_account(user, account)
         data = _load()
-        data["accounts"].pop(ident, None)
+        accounts.forget(data["accounts"], ident, user)
         if (data.get("defaults") or {}).get(user) == ident:
             data["defaults"].pop(user, None)
         _refresh_locks.pop(ident, None)
@@ -310,7 +325,7 @@ def disconnect(account: str, user: str | None) -> dict:
 def dismiss_blocked(note_id: str, user: str | None) -> dict:
     with _lock:
         data = _load()
-        kept = [n for n in data.get("blocked") or [] if not (n.get("id") == note_id and n.get("owner") == user)]
+        kept = [n for n in data.get("blocked") or [] if not (n.get("id") == note_id and same_person(n.get("owner"), user))]
         if len(kept) == len(data.get("blocked") or []):
             raise MicrosoftError("Unknown note", 404)   # someone else's note is unknown too
         data["blocked"] = kept
@@ -346,7 +361,7 @@ def _note_blocked(owner, who: str, capabilities, code: str, account_id: str | No
             data["accounts"][account_id]["needs_admin"] = {"capabilities": list(capabilities), "code": code,
                                                            "message": message, "at": time.time(), "source": source}
         else:
-            notes = [n for n in data.get("blocked") or [] if not (n.get("owner") == owner and n.get("who") == who)]
+            notes = [n for n in data.get("blocked") or [] if not (same_person(n.get("owner"), owner) and n.get("who") == who)]
             notes.append({"id": "blk_" + secrets.token_urlsafe(8), "owner": owner, "who": who, "code": code,
                           "capabilities": list(capabilities), "tenant": tenant, "message": message, "at": time.time()})
             data["blocked"] = notes[-10:]
@@ -486,6 +501,7 @@ async def _save_sign_in(pending: dict, tokens: dict) -> str:
         raise MicrosoftError("Could not read the Microsoft account's address; sign in again", 502)
     claims = _claims(tokens.get("id_token"))
     owner = pending["owner"]
+    from core import accounts
     with _lock:
         data = _load()
         named = data["accounts"].get(pending.get("account") or "")
@@ -512,9 +528,11 @@ async def _save_sign_in(pending: dict, tokens: dict) -> str:
         account["chosen"] = sorted(chosen(account) | set(pending["capabilities"]))
         account.pop("off", None)
         account["client_id"] = pending["client_id"]
+        if accounts.older(account, owner):
+            account["again"] = owner    # one from before sign-in was turned on: they signed in to it again
         for key in ("error", "needs_admin"):
             account.pop(key, None)
-        data["blocked"] = [n for n in data.get("blocked") or [] if not (n.get("owner") == owner and
+        data["blocked"] = [n for n in data.get("blocked") or [] if not (same_person(n.get("owner"), owner) and
                            str(n.get("who") or "").lower() in (address.lower(), str(pending.get("hint") or "").lower()))]
         _save(data)
         ident = account["id"]
@@ -642,6 +660,11 @@ async def _token(ident: str, force: bool = False) -> str:
                                              data={"client_id": app["client_id"], "grant_type": "refresh_token",
                                                    "refresh_token": decrypt(account["refresh_token"]),
                                                    "scope": " ".join(scopes)})
+        now = record(ident)
+        if not now.get("refresh_token"):
+            raise MicrosoftError("That Microsoft account was disconnected. Connect it again in Library > Microsoft 365 first", 401)
+        if now["refresh_token"] != account["refresh_token"]:
+            return decrypt(now["access_token"])     # they signed in again meanwhile: what comes back for the old sign-in is not about it
         tokens = response.json() if response.content else {}
         if response.status_code >= 400 or not tokens.get("access_token"):
             blocked = admin_code(tokens.get("error_description"), tokens.get("error_codes"))
@@ -751,7 +774,7 @@ async def request(method: str, path: str, *, account: str, params: dict | None =
         if content_type:
             sent["Content-Type"] = content_type
         async with _client(timeout) as client:
-            with _reaching_microsoft():
+            with _reaching_microsoft(change=method.upper() != "GET" and path != "/search/query"):
                 recheck()
                 response = await client.request(method, GRAPH + path, params=params,
                                                 json=body if content is None and body is not None else None,
@@ -802,7 +825,7 @@ async def _upload_session(url: str, data: bytes) -> dict:
     async with _client(120) as client:
         for start in range(0, max(len(data), 1), CHUNK):
             piece = data[start:start + CHUNK]
-            with _reaching_microsoft():
+            with _reaching_microsoft(change=True):
                 response = await client.put(url, content=piece, headers={
                     "Content-Length": str(len(piece)),
                     "Content-Range": f"bytes {start}-{start + len(piece) - 1}/{len(data)}"})

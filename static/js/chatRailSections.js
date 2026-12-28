@@ -81,15 +81,16 @@ export function shortTokens(count) {
 
 function row(node, ctx, { current = false, depth = 0 } = {}) {
   const status = node.status || 'idle';
+  const label = node.held ? 'Waiting' : LABEL[status] || status;   // held: its bot has to come back to it, not the person
   const text = node.line || '';
   const copy = el('span', { class: 'csr-copy' }, [
     el('span', { class: 'csr-title', text: node.title || 'Chat' }),
-    el('span', { class: 'csr-state' }, [el('span', { class: `csr-dot is-${status}`, 'aria-hidden': 'true' }), el('span', { text: LABEL[status] || status })]),
+    el('span', { class: 'csr-state' }, [el('span', { class: `csr-dot is-${status}`, 'aria-hidden': 'true' }), el('span', { text: label })]),
     text ? el('span', { class: 'csr-line', text }) : null]);
   const item = el('div', { class: `csr-row${current ? ' is-current' : ''}`, role: 'listitem', 'data-session-id': node.id, 'data-status': status });
   item.style.setProperty('--csr-depth', String(depth));
   if (current) item.append(el('div', { class: 'csr-open is-here', 'aria-current': 'page' }, [copy]));
-  else item.append(el('button', { type: 'button', class: 'csr-open', 'aria-label': `Open ${node.title || 'chat'}: ${LABEL[status] || status}${text ? `. ${text}` : ''}`,
+  else item.append(el('button', { type: 'button', class: 'csr-open', 'aria-label': `Open ${node.title || 'chat'}: ${label}${text ? `. ${text}` : ''}`,
     onclick: () => ctx.jump(node.id) }, [copy]));
   if (!current && (status === 'working' || status === 'waiting')) {
     item.append(el('button', { type: 'button', class: 'csr-stop', text: 'Stop', 'aria-label': `Stop ${node.title || 'chat'}`, onclick: () => ctx.stop(node.id) }));

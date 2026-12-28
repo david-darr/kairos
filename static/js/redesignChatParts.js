@@ -5,6 +5,7 @@ import * as chatStream from './chatStream.js';
 import { mountConversations } from './redesignConversations.js';
 import { mountHomeCards } from './homeCards.js';
 import { mobileOn } from './mobileShared.js';
+import { currentHomeWords } from './homeWords.js';
 
 export function chatAge(timestamp) {
   if (!Number.isFinite(Number(timestamp)) || !timestamp) return '';
@@ -36,7 +37,8 @@ export function mountChatParts(container, { deferCards = false } = {}) {
   const panel = container.querySelector('#chat-sessions');
   if (!main || !list || !panel) return () => {};
   // The chat's menus are the popup family's (.rd-menu, redesign-parts.css), which opens and closes by itself; no entrance class here.
-  const idle = emptyState({ mascotState: 'sleeping', title: 'What should we work on?', text: 'Kip is resting until you need it.' });
+  // The heading rotates each time Home opens (homeWords.js; David, 2026-12-18); views/chat.js rolls it.
+  const idle = emptyState({ mascotState: 'sleeping', title: currentHomeWords().heading, text: 'Kip is resting until you need it.' });
   idle.classList.add('rd-chat-idle'); idle.hidden = true;
   // The phone launch shell already owns its idle content and bottom dock.
   const dock = container.classList.contains('ms-launch-chat') ? null : main.querySelector('.chat-composer-dock');

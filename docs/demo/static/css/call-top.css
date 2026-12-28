@@ -1,0 +1,123 @@
+/* The small call window on top, in a browser (Designs\Call setup\Call on top in a browser; static/js/callTopWindow.js), and the
+   button that opens it. Colours come from the shared tokens, which the window copies from the page (callBrowserFloat.js). */
+
+/* -- The button --------------------------------------------------------------------------------------------------- */
+.call-top-key { position: relative; }
+.call-top-key[hidden] { display: none !important; }
+.chat-call-icon.call-top-key[aria-pressed="true"] { background: rgba(var(--ink-rgb), .12); color: var(--rd-ink, var(--text)); }
+.call-top-tip {
+  position: absolute; right: -60px; bottom: 44px; z-index: 21; width: 232px; box-sizing: border-box; padding: 9px 12px; pointer-events: none; text-align: left;
+  border-radius: var(--k-r); background: var(--rd-surface-solid, var(--bg-panel-solid)); border: 1px solid var(--rd-line-strong, var(--border-strong));
+  box-shadow: var(--chat-call-shadow); color: var(--rd-ink, var(--text)); font: 400 13px/1.45 var(--rd-font-ui, inherit); white-space: normal; visibility: hidden;
+}
+.call-top-key:is(:hover, :focus-visible) > .call-top-tip { visibility: visible; transition: visibility 0s .4s; }
+
+/* -- The window --------------------------------------------------------------------------------------------------- */
+html.call-top-window, body.call-top-window { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+html.call-top-window { background: var(--bg); }
+body.call-top-window { display: block; position: static; background: none; }
+body.call-top-window::before, body.call-top-window::after { content: none !important; }
+.ct {
+  --ct-ink: var(--rd-ink, var(--text)); --ct-dim: var(--rd-ink-dim, var(--text-dim)); --ct-faint: var(--rd-ink-faint, var(--text-faint));
+  --ct-surface: var(--rd-surface-solid, var(--bg-panel-solid)); --ct-ground: var(--rd-ground, var(--bg)); --ct-gold: var(--point); --ct-gold-ink: var(--accent);
+  --ct-line: var(--rd-line-strong, var(--border-strong)); --ct-dots: .05; --chat-call-shadow: none;
+  position: fixed; inset: 0; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow: hidden;
+  background-color: var(--ct-ground); background-image: radial-gradient(rgba(var(--ink-rgb), var(--ct-dots)) 1px, transparent 1.3px); background-size: 5px 5px;
+  color: var(--ct-ink); font-family: var(--rd-font-ui, var(--font-sans)); -webkit-user-select: none; user-select: none;
+}
+[data-appearance="night"] .ct { --ct-dots: .035; --ct-gold-ink: var(--k-night-gold-hi); }
+.ct :is(button, input) { font-family: inherit; }
+.ct [hidden] { display: none !important; }
+.ct :is(button, input, [tabindex="0"]):focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 1px; }
+.ct-card:focus { outline: none; }
+.ct-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The row: the light (or a face), the controls, End. */
+.ct-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex: none; }
+.ct-light {
+  --light: rgba(var(--ink-rgb), 1); --light-mix: 30%; --light-edge: 20%; --light-glow: 6px;
+  width: 40px; height: 40px; flex: none; box-sizing: border-box; padding: 0; border-radius: 50%; cursor: pointer;
+  background: radial-gradient(circle at 50% 55%, color-mix(in srgb, var(--light) var(--light-mix), var(--ct-surface)), var(--ct-surface) 82%);
+  border: 1px solid color-mix(in srgb, var(--light) var(--light-edge), var(--ct-line));
+  box-shadow: 0 0 var(--light-glow) color-mix(in srgb, var(--light) 65%, transparent); transition: box-shadow .3s ease, border-color .3s ease;
+}
+.ct[data-state="you"] .ct-light { --light-mix: 50%; --light-edge: 40%; --light-glow: 10px; }
+.ct[data-state="speaking"] .ct-light { --light: var(--ct-gold); --light-mix: 85%; --light-edge: 70%; --light-glow: 16px; }
+.ct[data-state="working"] .ct-light { --light: var(--ct-gold); --light-mix: 50%; --light-edge: 70%; --light-glow: 9px; }
+.ct:is([data-state="muted"], [data-state="connecting"]) .ct-light { --light-mix: 8%; --light-edge: 0%; --light-glow: 0px; }
+.ct .ct-light.is-face { width: 44px; height: 44px; margin: -2px 0; padding: 2px; border: 2px solid var(--ct-gold); background: var(--ct-ground); box-shadow: 0 0 12px color-mix(in srgb, var(--ct-gold) 65%, transparent); display: inline-flex; align-items: center; justify-content: center; }
+.ct:is([data-state="listening"], [data-state="you"], [data-state="muted"], [data-state="connecting"]) .ct-light.is-face { border-color: color-mix(in srgb, var(--ct-ink) 35%, transparent); box-shadow: none; }
+.ct-face { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; display: inline-flex; }
+.ct-face > .bots-kip { transform: scale(1.3); }
+.ct-controls {
+  box-sizing: border-box; flex: none; height: 40px; padding: 0 4px; display: inline-flex; align-items: center; gap: 2px;
+  border-radius: var(--k-r); background: var(--ct-surface); border: 1px solid var(--ct-line);
+}
+.ct-captions[aria-pressed="true"], .ct-type-key[aria-expanded="true"] { background: rgba(var(--ink-rgb), .12); color: var(--ct-ink); }
+.ct-end { width: 40px; height: 40px; flex: none; padding: 0; border: 0; cursor: pointer; border-radius: var(--k-r); background: var(--call-hangup); color: var(--call-hangup-ink); display: inline-flex; align-items: center; justify-content: center; }
+.ct-end:hover { filter: brightness(1.06); }
+.ct-end svg { width: 16px; height: 16px; }
+.ct.is-narrow :is(.chat-call-arrow, .ct-captions) { display: none; }
+.ct-asking { flex: 1 1 0; min-width: 0; gap: 8px; border-color: var(--ct-gold); }
+.ct-asking-words { flex: 1 1 0; min-width: 0; padding: 0 8px; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The words. */
+.ct-words { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.ct.is-small { justify-content: center; }
+.ct.is-small .ct-words { display: none; }
+.ct { --ct-said: 15px; --ct-status: 14.5px; }
+.ct[data-size="small"] { --ct-said: 13.5px; --ct-status: 13.5px; } .ct[data-size="large"] { --ct-said: 18px; --ct-status: 17px; }
+.ct-status { padding: 0 4px 6px; font-size: var(--ct-status); line-height: 1.4; color: var(--ct-faint); }
+.ct-line-said { padding: 0 4px 2px; display: flex; flex-direction: column; gap: 3px; min-height: 0; }
+.ct-who { flex: none; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--ct-faint); }
+.ct-line-said[data-who="bot"] .ct-who { color: var(--ct-gold-ink); }
+.ct-text { font-size: var(--ct-said); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ct[data-size="large"] .ct-text { -webkit-line-clamp: 2; }
+.ct-later { color: var(--ct-faint); }
+@media (min-height: 200px) { .ct .ct-text { -webkit-line-clamp: 8; } }
+
+/* A card that waits, in the words' place. */
+.ct-card { box-sizing: border-box; flex: 1 1 0; min-height: 0; padding: 9px 10px 9px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; border-radius: var(--k-r); background: var(--ct-surface); border: 1px solid var(--ct-gold); }
+.ct-card.is-red { border-color: var(--danger); }
+.ct-card-top { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.ct-title { display: block; font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ct-card.is-long .ct-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.ct-line { display: block; font-size: 13px; line-height: 1.4; color: var(--ct-dim); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.ct-line.is-mono { font: 12.5px/1.4 ui-monospace, Consolas, monospace; }
+.ct-card.is-read .ct-card-top { gap: 8px; flex: 1 1 auto; }
+.ct-well { min-height: 0; overflow: auto; padding: 8px 10px; border-radius: var(--k-r); border: 1px solid rgba(var(--ink-rgb), .10); background: var(--ct-ground); -webkit-user-select: text; user-select: text; }
+.ct .ct-well :is(.ct-line, .ct-title) { white-space: pre-wrap; overflow: visible; overflow-wrap: anywhere; }
+.ct-buttons { display: flex; justify-content: flex-end; gap: 6px; flex: none; min-width: 0; overflow: hidden; }
+.ct-button {
+  height: 28px; box-sizing: border-box; flex: none; padding: 0 12px; border-radius: var(--k-r); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  font-size: 13px; white-space: nowrap; background: none; border: 1px solid var(--ct-line); color: var(--ct-ink);
+}
+.ct-button.is-tall { height: 30px; }
+.ct-card.is-read .ct-button { height: 30px; }
+.ct-button:hover:not(:disabled) { background: rgba(var(--ink-rgb), .07); }
+.ct-button.is-gold { border-color: transparent; background: var(--ct-gold); color: var(--rd-on-gold, var(--k-on-gold)); font-weight: 500; }
+.ct-button.is-gold:hover:not(:disabled) { background: var(--ct-gold); filter: brightness(1.05); }
+.ct-button.is-plain { border-color: transparent; color: var(--ct-dim); }
+.ct-button:disabled { opacity: .5; cursor: default; }
+.ct-done { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px; font-size: 14.5px; }
+.ct-tick { display: inline-flex; color: var(--success); } .ct-tick.is-no { color: var(--ct-faint); }
+
+/* Typing, and the device menus (chatCallDevices.js) in the words' place. */
+.ct-field { box-sizing: border-box; height: 40px; flex: none; padding: 0 5px 0 12px; display: flex; align-items: center; gap: 6px; border-radius: var(--k-r); background: var(--ct-surface); border: 1px solid var(--ct-gold); }
+.ct-input { flex: 1 1 0; min-width: 0; height: 28px; padding: 0; border: 0; background: transparent; font-size: 14px; color: inherit; caret-color: var(--ct-gold); -webkit-user-select: text; user-select: text; }
+.ct .ct-input, .ct .ct-input:focus-visible { outline: none; box-shadow: none; }
+.ct-send { width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 50%; cursor: pointer; background: var(--ct-gold); color: var(--rd-on-gold, var(--k-on-gold)); display: inline-flex; align-items: center; justify-content: center; }
+.ct-words .chat-call-menu { position: static; align-self: center; width: 250px; max-width: 100%; max-height: 100%; }
+.ct-words .chat-call-menu .chat-call-menu-list { flex: 0 1 auto; min-height: 32px; }
+.ct-words .chat-call-menu-label { font-size: 12px; flex: none; }
+
+/* The call is over. */
+.ct-over { flex: 1 1 0; min-height: 0; padding: 4px; display: flex; flex-direction: column; justify-content: space-between; }
+.ct-over-top { display: flex; flex-direction: column; gap: 5px; }
+.ct-over-head { display: flex; align-items: center; gap: 9px; }
+.ct-end-icon { display: inline-flex; color: var(--ct-faint); } .ct-end-icon svg { width: 17px; height: 17px; }
+.ct-end-title { font-size: 15px; font-weight: 500; }
+.ct-over-line { font-size: 14px; line-height: 1.45; color: var(--ct-dim); }
+.ct-over.is-small { flex-direction: row; align-items: center; justify-content: flex-start; gap: 9px; padding: 0 4px; }
+.ct-over.is-small .ct-end-title { flex: 1 1 0; min-width: 0; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .ct-light { transition: none; } }

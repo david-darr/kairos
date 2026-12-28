@@ -15,6 +15,12 @@ export const PAUSE_FLUSH_MS = 300;
 export const SMART_PAUSE_MS = 200;
 export const SMART_CAP_MS = 2500;
 export const SMART_WINDOW_MS = 8000;
+// End of speech. Only voice that lasts RESUME_MS restarts the silence count: one loud block (a click, a breath, a knock)
+// used to reset the 700 ms wait, so a room with small sounds could keep a turn open long after the speaker stopped.
+// And a block under LEVEL_FLOOR of the speaker's own voice in this utterance (-20 dB) is quiet, so a hiss the automatic
+// gain raised after the speaker stopped, or a far-off voice, does not count as them still talking.
+export const RESUME_MS = 30;
+export const LEVEL_FLOOR = .1;
 
 // The pure decision, shared by the segmenter and by any other endpointer (Open Mic) that counts silence its own way:
 // given how long the speaker has been quiet and the verdict so far (null = none yet, true = complete, false =
@@ -31,12 +37,13 @@ export class SpeechSegments {
     this.rate = rate; this.preRoll = Math.round(rate * preRollMs / 1000);
     this.silence = rate * silenceMs / 1000; this.onStart = onStart; this.onSegment = onSegment;
     this.chunk = Math.round(rate * chunkMs / 1000); this.pause = Math.round(rate * pauseFlushMs / 1000); this.onChunk = onChunk;
+    this.resume = Math.round(rate * RESUME_MS / 1000);
     this.reset();
   }
   reset(keepNoise = false) {
     const previousNoise = this.noise, calibrated = this.calibrated;
     this.ring = []; this.ringSize = 0; this.parts = []; this.length = 0;
-    this.active = false; this.attack = 0; this.voiced = 0; this.quiet = 0;
+    this.active = false; this.attack = 0; this.voiced = 0; this.quiet = 0; this.loud = 0; this.level = 0;
     this.pending = []; this.pendingSize = 0; this.paused = false; this.asked = 0; this.verdict = null;
     this.noise = .002; this.calibration = []; this.calibrated = 0; this.lastVoice = 0;
     if (keepNoise && calibrated >= this.rate * .2) { this.noise = previousNoise; this.calibrated = calibrated; }
@@ -65,16 +72,19 @@ export class SpeechSegments {
       if (!speech) this.noise = this.noise * .96 + Math.min(rms, this.noise * 1.3) * .04;
       if (this.attack >= this.rate * .06) {
         this.active = true; this.parts = this.ring; this.length = this.ringSize;
-        this.ring = []; this.ringSize = 0; this.voiced = this.attack; this.quiet = 0; this.lastVoice = this.length;
+        this.ring = []; this.ringSize = 0; this.voiced = this.attack; this.quiet = 0; this.loud = 0; this.level = 0; this.lastVoice = this.length;
         this.startChunks(); this.onStart(); this.flushChunk(false);
       }
     } else {
       const copy = samples.slice(); this.parts.push(copy); this.length += samples.length;
       if (this.onChunk) { this.pending.push(copy); this.pendingSize += copy.length; }
-      if (rms > Math.max(.0025, this.noise * 1.6)) {
-        this.voiced += samples.length; this.lastVoice = this.length; this.quiet = 0; this.paused = false;
-        this.asked = 0; this.verdict = null;
-      } else this.quiet += samples.length;
+      if (rms > Math.max(.0025, this.noise * 1.6, this.level * LEVEL_FLOOR)) {
+        this.voiced += samples.length; this.loud += samples.length;
+        if (this.loud >= this.resume) {
+          this.level += (rms - this.level) * (rms > this.level ? .2 : .01);
+          this.lastVoice = this.length; this.quiet = 0; this.paused = false; this.asked = 0; this.verdict = null;
+        } else this.quiet += samples.length;
+      } else { this.loud = 0; this.quiet += samples.length; }
       if (this.length >= this.rate * 30) this.finish();
       else {
         if (this.smart && !this.asked && this.quiet >= this.rate * SMART_PAUSE_MS / 1000 && this.voiced >= this.rate * .12) this.ask();
@@ -90,7 +100,7 @@ export class SpeechSegments {
   // energy gate had just opened, with `parts` as its pre-roll and `voiced` samples of speech already counted.
   begin(parts, voiced) {
     this.parts = parts.slice(); this.length = this.parts.reduce((total, part) => total + part.length, 0);
-    this.ring = []; this.ringSize = 0; this.active = true; this.attack = 0; this.voiced = voiced; this.quiet = 0; this.lastVoice = this.length;
+    this.ring = []; this.ringSize = 0; this.active = true; this.attack = 0; this.voiced = voiced; this.quiet = 0; this.loud = 0; this.level = 0; this.lastVoice = this.length;
     this.startChunks(); this.onStart(); this.flushChunk(false);
   }
   // Hands the last SMART_WINDOW_MS of the utterance to the owner with a fresh id; the verdict comes back through answer().
@@ -125,7 +135,7 @@ export class SpeechSegments {
     const pcm = accepted ? new Float32Array(length) : new Float32Array(0);
     let at = 0; if (accepted) for (const part of this.parts) { const n = Math.min(part.length, length-at); if (n <= 0) break; pcm.set(part.subarray(0,n),at); at += n; }
     const endpointMs = Math.round(this.quiet / this.rate * 1000);
-    this.active = false; this.attack = 0; this.voiced = 0; this.quiet = 0; this.parts = []; this.length = 0; this.lastVoice = 0;
+    this.active = false; this.attack = 0; this.voiced = 0; this.quiet = 0; this.loud = 0; this.level = 0; this.parts = []; this.length = 0; this.lastVoice = 0;
     this.pending = []; this.pendingSize = 0; this.paused = false; this.asked = 0; this.verdict = null;
     this.ring = []; this.ringSize = 0;
     if (tail) { this.ring = [tail]; this.ringSize = tail.length; }
@@ -171,11 +181,16 @@ export const BARGE_DUCK_MS = 120;     // voice this long pauses Kairos (a stop w
 export const BARGE_VOICE_MS = 320;    // sustained voice needed to interrupt. A single "yeah" or "mm-hm" is ~150-300 ms.
 export const BARGE_GAP_MS = 100;      // a dip this short between syllables does not restart the count; a longer one does
 export const BARGE_CLEAR_MS = 350;    // once Kairos is paused, the user must stay quiet this long before the voice carries on (words have gaps)
-export const BARGE_WARMUP_MS = 150;   // learn Kairos's own leak first; nothing can interrupt in the first 150 ms of speech
+export const BARGE_WARMUP_MS = 300;   // learn Kairos's own leak first (its loudest, not its first, syllable); nothing interrupts in the first 300 ms
 export const BARGE_MIN_LEVEL = .012;  // never a voice below this RMS, however quiet the learned floor is (noise, breathing)
 export const BARGE_RATIO = 3;         // a voice is at least this many times the learned leak floor (about +9.5 dB)
-export const BARGE_PREROLL_MS = 300;  // audio before the voice onset handed to the utterance, so the first word is whole
-const FLOOR_TRACK = .05;              // the floor follows quieter-than-voice blocks quickly (leak rises and falls with syllables)
+export const BARGE_PREROLL_MS = 300;
+// A caller that checks the words before it cancels anything (agentCall.js with bargeConfirm.js) can hand over sooner,
+// so a short "no" or "stop" is heard as words instead of passing as a nod. Open Mic keeps BARGE_VOICE_MS.
+export const BARGE_CONFIRMED_VOICE_MS = 220;  // audio before the voice onset handed to the utterance, so the first word is whole
+const FLOOR_TRACK = .05;              // the floor rises quickly with quieter-than-voice blocks (leak rises with syllables)
+const FLOOR_FALL = .004;              // and falls slowly (~2 s) through the gaps between Kairos's words. It used to fall as fast
+                                      // as it rose, so after a pause the leak of the next word was "a voice" and Kairos stopped itself.
 const FLOOR_DRIFT = .002;             // and loud blocks only slowly, so a user's speech cannot teach it to ignore them
 
 export class BargeIn {
@@ -198,7 +213,7 @@ export class BargeIn {
     const rms = Math.sqrt(square / Math.max(1, samples.length));
     this.buf.push(samples.slice()); this.size += samples.length;
     if (this.warmed < this.warmup) {
-      this.warmed += samples.length; this.floor += (rms - this.floor) * .25; this.trim(); return rms;
+      this.warmed += samples.length; this.floor += (rms - this.floor) * (rms > this.floor ? .25 : .02); this.trim(); return rms;
     }
     if (rms > this.threshold) {
       this.run = true; this.voiced += samples.length; this.quiet = 0; this.floor += (rms - this.floor) * FLOOR_DRIFT;
@@ -209,7 +224,7 @@ export class BargeIn {
         this.onBarge({ parts, voiced });
       }
     } else {
-      this.floor += (rms - this.floor) * FLOOR_TRACK;
+      this.floor += (rms - this.floor) * (rms < this.floor ? FLOOR_FALL : FLOOR_TRACK);
       if (this.run && (this.quiet += samples.length) > (this.ducked ? this.clearGap : this.gap)) {
         this.run = false; this.voiced = 0; this.quiet = 0;
         if (this.ducked) { this.ducked = false; this.onClear(); }    // it was only a nod: Kairos carries on

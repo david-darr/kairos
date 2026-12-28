@@ -155,6 +155,36 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     await js(`document.documentElement.classList.add('electron-shell'); window.__titleBar = []; window.jarvis = Object.assign(window.jarvis || {}, { setTitleBar: (...args) => { window.__titleBar.push(args); } }); true`);
     await look(mode); await delay(400);
     await js("localStorage.removeItem('kairos:app-mode'); localStorage.removeItem('kairos:bots-interface'); localStorage.removeItem('kairos:bots-last-bot'); true");
+    // The pages as drawn (host feature bots_redesign, on since 2026-12-23), as a person gets there: the Bots row opens the list over
+    // Home, the list's Home row opens Bots home.
+    await js(shell.enterBots);
+    await waitFor("!!document.querySelector('#rd-bots-popout.is-on .bl-home')");
+    await delay(600); await capture(label(`${name}-bots24-list`));
+    if (checking) assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', `${name}: the Bots row opens its list and stays on the page`);
+    await js("document.querySelector('#rd-bots-popout .bl-home').click()");
+    await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bb-page .bb-tile')");
+    const drawn = async page => {
+      await delay(700); await capture(label(`${name}-bots24-${page}`));
+      if (!checking) return;
+      const hits = await underButtons();
+      if (hits.length) problems.push(`${name} drawn bots ${page}: ${JSON.stringify(hits)}`);
+      assert.equal(await js("getComputedStyle(document.querySelector('#view-content')).backgroundColor"), 'rgba(0, 0, 0, 0)', `${page} as drawn (${name}) paints no page colour over the shared backdrop`);
+      assert.equal(await js("!!document.querySelector('.kairos-redesign-backdrop') && getComputedStyle(document.querySelector('.kairos-redesign-backdrop')).display !== 'none'"), true, `${page} as drawn (${name}) shows the shared backdrop`);
+    };
+    await drawn('home');
+    for (const [page, options, ready] of [['botsShell', { agentId: 'a1' }, '.bots-shell.bv-chat .bots-composer, .bots-shell.bv-chat #chat-input'], ['botsInbox', {}, '#view-content .bv-rest'],
+      ['botsMake', {}, '#view-content .bv-make'], ['botsSettings', {}, '#view-content [data-pref]'], ['botsAutomations', {}, '#view-content *'], ['botsTeamMap', {}, '#view-content *']]) {
+      await navigate(page, options);
+      await waitFor(`document.getElementById('view-content').dataset.view === ${JSON.stringify(page)} && !!document.querySelector(${JSON.stringify(ready)})`);
+      await drawn(page);
+    }
+    // The pages from before, which the steps below read (the drawn ones have the checks above and the bots-*24 checks).
+    const askBotsPages = () => js("import('/static/js/botsRedesign.js').then(m => { m.forgetBotsRedesign(); return m.botsRedesignReady(); })");
+    const priorFeatures = demoState.hostFeatures;
+    await js("import('/static/js/botsPopout.js').then(m => { m.closeBotsPopout(false); localStorage.removeItem('kairos:bots-popout-keep-open'); return true; })");
+    await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos' && !!document.querySelector('.nc-cards')");
+    demoState.hostFeatures = { ...(priorFeatures || {}), bots_redesign: false };
+    assert.equal(await askBotsPages(), false, `${name}: the pages from before are on for these steps`);
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
     await delay(600); await capture(label(`${name}-bots-home`));
@@ -218,6 +248,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
       await delay(900); await capture(label(`${name}-bots-automations`));
       if (checking) { const hits = await underButtons(); if (hits.length) problems.push(`${name} bots automations: ${JSON.stringify(hits)}`); }
     } catch (error) { throw error; }
+    if (priorFeatures === undefined) delete demoState.hostFeatures; else demoState.hostFeatures = priorFeatures;
+    assert.equal(await askBotsPages(), true, `${name}: the drawn Bots pages are back`);
     delete demoState.botsLive; delete demoState.botsCore;
     // Forge keeps its own page (its home, then a session): the same window-button clearance applies.
     try {

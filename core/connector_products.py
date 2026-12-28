@@ -121,7 +121,8 @@ def catalog() -> list[dict]:
         except (OSError, ValueError, KeyError):
             servers = []
         _catalog_cache = [{**s, "url": integrations.CATALOG_MOVED.get(s.get("url"), s.get("url"))} for s in servers]
-    return _catalog_cache
+    from core import creative_move, integrations
+    return [*_catalog_cache, integrations.HIGGSFIELD] if creative_move.moved() else _catalog_cache
 
 
 def catalog_entry(url: Optional[str]) -> Optional[dict]:
@@ -282,6 +283,22 @@ def register_email_brand(brand: Callable) -> None:
     addresses are its own: brand(owner, address) -> {"product", "name", "mark", "color"} or None. Registered once."""
     if brand not in _EMAIL_BRANDS:
         _EMAIL_BRANDS.append(brand)
+
+
+def called_tool(tool_name: Optional[str], detail=None) -> str:
+    """The tool a step really called: the search bridge's inner one, the one Codex's command line named, or itself. A
+    connector's keeps its whole name (mcp__<server>__<tool>), one of Kairos's own its bare one."""
+    name, text = str(tool_name or ""), detail if isinstance(detail, str) else json.dumps(detail) if isinstance(detail, dict) else ""
+    if name in ("kairos_tool_call", "mcp__hive_mind__kairos_tool_call"):
+        args = _args(detail)
+        inner = args.get("name") or args.get("tool") or args.get("tool_name")
+        hit = None if inner else re.search(r'"(?:name|tool|tool_name)"\s*:\s*"([A-Za-z0-9_.:-]+)"', text)   # a clipped input
+        inner = inner or (hit.group(1) if hit else "")
+        return called_tool(inner) if isinstance(inner, str) and inner and inner != name else name
+    if name == "shell" and "kairos_tool_call" in text:
+        hit = re.search(r"kairos_tool_call\s+--name\s+['\"\\]*([A-Za-z0-9_.:-]+)", text)
+        return called_tool(hit.group(1)) if hit else name
+    return name.removeprefix("mcp__hive_mind__")
 
 
 def chips_for_timeline(timeline: list[dict], owner: Optional[str] = None, admin: bool = False) -> list[dict]:

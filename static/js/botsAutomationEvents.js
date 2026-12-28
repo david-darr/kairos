@@ -97,7 +97,7 @@ export function mountWebhookDetails(host, item, ctx = {}) {
     try { attempts = (await api(`/api/bot-webhooks/${encodeURIComponent(item.id)}/attempts`, { signal: control.signal, toast: false }))?.attempts || []; } catch { /* keep what is shown */ }
     if (disposed) return;
     const t = item.trigger || {};
-    root.replaceChildren(
+    root.replaceChildren(...[
       h('div', { class: 'bots-ev-actions' }, [
         button('Copy address', 'copy', () => copyAddress(item)),
         button('Send a test', 'zap', () => act('The test', async () => { await post(`/api/bot-webhooks/${encodeURIComponent(item.id)}/test`); toast('Test sent', 'success'); })),
@@ -112,7 +112,7 @@ export function mountWebhookDetails(host, item, ctx = {}) {
       h('p', { class: 'bots-ev-note', text: 'Calls only reach Kairos while it is open and reachable from the internet.' }),
       h('h4', { class: 'bots-caps', text: 'Recent calls' }),
       attemptList(attempts, 'Recent calls'),
-    );
+    ].filter(Boolean));
   }
   refresh();
   return { dispose() { disposed = true; control.abort(); root.remove(); }, refresh };
@@ -141,7 +141,7 @@ export function mountAppEventDetails(host, item, ctx = {}) {
     if (disposed) return;
     const attempts = (record.attempts || []).slice(0, 6);
     const delivery = record.delivery === 'instant' ? 'Instant' : `Checks every ${record.interval_minutes || 15} minutes`;
-    root.replaceChildren(
+    root.replaceChildren(...[
       h('p', { class: 'bots-ev-note', text: `${record.app_name || record.app || 'App'}${record.account_label ? ` (${record.account_label})` : ''} · ${delivery}` }),
       record.problem ? h('p', { class: 'bots-ev-note bots-ev-bad', role: 'status', text: record.problem }) : null,
       h('div', { class: 'bots-ev-actions' }, [
@@ -151,7 +151,7 @@ export function mountAppEventDetails(host, item, ctx = {}) {
       record.skipped_today ? h('p', { class: 'bots-ev-note', text: `Skipped ${record.skipped_today} today (${record.skip_reason || 'over the daily limit'}).` }) : null,
       h('h4', { class: 'bots-caps', text: 'Latest arrivals' }),
       attemptList(attempts, 'Latest arrivals'),
-    );
+    ].filter(Boolean));
   }
   refresh();
   return { dispose() { disposed = true; control.abort(); root.remove(); }, refresh };

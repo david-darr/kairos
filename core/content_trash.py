@@ -27,7 +27,8 @@ store, so every check lives here and no caller can skip one:
   and act on a person's own only. Studio's list and its "Remove expired now" stay on characters and styles
   (STUDIO_KINDS); the daily sweep purges every kind after 30 days.
 - Delete forever (2026-12-02). Its owner, and nobody else (not an admin), may remove one make or design already in the
-  trash before its 30 days are up (purge_item), through the same removal the sweep uses (_remove_locked).
+  trash before its 30 days are up (purge_item), through the same removal the sweep uses (_remove_locked). A character or
+  style (host feature studio_delete_forever) goes the same way, unless something still needs it.
 """
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ import shutil
 import time
 from pathlib import Path
 
-from core import accounts, character_store, chat_makes, content_lock, design_store, style_pack_store
+from core import accounts, character_store, chat_makes, content_lock, design_store, host_features, style_pack_store
 from core.atomic_io import read_json, write_json_atomic
 
 logger = logging.getLogger(__name__)
@@ -50,8 +51,11 @@ RETENTION_DAYS = 30
 RETENTION_SECONDS = RETENTION_DAYS * DAY
 SWEEP_SECONDS = DAY
 SURFACES = ("desktop", "phone")
-KINDS = ("character", "style_pack", "make", "design")
+KINDS = ("character", "style_pack", "make", "design", "channel")
 STUDIO_KINDS = ("character", "style_pack")
+# A Studio channel (host feature studio_channel_delete) is a row with its posts, not a folder: services/content_studio/store.py
+# keeps it, marked deleted, and these same calls judge, restore and purge it by the same 30 days.
+CHANNEL = "channel"
 MAKE_KINDS = ("make", "design")
 _TRASH_FOLDERS = {"character": "characters", "style_pack": "style_packs", "make": "makes", "design": "designs"}
 _META = {"make": "make.json", "design": "design.json"}
@@ -79,7 +83,9 @@ def _surface(surface) -> None:
 
 def _kind(kind) -> None:
     if kind not in KINDS:
-        raise ValueError("kind: character, style_pack, make or design.")
+        raise ValueError("kind: character, style_pack, make, design or channel.")
+    if kind == CHANNEL and not host_features.enabled("studio_channel_delete"):
+        raise ValueError("Deleting a channel is not in this version.")
 
 
 def _live_root(kind) -> Path:
@@ -200,9 +206,9 @@ def _video_label(project) -> str:
     return f"the video project \"{project.get('title') or project['id']}\" (not rendered yet)"
 
 
-def style_pack_uses(pack_id) -> list[dict]:
-    """Every place in this account that still needs the style pack."""
-    meta = style_pack_store.get(pack_id)
+def style_pack_uses(pack_id, meta: dict | None = None) -> list[dict]:
+    """Every place in this account that still needs the style pack. `meta`: the record of one already in the trash."""
+    meta = meta or style_pack_store.get(pack_id)
     uses = []
     from services.content_studio import studio
     record = studio.style_pack_uses(meta["id"])
@@ -227,9 +233,10 @@ def style_pack_uses(pack_id) -> list[dict]:
     return uses
 
 
-def character_uses(character_id) -> list[dict]:
-    """Every style (any version) and unrendered video project in this account that casts the character."""
-    meta = character_store.get(character_id)
+def character_uses(character_id, meta: dict | None = None) -> list[dict]:
+    """Every style (any version) and unrendered video project in this account that casts the character. `meta`: the
+    record of one already in the trash."""
+    meta = meta or character_store.get(character_id)
     uses = []
     for pack in style_pack_store.list_all():
         versions = []
@@ -256,9 +263,98 @@ def character_uses(character_id) -> list[dict]:
     return uses
 
 
-def _refusal(name, what, uses, switchable) -> InUse:
+def _trashed_casts(character_id) -> list[dict]:
+    """Styles in Recently deleted that cast the character: restoring one brings the character back with it."""
+    base = trash_root("style_pack")
+    out = []
+    for folder in sorted(base.iterdir()) if base.is_dir() else []:
+        for path in sorted(folder.glob("v*.json")):
+            data = read_json(str(path), None)
+            cast = data.get("characters") if isinstance(data, dict) else None
+            if any(isinstance(e, dict) and e.get("character") == character_id for e in cast or []):
+                out.append({"kind": "style", "id": folder.name, "label": f"the style \"{_folder_name(folder, 'style_pack')}\" in "
+                            "Recently deleted (restoring it brings this character back)"})
+                break
+    return out
+
+
+# -- Studio channels ------------------------------------------------------------------------------------------------
+
+_CHANNEL_ID = re.compile(r"[1-9][0-9]{0,11}")
+
+
+def _channel_id(item_id) -> int:
+    if not isinstance(item_id, str) or not _CHANNEL_ID.fullmatch(item_id):
+        raise LookupError("No such channel.")
+    return int(item_id)
+
+
+def channel_name(channel) -> str:
+    return f"{channel['handle']} on {channel['platform'].title()}"
+
+
+def _channel_call(fn, *args):
+    from services.content_studio.store import StudioError
+    try:
+        return fn(*args)
+    except StudioError as error:
+        raise (LookupError if error.status == 404 else ValueError)(error.detail) from None
+
+
+def live_channel(item_id) -> dict:
+    from services.content_studio import studio
+    return _channel_call(studio.get_channel, _channel_id(item_id))
+
+
+def channel_uses(item_id) -> list[dict]:
+    """Every post of the channel that is on its way: deleting the channel would drop it."""
+    from services.content_studio import studio
+    return [{"kind": "post", "id": p["id"], "label": f"the post \"{p['title']}\" ({p['state'].replace('_', ' ')})"}
+            for p in _channel_call(studio.channel_uses, _channel_id(item_id))]
+
+
+def _channel_public(channel, now) -> dict:
+    return _public({"kind": CHANNEL, "id": str(channel["id"]), "name": channel_name(channel), "deleted_at": channel["deleted_at"],
+                    "deleted_by": channel["deleted_by"] or ""}, now)
+
+
+def _delete_channel(item_id, by, now) -> dict:
+    from services.content_studio import studio
+    name, uses = channel_name(live_channel(item_id)), channel_uses(item_id)
+    if uses:
+        raise _refusal(name, "channel", uses, False, " Post or reject those first.")
+    return _channel_public(_channel_call(studio.trash_channel, _channel_id(item_id), by, now), now)
+
+
+def _restore_channel(item_id, now) -> dict:
+    from services.content_studio import studio
+    try:
+        channel, notes = _channel_call(studio.untrash_channel, _channel_id(item_id), now)
+    except LookupError:
+        raise LookupError("No such item in Recently deleted.") from None
+    name = channel_name(channel)
+    return {"kind": CHANNEL, "id": item_id, "name": name, "renamed": False, "renamed_from": None, "restored_with": [],
+            "missing": [], "message": " ".join([f"Restored the channel {name}.", *notes])}
+
+
+def _purge_channel(item_id, now, early) -> dict | None:
+    """Its posts and numbers for good, then the sign-ins kept for it. Caller holds the content lock."""
+    from services.content_studio import social_auth, studio, youtube
+    try:
+        channel = _channel_call(studio.trashed_channel, _channel_id(item_id))
+    except LookupError:
+        return None
+    if not early and now - channel["deleted_at"] < RETENTION_SECONDS:
+        return None
+    _channel_call(studio.purge_channel, channel["id"])
+    social_auth.disconnect_local(channel["id"])
+    youtube.forget_channel(channel["id"])
+    return _channel_public(channel, now)
+
+
+def _refusal(name, what, uses, switchable, how=" Take it out of those first.") -> InUse:
     listed = "; ".join(u["label"] for u in uses[:12]) + (f"; and {len(uses) - 12} more" if len(uses) > 12 else "")
-    tail = " Switch those to another style, then delete it." if switchable else " Take it out of those first."
+    tail = " Switch those to another style, then delete it." if switchable else how
     if any(u["kind"] == "render" for u in uses):
         tail += " Wait for its renders to finish, then try again."
     return InUse(f"The {what} {name} is in use, so it was not deleted: {listed}.{tail}", uses, switchable)
@@ -331,6 +427,9 @@ def delete(kind, item_id, by: str, surface: str, now: float | None = None) -> di
     _surface(surface)
     _kind(kind)
     now = _now() if now is None else now
+    if kind == CHANNEL:
+        with content_lock.held():
+            return _delete_channel(item_id, by, now)
     with content_lock.held(), _lock(kind, item_id):
         name = _name(kind, item_id)
         if kind in MAKE_KINDS:                 # nothing else needs a make or a design
@@ -479,6 +578,11 @@ def list_trash(now: float | None = None, kinds=STUDIO_KINDS) -> list[dict]:
     now = _now() if now is None else now
     out = []
     for kind in kinds:
+        if kind == CHANNEL:                    # listed and purged on time whether or not Delete is offered now
+            from services import content_studio
+            if os.path.isfile(content_studio.db_path()):   # every start looks here: never make the database only to look
+                out += [_channel_public(c, now) for c in content_studio.studio.trashed_channels()]
+            continue
         base = trash_root(kind)
         if not base.is_dir():
             continue
@@ -507,6 +611,9 @@ def restore(kind, item_id, by: str, surface: str, now: float | None = None) -> d
     _surface(surface)
     _kind(kind)
     now = _now() if now is None else now
+    if kind == CHANNEL:
+        with content_lock.held():
+            return _restore_channel(item_id, now)
     src = _trash_folder(kind, item_id)
     with content_lock.held(), _lock(kind, item_id):     # the name is chosen and published under the content lock
         if not src.is_dir():
@@ -616,6 +723,12 @@ def purge_expired(now: float | None = None, kinds=KINDS) -> list[dict]:
             continue
         if now - item["deleted_at"] < RETENTION_SECONDS:
             continue
+        if item["kind"] == CHANNEL:
+            with content_lock.held():
+                gone = _purge_channel(item["id"], now, early=False)
+            if gone:
+                removed.append(gone)
+            continue
         with content_lock.held(), _lock(item["kind"], item["id"]):
             try:
                 gone = _remove_locked(item["kind"], item["id"], now, early=False)
@@ -649,14 +762,27 @@ def _remove_locked(kind, item_id, now, early: bool) -> dict | None:
 
 
 def purge_item(kind, item_id, by: str, surface: str, now: float | None = None) -> dict:
-    """Delete forever (2026-12-02): one make or design of the person's own, already in Recently deleted, removed now
-    instead of after its 30 days, the same way the sweep removes it. Only its owner, never an admin for someone else
-    (LookupError, as if it were not there); never a live item, a character or a style (Studio's purge is unchanged)."""
+    """Delete forever (2026-12-02): one item already in Recently deleted, removed now instead of after its 30 days, the
+    same way the sweep removes it. A make or design: only its owner, never an admin for someone else (LookupError, as if
+    it were not there). A character or style (host feature studio_delete_forever): the account's, and refused (InUse)
+    while anything still needs it, a style in Recently deleted that casts a character included. Never a live item."""
     _surface(surface)
-    if kind not in MAKE_KINDS:
+    studio_kind = kind in STUDIO_KINDS
+    if studio_kind and not host_features.enabled("studio_delete_forever"):
         raise ValueError("Delete forever is for a make or a design.")
+    _kind(kind)
     now = _now() if now is None else now
+    if kind == CHANNEL:
+        if not host_features.enabled("studio_delete_forever"):
+            raise ValueError("Delete forever is for a make or a design.")
+        with content_lock.held():
+            gone = _purge_channel(item_id, now, early=True)
+        if gone is None:
+            raise LookupError("No such item in Recently deleted.")
+        return {**gone, "message": f"Deleted the channel {gone['name']} forever."}
     with content_lock.held(), _lock(kind, item_id):
+        if studio_kind:
+            return _purge_studio_locked(kind, item_id, now)
         folder = _trash_folder(kind, item_id)
         meta = read_json(str(folder / _META[kind]), None)
         if not folder.is_dir() or not isinstance(meta, dict) or meta.get("id") != item_id or meta.get("owner") != by:
@@ -672,11 +798,32 @@ def purge_item(kind, item_id, by: str, surface: str, now: float | None = None) -
     return {**gone, "message": f"Deleted the {what} {gone['name']} forever."}
 
 
+def _purge_studio_locked(kind, item_id, now) -> dict:
+    folder = _trash_folder(kind, item_id)
+    meta = read_json(str(folder / "meta.json"), None)
+    if not folder.is_dir() or not isinstance(meta, dict) or meta.get("id") != item_id:
+        raise LookupError("No such item in Recently deleted.")
+    name = str(meta.get("name") or item_id)
+    what = "character" if kind == "character" else "style"
+    uses = character_uses(item_id, meta) + _trashed_casts(item_id) if kind == "character" else style_pack_uses(item_id, meta)
+    if uses:
+        listed = "; ".join(u["label"] for u in uses[:12])
+        raise InUse(f"The {what} {name} is still used, so it was not deleted forever: {listed}.", uses)
+    try:
+        gone = _remove_locked(kind, item_id, now, early=True)
+    except OSError as error:
+        raise ValueError(f"Kairos could not remove it yet ({error.strerror or error}). Close anything using it and "
+                         "try again.") from None
+    if gone is None:
+        raise LookupError("No such item in Recently deleted.")
+    return {**gone, "message": f"Deleted the {what} {name} forever."}
+
+
 def purge_now(by: str, surface: str, now: float | None = None) -> list[dict]:
-    """The person's "Remove expired now" in Studio: the same 30-day rule, run at once for this account's characters and
-    styles (the prompt names only those; makes and designs go with the daily sweep)."""
+    """The person's "Remove expired now" in Studio: the same 30-day rule, run at once for this account's characters,
+    styles and channels (makes and designs go with the daily sweep)."""
     _surface(surface)
-    return purge_expired(now, STUDIO_KINDS)
+    return purge_expired(now, (*STUDIO_KINDS, CHANNEL))
 
 
 def sweep_all_accounts(now: float | None = None) -> int:

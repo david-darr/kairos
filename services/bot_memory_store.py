@@ -18,14 +18,16 @@ workspace. Writes go to a unique temporary file in the same folder, are flushed 
 fsynced, then replace the target.
 """
 import hashlib
+import json
 import os
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from core import constants
+from core import atomic_io, constants
 
 INDEX_NAME = "MEMORY.md"
 ARCHIVE_PATH = "memory/archive.md"
@@ -54,6 +56,11 @@ class NotebookError(ValueError):
     @property
     def status_code(self) -> int:
         return self.status
+
+
+class NotebookBusy(NotebookError):
+    """One of its files is held by another program (503)."""
+    status = 503
 
 
 class PathRefused(NotebookError):
@@ -187,6 +194,23 @@ def _walk_checked(bot_id: str, target: Target) -> Path:
     return full
 
 
+IN_USE = "This bot's notebook is in use by another program. Nothing was changed. Try again in a moment."
+
+
+def read_state_file(path, broken=None):
+    """One of the notebook's own small JSON files: None when it is not there, `broken` when it is no JSON, NotebookBusy
+    when it is there and another program holds it. Never one for the other: a move already done would be done again, a
+    change cut off half way would never be finished."""
+    try:
+        return json.loads(atomic_io.read_text(path))
+    except FileNotFoundError:
+        return None
+    except OSError as problem:
+        raise NotebookBusy(IN_USE) from problem
+    except ValueError:
+        return broken
+
+
 def locate(bot_id: str, path: str) -> tuple[Target, Path]:
     target = classify(path)
     full = _walk_checked(bot_id, target)
@@ -210,7 +234,7 @@ def check_case(full: Path) -> None:
 
 
 def read_bytes(bot_id: str, path: str) -> Optional[bytes]:
-    """The file's bytes, or None when it is not there."""
+    """The file's bytes, or None when it is not there. NotebookBusy when another program holds it."""
     _, full = locate(bot_id, path)
     names = _exact_names(full.parent)
     if full.name not in names:
@@ -219,8 +243,14 @@ def read_bytes(bot_id: str, path: str) -> Optional[bytes]:
         return None
     if not full.is_file():
         raise PathRefused("that is not a notebook file")
-    with open(full, "rb") as handle:
-        return handle.read()
+    for attempt in range(10):
+        try:
+            with open(full, "rb") as handle:
+                return handle.read()
+        except PermissionError as problem:
+            if attempt == 9:
+                raise NotebookBusy(IN_USE) from problem
+            time.sleep(0.05)
 
 
 def decode(data: Optional[bytes]) -> str:
@@ -250,7 +280,7 @@ def write_bytes(bot_id: str, path: str, data: bytes) -> None:
             os.fsync(handle.fileno())
         if os.name != "nt":
             os.chmod(temporary, 0o600)
-        os.replace(temporary, full)
+        atomic_io._replace(temporary, full)
     except BaseException:
         try:
             temporary.unlink()

@@ -12,6 +12,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 _DATA = tempfile.TemporaryDirectory(prefix="kairos-bots-runtime-", ignore_cleanup_errors=True)
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -159,6 +160,76 @@ class QueueTests(RuntimeCase):
         await self.h.idle()
         self.assertEqual([m["content"] for m in self.user_rows()][1:], ["typed", "spoken line"])
 
+    async def _went(self, sid, text):
+        for _ in range(200):
+            if any(m["content"] == text for m in self.user_rows(sid)):
+                break
+            await asyncio.sleep(0.01)
+        await self.h.idle()
+        self.assertEqual([m["content"] for m in self.user_rows(sid)][-1:], [text])
+        self.assertEqual(self.h.queue(sid)["items"], [])
+
+    async def test_a_message_sent_while_the_conversation_is_compacted_goes_when_it_is_over(self):
+        await self.h.send(self.sid, "first")
+        await self.h.idle()
+        going, over = asyncio.Event(), asyncio.Event()
+
+        async def compacting(_sid):
+            going.set()
+            await over.wait()
+            return {"summary": "short"}
+        with patch.object(chat_service, "_compact_session", compacting):
+            work = asyncio.create_task(service.compact(OWNER, self.sid))
+            await going.wait()
+            sent = await self.h.send(self.sid, "meanwhile")
+            self.assertEqual((sent["queued"], sent["reason"]), (True, "busy"))
+            await asyncio.sleep(0.05)
+            self.assertEqual(len(self.user_rows()), 1, "not before it is over")
+            over.set()
+            await work
+        await self._went(self.sid, "meanwhile")
+
+    async def test_a_message_waiting_for_the_place_a_step_held_goes_when_it_is_over(self):
+        from services.agent_service import agent_service
+        agent_service._agents[self.bot["id"]]["thread_limit"] = 1
+        other = self.h.thread(self.bot)
+        here = await self._held_by_a_step(other)
+        self.assertEqual(here, ("busy", "capacity"))
+        await self._went(self.sid, "here")
+        await self._went(other, "there")
+        self.assertEqual(self.taken, [None, None], "nothing the step was allowed goes along")
+
+    async def _held_by_a_step(self, other):
+        from core import permissions
+        self.taken, start = [], chat_live.start
+
+        def noted(*args, **kwargs):
+            self.taken.append(permissions._TAKEN.get())
+            return start(*args, **kwargs)
+        watching = patch.object(chat_live, "start", noted)
+        watching.start()
+        self.addCleanup(watching.stop)
+        mark = permissions._TAKEN.set({"step": True})
+        try:
+            async with chat_service.session_operation(self.sid):      # what an approved step's turn holds (services/parked_steps.py)
+                here = await self.h.send(self.sid, "here")
+                there = await self.h.send(other, "there")
+        finally:
+            permissions._TAKEN.reset(mark)
+        return here["reason"], there["reason"]
+
+    async def test_stop_everything_meanwhile_leaves_the_message_waiting_for_resume(self):
+        from core import safety_controls
+        async with chat_service.session_operation(self.sid):
+            await self.h.send(self.sid, "meanwhile")
+            stopped = patch.object(safety_controls, "halted", return_value="Stop everything is on")
+            stopped.start()
+            self.addCleanup(stopped.stop)
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.user_rows(), [])
+        queue = self.h.queue(self.sid)
+        self.assertEqual((queue["paused"], [i["text"] for i in queue["items"]]), (True, ["meanwhile"]))
+
     async def test_edit_returns_the_payload_and_delete_leaves_a_tombstone(self):
         await self.h.send(self.sid, "run [hold]")
         await self.h.held()
@@ -175,6 +246,20 @@ class QueueTests(RuntimeCase):
         self.h.release()
         await self.h.idle()
         self.assertEqual(len(self.h.prompts), 1, "nothing queued ran")
+
+    async def test_edit_gives_back_everything_the_message_carried(self):
+        from core import attachments
+        file_id = attachments.stage_file("plan.txt", b"the plan")["id"]
+        first = await self.h.send(self.sid, "run [hold]")
+        await self.h.held()
+        quote = [{"message_id": first["message_id"], "quote": "run"}]
+        sent = await self.h.send(self.sid, "read this", attachment_ids=[file_id], reply_to_id=first["message_id"], citations=quote, mode="goal")
+        draft = service.queue_edit(OWNER, self.sid, sent["queue_id"])["draft"]
+        self.assertEqual((draft["text"], draft["reply_to_id"], draft["mode"]), ("read this", first["message_id"], "goal"))
+        self.assertEqual(draft["citations"][0]["quote"], "run")
+        self.assertEqual(draft["attachments"], [{"id": file_id, "filename": "plan.txt"}])
+        self.h.release()
+        await self.h.idle()
 
     async def test_the_queue_revision_moves_on_every_change(self):
         await self.h.send(self.sid, "run [hold]")

@@ -208,7 +208,8 @@ async def request_code(request: Request):
     text = (f"Your Kairos code is {code}.\n\nEnter it in Kairos to open \"{title}\", shared with you by {_sharer(grant)}. "
             "It works for 10 minutes. If you did not ask for this, ignore this message: nothing is opened without the code.")
     try:
-        with accounts.as_account(grant["owner_account"]):
+        # Sent because its person invited this address by hand, so also from an account of theirs from before sign-in.
+        with accounts.as_account(grant["owner_account"]), accounts.afresh(False):
             await share_mail.send(str(grant["owner_user"] or ""), grant["email"], "Your Kairos code", text)
     except (share_mail.MailUnavailable, ValueError):
         return _fail(503, "The sharer's Kairos cannot send email right now. Ask them to share again.")

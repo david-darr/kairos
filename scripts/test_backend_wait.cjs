@@ -4,7 +4,7 @@
 // Run: node scripts/test_backend_wait.cjs
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { waitForBackend, describe, UPDATE_HEADLINE } = require(path.join(__dirname, '..', 'electron', 'backend-wait.js'));
+const { waitForBackend, describe, UPDATE_HEADLINE, BLOCKED_HEADLINE } = require(path.join(__dirname, '..', 'electron', 'backend-wait.js'));
 
 const MINUTE = 60 * 1000;
 
@@ -13,6 +13,7 @@ function run(answer, { timeoutMs = 2 * MINUTE, stallMs = 5 * MINUTE } = {}) {
   let t = 0;
   const updates = [];
   const waits = [];
+  const blocks = [];
   const fetchImpl = async () => {
     const said = answer(t);
     if (said === 'down') throw new Error('ECONNREFUSED');
@@ -23,8 +24,9 @@ function run(answer, { timeoutMs = 2 * MINUTE, stallMs = 5 * MINUTE } = {}) {
     fetchImpl, baseUrl: 'http://127.0.0.1:1', timeoutMs, stallMs,
     onWaiting: (elapsed, updated) => waits.push([elapsed, updated]),
     onUpdating: (state) => updates.push(state),
+    onBlocked: (state) => blocks.push(state),
     sleep: async (ms) => { t += ms; }, now: () => t,
-  }).then((result) => ({ ...result, at: t, updates, waits }));
+  }).then((result) => ({ ...result, at: t, updates, waits, blocks }));
 }
 
 const moving = (t) => ({ status: 'updating', phase: 'moving', detail: 'Moving your files into your account', done: Math.floor(t / 10000), total: 400 });
@@ -63,9 +65,22 @@ const moving = (t) => ({ status: 'updating', phase: 'moving', detail: 'Moving yo
   r = await run((t) => (t < MINUTE ? moving(t) : t < MINUTE + 4 * MINUTE ? 'down' : 'ok'));
   assert.equal(r.ok, true);
 
+  // A file held by another program: waited for however long it takes, told with the file's name, then the start goes on.
+  const blocked = { status: 'blocked', phase: 'blocked', detail: 'tasks.json is in use by another program.', done: 0, total: 0 };
+  r = await run((t) => (t < 10000 ? 'down' : t < 45 * MINUTE ? blocked : t < 46 * MINUTE ? 'down' : 'ok'));
+  assert.equal(r.ok, true, 'a held file is waited out');
+  assert.equal(r.blocks[0].detail, blocked.detail);
+  assert.ok(r.waits.every(([elapsed]) => elapsed <= MINUTE), 'the waiting before does not count');
+  // Free again, and then nothing answers: the ordinary limit, from there.
+  r = await run((t) => (t < 5 * MINUTE ? blocked : 'down'));
+  assert.equal(r.ok, false);
+  assert.equal(r.stalled, false);
+  assert.ok(r.at >= 7 * MINUTE - 1000 && r.at <= 7 * MINUTE + 1000, `gave up at ${r.at}`);
+  assert.match(BLOCKED_HEADLINE, /^Kairos can't start yet$/);
+
   // What the window says.
   assert.equal(describe({ detail: 'Moving your files into your account', done: 12, total: 68 }), 'Moving your files into your account (12 of 68)');
   assert.equal(describe({ detail: 'Checking your data', done: 0, total: 0 }), 'Checking your data');
   assert.match(UPDATE_HEADLINE, /^Updating your data for this version\. This can take a few minutes\. Don't close Kairos\.$/);
-  console.log('backend wait: 8 checks passed');
+  console.log('backend wait: 10 checks passed');
 })().catch((err) => { console.error(err); process.exit(1); });

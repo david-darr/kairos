@@ -1,6 +1,6 @@
 // Connect before reading HTTP state, buffer during hydration, then replay. A
 // server reset invalidates the cursor; numeric gaps alone are normal (other owners).
-export const ROOM_EVENTS = ['room', 'room.deleted', 'room.message', 'room.chunk', 'room.turn', 'room.queue', 'room.hold', 'room.goal'];
+export const ROOM_EVENTS = ['room', 'room.deleted', 'room.message', 'room.chunk', 'room.app', 'room.turn', 'room.queue', 'room.hold', 'room.goal', 'room.choosing'];
 export function createRoomStream({ hydrate, apply, onError = () => {}, sourceFactory = url => new EventSource(url), cursor = 0 }) {
   let source = null, closed = false, loading = null, pending = [], again = false, last = cursor;
   async function refresh() {

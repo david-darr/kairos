@@ -205,6 +205,30 @@ const row = (raw, kind = 'routine') => ({ kind, id: raw.id, bot_id: raw.agent_id
     assert.deepEqual(M.dueBeforeReset(routines, [{ ...endpoints[0], used_percent: 10 }], NOW), [], 'nothing is due when no account is near its limit');
   });
 
+  check("a routine's row says when it runs next, and its dot how the last run went", () => {
+    const now = new Date(2026, 11, 23, 12, 0).getTime(), at = new Date(2026, 11, 24, 9, 0).getTime();
+    assert.equal(M.nextRunWord({ enabled: true, nextRunAt: at }, now), 'Tomorrow 9:00 AM');
+    assert.equal(M.nextRunWord({ enabled: false, nextRunAt: at }, now), 'Paused');
+    assert.equal(M.nextRunWord({ enabled: true, nextRunAt: null }, now), '', 'nothing planned says nothing');
+    assert.deepEqual([{ lastRun: { status: 'completed' } }, { lastRun: { status: 'failed' } }, { runs: [{ status: 'missed' }] }, { runs: [] }].map(M.lastRunDot), ['is-working', 'is-review', 'is-review', '']);
+  });
+
+  check('Check again says that a routine is on again only when something can start it', () => {
+    assert.deepEqual(M.checkedAgain('Tidy', { turned_on: true, problems: [] }), ['Tidy is on again', 'success']);
+    assert.deepEqual(M.checkedAgain('Tidy', { turned_on: true, events_off: true, problems: [] }), ['Checked', 'info']);
+    assert.deepEqual(M.checkedAgain('Tidy', { problems: [{}] }), ['Still one thing to fix', 'info']);
+    assert.deepEqual(M.checkedAgain('Tidy', { problems: [{}, {}] }), ['Still 2 things to fix', 'info']);
+    assert.deepEqual(M.checkedAgain('Tidy', null), ['Checked', 'info']);
+    // And when it runs next: its next time, or now for a one-time task whose time went by while it waited.
+    const now = new Date(2026, 11, 25, 9, 0).getTime(), at = (day, hour) => new Date(2026, 11, day, hour, 0).toISOString();
+    const back = task => M.checkedAgain('Tidy', { turned_on: true, problems: [], task }, now)[0];
+    assert.equal(back({ enabled: true, next_run_at: at(26, 8) }), 'Tidy is on again, next run tomorrow 8:00 AM');
+    assert.equal(back({ enabled: true, next_run_at: at(25, 11) }), 'Tidy is on again, next run today 11:00 AM');
+    assert.equal(back({ enabled: true, next_run_at: at(25, 7) }), 'Tidy runs now');
+    assert.equal(back({ enabled: false, next_run_at: null }), 'Tidy runs now', 'its one run waited');
+    assert.equal(back({ enabled: true, next_run_at: null }), 'Tidy is on again', 'one that events start has no time');
+  });
+
   check('run status words and Kip states match the design', () => {
     assert.deepEqual(['running', 'waiting', 'completed', 'failed', 'missed', 'cancelled'].map(M.kipForRun), ['thinking', 'needs', 'success', 'error', 'error', 'sleeping']);
     assert.equal(M.RUN_WORDS.waiting, 'Waiting for you');

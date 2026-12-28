@@ -6,9 +6,10 @@ already be encrypted by the caller via core/secret_storage before they reach
 here — this module itself does no encryption/masking of its own.
 """
 import os
+import time
 from typing import Any
 
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import StoreBusy, read_store, write_json_atomic
 from core.constants import DATA_DIR
 
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
@@ -101,9 +102,15 @@ DEFAULTS: dict[str, Any] = {
     # call order that was never saved, moved into reach_me.json the first time it is read (core/reach_me.py). Nothing
     # writes it any more; "When a bot calls you" reads and sets Reach me's first call way.
     "ring_preference": "app",
-    # Where native push for paired iPhones is sent: the Kairos push relay's address (core/phone_push.py). None:
-    # no phone push is queued or sent. Set in Settings > Connections > Remote access by an admin; this whole Kairos shares it.
+    # Where native push for paired iPhones is sent (core/phone_push.py): an admin's own relay address, "off" (no phone
+    # push is queued or sent), or None: nobody chose, so the relay Kairos runs (host feature phone_push_default; none
+    # while that is off). Set in Settings > Connections > Remote access by an admin; this whole Kairos shares it.
     "phone_push_relay_url": None,
+    # 2.4.0 feature flags this Kairos advertises to its clients (core/host_features.py): a name turned on or off
+    # against its default. Only names core/host_features.py registers are read; anything else is ignored.
+    "host_features": {},
+    # Bots a chat may make an hour (host feature bot_manage_from_chat, services/bot_manage.py): None is the default 5.
+    "bot_creation_cap_per_hour": None,
 }
 
 
@@ -118,13 +125,33 @@ def _other_account():
     return None if account_id == accounts.local_account() else account_id
 
 
+_known: dict[str, dict] = {}     # each settings file as last read
+_refused: dict[str, float] = {}  # when it was last held by another program (monotonic)
+HELD_SECONDS = 5                 # for so long after that a read does not wait for it again: settings are read all the time
+
+
+def _read(path: str) -> dict:
+    """A settings file. While another program holds it, what was last read from it: a moment's refusal never switches
+    accounts off or a setting back to its default. Raises StoreBusy when it was never read."""
+    try:
+        lately = path in _known and time.monotonic() - _refused.get(path, -HELD_SECONDS) < HELD_SECONDS
+        value = _known[path] = read_store(path, {}, wait=0 if lately else None)
+    except StoreBusy:
+        if path not in _known:
+            raise
+        if not lately:
+            _refused[path] = time.monotonic()
+        value = _known[path]
+    return value
+
+
 def load_settings() -> dict:
-    stored = read_json(SETTINGS_FILE, {})
+    stored = _read(SETTINGS_FILE)
     merged = {**DEFAULTS, **stored}
     other = _other_account()
     if other:
         # "My account" keys come from the account's own file, defaulting fresh, never from the first admin's.
-        mine = read_json(_account_file(other), {})
+        mine = _read(_account_file(other))
         for key in ACCOUNT_KEYS:
             merged[key] = mine[key] if key in mine else DEFAULTS.get(key)
     return merged
@@ -144,7 +171,7 @@ def update_settings(**fields) -> dict:
     if personal:
         update_account_settings(other, **personal)
     if install or not personal:
-        current = {**DEFAULTS, **read_json(SETTINGS_FILE, {})}
+        current = {**DEFAULTS, **read_store(SETTINGS_FILE, {})}
         current.update(install)
         write_json_atomic(SETTINGS_FILE, current)
     return load_settings()
@@ -165,7 +192,7 @@ def _account_file(account_id=None) -> str:
 
 
 def get_account_setting(key: str, account_id=None) -> Any:
-    return read_json(_account_file(account_id), {}).get(key)
+    return _read(_account_file(account_id)).get(key)
 
 
 def update_account_settings(account_id=None, **fields) -> dict:
@@ -173,7 +200,7 @@ def update_account_settings(account_id=None, **fields) -> dict:
         from core import vault
         vault.check_vault_dir(fields["vault_dir"], account_id)
     path = _account_file(account_id)
-    current = read_json(path, {})
+    current = read_store(path, {})
     for key, value in fields.items():
         if key not in ACCOUNT_KEYS:
             raise ValueError(f"not an account setting: {key}")

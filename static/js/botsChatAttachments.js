@@ -61,6 +61,8 @@ export function createUploader({ upload, onChange = () => {}, makePreview = file
     add,
     items: () => items.map(item => ({ ...item })),
     ids: () => items.filter(item => item.state === 'ready' && item.id).map(item => item.id),
+    // Files that a waiting message carried come back with its words; they are staged already.
+    keep(files) { items.push(...files.map(file => ({ key: `kept-${file.id}`, id: file.id, name: file.filename || 'Earlier attachment', state: 'ready' }))); emit(); },
     // Submission waits for this: an upload in flight can neither be sent nor lost.
     busy: () => items.some(item => item.state === 'uploading'),
     remove(key) { const found = items.find(item => item.key === key); if (found?.preview) { revoke(found.preview); previews.delete(found.preview); } items = items.filter(item => item !== found); emit(); },
@@ -70,6 +72,13 @@ export function createUploader({ upload, onChange = () => {}, makePreview = file
     dispose() { disposed = true; for (const url of previews) revoke(url); previews.clear(); },
   };
 }
+
+// `upload` for a page: the app's own staging route, its refusal as an error with .status and the plain sentence.
+export const stageWith = api => async file => {
+  const form = new FormData(); form.append('file', file);
+  try { return await api('/api/chat/attachments', { method: 'POST', headers: {}, body: form, toast: false }); }
+  catch (e) { const f = /^(\d{3}): ([\s\S]*)$/.exec(e?.message || ''); if (f) { e.status = +f[1]; e.message = f[2]; } throw e; }
+};
 
 // -- Gallery under a sent message ------------------------------------------------
 export const galleryLimit = beneath => (beneath ? 6 : 4);
@@ -92,12 +101,17 @@ export const clampAspect = ratio => Math.min(2.4, Math.max(0.6, Number.isFinite(
 export const fileUrl = (sessionId, att) => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(att.id)}`;
 // Video and audio are not pictures, so /api/chat/images refuses them. They play through the artifact route, which
 // serves only a file recorded for this chat (its /chat-files/ link), with its real type and byte ranges.
-export const mediaUrl = (sessionId, att) => att?.url && String(att.url).startsWith('/chat-files/')
-  ? `/api/chat/artifacts/content?session_id=${encodeURIComponent(sessionId)}&url=${encodeURIComponent(att.url)}` : '';
+// A file on a room's message (host feature bot_room_files) comes with the room's own address.
+export const roomFileUrl = att => (/^\/api\/bot-rooms\/[^/]+\/files\/[^/]+$/.test(att?.url || '') ? att.url : '');
+export const mediaUrl = (sessionId, att) => roomFileUrl(att) || (att?.url && String(att.url).startsWith('/chat-files/')
+  ? `/api/chat/artifacts/content?session_id=${encodeURIComponent(sessionId)}&url=${encodeURIComponent(att.url)}` : '');
 
 // A picture loads like video and audio do, from the chat's recorded file; only a picture with no recorded link
 // asks the pictures-only route.
 export const pictureUrl = (sessionId, att) => mediaUrl(sessionId, att) || fileUrl(sessionId, att);
+
+// Pictures that did not load, by address: a message is drawn again after every turn, and must not flash them as picture tiles.
+const lost = new Set();
 
 export function attachmentGallery(attachments, { sessionId, beneath = false } = {}) {
   if (!Array.isArray(attachments) || !attachments.length) return null;
@@ -114,14 +128,31 @@ export function attachmentGallery(attachments, { sessionId, beneath = false } = 
   function tile(att) {
     const kind = failed.has(att) ? 'file' : kindOf(att), label = attName(att) || 'Attachment';
     const giveUp = node => () => { failed.add(att); node.replaceWith(chip(att)); };
-    if (kind === 'image' && sessionId && att.id) {
-      const img = h('img', { src: pictureUrl(sessionId, att), alt: label, loading: 'lazy', decoding: 'async' });
+    if (kind === 'image' && (sessionId || roomFileUrl(att)) && att.id) {
+      const src = pictureUrl(sessionId, att);
+      if (lost.has(src)) {  // a chip while it is asked for once more, unseen: it may be there by now
+        const node = chip(att), again = h('img', { src });
+        failed.add(att);
+        again.addEventListener('load', () => { lost.delete(src); failed.delete(att); node.replaceWith(tile(att)); });
+        return node;
+      }
+      const img = h('img', { src, alt: label, loading: 'lazy', decoding: 'async' });
       const button = h('button', { type: 'button', class: 'bots-gallery-image', 'aria-label': `Open ${label}`, onclick: () => preview(att) }, [img]);
       img.addEventListener('load', () => { button.style.aspectRatio = String(clampAspect(img.naturalWidth / img.naturalHeight)); });
+      img.addEventListener('error', () => lost.add(src));
       img.addEventListener('error', giveUp(button));
+      // 2.4.0 (bots_redesign, Designs/Bots set 2): a made file is its picture with a chip under it (icon, name, Open), the time on the right.
+      if (document.documentElement?.classList?.contains('bots-v24')) {
+        const at = Number(att.created_at || att.at || 0);
+        const made = h('div', { class: 'bv-made' }, [button, h('div', { class: 'bv-made-foot' }, [
+          h('button', { type: 'button', class: 'bv-made-chip', onclick: () => preview(att) }, [icon('image', { size: 14 }), h('span', { text: label.replace(/\.[a-z0-9]+$/i, '') }), h('span', { class: 'bv-made-open', text: 'Open' })]),
+          at ? h('span', { class: 'bv-made-time', text: new Date(at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }) : null])]);
+        img.addEventListener('error', () => { failed.add(att); made.replaceWith(chip(att)); });
+        return made;
+      }
       return button;
     }
-    if ((kind === 'video' || kind === 'audio') && sessionId && mediaUrl(sessionId, att)) {
+    if ((kind === 'video' || kind === 'audio') && (sessionId || roomFileUrl(att)) && mediaUrl(sessionId, att)) {
       const media = h(kind, { src: mediaUrl(sessionId, att), controls: true, preload: 'metadata', 'aria-label': label });
       const box = h('div', { class: 'bots-gallery-media' }, [media]);
       media.addEventListener('error', giveUp(box));

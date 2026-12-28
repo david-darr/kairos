@@ -1,6 +1,6 @@
 """Phone push for bots (Agents 2.0, 2026-10-14). Listens to the event bus for
-a bot needing the person (a question) or having results (a report, or a card
-waiting for review) and queues a push through the existing outbox, which
+a bot needing the person (a question, a sign-in), having results (a report, or a
+card waiting for review) or having failed, and queues a push through the existing outbox, which
 coalesces them and delivers only to admins' devices. The desktop half lives in
 static/js/botNotifications.js and reads the same inbox the app already polls."""
 import logging
@@ -14,15 +14,18 @@ _started = False
 
 def kind_for(event: dict) -> str | None:
     if event.get("type") == "agent.inbox":
-        return "bot_needs_you" if event.get("item_kind") == "question" else "bot_results"
+        return "bot_needs_you" if event.get("item_kind") == "question" else "failed" if event.get("problem") else "bot_results"
     if event.get("type") == "agent.review":
         return "bot_results"
     return None
 
 
 def device_kind(notification_kind: str) -> str:
-    """A retained feed row's kind -> the device push preference it falls under."""
-    return "bot_needs_you" if notification_kind in ("question", "approval") else "bot_results"
+    """A retained feed row's kind -> the device push kind (and preference) it falls under. "failed" is the kind a
+    chat that could not finish sends, so every phone and browser already has its words."""
+    if notification_kind in ("question", "approval", "sign-in"):
+        return "bot_needs_you"
+    return "failed" if notification_kind in ("turn-failed", "incident") else "bot_results"
 
 
 def on_event(event: dict) -> None:

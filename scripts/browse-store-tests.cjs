@@ -149,6 +149,13 @@ test('session restore survives reopening the file', () => {
   assert.equal(store.recentHistory(10).length, 4, 'history persisted (b, pulls twice, issues)');
 });
 
+test('a closed store has no icon to give and raises nothing', () => {
+  const late = openStore(path.join(dir, 'late.db'));
+  late.saveFavicon('https://example.com/', 'data:image/png;base64,AAAA');
+  late.close();
+  assert.equal(late.favicon('https://example.com/'), null);
+});
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failures ? `FAIL: ${failures} browse-store test(s) failed` : 'PASS: browse-store');

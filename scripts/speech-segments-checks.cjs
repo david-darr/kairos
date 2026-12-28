@@ -37,6 +37,21 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   assert.equal(separated.segments.length,3,'Resuming after playback does not recalibrate over the first word');
   const long=run([silence(500),tone(62000),silence(1000)]);
   assert.ok(long.segments.length>=3&&long.segments.every(s=>s.pcm.length<=rate*30),'Long speech stays bounded without losing subsequent segments');
+  // ---- end of speech in a real room (2026-12-18: "sometimes doesn't realize I stopped talking") ----
+  {
+    const blip=()=>tone(8,.05);   // one 8 ms block: a click, a breath, a knock
+    const clicks=[];for(let i=0;i<10;i++)clicks.push(blip(),silence(192));
+    const tapped=run([silence(500),tone(1200,.08),...clicks,silence(900)]);
+    assert.equal(tapped.segments.length,1,'Small sounds after the speaker stopped do not keep the turn open');
+    assert.ok(tapped.segments[0].timing.endpoint_ms>=700&&tapped.segments[0].timing.endpoint_ms<760,`It ends ~700 ms after the voice, not after the last click (${tapped.segments[0].timing.endpoint_ms} ms)`);
+    assert.ok(tapped.segments[0].timing.audio_ms<1200+400+250,'and the clicks are not kept as speech');
+    const hiss=(ms,volume)=>Float32Array.from({length:Math.round(rate*ms/1000)},(_,i)=>volume*Math.sin(i*2*Math.PI*2300/rate));
+    const raised=run([silence(500),tone(1200,.08),hiss(1500,.0055)]);
+    assert.equal(raised.segments.length,1,'A hiss the gain raised once the speaker stopped (-20 dB under their voice) is not them talking');
+    assert.ok(raised.segments[0].timing.endpoint_ms>=700&&raised.segments[0].timing.endpoint_ms<720);
+    const soft=run([silence(500),tone(800,.08),tone(600,.02),silence(900)]);
+    assert.ok(soft.segments.length===1&&soft.segments[0].timing.audio_ms>1300,'A softer last word (-12 dB) is still part of the sentence');
+  }
   // ---- rolling-transcript feed: new audio while an utterance runs, plus one flush at the first pause ----
   {
     const chunks=[];const segments=[];
@@ -126,6 +141,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(play([leak(1000,.02),leak(600,.03),leak(1000,.02)]).hits.length,0,'The leak swelling with Kairos\'s loudest syllables stays under three times the learned floor');
     assert.equal(play([silence(3000)]).hits.length,0,'Silence is not a voice');
     assert.equal(play([leak(1000,.002),leak(10,.9),leak(1000,.002)]).hits.length,0,'A click is not a voice');
+    // 2026-12-18 ("it keeps stopping its sentence even when I'm not talking"): after a pause between Kairos's words the floor
+    // fell back to the room and the next word's leak counted as a voice. Words with gaps, loud or quiet, never interrupt.
+    const words=(volume)=>[leak(400,volume),silence(350),leak(500,volume),silence(300),leak(700,volume),silence(450),leak(600,volume)];
+    assert.equal(play(words(.025)).hits.length,0,'Kairos\'s own words with pauses between them never interrupt');
+    assert.equal(play(words(.04)).hits.length,0,'nor when the leak is loud');
+    assert.equal(play([leak(150,.004),...words(.025)]).hits.length,0,'nor when the first syllable it learned from was quiet');
+    const afterGap=play([...words(.02),mix(leak(1200,.02),voice(1200,.08))]);
+    assert.equal(afterGap.hits.length,1,'A real voice right after Kairos pauses between words still interrupts');
     // A backchannel ("mm-hm", a cough) is shorter than the interrupt time and passes.
     const mmhm=play([leak(800),mix(leak(1000),voice(190)),leak(1500)]);assert.equal(mmhm.hits.length,0,'A 190 ms "mm-hm" over the echo does not interrupt');
     const two=play([leak(800),mix(leak(1000),voice(150)),leak(1000)]);assert.equal(two.hits.length,0);
@@ -169,6 +192,23 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.equal(started,1);assert.equal(finished.length,1,'The interrupting sentence becomes one normal segment');
     assert.ok(finished[0].pcm.length>rate*1.5,'It holds the whole sentence, from the onset, not just what came after the interrupt');
     assert.ok(finished[0].timing.endpoint_ms>=700,'and ends on the usual silence endpoint');
+  }
+  // ---- is it words? (bargeConfirm.js: the reply is cancelled only for a real interruption) ----
+  {
+    const src=fs.readFileSync(path.join(__dirname,'../static/js/bargeConfirm.js'),'utf8').replace("from './backchannel.js'","from 'data:text/javascript;base64,"+Buffer.from(fs.readFileSync(path.join(__dirname,'../static/js/backchannel.js'))).toString('base64')+"'");
+    const {bargeVerdict}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
+    const spoken=['First useful sentence.','The page waits for every review before it shows.'];
+    for(const [text,want,why,extra] of [
+      ['','noise','no words'],['  ','noise','blank'],['[coughing]','noise','a sound tag'],['(door closes)','noise','a sound tag'],[' you','noise','what the recognizer makes of noise'],['Thank you.','noise','the other common one'],
+      ['mm-hm','nod','a nod'],['yeah','nod','a nod'],['the page waits for every review','echo','Kairos heard back'],['every review before it shows','echo','Kairos heard back'],
+      ['no','turn','"no" interrupts at once'],['stop','turn','"stop" interrupts at once'],['wait','turn','"wait"'],['Stop, stop.','turn','repeated'],
+      ['Kairos','turn','its name'],['Juniper?','turn','a bot\'s name',{names:['Juniper']}],['no the page','turn','"no" even inside Kairos\'s own words'],
+      ['Please explain the new layout.','turn','real words'],['make it blue','turn','real words'],
+    ]){
+      assert.equal(bargeVerdict(text,{spoken,...(extra||{})}),want,`${JSON.stringify(text)}: ${why}`);
+    }
+    assert.equal(bargeVerdict('yeah',{asked:true,spoken}),'turn','After a question, "yeah" is the answer: it is a turn');
+    assert.equal(bargeVerdict('the page waits',{spoken:[]}),'turn','With nothing spoken there is no echo to match');
   }
   const file=path.join(__dirname,'../data/ui-review/native-call-audio/native-call-test.wav');
   if(fs.existsSync(file)){

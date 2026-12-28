@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 from scripts.tab_test_support import TemporaryDirectory
 
 _DATA = TemporaryDirectory(prefix=".tab-test-", dir=str(Path(__file__).resolve().parent))
@@ -1137,13 +1138,39 @@ def calendar_items(user, start, end):
                 self.assertFalse(hasattr(mailbox, "password"))
             box.__exit__.assert_called_once()
 
-    def test_complete_refuses_codex_and_records_tool_free_usage(self):
-        from core import model_endpoints
-        with patch.object(model_endpoints, "get_endpoint", return_value={"kind": "codex_cli"}), \
+    def test_codex_and_antigravity_complete_as_plain_text_with_their_tools_off(self):
+        """Their locks: scripts/test_know_how_learner.py and scripts/test_antigravity_frames.py."""
+        from core import antigravity_frames, codex_frames, model_endpoints
+        seen = []
+        async def codex(endpoint, model, prompt, folder, effort=None):
+            seen.append((model, prompt, os.listdir(folder)))
+            return "answer", {"input_tokens": 2, "output_tokens": 1}
+        async def antigravity(model, prompt, effort=None):
+            seen.append((model, prompt, []))
+            return "answer", {}
+        with patch.object(codex_frames, "answer", codex), patch.object(antigravity_frames, "answer", antigravity), \
              patch("core.providers.openai_compatible.run_turn", new_callable=AsyncMock) as provider:
-            with self.assertRaisesRegex(ValueError, "tool-free"):
-                asyncio.run(tab_api.complete("codex", "system", "prompt"))
+            for kind in ("codex_cli", "antigravity_cli"):
+                with patch.object(model_endpoints, "get_endpoint", return_value={"id": "m", "kind": kind, "model": "own"}):
+                    self.assertEqual(asyncio.run(tab_api.complete("m", "RULES", "WORK")), "answer")
+                    self.assertEqual(asyncio.run(tab_api.complete("m", "RULES", "WORK", model="picked")), "answer")
+                    with self.assertRaises(ValueError):
+                        asyncio.run(tab_api.complete("m", "RULES", "WORK", model="--sandbox"))
             provider.assert_not_called()
+        self.assertEqual(seen, [(model, "RULES\n\nWORK", []) for _ in range(2) for model in ("own", "picked")])
+
+    def test_antigravity_reads_nothing_for_a_tab_where_it_would_keep_a_copy(self):
+        from core import antigravity_frames, model_endpoints
+        with patch.object(antigravity_frames, "answer", side_effect=AssertionError("asked")), \
+             patch.object(antigravity_frames, "keeps_to_itself", return_value=False), \
+             patch.object(model_endpoints, "get_endpoint", return_value={"id": "m", "kind": "antigravity_cli", "model": ""}):
+            with self.assertRaisesRegex(ValueError, "keep a copy"):
+                asyncio.run(tab_api.complete("m", "RULES", "WORK"))
+        with patch.object(antigravity_frames, "keeps_to_itself", return_value=True):
+            self.assertEqual(tab_api.left_out("antigravity_cli"), "")
+
+    def test_complete_records_tool_free_usage(self):
+        from core import model_endpoints
         async def reply(*args, **kwargs):
             kwargs["on_usage"]({"input_tokens": 2, "output_tokens": 1})
             return "answer"

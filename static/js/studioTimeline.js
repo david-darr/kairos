@@ -33,7 +33,8 @@ const token = (node, name) => getComputedStyle(node).getPropertyValue(name).trim
 // handlers: seek(t), select(index), move(from, to), trim(index, bars), zoom(z, anchorTime), toggleSnap(), clearWorkArea(),
 // selectClip(id), moveClip(id, trackId, start), trimClip(id, { start, in, out, fade_in, fade_out }), split(), toggleRipple(),
 // addTrack(kind), trackAction(trackId, 'hidden' | 'locked' | 'remove'), addClip(kind), selectComment(id),
-// selectKey(clipId, own, add), moveKey(clipId, fromOwn, toOwn), renameTrack(trackId, name)
+// selectKey(clipId, own, add), moveKey(clipId, fromOwn, toOwn), renameTrack(trackId, name), loupe({ edge, time, start, length, was, x, y } or null)
+// while an edge is trimmed (the 2.4.0 shell draws it when the shared clock is on)
 export function createTimeline(handlers) {
   let s = null, drag = null, swallowClick = false;
   const zoomSlider = el('input', { type: 'range', min: 0, max: 1000, step: 1, 'aria-label': 'Timeline zoom', class: 'ste-zoom' });
@@ -63,10 +64,14 @@ export function createTimeline(handlers) {
   const workArea = el('div', { class: 'ste-workarea', 'aria-hidden': 'true' });
   const insert = el('div', { class: 'ste-insert', 'aria-hidden': 'true', hidden: true });
   const tip = el('div', { class: 'ste-tip', role: 'status', hidden: true });
+  const renames = new Map();   // each track's rename in place, for the tool row's menu
   let ruler, beatsLane, voiceLane, musicLane;
   // Lane canvases are kept between redraws while what they show is unchanged, so typing or dragging does not make
   // hundreds of new canvases.
   let canvases = new Map(), kept = new Map();
+  // A lane's colour is read once per redraw: read per clip, each canvas put in made the browser style the page again.
+  let colours = new Map();
+  const laneColour = name => { if (!colours.has(name)) colours.set(name, token(root, name) || token(root, '--accent')); return colours.get(name); };
   const cached = (key, make) => { const node = canvases.get(key) || make(); kept.set(key, node); return node; };
 
   const x = t => t * s.zoom;
@@ -93,6 +98,7 @@ export function createTimeline(handlers) {
       input.addEventListener('blur', () => finish(true));
       name.replaceWith(input); input.focus(); input.select();
     };
+    renames.set(track.id, rename);
     name.addEventListener('dblclick', rename);
     name.addEventListener('keydown', event => { if (event.key === 'F2' || (event.key === 'Enter' && event.shiftKey)) { event.preventDefault(); event.stopPropagation(); rename(); } });
     heads.append(el('div', { class: `ste-head ste-trackhead ${kind}`, role: 'group', 'aria-label': `Track ${track.name}`, 'data-track-head': track.id, title: track.name }, [
@@ -145,7 +151,7 @@ export function createTimeline(handlers) {
     const length = M.clipLength(c), w = Math.max(1, Math.min(MAX_CANVAS, Math.round(x(length)))), node = el('canvas', { class: 'ste-swave', 'aria-hidden': 'true' });
     node.width = w; node.height = 26;
     const ctx = node.getContext('2d'), peaks = peaksOf(info), rate = info?.rate || 40, mid = 13;
-    ctx.fillStyle = token(root, '--chart-6') || token(root, '--accent'); ctx.globalAlpha = .7;
+    ctx.fillStyle = laneColour('--chart-6'); ctx.globalAlpha = .7;
     for (let px = 0; px < w; px++) {
       const at = Math.floor((c.in + px / w * length) * rate);
       const v = peaks && at < peaks.length ? peaks[at] : 0, half = Math.max(.5, v / 255 * (mid - 1) * Math.max(.15, c.volume ?? 1));
@@ -154,7 +160,8 @@ export function createTimeline(handlers) {
     return node;
   }
   function build() {
-    heads.replaceChildren(); content.replaceChildren();
+    colours = new Map();
+    heads.replaceChildren(); content.replaceChildren(); renames.clear();
     const width = Math.ceil(x(s.total)) + 120;
     content.style.width = width + 'px';
     zoomSlider.value = String(M.zoomToSlider(s.zoom));
@@ -171,8 +178,8 @@ export function createTimeline(handlers) {
       if (tick.label) node.append(el('span', { class: 'ste-tick-label', text: tick.label }));
       ruler.append(node);
     }
-    // Chapters.
-    if (s.marks.length) {
+    // Chapters: their names on a lane, or in a film with a recorded app a dot on the shot each begins with (below).
+    if (s.marks.length && !s.screen) {
       const chapters = lane('ste-chapters', 'Chapters');
       for (const m of s.marks) {
         const node = el('span', { class: 'ste-mark', title: `Chapter ${m.number}: ${m.title}`, text: `${m.number}. ${m.title}` });
@@ -193,18 +200,33 @@ export function createTimeline(handlers) {
     const tracks = M.tracksOf(s.p);
     for (const track of [...tracks].reverse()) if (track.kind === 'overlay') trackLane(track);
     // Beats.
-    beatsLane = lane('ste-beats', 'Beats');
-    beatsLane.setAttribute('role', 'group'); beatsLane.setAttribute('aria-label', 'Beats on the timeline');
+    // handlers.shot (the 2.4.0 video shell): shots by number, name and frame colour, and "Shot" for "Beat".
+    const shot = handlers.shot;
+    beatsLane = lane('ste-beats', shot ? 'Shots' : 'Beats');
+    beatsLane.setAttribute('role', 'group'); beatsLane.setAttribute('aria-label', shot ? 'Shots on the timeline' : 'Beats on the timeline');
     for (const c of s.list) {
       const selected = c.index === s.selected && !s.selectedClip;
-      const clip = el('button', { type: 'button', class: 'ste-clip' + (selected ? ' selected' : ''), 'data-index': c.index, 'data-kind': KIND_GROUP[c.kind] || 'type',
-        'aria-pressed': String(selected), 'aria-label': `Beat ${c.index + 1}, ${c.kind}: ${c.label}. ${M.spokenTime(c.seconds)}, from ${M.timecode(c.start)}.${c.narrated ? ' Length set by its narration.' : ''}` }, [
+      const named = shot?.(c);
+      const clip = el('button', { type: 'button', class: 'ste-clip' + (selected ? ' selected' : '') + (named ? ' ste-named' : '') + (named?.plain ? ' ste-plain' : ''), 'data-index': c.index, 'data-kind': KIND_GROUP[c.kind] || 'type',
+        'aria-pressed': String(selected), 'aria-label': `${named ? 'Shot' : 'Beat'} ${c.index + 1}, ${c.kind}: ${named?.name || c.label}. ${M.spokenTime(c.seconds)}, from ${M.timecode(c.start)}.${c.narrated ? ' Length set by its narration.' : ''}` },
+        named ? [el('span', { class: 'ste-clip-no' }, [named.glyph || String(c.index + 1).padStart(2, '0')]), el('span', { class: 'ste-clip-label', text: named.name })] : [
         el('span', { class: 'ste-clip-top' }, [el('span', { class: 'ste-clip-kind', text: `${c.index + 1} ${c.kind}` }), el('span', { class: 'ste-clip-time', text: `${c.seconds.toFixed(1)} s` })]),
         el('span', { class: 'ste-clip-label', text: c.label })]);
+      if (named?.colour) clip.style.setProperty('--shot', named.colour);
       clip.style.left = x(c.start) + 'px'; clip.style.width = Math.max(2, x(c.seconds) - 1) + 'px';
       if (!c.narrated) clip.append(el('span', { class: 'ste-trim', 'data-trim': c.index, title: 'Drag to change its length in bars', 'aria-hidden': 'true' }));
       else clip.classList.add('narrated');
       beatsLane.append(clip);
+    }
+    if (s.screen) for (const m of s.marks) { const dot = el('span', { class: 'ste-chapter-dot', title: `Chapter ${m.number}: ${m.title}` }); dot.style.left = x(m.time) + 'px'; beatsLane.append(dot); }
+    // Screen recordings: each zoom and each click where it is in the film (studioScreenModel.js laneOf).
+    if (s.screen) {
+      const screenLane = lane('ste-screenlane', 'Screen'); screenLane.setAttribute('role', 'group'); screenLane.setAttribute('aria-label', 'Zooms and clicks of the screen recordings');
+      for (const z of s.screen.zooms) {
+        const node = el('button', { type: 'button', class: 'ste-zoom-piece', 'data-shot': z.index, 'data-zoom': z.zoom, 'aria-label': `Zoom: ${z.name}`, title: `Zoom: ${z.name}`, 'aria-pressed': String(s.screenZoom?.index === z.index && s.screenZoom.zoom === z.zoom) }, [handlers.zoomGlyph()]);
+        node.style.left = x(z.start) + 'px'; node.style.width = Math.max(4, x(z.end - z.start)) + 'px'; node.addEventListener('click', () => handlers.openZoom(z.index, z.zoom)); screenLane.append(node);
+      }
+      for (const t of s.screen.clicks) { const dot = el('span', { class: 'ste-click-dot', 'aria-hidden': 'true' }); dot.style.left = x(t) + 'px'; screenLane.append(dot); }
     }
     // Narration: the line's own peak levels when it has been spoken, else the measured caption spans.
     if (s.list.some(c => c.narrated)) {
@@ -232,7 +254,7 @@ export function createTimeline(handlers) {
   }
   function waveCanvas(c) {
     const node = canvasFor(c, 'ste-wave'), ctx = node.getContext('2d'), h = node.height, mid = h / 2;
-    const color = token(root, '--chart-3') || token(root, '--accent'), wave = s.peaks?.[c.id];
+    const color = laneColour('--chart-3'), wave = s.peaks?.[c.id];
     ctx.fillStyle = color;
     if (wave && Array.isArray(wave.peaks) && wave.peaks.length) {
       const scale = node.width / Math.max(1e-6, x(c.seconds));
@@ -256,7 +278,7 @@ export function createTimeline(handlers) {
   }
   function musicCanvas(c) {
     const node = canvasFor(c, 'ste-bed'), ctx = node.getContext('2d'), h = node.height, scale = node.width / Math.max(1e-6, x(c.seconds));
-    ctx.fillStyle = token(root, '--chart-6') || token(root, '--accent'); ctx.globalAlpha = .55;
+    ctx.fillStyle = laneColour('--chart-6'); ctx.globalAlpha = .55;
     ctx.beginPath(); ctx.moveTo(0, h);
     for (let px = 0; px <= node.width; px += 2) ctx.lineTo(px, h - M.musicLevel(c.start + px / scale / s.zoom, s.spans, s.music?.volume) * (h - 2));
     ctx.lineTo(node.width, h); ctx.closePath(); ctx.fill();
@@ -283,7 +305,7 @@ export function createTimeline(handlers) {
   // Pointer: the ruler and empty lanes scrub, a clip selects or drags, a beat's right edge and both edges of a
   // track clip trim.
   content.addEventListener('pointerdown', event => {
-    if (!s || event.button !== 0 || event.target.closest('.ste-pinmark, .ste-head-rename')) return;
+    if (!s || event.button !== 0 || event.target.closest('.ste-pinmark, .ste-head-rename, .ste-zoom-piece')) return;
     const keyNode = event.target.closest('.ste-key');
     if (keyNode) {
       const found = M.findClip(s.p, keyNode.dataset.keyClip);
@@ -364,6 +386,7 @@ export function createTimeline(handlers) {
       const start = drag.result.start, length = drag.result.out - drag.result.in;
       drag.node.style.left = x(start) + 'px'; drag.node.style.width = Math.max(4, x(length) - 1) + 'px';
       showTip(`${M.timecode(start)} to ${M.timecode(start + length)}, ${length.toFixed(2)} s`, x(drag.edge === 'left' ? start : start + length));
+      handlers.loupe?.({ edge: drag.edge, time: drag.edge === 'left' ? start : start + length, start, length, was: drag.clip.out - drag.clip.in, x: event.clientX, y: event.clientY });
       return;
     }
     if (drag.mode === 'press' && Math.abs(event.clientX - drag.x0) > 4) { drag.mode = 'move'; drag.node.classList.add('dragging'); }
@@ -380,11 +403,12 @@ export function createTimeline(handlers) {
       const seconds = drag.bars * 240 / s.p.bpm;
       drag.node.style.width = Math.max(2, x(seconds) - 1) + 'px';
       showTip(`${drag.bars} ${drag.bars === 1 ? 'bar' : 'bars'}, ${seconds.toFixed(1)} s`, x(drag.c.start + seconds));
+      handlers.loupe?.({ edge: 'right', time: drag.c.start + seconds, start: drag.c.start, length: seconds, was: drag.c.end - drag.c.start, x: event.clientX, y: event.clientY });
     }
   });
   const finish = event => {
     if (!drag) return;
-    const d = drag; drag = null; insert.hidden = true; tip.hidden = true;
+    const d = drag; drag = null; insert.hidden = true; tip.hidden = true; handlers.loupe?.(null);
     try { content.releasePointerCapture(event.pointerId); } catch { /* already released */ }
     if (d.mode === 'move') { swallowClick = true; d.node.classList.remove('dragging'); d.node.style.transform = ''; if (d.to !== undefined && d.to !== d.index) handlers.move(d.index, d.to); }
     if (d.mode === 'trim') { swallowClick = true; if (d.bars !== s.p.beats[d.c.index].bars) handlers.trim(d.c.index, d.bars); else build(); }
@@ -425,6 +449,7 @@ export function createTimeline(handlers) {
     reveal(index) { const c = s?.list[index]; if (!c) return; const a = x(c.start), b = x(c.end); if (a < scroll.scrollLeft || b > scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = Math.max(0, a - 40); },
     revealTime(t) { if (!s) return; const a = x(t); if (a < scroll.scrollLeft || a > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = Math.max(0, a - 40); },
     width: () => scroll.clientWidth,
+    rename(trackId) { renames.get(trackId)?.(); },
     get zoom() { return s?.zoom; },
   };
 }

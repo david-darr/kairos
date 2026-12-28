@@ -32,7 +32,7 @@ const fakeDocument = (focused = true) => {
   return { body, createElement: tag => new Node_(tag), hasFocus: () => focused, querySelector: selector => body.querySelector(selector) };
 };
 const call = (extra = {}) => ({ id: 'c'.repeat(32), bot_name: 'Kip', who: "Luigi's", to: '+12125550123', topic: 'A dinner reservation',
-  status: 'live', transcript: [{ who: 'bot', text: 'Hi, this is Kip, an AI assistant calling on behalf of David.' }], questions: [], ...extra });
+  status: 'live', transcript: [{ who: 'bot', text: 'Hi, this is Kip, an AI assistant calling on behalf of David.' }], questions: [], runs_on: { name: 'Haiku 5.5', reason: '' }, model_line: true, ...extra });
 const panels = doc => doc.body.findAll('outcall-panel');
 const noTimers = { setTimer: () => 0, clearTimer: () => {} };
 
@@ -49,6 +49,10 @@ const noTimers = { setTimer: () => 0, clearTimer: () => {} };
     const panel = panels(doc)[0];
     assert.match(panel.text(), /Kip is calling Luigi's/);
     assert.match(panel.text(), /On the call/);
+    assert.equal(panel.find('outcall-meta').textContent, '+12125550123 · A dinner reservation · Haiku 5.5', 'the model it talks on (AR26)');
+    current = call({ model_line: undefined }); await host.poll();
+    assert.equal(panel.find('outcall-meta').textContent, '+12125550123 · A dinner reservation', 'bot_model_choice off: as before');
+    current = call();
     assert.match(panel.text(), /an AI assistant calling on behalf of David/);
     assert.equal(panel.find('outcall-hangup').hidden, false);
     current = call({ transcript: [...current.transcript, { who: 'them', text: "Luigi's, how can I help?" }] });

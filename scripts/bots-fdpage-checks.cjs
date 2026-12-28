@@ -8,7 +8,8 @@ const { isolateBotsCheck } = require('./bots-check-support.cjs');
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState, base }) => {
   const call = (route, method = 'GET', body) => js(`fetch(${JSON.stringify(route)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' },
     body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
-  const restore = await isolateBotsCheck({ js, demoState }, { botsFdBot: undefined, botsFdWork: { tasks: [], up_next: [], coming_up: [], watch: { state: 'idle', last_check_at: null, last_result: '' }, log: [] } });
+  // The page before the 2.4.0 design (host feature kip_page off); the designed page is bots-kippage-checks.cjs.
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true, botsFdBot: undefined, hostFeatures: { ...(demoState.hostFeatures || {}), kip_page: false }, botsFdWork: { tasks: [], up_next: [], coming_up: [], watch: { state: 'idle', last_check_at: null, last_result: '' }, log: [] } });
   const visible = selector => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').length`);
   // A section opens from More (Chat comes back with "Back to chat").
   const go = async id => {

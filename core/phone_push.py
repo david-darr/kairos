@@ -14,18 +14,26 @@ tap opens the right chat or approval. Never a message, a file name or the reason
 the sentence itself from a fixed list ("Kip wants your approval"); the name is the title and the chat's title the
 subtitle. The phone's Private level does not reach this desktop (specs/phone-api.md), so the title is always sent.
 
-With no relay address in settings (phone_push_relay_url), nothing is queued for phones and nothing is sent.
+Which relay (phone_push_relay_url in settings, an admin's choice for the whole Kairos): an address of their own;
+"off", nothing is queued for phones and nothing is sent; or nothing chosen, which is the relay Kairos itself runs
+(DEFAULT_RELAY) while the host feature phone_push_default is on, and no relay while it is off.
 """
 import hashlib
 import hmac
 import ipaddress
 import json
+import os
 import re
 import time
 from typing import Optional
 from urllib.parse import urlsplit
 
 RELAY_SETTING = "phone_push_relay_url"
+RELAY_OFF = "off"
+# The relay every install uses unless its admin chose another or off. KAIROS_DEFAULT_PUSH_RELAY replaces it for one
+# process ("off": none), which is how no test and no dev copy ever reaches the live one (scripts/test_data_support.py).
+DEFAULT_RELAY = "https://kairos-push-relay.kairos-agents.workers.dev"
+DEFAULT_RELAY_ENV = "KAIROS_DEFAULT_PUSH_RELAY"
 MAX_URL = 300
 HEX_TOKEN = re.compile(r"[0-9a-fA-F]{64,200}")          # an APNs or VoIP device token, as the relay accepts it
 ACTIVITY_TOKEN = re.compile(r"[0-9a-fA-F]{32,512}")     # a Live Activity's own push token
@@ -107,13 +115,36 @@ def check_relay_url(url) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def relay_url() -> Optional[str]:
-    """The saved relay address, or None when there is none (or what is saved would not pass the check)."""
+def default_relay() -> Optional[str]:
+    """The relay used when nobody chose one, or None while the host feature is off or this process was told none."""
+    from core import host_features
+    if not host_features.enabled("phone_push_default"):
+        return None
+    chosen = os.environ.get(DEFAULT_RELAY_ENV, DEFAULT_RELAY).strip()
+    try:
+        return None if chosen.lower() == RELAY_OFF else check_relay_url(chosen) or None
+    except ValueError:
+        return None
+
+
+def relay_choice() -> tuple[str, Optional[str]]:
+    """("default" | "own" | "off", the address in use or None). A saved value that would not pass the check is off:
+    an admin's own relay that went wrong never turns into someone else's without them choosing it."""
     try:
         from core import settings as settings_store
-        return check_relay_url(settings_store.get_setting(RELAY_SETTING)) or None
+        saved = settings_store.get_setting(RELAY_SETTING)
+        if saved is None:
+            url = default_relay()
+            return ("default", url) if url else ("off", None)
+        url = None if saved == RELAY_OFF else check_relay_url(saved) or None
+        return ("own", url) if url else ("off", None)
     except Exception:
-        return None
+        return "off", None
+
+
+def relay_url() -> Optional[str]:
+    """The relay phone pushes go to, or None when none is sent."""
+    return relay_choice()[1]
 
 
 def sign(secret: str, method: str, path: str, body: bytes, timestamp: Optional[int] = None) -> dict:

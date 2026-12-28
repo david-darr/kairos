@@ -72,10 +72,8 @@ def _migration_path(bot_id: str) -> Path:
 
 
 def _read_json(path: Path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError, OSError):
-        return None
+    """None when it is missing or broken; store.NotebookBusy when another program holds it."""
+    return store.read_state_file(path)
 
 
 def migration_state(bot_id: str) -> Optional[dict]:
@@ -284,16 +282,20 @@ def list_topics(bot_id: str) -> list[dict]:
     for path in store.list_files(bot_id):
         if store.classify(path).kind != store.KIND_TOPIC:
             continue
+        held = False
         try:
-            with open(store.locate(bot_id, path)[1], "rb") as handle:
-                head = handle.read(2048)
+            try:
+                with open(store.locate(bot_id, path)[1], "rb") as handle:
+                    head = handle.read(2048)
+            except PermissionError:
+                head, held = b"", True
             size = store.locate(bot_id, path)[1].stat().st_size
         except OSError:
             continue
         name = path[len("memory/"):-3]
         meta = _parse_front(head.decode("utf-8", errors="ignore"))
         topics.append({"name": name, "path": path, "title": meta["title"] or name, "bytes": size,
-                       "description": meta["description"] or "No description provided", "aliases": meta["aliases"]})
+                       "description": "In use by another program just now" if held else meta["description"] or "No description provided", "aliases": meta["aliases"]})
     return topics
 
 
@@ -355,6 +357,7 @@ def overview(bot_id: str) -> dict:
     latest = journal.rows(bot_id, 50)
     last_tidy = next((r for r in latest if r.get("actor") in ("upkeep", "dream", "capture", "organize") and not r.get("reverted_by")), None)
     agent = agent_service.get(bot_id) or {}
+    from services import bot_side_jobs
     conversation = agent.get("name") or ""
     return {"bot_id": bot_id, "bot_name": conversation, "settings": settings(bot_id),
             "enabled": settings(bot_id)["enabled"],
@@ -363,7 +366,8 @@ def overview(bot_id: str) -> dict:
             "files": files,
             "maintenance": {"upkeep": bool(agent.get("memory_upkeep")), "changes": len(latest),
                             "last": ({"id": last_tidy["id"], "time": last_tidy["time"], "actor": last_tidy["actor"],
-                                      "summary": last_tidy.get("summary", "")} if last_tidy else None)}}
+                                      "summary": last_tidy.get("summary", "")} if last_tidy else None),
+                            "waits_for_key": (bot_side_jobs.waits_for_key(bot_id) or {}).get("name")}}
 
 
 # =============================================================================================================
@@ -609,6 +613,8 @@ def _scan(bot_id: str) -> dict:
     for path in store.list_files(bot_id):
         try:
             data = store.read_bytes(bot_id, path)
+        except store.NotebookBusy:
+            raise   # left out here, a held file would count as deleted
         except NotebookError:
             continue
         if data is not None:

@@ -13,6 +13,8 @@
   background: var(--bots-inset); border-radius: var(--bots-radius-menu);
   font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary);
 }
+/* An approval that did not go through is one quiet line, not a box. */
+[data-app-mode="bots"] .bots-inline-cards .bots-card-row[data-kind="approval"]:is([data-status="unavailable"], [data-status="expired"], [data-status="cancelled"], [data-status="denied"]) { padding: 0; background: none; font-size: var(--bots-text-hint); }
 [data-app-mode="bots"] .bots-card-row-icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-card-row[data-status="allowed"] .bots-card-row-icon, [data-app-mode="bots"] .bots-card-row[data-status="answered"] .bots-card-row-icon { color: var(--bots-success); }
 [data-app-mode="bots"] .bots-card-row[data-status="denied"] .bots-card-row-icon { color: var(--bots-danger); }
@@ -76,7 +78,7 @@
 [data-app-mode="bots"] .bots-cards-options { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; }
 [data-app-mode="bots"] .bots-cards-option {
   display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; cursor: pointer;
-  border: 1px solid var(--bots-hairline-dense); border-radius: 10px;
+  border: 1px solid var(--bots-hairline-dense); border-radius: var(--k-r);
 }
 [data-app-mode="bots"] .bots-cards-option:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-cards-option[data-checked="true"] { background: var(--bots-menu-active); border-color: var(--bots-accent-border); }
@@ -88,7 +90,7 @@
 [data-app-mode="bots"] .bots-cards-custom {
   flex: 1; min-width: 0; min-height: 36px; padding: 4px 12px;
   font: 400 var(--bots-text-row)/1.35 var(--bots-font-sans); color: var(--bots-ink);
-  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: 10px;
+  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--k-r);
 }
 [data-app-mode="bots"] .bots-cards-count { flex: none; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
 

@@ -170,6 +170,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
     // The app shares identical GETs for a second (api.js): without this a quick run opened the next vault from the 1,500-note one.
     await js("(window.fetch = window.__realFetch || window.fetch, import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; }))");
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+    await delay(1200);   // api.js shares a read for a second: past it, the next page reads the real vault, not this large one
     await navigate('home');
   }
 
@@ -212,6 +213,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
     await navigate('home'); await delay(200);
     await navigate('library', { section: 'vault' });
     await waitFor("!!document.querySelector('.library-vault-folder-summary')");
+    await waitFor(`!!${projects}`).catch(async () => { throw new Error('no Projects folder; the tree holds ' + await js("[...document.querySelectorAll('.library-vault-folder-summary .vault-row-name')].map(n => n.textContent).slice(0, 12).join(', ')")); });
     // Notes: one from the tree, then a second from the tree: two tabs. Opening the first again switches to its tab.
     await js(`(() => { const d = ${projects}; if (!d.open) d.querySelector('summary').click(); return true; })()`);
     await waitFor(`[...${projects}.querySelectorAll('.library-vault-note .vault-row-name')].some(n => n.textContent === 'Projects note 2')`);

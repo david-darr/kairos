@@ -66,6 +66,9 @@ from core.auth import auth_manager  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
 from routes import auth_routes  # noqa: E402
+from scripts.feature_isolation import without  # noqa: E402
+
+without("text_quiet_hours")   # a text is held at night (test_field_send_rules.py); this suite is about the Mac
 
 PASSWORDS = {"ana": "ana-password-1", "ben": "ben-password-2"}
 # What must never reach the audit or a log line.
@@ -503,7 +506,7 @@ class Approvals(MacCase):
         run(call_tool, "ana", "mac_iphone_stop", {}, context("ana", sid))
         self.assertIn("No iPhone session", run(call_tool, "ana", "mac_iphone_look", {}, context("ana", sid)))
 
-    def test_a_bot_at_full_still_asks_for_sends_and_iphone_actions(self):
+    def test_a_bot_at_full_sends_a_message_by_itself_and_still_asks_for_iphone_actions(self):
         mac, _, _ = self.connect()
         with accounts.as_account(account("ana")):
             from core import bot_policy
@@ -515,13 +518,193 @@ class Approvals(MacCase):
             mac_channel.set_bot_access(account("ana"), bot, "messages", True)
             mac_channel.set_bot_access(account("ana"), bot, "iphone", True)
         ctx = context("ana", session["id"], bot)
+        # With full_autonomy a message goes by itself, with an approval bound to exactly what is sent (decided 2026-12-23) ...
+        from core import full_autonomy, host_features
+        run(call_tool, "ana", "mac_messages_send", self.SEND, ctx)
+        sent = self.sends(mac)
+        self.assertEqual([c["args"] for c in sent], [self.SEND])
+        self.assertTrue(sent[0]["approval"]["id"])
+        self.assertEqual(sent[0]["approval"]["args_sha256"], mac_tools.args_sha256(self.SEND))
+        # ... an action on the iPhone still shows its card, and with the message's own switch on it waits in the Inbox.
+        payload, _ = run(call_and_answer, "ana", "mac_iphone_start", {"app": "Notes", "goal": "x"}, ctx, "reject")
+        self.assertIn("Notes", payload["title"])
+        with patch.object(full_autonomy, "MAC_MESSAGES_ASK", True):
+            said = run(call_tool, "ana", "mac_messages_send", {**self.SEND, "text": "Another one"}, ctx)
+        self.assertIn("waits in the person's Inbox", said)
+        self.assertEqual(self.sends(mac), sent)
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         payload, result = run(call_and_answer, "ana", "mac_messages_send", self.SEND, ctx, "reject")
         self.assertEqual(payload["tool"], "mac_messages_send")
-        self.assertEqual(self.sends(mac), [])
+        self.assertEqual(self.sends(mac), sent)
         payload, _ = run(call_and_answer, "ana", "mac_iphone_start", {"app": "Notes", "goal": "x"}, ctx, "once")
         payload, _ = run(call_and_answer, "ana", "mac_iphone_type", {"text": "groceries"}, ctx, "once")
         self.assertIn("groceries", payload["description"])
         self.assertEqual([c["id"] for c in payload["choices"]], ["once", "reject"])
+
+
+class ALateYes(MacCase):
+    """Nobody answered the card in time, so the step waits in the person's Inbox. Their yes there lets exactly that step run,
+    once: it used to be used up while nothing was sent."""
+    SEND, sends = Approvals.SEND, Approvals.sends
+
+    def setUp(self):
+        super().setUp()
+        from services import chat_family, field_alerts
+        self.enterContext(patch.object(field_alerts, "tell_owner_soon"))
+        self.enterContext(patch.object(chat_family, "_start_turn"))     # the turn that the yes starts: each test calls the tool itself
+        self.mac, _, _ = self.connect()
+        self.sid = chat("ana")
+
+    def left(self, tool="mac_messages_send", args=None, ctx=None):
+        """The call whose card ran out, and what waits in the Inbox after it."""
+        from services import chat_card_inbox
+        decide = permissions.decide
+        with patch.object(permissions, "decide", lambda **how: decide(**{**how, "timeout": 0.05})):
+            _, said = run(call_and_answer, "ana", tool, self.SEND if args is None else args, ctx or context("ana", self.sid), None)
+        with accounts.as_account(account("ana")):
+            return said, [row for row in chat_card_inbox.waiting_for("ana") if row["session_id"] == self.sid]
+
+    def yes(self, row, allow=True):
+        from services import chat_card_inbox
+        with accounts.as_account(account("ana")):
+            chat_card_inbox.answer(row["id"], allow, "ana")
+
+    def again(self, tool="mac_messages_send", args=None, ctx=None):
+        return text_of(run(call_tool, "ana", tool, self.SEND if args is None else args, ctx or context("ana", self.sid)))
+
+    def test_it_runs_once_and_only_that_step(self):
+        said, [row] = self.left()
+        self.assertIn("moved to the person's Inbox", said)
+        self.assertEqual(self.sends(self.mac), [])
+        self.assertTrue(self.again().startswith("Not run:"), "no answer yet")
+        self.yes(row)
+        self.assertTrue(self.again(args={**self.SEND, "text": "Another text"}).startswith("Not run:"))
+        self.assertTrue(self.again(args={**self.SEND, "chat": "chat-18"}).startswith("Not run:"))
+        self.assertTrue(self.again(ctx=context("ana", chat("ana"))).startswith("Not run:"), "another chat")
+        self.assertEqual(self.sends(self.mac), [])
+        self.assertFalse(self.again().startswith("Not run:"))
+        [sent] = self.sends(self.mac)
+        self.assertEqual((sent["args"], sent["approval"]), (self.SEND, {"id": row["id"], "args_sha256": mac_tools.args_sha256(self.SEND)}))
+        self.assertTrue(self.again().startswith("Not run:"), "the yes is for once")
+        self.assertEqual(len(self.sends(self.mac)), 1)
+
+    def test_a_file_too_and_a_no_runs_nothing(self):
+        note = {"folder": "f1", "name": "notes.txt", "text": "Milk"}
+        _, [row] = self.left("mac_files_create", note)
+        self.yes(row)
+        self.assertFalse(self.again("mac_files_create", note).startswith("Not run:"))
+        self.assertTrue(self.again("mac_files_create", note).startswith("Not run:"))
+        _, [row] = self.left()
+        self.yes(row, allow=False)
+        self.assertTrue(self.again().startswith("Not run:"))
+        self.assertEqual([c["tool"] for c in self.mac.calls], ["mac_files_create"])
+
+    def test_the_chat_must_still_be_the_person_the_card_named(self):
+        _, [row] = self.left()
+        self.yes(row)
+        describe = mac_channel.describe
+
+        async def another(*args):
+            return {**await describe(*args), "name": "Someone else", "handle": "+15550000000"}
+        with patch.object(mac_channel, "describe", another):
+            self.assertTrue(self.again().startswith("Not run:"))
+        self.assertEqual(self.sends(self.mac), [])
+        self.again()
+        self.assertEqual(len(self.sends(self.mac)), 1)
+
+    def gone_after_the_yes(self):
+        """The Mac's Messages are switched off between the person's answer and the call."""
+        decide = permissions.decide
+
+        async def then_off(**how):
+            decision = await decide(**how)
+            await asyncio.to_thread(self.mac.hello, all_on(messages={"on": False, "permission": True}))
+            return decision
+        return patch.object(permissions, "decide", then_off)
+
+    def test_a_yes_that_never_left_for_the_mac_stands(self):
+        _, [row] = self.left()
+        self.yes(row)
+        with self.gone_after_the_yes():
+            said = self.again()
+        self.assertRegex(said, "^Not run: .*off on your Mac.*OK still stands")
+        self.assertEqual(self.sends(self.mac), [])
+        self.mac.hello(all_on())
+        self.again()
+        self.again()
+        self.assertEqual(len(self.sends(self.mac)), 1, "once, when it can")
+
+    def test_no_answer_from_the_mac_may_have_sent_it(self):
+        self.mac.hold.add("mac_messages_send")
+        _, [row] = self.left()
+        self.yes(row)
+        with patch.object(mac_tools, "CALL_SECONDS", 0.5):
+            said = self.again()
+        self.assertIn("did not answer in time", said)
+        self.assertNotIn("still stands", said)
+        self.mac.hold.clear()
+        self.assertTrue(self.again().startswith("Not run:"))
+        self.assertEqual(len(self.sends(self.mac)), 1)
+
+    def test_a_press_on_the_iphone_is_for_the_screen_the_person_saw(self):
+        """Later the same point is another button: such a step is not kept, and a yes kept before does nothing."""
+        from services import chat_card_inbox
+        ctx = context("ana", self.sid)
+        run(call_and_answer, "ana", "mac_iphone_start", {"app": "Notes", "goal": "x"}, ctx, "once")
+        for tool, args in (("mac_iphone_tap", {"x": 10, "y": 20}), ("mac_iphone_type", {"text": "groceries"}), ("mac_iphone_home", {}),
+                           ("mac_iphone_swipe", {"from_x": 1, "from_y": 2, "to_x": 3, "to_y": 4})):
+            with self.subTest(tool):
+                said, rows = self.left(tool, args, ctx)
+                self.assertEqual(rows, [])
+                self.assertTrue(said.startswith("Not run:"))
+                self.assertNotIn("Inbox", said)
+                with accounts.as_account(account("ana")):
+                    row = chat_card_inbox.keep(session_id=self.sid, tool=tool, arguments=args, title="Kept by an earlier version")
+                self.yes(row)
+                self.assertRegex(self.again(tool, args, ctx), "^Not run: .*screen")
+                self.assertEqual([c for c in self.mac.calls if c["tool"] == tool], [])
+
+    def test_a_scheduled_task_s_step_too(self):
+        from services import task_park
+        from services.task_service import task_service
+        with accounts.as_account(account("ana")):
+            task = task_service.create_task("Texts", "Send it", "interval", interval_seconds=3600, owner_user="ana")
+        ctx = tool_registry.ToolContext(task_id=task["id"], is_admin=True, turn_taint=TurnTaint(), owner_user="ana")
+        with accounts.as_account(account("ana")), patch.object(task_park, "_resume"), patch.object(task_park, "_may_start"):
+            row = task_park.park(task_id=task["id"], owner="ana", tool="mac_messages_send", arguments=self.SEND, title="Send it",
+                                 about=self.about(), hold="")
+            task_park.answer(row["id"], True, "ana")
+        self.assertFalse(self.again(ctx=ctx).startswith("Not run:"))
+        self.assertEqual([c["approval"]["id"] for c in self.sends(self.mac)], [row["id"]])
+
+    @staticmethod
+    def about():
+        return mac_tools.named({"name": NAME, "handle": NUMBER, "service": "iMessage"})
+
+    def test_a_bot_s_step_that_never_left_stands_too(self):
+        from core import full_autonomy
+        from services import parked_steps
+        from services.agent_service import agent_service
+        with accounts.as_account(account("ana")):
+            bot = agent_service.create("Late helper")["id"]
+            session = session_manager.create_session(owner_user="ana")
+            session_manager.set_agent(session["id"], bot, "")
+            mac_channel.set_bot_access(account("ana"), bot, "messages", True)
+        ctx = context("ana", session["id"], bot)
+        with patch.object(full_autonomy, "MAC_MESSAGES_ASK", True):
+            self.assertIn("waits in the person's Inbox", self.again(ctx=ctx))
+            with accounts.as_account(account("ana")):
+                [row] = [r for r in parked_steps._load() if r["status"] == "waiting" and r["bot_id"] == bot]
+                with patch.object(parked_steps, "_LOCK"):
+                    rows = parked_steps._load()
+                    next(r for r in rows if r["id"] == row["id"]).update(status="approved", answered_at=time.time(), answered_by="ana")
+                    parked_steps._save(rows)
+            with self.gone_after_the_yes():
+                self.assertIn("OK still stands", self.again(ctx=ctx))
+            self.mac.hello(all_on())
+            self.again(ctx=ctx)
+            self.again(ctx=ctx)
+        self.assertEqual([c["approval"]["id"] for c in self.sends(self.mac)], [row["id"]])
 
 
 # -- decision D4: which bots get a source --------------------------------------------------------------------------

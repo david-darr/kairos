@@ -8,6 +8,7 @@
 // through revision-checked commands, and a drag into "running" would be the
 // UI inventing state the engine never agreed to.
 import { el } from "./api.js";
+import { reasonWords } from "./swarmReasons.js";
 
 const COLUMNS = [
   { key: "ready", label: "Ready", hint: "Eligible once dependencies finish" },
@@ -47,7 +48,7 @@ export function createBoard({ onSelect } = {}) {
     const attempt = attempts.get(task.id);
     if (task.state === "ready") return waiting ? `Waiting on ${waiting} task${waiting === 1 ? "" : "s"}` : "Eligible";
     if (task.state === "running") return attempt?.used ? `Claimed · ${attempt.used.toLocaleString()} of ${attempt.max_units.toLocaleString()} tokens` : "Claimed";
-    if (task.state === "blocked") return attempt?.error || "Blocked; no reason recorded";
+    if (task.state === "blocked") return reasonWords(attempt?.error) || "Blocked; no reason recorded";
     if (task.state === "review") return "Awaiting review evidence";
     if (task.state === "cancelled") return "Cancelled with the run";
     return "Accepted";

@@ -5,7 +5,7 @@ import { AJAR_COLORS, KIP_COLORS, EYES, GLASSES, EXTRAS, TEXTURES } from './kipP
 
 export const DIRECTION_MAX = 400;
 export const NAME_MAX = 40;
-const SHAPES = ['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost'];
+const SHAPES = ['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost', 'pebble', 'capsule', 'star', 'cloud', 'diamond', 'sprout', 'mochi', 'shield', 'cat', 'octopus'];
 const ink = { version: 4, character: 'ajar', color: 'ink', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' };
 const look = (shape, color, eyes, glasses, extra, texture) => ({ version: 4, character: 'ajar', shape, color, eyes, glasses, extra, texture });
 
@@ -14,14 +14,14 @@ export const PRESETS = Object.freeze([
   { id: 'classic', name: 'Classic', look: look('round', 'ink', 'pill', 'none', 'none', 'flat') },
   { id: 'scholar', name: 'Scholar', look: look('round', '#B5C7A5', 'round', 'round', 'quill', 'flat') },
   { id: 'sunny', name: 'Sunny', look: look('dome', '#D9B260', 'bright', 'none', 'rays', 'flat') },
-  { id: 'cozy', name: 'Cozy', look: look('squircle', '#E8C39E', 'sleepy', 'none', 'scarf', 'grain') },
+  { id: 'cozy', name: 'Cozy', look: look('squircle', '#E8C39E', 'sleepy', 'none', 'scarf', 'flat') },
   { id: 'sprout', name: 'Sprout', look: look('tall', '#A9C9C2', 'smiling', 'none', 'sprig', 'flat') },
-  { id: 'night-owl', name: 'Night owl', look: look('wide', '#A7A3C9', 'wide', 'half', 'none', 'engraved') },
-  { id: 'champion', name: 'Champion', look: look('hex', '#D99A92', 'level', 'none', 'laurel', 'halftone') },
+  { id: 'night-owl', name: 'Night owl', look: look('wide', '#A7A3C9', 'wide', 'half', 'none', 'flat') },
+  { id: 'champion', name: 'Champion', look: look('hex', '#D99A92', 'level', 'none', 'laurel', 'flat') },
   { id: 'pilot', name: 'Pilot', look: look('ghost', '#B9D2E3', 'small', 'visor', 'wings', 'flat') },
 ]);
 
-const PARTS = ['shape', 'color', 'eyes', 'glasses', 'extra', 'texture'];
+const PARTS = ['shape', 'color', 'eyes', 'glasses', 'extra', 'texture', 'eyeFinish', 'pointFinish', 'trimFinish'];
 const norm = value => String(value?.color || '').toLowerCase() === 'ink' ? 'ink' : String(value?.color || '').toUpperCase();
 export const sameLook = (a, b) => !!a && !!b && PARTS.every(key => (key === 'color' ? norm(a) === norm(b) : a[key] === b[key]));
 // The ready-made look that is exactly this look, or null.
@@ -47,7 +47,7 @@ export function cleanDirection(text) {
 }
 
 // Words that name a part Kip has not got. The matcher says so instead of pretending, and never draws them.
-const NOT_PARTS = ['frog', 'cloud', 'bow', 'bowtie', 'beret', 'headphones', 'sunglasses', 'hat', 'crown', 'cape', 'beard', 'tail', 'ears', 'horns'];
+const NOT_PARTS = ['frog', 'bow', 'beret', 'hat', 'beard', 'tail', 'ears', 'horns'];
 
 // words: what the person might write; part: the value it chooses. Part values are checked against kipParts.js by the test.
 const WORDS = {
@@ -55,16 +55,16 @@ const WORDS = {
     ['#D99A92', 'rose pink red coral blush'], ['#B5C7A5', 'green sage mint leaf forest olive'], ['#CDBFD9', 'lilac purple lavender violet'],
     ['#A9C9C2', 'mist teal aqua grey gray silver'], ['#C9A08A', 'clay orange brown terracotta rust copper'], ['#A7A3C9', 'dusk indigo twilight periwinkle'],
     ['ink', 'ink black dark midnight']],
-  shape: [['tall', 'tall lanky slim slender'], ['dome', 'dome bald hill'], ['wide', 'wide chunky stout broad'], ['hex', 'hex hexagon gem'],
+  shape: [['pebble', 'pebble'], ['capsule', 'capsule'], ['star', 'star'], ['cloud', 'cloud'], ['diamond', 'diamond'], ['sprout', 'sprout'], ['mochi', 'mochi'], ['shield', 'shield'], ['cat', 'cat'], ['octopus', 'octopus'], ['tall', 'tall lanky slim slender'], ['dome', 'dome bald hill'], ['wide', 'wide chunky stout broad'], ['hex', 'hex hexagon gem'],
     ['scallop', 'scallop shell cupcake flower'], ['ghost', 'ghost spooky wavy floaty'], ['squircle', 'square boxy squircle'], ['round', 'round ball circle']],
-  eyes: [['sleepy', 'sleepy tired drowsy dozy'], ['smiling', 'smile smiling happy cheerful joyful'], ['bright', 'sparkly sparkle shiny bright excited'],
+  eyes: [['determined', 'determined'], ['curious', 'curious'], ['robotic', 'robotic'], ['sleepy', 'sleepy tired drowsy dozy'], ['smiling', 'smile smiling happy cheerful joyful'], ['bright', 'sparkly sparkle shiny bright excited'],
     ['wide', 'surprised curious alert astonished'], ['level', 'serious stern deadpan focused calm'], ['small', 'tiny beady small'], ['round', 'big']],
-  glasses: [['half', 'half-moon professor reading'], ['frames', 'frames hipster'], ['visor', 'visor cyber robot futuristic pilot goggles'],
+  glasses: [['shades', 'shades sunglasses'], ['monocle', 'monocle'], ['square', 'square'], ['half', 'half-moon professor reading'], ['frames', 'frames hipster'], ['visor', 'visor cyber robot futuristic pilot goggles'],
     ['round', 'glasses spectacles nerdy smart scholar clever bookish']],
-  extra: [['laurel', 'laurel wreath champion winner victory'], ['quill', 'quill writer author poet'], ['rays', 'rays sun radiant glowing'],
+  extra: [['beanie', 'beanie'], ['crown', 'crown'], ['headphones', 'headphones'], ['wizard', 'wizard'], ['halo', 'halo'], ['bowtie', 'bowtie'], ['cape', 'cape'], ['backpack', 'backpack'], ['laurel', 'laurel wreath champion winner victory'], ['quill', 'quill writer author poet'], ['rays', 'rays sun radiant glowing'],
     ['scarf', 'scarf cozy winter warm'], ['wings', 'wings angel flying bird'], ['forelock', 'forelock tuft hair quiff'], ['sprig', 'sprig plant garden spring nature']],
-  texture: [['halftone', 'halftone comic dots print'], ['pixel', 'pixel retro 8-bit arcade'], ['engraved', 'engraved etched stripes vintage coin'],
-    ['grain', 'grain paper rough textured'], ['flat', 'flat clean simple plain']],
+  texture: [['soft3d', 'soft3d soft'], ['fluffy', 'fluffy'], ['clay', 'clay'], ['glass', 'glass'], ['sketch', 'sketch'], ['plush', 'plush'], ['neon', 'neon'], ['paper', 'paper'], ['retro', 'retro'], ['mono', 'mono'], ['pixel', 'pixel 8-bit arcade'],
+    ['flat', 'flat clean simple plain']],
 };
 const escape = word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const finder = word => new RegExp(`(?:^|[^a-z0-9])${escape(word)}(?:s|es)?(?=$|[^a-z0-9])`, 'i');

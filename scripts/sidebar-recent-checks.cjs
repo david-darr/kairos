@@ -137,7 +137,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, recent, root }) => 
       await waitFor("!!document.querySelector('.rd-conversation-menu')");
       const labels = await menuLabels();
       const newWindow = await js("typeof window.jarvis?.openChatWindow === 'function'");
-      assert.deepEqual(labels.filter(l => l !== 'Open side by side'), ['Open', ...(newWindow ? ['Open in new window'] : []), 'Rename', 'Star', 'Move to Project', 'Delete'], `${look}: the chat actions: ${labels}`);
+      assert.deepEqual(labels.filter(l => l !== 'Open side by side'), ['Open', ...(newWindow ? ['Open in new window'] : []), 'Rename', 'Star', 'Move to Project', 'Archive', 'Delete'], `${look}: the chat actions: ${labels}`);
       const menuBox = await js("(() => { const m = document.querySelector('.rd-conversation-menu'); const r = m.getBoundingClientRect(); return { l: r.left, t: r.top, cls: m.className, role: m.getAttribute('role'), region: getComputedStyle(m).getPropertyValue('-webkit-app-region'), bg: getComputedStyle(m).backgroundColor }; })()");
       assert.ok(Math.abs(menuBox.l - at.x) <= 2 && Math.abs(menuBox.t - at.y) <= 2, `${look}: the menu opens at the pointer: ${JSON.stringify([menuBox, at])}`);
       assert.ok(menuBox.cls.includes('rd-menu') && menuBox.role === 'menu', `${look}: the house menu: ${menuBox.cls}`);

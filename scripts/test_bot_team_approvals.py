@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bots_approvals_harness import (ApprovalCase, asyncio, bot_policy, make_bot, make_thread, permissions,  # noqa: E402
                                     agent_service, session_manager, set_mode, patch, tool_registry, unittest)
 
-from core import bot_content_studio_tools  # noqa: E402,F401  (registers the content_studio_* tools)
-from services import bot_attention, bot_departments  # noqa: E402
+from core import bot_content_studio_tools, host_features  # noqa: E402,F401  (registers the content_studio_* tools)
+from services import bot_attention, bot_departments, bot_outward  # noqa: E402
 from services.content_studio import team as studio_team  # noqa: E402
 
 
@@ -103,6 +103,9 @@ class TeamInternal(TeamCase):
         set_mode(bot, "ask")
         self.roles[bot] = "publisher"
         sid = make_thread(bot)
+        # Below Full a bot starts with Post publicly off (test_bot_outward.py). Once the person turns it on, it still asks.
+        with patch.dict(host_features.FEATURES, {"bot_outward_switches": True}):
+            bot_outward.write(bot, {"post": True})
         for tool in sorted(bot_policy.CONTENT_STUDIO_ASKS):
             outcome = self.outcome(bot, tool, {"post_id": 1}, surface=f"chat:{sid}")
             self.assertEqual(outcome.action, "ask", tool)
@@ -284,6 +287,7 @@ class Delegated(TeamCase):
         reports = [i for i in agent_service.inbox(bot, status=None) if i["kind"] == "report"]
         self.assertEqual(len(reports) - before, 1)
         self.assertIn("could not ask you", reports[0]["title"])
+        self.assertTrue(reports[0].get("problem"), "it is said as a problem, never as something finished")
 
     async def test_the_owner_comes_from_the_delegating_thread_for_a_card(self):
         from core import task_scope
@@ -342,12 +346,145 @@ class Prompts(TeamCase):
         self.assertEqual([(await first).behavior, (await second).behavior], ["allow", "allow"])
 
 
+    async def test_a_page_s_press_and_the_bot_s_own_step_never_share_a_yes(self):
+        """The same change, asked for by an app's page and by the bot's turn: each has its own question, shown where it was
+        asked, whichever comes first. A yes to one lets nothing else run."""
+        bot = make_bot("Writer")
+        set_mode(bot, "ask")
+        sid = make_thread(bot)
+        surface, step = f"chat:{sid}", {"name": "note", "content": "same"}
+        for first in ("page", "turn"):
+            with self.subTest(first=first):
+                turn = permissions.open_channel(surface)
+                page = permissions.OwnChannel(surface)
+                asks = {"page": lambda: asyncio.create_task(self.decide(bot, sid, "save_note", step, timeout=30), context=page.context()),
+                        "turn": lambda: asyncio.create_task(self.decide(bot, sid, "save_note", step, timeout=30))}
+                shown = {"page": page, "turn": turn}
+                other = "turn" if first == "page" else "page"
+                try:
+                    waits = {first: asks[first]()}
+                    cards = {first: await asyncio.wait_for(shown[first].get(), 10)}
+                    waits[other] = asks[other]()
+                    cards[other] = await asyncio.wait_for(shown[other].get(), 10)
+                    self.assertNotEqual(cards["page"]["id"], cards["turn"]["id"])
+                    self.assertTrue(permissions.answer(cards[first]["id"], "once", "local"))
+                    self.assertEqual((await waits[first]).behavior, "allow")
+                    await asyncio.sleep(0.05)
+                    self.assertFalse(waits[other].done(), "the other one still waits for its own answer")
+                    self.assertTrue(permissions.answer(cards[other]["id"], "reject", "local"))
+                    self.assertEqual((await waits[other]).behavior, "deny")
+                finally:
+                    permissions.cancel_pending(lambda _meta: True, "The test is over.")
+                    page.close()
+                    permissions.close_channel(surface)
+
+    async def test_a_page_s_question_is_told_to_the_page_and_to_nobody_else(self):
+        """An app's page asks the person who looks at it: no card in the bot's conversation, no hand-off that says it waits, no
+        word to the person, and nobody who asks whether the reply waits hears yes. The bot's own question does all of that."""
+        cards, bot, told = self.fake_cards(), make_bot("Writer"), []
+        set_mode(bot, "ask")
+        sid = make_thread(bot)
+        surface, step = f"chat:{sid}", {"name": "note", "content": "same"}
+        page, turn = permissions.OwnChannel(surface), permissions.open_channel(surface)
+        try:
+            with patch("services.agent_handoff.mark_waiting", lambda card, words: told.append(words)), \
+                    patch.object(permissions._kip_full, "soon_alert", lambda who: told.append(who)), \
+                    bot_policy.routing_asks(surface, {"thread_id": sid, "owner": self.user, "card_id": "handoff"}):
+                pressed = asyncio.create_task(self.decide(bot, sid, "save_note", step, timeout=30), context=page.context())
+                shown = await asyncio.wait_for(page.get(), 10)
+                self.assertEqual((cards.opened, told, turn.empty()), ([], [], True))
+                self.assertEqual((permissions.waiting(surface), permissions.pending_for(surface)), (False, []))
+                self.assertTrue(permissions.waiting(surface, own=True), "the chat is not put to rest under it")
+                self.assertEqual([one["id"] for one in permissions.pending_for(surface, own=True)], [shown["id"]])
+                self.assertTrue(permissions.answer(shown["id"], "once", "local"))
+                self.assertEqual((await pressed).behavior, "allow")
+                self.assertEqual((cards.opened, cards.settled, told), ([], [], []))
+                own = asyncio.create_task(self.decide(bot, sid, "save_note", step, timeout=30))
+                shown = await asyncio.wait_for(turn.get(), 10)
+                self.assertEqual(([payload["id"] for payload, _ in cards.opened], permissions.waiting(surface)), ([shown["id"]], True))
+                self.assertEqual((told[0], "Answer it in your Inbox" in told[1]), (bot, True))
+                self.assertTrue(permissions.answer(shown["id"], "reject", "local"))
+                self.assertEqual((await own).behavior, "deny")
+        finally:
+            permissions.cancel_pending(lambda _meta: True, "The test is over.")
+            page.close()
+            permissions.close_channel(surface)
+
+    async def test_at_full_a_page_s_question_stands_on_the_page_too(self):
+        """A bot at Full never waits: what its table holds goes to the Inbox. A press in an app's page is the person's, so it is
+        asked on the page, leaves nothing in the Inbox, and neither side ever uses the other's yes."""
+        from services import parked_steps
+        bot = make_bot("Writer")
+        set_mode(bot, "full")
+        sid = make_thread(bot)
+        surface, step = f"chat:{sid}", {"name": "note", "content": "same"}
+        held = {"hold": "An app's page in this chat asks for this."}
+        page, turn = permissions.OwnChannel(surface), permissions.open_channel(surface)
+
+        def press():
+            return asyncio.create_task(self.decide(bot, sid, "save_note", step, timeout=30, force_prompt=True, bot_context=dict(held)), context=page.context())
+        waiting = lambda: [row["tool"] for row in parked_steps.waiting_for(self.user)]
+        try:
+            with patch("core.full_autonomy.enabled", lambda: True):
+                pressed = press()
+                shown = await asyncio.wait_for(page.get(), 10)
+                self.assertEqual((waiting(), turn.empty()), ([], True))
+                self.assertTrue(permissions.answer(shown["id"], "once", "local"))
+                self.assertEqual((await pressed).behavior, "allow")
+                self.assertEqual(page.get_nowait(), {"permission_closed": shown["id"]})
+                own = await self.decide(bot, sid, "save_note", step, timeout=30, force_prompt=True, bot_context=dict(held))
+                self.assertEqual((own.behavior, bool(own.parked), waiting()), ("deny", True, ["save_note"]))
+                with patch.object(parked_steps, "_carry_on", lambda row: True):
+                    parked_steps.answer(own.parked, True, self.user)
+                pressed = press()
+                shown = await asyncio.wait_for(page.get(), 10)
+                self.assertTrue(permissions.answer(shown["id"], "reject", "local"))
+                self.assertEqual((await pressed).behavior, "deny")
+                own = await self.decide(bot, sid, "save_note", step, timeout=30, force_prompt=True, bot_context=dict(held))
+                self.assertEqual(own.behavior, "allow", "the bot's own yes is still there for it")
+        finally:
+            permissions.cancel_pending(lambda _meta: True, "The test is over.")
+            page.close()
+            permissions.close_channel(surface)
+
+    async def test_the_next_turn_leaves_a_page_s_question_alone(self):
+        """A routine, a hand-off or the phone starts a turn in the bot's conversation while an app's page asks: the bot's older
+        card is over, as ever, and the page's question still takes its answer."""
+        import os
+        from services import bot_cards
+        store = bot_cards.reset_for_test(os.path.join(self.dir.name, "cards.json"))
+        bot = make_bot("Writer")
+        set_mode(bot, "ask")
+        sid = make_thread(bot)
+        surface = f"chat:{sid}"
+        page, turn = permissions.OwnChannel(surface), permissions.open_channel(surface)
+        try:
+            pressed = asyncio.create_task(self.decide(bot, sid, "save_note", {"name": "page"}, timeout=30), context=page.context())
+            shown = await asyncio.wait_for(page.get(), 10)
+            own = asyncio.create_task(self.decide(bot, sid, "save_note", {"name": "turn"}, timeout=30))
+            await asyncio.wait_for(turn.get(), 10)
+            with patch.object(bot_policy, "cards", lambda: store):
+                store.set_generation(sid, bot_policy._bump_generation(sid))
+            self.assertEqual((await asyncio.wait_for(own, 10)).behavior, "deny")
+            await asyncio.sleep(0.05)
+            self.assertFalse(pressed.done(), "the page still asks")
+            self.assertTrue(permissions.answer(shown["id"], "once", "local"))
+            self.assertEqual((await pressed).behavior, "allow")
+        finally:
+            permissions.cancel_pending(lambda _meta: True, "The test is over.")
+            page.close()
+            permissions.close_channel(surface)
+            bot_cards.reset_for_test(os.path.join(self.dir.name, "cards-after.json"))
+
+
 class ReviewFindings(TeamCase):
     """The independent review of 2026-11-11, kept fixed."""
 
     async def test_batching_never_shares_an_approval_between_different_calls(self):
         bot = make_bot("NoShare")
         set_mode(bot, "ask")
+        with patch.dict(host_features.FEATURES, {"bot_outward_switches": True}):
+            bot_outward.write(bot, {"delete": True})     # off below Full: a delete would be refused before its card
         sid = make_thread(bot)
         queue = permissions.open_channel(f"chat:{sid}")
         cases = ((("Bash", {"command": "rm -rf build"}), ("Bash", {"command": "rm -rf /important"})),
@@ -563,7 +700,8 @@ class FourthReview(TeamCase):
         self.assertEqual(len(reports) - before, 1, "one alert, not one per step")
         bot_spend._held.clear()
         with patch.object(bot_spend, "budget", return_value={"spend_unknown": False}):
-            self.assertEqual(self.outcome(bot, "Bash", {"command": "ls"}, surface=f"chat:{sid}").action, "allow")
+            self.assertEqual(self.outcome(bot, "Bash", {"command": "ls"}, surface=f"chat:{sid}",
+                                          facts={"taint_known": True}).action, "allow")
         bot_spend._held.clear()
         from services import bot_usage
         rows = [{"cost_usd": None}, {"cost_usd": 1.0}]
@@ -638,6 +776,7 @@ class FifthReview(TeamCase):
             self.assertEqual(smtp.login.call_count, 2)
             reports = [i for i in agent_service.inbox(bot, status=None) if i["kind"] == "report"]
             self.assertEqual(len(reports) - before, 1)
+            self.assertTrue(next(i for i in reports if "was not sent" in i["title"]).get("problem"), "not a result (AR496)")
         bot_departments.set_flags(crew["id"], self.user, paused=False)
 
     def test_a_call_to_someone_else_rechecks_before_it_is_placed(self):

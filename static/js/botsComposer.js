@@ -103,6 +103,8 @@ export function redactForSupport(text) {
 // flushSettings must resolve {ok:true}. request(payload) throws an error with .status for an HTTP refusal.
 // A refusal frees the draft; a lost connection leaves the receipt so Retry reuses its send ID.
 export const isDefiniteRefusal = error => Number.isInteger(error?.status) && error.status >= 400 && error.status < 500 && ![408, 425, 429].includes(error.status);
+// The one refusal whose words must not stay on screen or in the saved draft (field item 38, services/password_guard.py LINE).
+export const isPasswordRefusal = error => error?.status === 422 && /message has a password in it/i.test(String(error?.message || ''));
 // extras() adds what rides with a send but is not typed (botsDrafts.js prepare); it is read once, when a send is prepared.
 export function createSendController({ draft, flushSettings, request, getLeaf, onAccepted = () => {}, extras = () => ({}) }) {
   let running = null;
@@ -117,7 +119,11 @@ export function createSendController({ draft, flushSettings, request, getLeaf, o
         const ticket = draft.prepare(getLeaf(), extras());
         let result;
         try { result = await request(ticket.payload); }
-        catch (error) { if (isDefiniteRefusal(error)) draft.rejected(ticket); throw error; }
+        catch (error) {
+          if (isDefiniteRefusal(error)) draft.rejected(ticket);
+          if (isPasswordRefusal(error)) draft.update({ text: '' });   // the password is never kept for a retry
+          throw error;
+        }
         draft.accepted(ticket);
         await onAccepted(result, ticket);
         return result;
@@ -172,9 +178,11 @@ export function mountBotsComposer(host, o) {
   const row = bar ? null : h('div', { class: 'bots-composer-row' }, [plus, clip, input, mic, callSlot, stopButton, primary]);
   const tools = h('div', { class: 'bots-composer-tools' }, [goalChip, access, modelLabel]);
   // Bar mode: the strips sit above the bar inside the same dock Chats uses; the Call button joins Dictate and Send at the right.
-  if (bar) { staged.classList.add('attach-strip'); bar.right.insertBefore(callSlot, bar.send); }
+  // Files sit inside the bar, in a row across its top: the bar grows upward (David, 2026-12-16), as in Chats.
+  const stagedRow = bar ? h('div', { class: 'chat-input-staged', hidden: true }, [staged]) : null;
+  if (bar) { staged.classList.add('attach-strip'); bar.bar.prepend(stagedRow); bar.right.insertBefore(callSlot, bar.send); }
   const root = bar
-    ? h('div', { class: 'bots-composer is-bar chat-composer-dock', 'data-form': form() }, [outbox, context, queueStrip, error, listbox, staged, bar.bar, picker])
+    ? h('div', { class: 'bots-composer is-bar chat-composer-dock', 'data-form': form() }, [outbox, context, queueStrip, error, listbox, bar.bar, picker])
     : h('div', { class: 'bots-composer', 'data-form': form() }, [outbox, context, queueStrip, staged, error, hint, listbox, tools, row, picker]);
   host.append(root);
 
@@ -222,6 +230,48 @@ export function mountBotsComposer(host, o) {
     }); return; }
     closeMenu();
   }
+  // The prompt bar on a desktop opens Chats' + card (botsPlusCard.js, David 2026-12-18); a phone and the Bots row keep this menu.
+  const typeAtCaret = text => {
+    input.focus();
+    const at = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? at;
+    const before = input.value.slice(0, at);
+    input.setRangeText(`${before && !/\s$/.test(before) ? ' ' : ''}${text}`, at, end, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const screenshot = async () => {
+    if (window.jarvis?.screenGrab) {
+      try {
+        const dataUrl = await window.jarvis.screenGrab.capture();
+        if (!dataUrl || !/^data:image\/(png|jpeg);base64,/.test(dataUrl)) return;
+        const [header, encoded] = dataUrl.split(',', 2), png = header.includes('image/png');
+        stageFiles([new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], `Screenshot-${Date.now()}.${png ? 'png' : 'jpg'}`, { type: png ? 'image/png' : 'image/jpeg' })]);
+      } catch (problem) { showError(problem); }
+      return;
+    }
+    const { openWebCapture } = await import('./screenCapture.js');
+    openWebCapture({ onAttach: file => stageFiles([file]), onClose: () => {} });
+  };
+  async function openPlusCardNow() {
+    const { openPlusCard } = await import('./botsPlusCard.js');
+    const goal = draft.read().mode === 'goal';
+    let connectors = [];
+    if (o.onConnectors) connectors = await import('./chatConnectorsPopup.js').then(m => m.connectorSummary(null)).catch(() => []);
+    const { connectorMark } = connectors.length ? await import('./connectorMarks.js') : {};
+    openPlusCard({ anchor: plus, bar: bar.bar, host: root, rows: [
+      { heading: 'Add' },
+      ...(o.attachments === false ? [] : [{ iconName: 'paperclip', name: 'Files and folders', onSelect: () => picker.click() },
+        { iconName: 'image', name: 'Screenshot', words: 'Capture the screen', onSelect: screenshot }]),
+      { iconName: 'users', name: 'Bot', words: 'Mention a bot', key: '@', onSelect: () => typeAtCaret('@') },
+      { iconName: 'sparkle', name: 'Skill', words: 'Use a skill', key: '/', onSelect: () => typeAtCaret('/') },
+      { heading: 'This chat' },
+      { iconName: 'zap', name: 'Work until done', words: goal ? 'Stop working until done' : 'Keep going until it is finished', end: goal ? 'On' : '', on: goal, onSelect: toggleGoal },
+      ...(o.room ? [] : [{ iconName: 'sparkles', name: 'Teach a task', words: 'Show it how, once', onSelect: () => { draft.update({ text: '/learn ' }); paint(); input.focus(); } }]),
+      ...(o.onConnectors ? [{ heading: 'Connectors' },
+        ...connectors.map(c => ({ mark: connectorMark?.(c.mark, 16), name: c.title, words: c.hint, onSelect: () => o.onConnectors(c.key) })),
+        { iconName: 'plug', name: 'Manage connectors', onSelect: () => o.onConnectors(null) }] : []),
+    ] });
+  }
+  plus.addEventListener('click', event => { if (bar && !phoneMedia.matches) { event.stopImmediatePropagation(); openPlusCardNow().catch(showError); } }, true);
   plus.addEventListener('click', () => openMenu(plus, [
     ...(o.attachments === false ? [] : [{ label: 'Attach files', iconName: 'paperclip', onSelect: () => picker.click() }]),
     // On a phone the bar has no Dictate button (as in Chats): it is here.
@@ -279,7 +329,7 @@ export function mountBotsComposer(host, o) {
     if (d.reply_to_id) context.append(h('div', { class: 'bots-context-chip' }, [h('span', { text: `Replying to ${o.replyLabel?.(d.reply_to_id) || 'a message'}` }), h('button', { type: 'button', class: 'bots-msg-act', 'aria-label': 'Cancel reply', onclick: () => { draft.update({ reply_to_id: null }); paint(); } }, [icon('x', { size: 14 })])]));
     d.citations.forEach((cite, index) => context.append(h('div', { class: 'bots-context-chip' }, [h('span', { text: `Quote: ${String(cite.quote || '').slice(0, 60)}` }), h('button', { type: 'button', class: 'bots-msg-act', 'aria-label': 'Remove quote', onclick: () => { const citations = draft.read().citations; citations.splice(index, 1); draft.update({ citations }); paint(); } }, [icon('x', { size: 14 })])])));
     const items = o.uploader?.items() || [];
-    staged.hidden = !items.length; staged.replaceChildren(...stagedStrip(items, { remove: key => { o.uploader.remove(key); sync(); }, disabled: locked }));
+    staged.hidden = !items.length; if (stagedRow) stagedRow.hidden = !items.length; staged.replaceChildren(...stagedStrip(items, { remove: key => { o.uploader.remove(key); sync(); }, disabled: locked }));
     paintQueue(); paintOutbox();
     // CSS grows the box (field-sizing, bots-composer.css); measuring it laid out the chat on every change (Chat Speed 2.3.0).
     if (!bar && !globalThis.CSS?.supports?.('field-sizing', 'content')) { input.style.height = 'auto'; input.style.height = `${Math.min(144, Math.max(36, input.scrollHeight || 36))}px`; }
@@ -355,6 +405,8 @@ export function mountBotsComposer(host, o) {
   return {
     input, root, mic, paint, showError, closeMenu, send, stageFiles,
     callSlot: node => { callSlot.replaceChildren(node); },
+    // Bar mode: a row under the bar (a bot conversation's usage ring and model button).
+    under: node => { if (bar) root.insertBefore(node, picker); },
     setState(state) { ({ busy = false, locked = false, lockedReason = '' } = state); paint(); },
     setQueue(next) { queue = { items: next?.items || [], paused: !!next?.paused }; paint(); },
     isDictating: () => dictating,
@@ -362,8 +414,16 @@ export function mountBotsComposer(host, o) {
     clearError() { error.hidden = true; },
     focus() { input.focus(); },
     insert(text) { input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); input.focus(); },
-    // Queue Edit and a failed send return text here: it goes above whatever was typed since.
-    restore(text) { const typed = input.value.trim(); input.value = typed ? `${text}\n${typed}` : text; draft.update({ text: input.value }); paint(); input.focus(); },
+    // Queue Edit and a failed send return text here: it goes above whatever was typed since. `carried`: what else a waiting message
+    // had with it (files, the message it answers, quotes, the goal mark), beside what stands in the draft already.
+    restore(text, carried = {}) {
+      const typed = input.value.trim(), now = draft.read();
+      input.value = typed && text ? `${text}\n${typed}` : text || typed;
+      if (carried.attachments?.length) o.uploader?.keep(carried.attachments);
+      draft.update({ text: input.value, reply_to_id: carried.reply_to_id || now.reply_to_id, citations: [...(carried.citations || []), ...now.citations],
+        mode: carried.mode === 'goal' ? 'goal' : now.mode, ...(carried.attachments?.length ? { attachment_ids: o.uploader?.ids() || [] } : {}) });
+      paint(); input.focus();
+    },
     reload() { input.value = draft.read().text; paint(); },
     dispose() { disposed = true; window.removeEventListener('pagehide', pagehide); phoneMedia.removeEventListener?.('change', media); root.removeEventListener('dragover', dragover); root.removeEventListener('drop', drop); draft.dispose(); root.remove(); },
   };

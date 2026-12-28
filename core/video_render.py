@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 import weakref
 from PIL import Image
-from core import (accounts, design_render, design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_checks, video_delivery,
+from core import (accounts, design_render, design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_checks, video_delivery, video_direction, video_drawn, video_filmed, video_screen,
                   video_longform, video_narration, video_plan, video_store, video_world)
 
 _jobs = {}
@@ -74,7 +74,30 @@ def _mode(mode):
     return mode
 
 
-def _job(project, aspect, job_id, times=None, frame_times=(), frames=None, workprint=False):
+# Unsaved projects a capture draws (2.4.0 Studio E, core/video_compare.py): key -> (account, project). The worker's
+# player request names the key next to its signed token; the slot lives only while that capture runs.
+_drafts = {}
+
+
+def lend_draft(project) -> str:
+    key = secrets.token_urlsafe(16)
+    _drafts[key] = (accounts.effective_account(), project)
+    return key
+
+
+def return_draft(key) -> None:
+    _drafts.pop(key, None)
+
+
+def draft_for(key, video_id):
+    """The lent draft for this video in the current account, or None."""
+    held = _drafts.get(key) if isinstance(key, str) else None
+    if held is None or held[0] != accounts.effective_account() or held[1].get("id") != video_id:
+        return None
+    return held[1]
+
+
+def _job(project, aspect, job_id, times=None, frame_times=(), frames=None, workprint=False, draft=None):
     """The worker's job. Layout is sampled a quarter, half and three quarters into each beat, and at every frame
     kept for the checks (`frame_times`), so a sampled frame can be compared with what the rig drew there.
     `frames` = (first, count) renders only those frames of the video: one chapter of a long video
@@ -98,10 +121,12 @@ def _job(project, aspect, job_id, times=None, frame_times=(), frames=None, workp
         beats = [beats[round(i * (len(beats) - 1) / max(1, room - 1))] for i in range(room)] if room else []
     samples = sorted(set(kept[:LAYOUT_SAMPLES]) | set(beats))
     job = {"id": job_id, "kind": "video", "path": f"/api/videos/{project['id']}/player?aspect={quote(aspect, safe='')}&rt={token}&v={version}",
-           "w": w, "h": h, "look": project["look"], "fps": fps, "frames": total,
+           "w": w, "h": h, "look": video_direction.font_look(project), "fps": fps, "frames": total,
            "preview": times is not None, "times": times or [], "layoutTimes": samples}
     if frames is not None:
         job.update(first=first, count=count)
+    if draft:
+        job["path"] += "&d=" + quote(draft, safe="")
     if workprint:
         job["path"] += "&ss=1"
         job["scale"] = WORKPRINT_SCALE
@@ -230,6 +255,12 @@ def adopt(state, project) -> None:
         state["version"] = project["version"]
 
 
+def running_count() -> int:
+    """Renders and other jobs that hold the renderer, going or queued right now, every account together (what a restart would cut off)."""
+    states = [str(job.get("status", "")) for job in [*list(_jobs.values()), *list(_held.values())]]
+    return sum(state not in ("ready", "paused") and not state.startswith("failed:") for state in states)
+
+
 def live_jobs():
     """The current account's render jobs still queued or running (not ready, paused or failed), and its held captures
     (previews and character sheets, hold())."""
@@ -298,6 +329,34 @@ def jobs_for(video_id):
     return [dict(job) for job_id, job in list(_jobs.items()) if _owners.get(job_id) == me and job["video_id"] == video_id]
 
 
+def home_pictures(samples, thumb) -> dict:
+    """A master's two pictures as PNG bytes, {"sheet", "thumb"}: the contact sheet and the home card's frame. Made before the
+    film takes its place and written after it (save_pictures): they belong to the format, so a render that stops at the
+    last step leaves the ones of the film that is still there."""
+    made = {"sheet": ffmpeg_tools.contact_sheet(samples, 4)}
+    if thumb:
+        out = io.BytesIO()
+        with Image.open(io.BytesIO(thumb)) as image:
+            image.thumbnail((480, 480))
+            image.save(out, "PNG")
+        made["thumb"] = out.getvalue()
+    return made
+
+
+def keep_pictures(folder, slug, pictures) -> list[str]:
+    """save_pictures once the film is in its place. Without them the film is still finished, so it is a note, not a failure."""
+    try:
+        save_pictures(folder, slug, pictures)
+    except OSError as error:
+        return [f"The film is finished, but its thumbnail and contact sheet could not be written ({error.strerror or error}); the ones before stay."]
+    return []
+
+
+def save_pictures(folder, slug, pictures):
+    for kind, raw in pictures.items():
+        (folder / f"{kind}-{slug}.png").write_bytes(raw)
+
+
 async def wait_for_job(job_id, seconds):
     """Wait for a render without cancelling it when the caller leaves or times out."""
     status(job_id)
@@ -344,6 +403,7 @@ def start(video_id, aspect, sample_of=None, mode="master"):
 def _start(video_id, aspect, sample_of, mode="master"):
     project = video_store.get(video_id)
     _aspect(project, aspect)
+    video_screen.ready(project)
     problems = cast_problems(project)
     if problems:
         raise ValueError("cast: " + " ".join(problems))
@@ -403,7 +463,7 @@ async def deliver(state, project, out, *, lufs=-16, kind="master", loudness=None
     try:
         report = await _thread_done(lambda: video_delivery.deliver(
             out, seconds=video_store.duration(project), frames=video_store.frame_count(project), fps=video_store.fps(project),
-            lufs=lufs, joins=video_delivery.joins_of(project), kind=kind, loudness=loudness, made_with=made_with))
+            lufs=lufs, joins=video_delivery.joins_of(project), kind=kind, loudness=loudness, made_with=made_with, silent=video_audio.silent(project)))
     except Exception as error:     # the checks themselves broke: say so as a problem, never as a pass
         report = {"file": out.name, "kind": kind, "ok": False, "status": video_delivery.PROBLEMS, "checks": [], "passes": [],
                   "failures": [f"The delivery checks could not run ({str(error)[:300]})."], "sheets": [], "stills": [],
@@ -436,6 +496,9 @@ async def _render(project, aspect, job_id, mode="master"):
             if project["aspects"] and aspect not in project["aspects"]:
                 raise ValueError("aspect: the video no longer has this aspect.")
             adopt(state, project)          # its needs and version change together, under the content lock
+        if video_drawn.missing(project, aspect):
+            state["status"] = "drawing the shots"
+            await video_drawn.ready(project, aspect)
         folder = video_store._folder(project["id"]) / "renders"
         wav = folder / "soundtrack.wav"
         voice = {}
@@ -532,19 +595,15 @@ async def _render(project, aspect, job_id, mode="master"):
                          else video_blender.renderer_note(project)[0])
         elif not workprint:
             notes += video_blender.renderer_note(project)
-        made = {}
-        if not workprint:     # the home card's picture and the 12-frame sheet belong to the master
-            sheet = folder / f"sheet-{slug}.png"
-            sheet.write_bytes(ffmpeg_tools.contact_sheet([f for i, f in samples if i in sheet_indices], 4))
-            thumb_path = folder / f"thumb-{slug}.png"
-            if thumb:
-                with Image.open(io.BytesIO(thumb)) as image:
-                    image.thumbnail((480, 480))
-                    image.save(thumb_path, "PNG")
-            made = {"sheet": sheet.name, "thumbnail": thumb_path.name}
+        # The home card's picture and the 12-frame sheet belong to the master.
+        pictures = {} if workprint else home_pictures([f for i, f in samples if i in sheet_indices], thumb)
+        made = {} if workprint else {"sheet": f"sheet-{slug}.png", "thumbnail": f"thumb-{slug}.png"}
         temp.replace(out)
         if not workprint:     # only a master counts as this revision's finished render (exports and the delete guard read it)
             video_store.mark_rendered(project["id"], state["version"], out.name)
+        else:
+            video_store.mark_workprint(project["id"], state["version"], out.name)
+        notes = [*notes, *keep_pictures(folder, slug, pictures)]
         size = workprint_size(aspect) if workprint else video_store.ASPECTS[aspect]
         renderer = "threejs" if workprint and video_blender.effective(project) == "blender" else video_blender.effective(project)
         checked = await deliver(state, project, out, lufs=lufs, kind=mode, loudness=measured, made_with={
@@ -604,6 +663,7 @@ async def _preview(project, video_id, aspect, times, key):
     if video_store.narrated(project):
         project = await asyncio.to_thread(video_narration.prepare, video_id)
         adopt_held(key, project)
+    undrawn = await video_drawn.ensure(project, aspect)      # such a shot stays empty, and the notes say why
     if times is None:
         beats = outline(project)
         count = min(6, len(beats))
@@ -622,10 +682,10 @@ async def _preview(project, video_id, aspect, times, key):
         await design_render_bridge.video(_job(project, aspect, secrets.token_hex(8), times), consume)
     notes = (video_checks.check(project, aspect, layouts, frames) + character_notes(project, layouts, frames, times)
              + video_checks.overlay_notes(project, aspect, layouts, frames, times) + pack_notes(project)
-             + video_world.rule_notes(project, layouts))
+             + video_world.rule_notes(project, layouts) + (video_drawn.notes(project, aspect) if undrawn or video_drawn.names(project, aspect) else []))
     if video_blender.wants_blender(project):
         notes.append("Preview drawn with three.js; the render uses Blender." if video_blender.effective(project) == "blender"
                      else video_blender.renderer_note(project)[0])
-    notes += [f"Preview only: {p}" for p in pack_problems(project)]
+    notes += [f"Preview only: {p}" for p in pack_problems(project)] + video_filmed.marks(project)
     _last_preview[video_id] = {"version": project["version"], "notes": list(dict.fromkeys(notes))}
     return frames

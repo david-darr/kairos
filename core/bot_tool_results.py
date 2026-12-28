@@ -511,7 +511,9 @@ def evaluate(expression: str, data: Any, *, use_package: bool = True) -> Any:
             try:
                 return jmespath.search(expression, data)
             except Exception as error:
-                raise QueryError(str(error)[:200]) from error
+                # Only what is wrong with the query itself: the package's other errors quote the values, held text among them.
+                parsing = getattr(getattr(jmespath, "exceptions", None), "ParseError", ())
+                raise QueryError(str(error)[:200] if isinstance(error, parsing) else "a function does not fit the values it was given") from error
     tree = _Parser(expression).parse()
     return _Evaluator().visit(tree, data)
 
@@ -660,8 +662,10 @@ def reset_store() -> None:
         _stores.clear()
 
 
-def run_query_tool(owner: str, bot_id: str, thread_id: str, result_id: str, query: str, max_chars: int = MAX_QUERY_OUTPUT) -> str:
-    """The body of the model's `query_tool_result` tool. Identity comes from the turn, never from arguments."""
+def run_query_tool(owner: str, bot_id: str, thread_id: str, result_id: str, query: str, max_chars: int = MAX_QUERY_OUTPUT,
+                   taint=None) -> str:
+    """The body of the model's `query_tool_result` tool. Identity comes from the turn, never from arguments; a held
+    result read again marks the turn (`taint`), as it did when it first came in."""
     from core.untrusted import wrap_untrusted
     try:
         found = store().query(owner, bot_id, thread_id, str(result_id), str(query), max_chars)
@@ -670,4 +674,6 @@ def run_query_tool(owner: str, bot_id: str, thread_id: str, result_id: str, quer
     except QueryError as error:
         return f"The query did not run: {error}"
     note = " (cut; narrow the query)" if found["truncated"] else ""
+    if taint is not None:
+        taint.mark("held tool result")
     return wrap_untrusted("a held tool result" + note, found["text"])

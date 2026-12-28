@@ -34,13 +34,17 @@ import base64
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from core import tool_registry, system_prompt
+from core.turn_taint import OWN_WORDS_TOOLS, OwnText
 
 
 def _handler(name: str, ctx: tool_registry.ToolContext):
     async def run(args: dict) -> dict:
         result = await tool_registry.call(name, args, ctx, tool_registry.CLAUDE)
         if ctx.turn_taint:
-            ctx.turn_taint.mark(f"MCP result: {name}")
+            if name in OWN_WORDS_TOOLS and isinstance(result, OwnText):
+                ctx.turn_taint.own_answers += 1     # the settings in Kairos's own words: core/brain.py lets this one result by
+            else:
+                ctx.turn_taint.mark(f"MCP result: {name}")
         if isinstance(result, tool_registry.ToolResult):
             return {"content": [{"type": "text", "text": result.text}] +
                     [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg" if image.startswith(b"\xff\xd8") else "image/png"}

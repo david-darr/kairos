@@ -257,5 +257,54 @@ class EventRoute(unittest.IsolatedAsyncioTestCase):
         await response.body_iterator.aclose()
 
 
+
+class CatchUpRoutes(RouteCase):
+    """2.4.0 Bots §4, host feature room_catch_up: from the last read, grouped by thread; one bot's evidence only."""
+
+    def on(self, on=True):
+        from core import host_features
+        return patch.object(host_features, "enabled", side_effect=lambda name: on and name == "room_catch_up")
+
+    def test_off_it_is_not_found(self):
+        room = self.make()
+        with self.on(False):
+            self.assertEqual(self.web.get(f"{BASE}/{room['id']}/catch-up").status_code, 404)
+            self.assertEqual(self.web.get(f"{BASE}/{room['id']}/bots/{self.a['id']}/evidence").status_code, 404)
+
+    def test_it_starts_after_the_last_read_and_groups_by_thread_with_one_announcement_per_result(self):
+        from services import bot_rooms
+        room = self.make()
+        thread = store.threads(room["id"])[0]["id"]
+        bot_rooms.add_row(room["id"], thread, "user", "Old question")
+        self.web.post(f"{BASE}/{room['id']}/read", json={})
+        bot_rooms.add_row(room["id"], thread, "bot", "Working on it", bot_id=self.a["id"])
+        bot_rooms.add_row(room["id"], thread, "bot", "Ada finished: Facts", kind="card", bot_id=self.a["id"],
+                          meta={"assignment_id": "as1", "title": "Facts", "status": "completed", "outcome": "done"})
+        with self.on():
+            body = self.web.get(f"{BASE}/{room['id']}/catch-up").json()
+            self.assertEqual([m["text"] for m in body["messages"]], ["Working on it", "Ada finished: Facts"])
+            group = body["threads"][0]
+            self.assertEqual((group["count"], group["bots"]), (2, [self.a["id"]]))
+            self.assertEqual([a["assignment_id"] for a in group["announcements"]], ["as1"])
+            self.assertEqual(body["unread"], 2, "reading the catch-up does not mark it read")
+            CURRENT["user"] = "someone-else"
+            self.assertEqual(self.web.get(f"{BASE}/{room['id']}/catch-up").status_code, 404)
+
+    def test_a_bots_evidence_is_its_recorded_steps_not_its_private_context(self):
+        from services import bot_room_catchup
+        room = self.make()
+        node = {"id": "as1", "assignee_bot_id": self.a["id"], "status": "completed", "outcome": "done",
+                "title": "Facts", "card_id": "c1", "updated_at": 1.0, "brief": "private brief",
+                "work_session_id": "secret-thread", "requester": {"room_id": room["id"]},
+                "evidence": {"tools": ["read_file"], "checks": [{"tool": "run_shell", "command": "pytest", "ok": True}],
+                             "files_changed": [], "errors": [], "outward_actions": []}}
+        with self.on(), patch.object(bot_room_catchup, "_room_work", return_value=[node]):
+            body = self.web.get(f"{BASE}/{room['id']}/bots/{self.a['id']}/evidence").json()
+            item = body["assignments"][0]
+            self.assertEqual(item["steps"]["checks"][0]["command"], "pytest")
+            self.assertNotIn("private brief", str(body))
+            self.assertNotIn("secret-thread", str(body))
+            self.assertEqual(self.web.get(f"{BASE}/{room['id']}/bots/nobody/evidence").status_code, 404)
+
 if __name__ == "__main__":
     unittest.main()

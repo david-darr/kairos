@@ -4,10 +4,12 @@ import { normalizeVoxel } from './voxel.js';
 import { normalizeStory, balanceCoverage } from './classic.js';
 import { normalizeWorld } from './world.js';
 import { normalizeShot, handOff, spans } from './film.js';
+import { normalizeShow } from './bookends.js';
+import { normalizeScreen } from './screenshot.js';
 import { roleFromFlat } from './rolefigures.js';
 
 export const SIZES = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080] };
-export const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot', 'world'];
+export const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot', 'world', 'screen', 'drawn'];
 export const CAMERAS = ['still', 'push', 'pull', 'pan', 'shake'];
 export const TRANSITIONS = ['cut', 'whip', 'zoom', 'flip', 'dither', 'mosaic', 'wipe'];
 export const LIMITS = { beats: 100, text: 180, sub: 160, number: 24, item: 100, items: 5, minBpm: 40, maxBpm: 240, minBars: .25, maxBars: 16 };
@@ -58,6 +60,10 @@ export function normalizeProject(input = {}) {
       items: (Array.isArray(b.items) ? b.items : []).slice(0, 5).map(v => str(v, LIMITS.item)).filter(Boolean),
       image: assetName(b.image), camera: CAMERAS.includes(b.camera) ? b.camera : 'still',
       transition: TRANSITIONS.includes(b.transition) ? b.transition : 'cut',
+      // The editor's Push in (a share of the frame, 0 to .5) and Hold title (seconds, 0 to 4), kept only when set so an
+      // untouched shot is drawn as it always was (cameraAt and revealSpan below read them).
+      ...(finite(b.push, 0) > 0 ? { push: clamp(finite(b.push, 0), 0, .5) } : {}),
+      ...(finite(b.hold_title, 0) > 0 ? { holdTitle: clamp(finite(b.hold_title, 0), 0, 4) } : {}),
       treatment: ['halftone', 'dither'].includes(b.treatment) ? b.treatment : 'none',
       captions: captionsOn && Array.isArray(b.spoken?.parts) ? b.spoken.parts.filter(part => Array.isArray(part) && Number.isFinite(part[0]) && Number.isFinite(part[1]) && part[1] > part[0])
         .map(([from, to, text]) => ({ start: start + from, end: start + to, text: str(text, 160) })).filter(c => c.text) : [] };
@@ -93,6 +99,12 @@ export function normalizeProject(input = {}) {
     // A film shot (the Cinematic film pack, static/motion/film.js): its environment, camera path, air, grade and hand-off.
     // Its 2D transition is always a cut; the hand-off to the next shot is the shot's own (transitionWindows below).
     if (kind === 'shot') { result.shot = normalizeShot(b.shot); result.transition = 'cut'; result.camera = 'still'; }
+    // A recording of an app (static/motion/screenshot.js): it moves by its own zooms, so the frame itself stays still.
+    if (kind === 'screen') { result.screen = normalizeScreen(b.screen); result.camera = 'still'; }
+    // A shot a model drew itself (core/video_drawn.py): only its pictures come here, one set for each shape of the film.
+    if (kind === 'drawn') { result.drawn = Object.fromEntries(Object.entries(b.drawn?.made || {}).filter(([, id]) => /^rec-[a-f0-9]{12}$/.test(id))); result.camera = 'still'; }
+    // A title or an end card that shows the film's app (static/motion/bookends.js), when one was picked.
+    if (kind === 'title' || kind === 'end') { const show = normalizeShow(b.show, kind); if (show) Object.assign(result, { show, camera: 'still' }); }
     start = end; return result;
   });
   // Story Shorts vary their coverage: too many closes of one character play partly as two-shots (classic.js).
@@ -102,10 +114,17 @@ export function normalizeProject(input = {}) {
   // its role figure (the server already sends the role figure; this is the last guard).
   const characters = Object.fromEntries(Object.entries(input.characters && typeof input.characters === 'object' ? input.characters : {})
     .map(([id, c]) => [id, c?.spec?.form === 'flat' ? { ...c, spec: roleFromFlat(c.spec) } : c]));
-  return { id: str(input.id, 64), title: str(input.title, 180), look: str(input.look, 64), bpm, bar, fps: input.fps === 60 ? 60 : 30, captionStyle, renderer: input.renderer === 'blender' ? 'blender' : 'threejs',
+  const begins = new Map(beats.map(b => [b.id, b.start]));
+  const chapters = (Array.isArray(input.chapters) ? input.chapters : []).filter(c => begins.has(c?.start)).map(c => ({ title: str(c.title, 80), start: begins.get(c.start) }));
+  chapters.forEach((c, i) => { c.end = chapters[i + 1]?.start ?? start; });
+  return { id: str(input.id, 64), title: str(input.title, 180), chapters, look: str(input.look, 64), bpm, bar, fps: input.fps === 60 ? 60 : 30, captionStyle, renderer: input.renderer === 'blender' ? 'blender' : 'threejs',
     palette: str(input.palette, 24) || 'dawn', characters, pack: normalizePack(input.pack),
     illustrated: ['illustrated-stories', 'crayon-explainers'].includes(input.style_preset),
     crayon: input.style_preset === 'crayon-explainers',
+    // A film with its own direction (core/video_direction.py): words and pictures are set plainly, with no ornament of ours.
+    plain: ['own', 'free'].includes(input.direction?.way),
+    // Its pictures that show Kairos with made-up data (core/video_store.py): the film says so in a corner.
+    samples: (Array.isArray(input.samples) ? input.samples : []).filter(a => typeof a === 'string').map(a => a.replace(/^assets\//, '')),
     aspects: (Array.isArray(input.aspects) ? input.aspects : ['16:9']).filter(a => SIZES[a]), beats, duration: start,
     captioned: beats.some(b => b.captions.length) };
 }
@@ -174,11 +193,24 @@ export function transitionAt(project, t) {
   return w ? { ...w, p: range(t, w.start, w.end) } : null;
 }
 // Camera transforms only backgrounds/photos; copy always occupies its safe-area grid.
-export function cameraAt(camera, p, seed = 0) {
-  const k = inOut(p), wave = Math.sin(p * Math.PI);
-  return { scale: camera === 'push' ? 1 + .075 * k : camera === 'pull' ? 1.075 - .075 * k : camera === 'pan' || camera === 'shake' ? 1.04 : 1,
+// `push` is the shot's own Push in, a share of the frame (0 to .5): it sets how far a push goes (.075 without it) and
+// pushes a still shot too. A pull, pan or shake keeps its own move.
+export function cameraAt(camera, p, seed = 0, push = 0) {
+  const k = inOut(p), wave = Math.sin(p * Math.PI), share = push > 0 ? push : .075;
+  return { scale: camera === 'push' || (push > 0 && camera === 'still') ? 1 + share * k : camera === 'pull' ? 1.075 - .075 * k : camera === 'pan' || camera === 'shake' ? 1.04 : 1,
     dx: camera === 'pan' ? (k - .5) * .035 : camera === 'shake' ? Math.sin(p * 61 + seed) * .002 * wave : 0,
     dy: camera === 'shake' ? Math.cos(p * 79 + seed) * .002 * wave : 0 };
+}
+// How long a beat takes to bring in its copy, and what the editor's Hold title asks of it: the whole title is on screen for
+// at least `holdTitle` seconds before the shot ends, so the reveal is shortened to leave that time (never past a twentieth
+// of a second). `held` is the seconds the complete title stays up; `met` says the request fit the shot.
+export function titleReveal(beat, bar) {
+  const duration = Math.max(.01, beat.end - beat.start), length = Math.min(.38, Math.max(.05, duration * .18));
+  let span = Math.min(duration * .48, bar * .75);
+  const requested = beat.holdTitle || 0;
+  if (requested > 0) span = Math.max(.05, Math.min(span, duration - requested - length));
+  const revealedBy = span + length;
+  return { span, length, revealedBy, held: Math.max(0, duration - revealedBy), requested, met: requested === 0 || duration - revealedBy >= requested - 1e-9 };
 }
 export function beatElapsed(beat, t) {
   const duration = beat.end - beat.start, local = clamp(t - beat.start, 0, duration);
@@ -274,7 +306,7 @@ export function listMarker(box) {
 export const TYPE = {
   title: [210, 270], statement: [150, 195], 'big-number': [525, 750],
   list: [135, 165], quote: [135, 180], end: [180, 240],
-  image: [135, 180], split: [135, 180], logo: [150, 195], scene: [56, 104], stage: [56, 104], voxel: [56, 104], story: [56, 104], shot: [56, 104], world: [56, 104]
+  image: [135, 180], split: [135, 180], logo: [150, 195], scene: [56, 104], stage: [56, 104], voxel: [56, 104], story: [56, 104], shot: [56, 104], world: [56, 104], screen: [56, 104], drawn: [56, 104]
 };
 export function compositionAt(beats, index) {
   let previous = -1;
@@ -321,6 +353,8 @@ export function beatLayout(beat, aspect, measure, style = {}) {
   const x = composition === 'center' ? .075 : 0, widthFraction = composition === 'center' ? .85 : .92;
   const top = composition === 'bottom' ? .25 : composition === 'center' ? .13 : .04;
   switch (beat.kind) {
+    case 'drawn': break;    // its words are in its pictures
+    case 'screen': break;   // a recording's words are its chapter band, drawn and reported by screenshot.js
     case 'shot': break;     // a film shot's words are its wordmark, drawn and reported by the engine (engine.js wordmark)
     case 'big-number':
       if (aspect === '16:9') {

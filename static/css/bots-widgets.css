@@ -50,10 +50,10 @@
 .bots-w-table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .bots-w-table th, .bots-w-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--bots-hairline); overflow-wrap: anywhere; }
 .bots-w-table th { font-weight: 600; color: var(--bots-ink-secondary); font-size: 12px; }
-.bots-w-image-load { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--bots-control-line); border-radius: 10px; background: var(--bots-inset); color: var(--bots-ink-secondary); padding: 8px 12px; font: 12px var(--bots-font-sans); cursor: pointer; }
-.bots-w-image img { max-width: 100%; border-radius: 10px; display: block; }
+.bots-w-image-load { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--bots-control-line); border-radius: var(--k-r); background: var(--bots-inset); color: var(--bots-ink-secondary); padding: 8px 12px; font: 12px var(--bots-font-sans); cursor: pointer; }
+.bots-w-image img { max-width: 100%; border-radius: var(--k-r); display: block; }
 .bots-w-chart { min-width: 0; }
-.bots-w-list { display: flex; flex-direction: column; border: 1px solid var(--bots-hairline); border-radius: 10px; overflow: hidden; }
+.bots-w-list { display: flex; flex-direction: column; border: 1px solid var(--bots-hairline); border-radius: var(--k-r); overflow: hidden; }
 .bots-w-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--bots-hairline); background: transparent; color: var(--bots-ink); text-align: left; font: inherit; width: 100%; box-sizing: border-box; }
 .bots-w-item-wrap:last-child > .bots-w-item { border-bottom: 0; }
 .bots-w-item.pressable { cursor: pointer; }
@@ -67,7 +67,7 @@
 .bots-w-field-label { font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); }
 .bots-w-field.check .bots-w-field-label { color: var(--bots-ink); }
 .bots-w-field input[type="text"], .bots-w-field input[type="number"], .bots-w-field input[type="email"], .bots-w-field input[type="url"], .bots-w-field input[type="tel"], .bots-w-field input[type="search"],
-.bots-w-field input[type="date"], .bots-w-field input[type="time"], .bots-w-field select, .bots-w-field textarea { border: 1px solid var(--bots-control-line); border-radius: 8px; background: var(--bots-control); color: var(--bots-ink); font: 14px var(--bots-font-sans); padding: 6px 10px; min-height: 32px; box-sizing: border-box; width: 100%; }
+.bots-w-field input[type="date"], .bots-w-field input[type="time"], .bots-w-field select, .bots-w-field textarea { border: 1px solid var(--bots-control-line); border-radius: var(--k-r); background: var(--bots-control); color: var(--bots-ink); font: 14px var(--bots-font-sans); padding: 6px 10px; min-height: 32px; box-sizing: border-box; width: 100%; }
 .bots-w-field textarea { resize: vertical; }
 .bots-w-field :is(input, select, textarea):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 0; }
 .bots-w-radios { display: flex; flex-direction: column; gap: 4px; }

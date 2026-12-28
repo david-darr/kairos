@@ -30,11 +30,13 @@ from core import events, file_checkpoints, helpers, logs as log_files, outbox, r
 from core.brain import Brain
 from core.codex_brain import CodexBrain
 from core.builtin_tasks import BUILTIN_TASKS
+from services import bot_model_holds
 from services.agent_service import AdmissionDenied, agent_service, is_silent
 from services.task_service import task_service
+from services import limit_watch, task_recovery as recovery
 from services.bot_spend import SpendCap
 
-from core import accounts
+from core import accounts, job_origin, older_accounts
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,8 @@ _bots_task: asyncio.Task | None = None
 _locks: dict[str, tuple] = {}
 # The work of each run in progress, by task id, for stop_run().
 _running: dict[str, asyncio.Task] = {}
+# Runs stopped on purpose (stop_run) that have not ended yet: a stop also while Kairos closes.
+_stopped: set[str] = set()
 # A scheduled starter may be awaiting its worker's admission before the
 # occurrence is claimed. A second tick must leave that claim to it rather
 # than skipping the occurrence out from under it (2026-10-13).
@@ -83,13 +87,23 @@ def _deliver(task: dict, output: str) -> Optional[str]:
 
 def _task_brain(task: dict, *, session_id: Optional[str] = None):
     """Build a non-admin task brain, optionally attached to its own unattended thread.
-    Tasks without an endpoint use Claude through the CLI."""
+    Without a pick: the default connection (_default_endpoint), Claude through the CLI where the person has Claude."""
     agent = agent_service.get(task.get("agent_id"))
-    endpoint_id = agent["endpoint_id"] if agent else task.get("endpoint_id")
+    from services import bot_model_choice
+    if bot_model_choice.on(agent):   # it picks its model for this run, from its allowed list, when it connects
+        from services.bot_model_turn import TaskBrain
+        from services.chat_service import _build_brain as build
+        return TaskBrain(task, agent, session_id, lambda selection, endpoint: build(
+            endpoint, session_id=session_id, is_admin=False, agent_id=agent["id"], recovery_selection=selection, task=True))
+    endpoint_id = (agent["endpoint_id"] if agent else task.get("endpoint_id")) or _default_endpoint(task)
     if not endpoint_id:
         reply_style = system_prompt.direct_replies()
         if agent:
-            return Brain(session_id=session_id, agent_id=agent["id"], integration_ids=agent.get("integration_ids"),
+            from core.session_manager import session_manager
+            # In the conversation's folder, like _build_brain does for every connection; else the vault.
+            folder = (session_manager.get_session(session_id) or {}).get("workspace_dir") if session_id else None
+            return Brain(cwd_override=folder, session_id=session_id, agent_id=agent["id"],
+                         integration_ids=agent.get("integration_ids"),
                          reply_style=reply_style)
         brain = Brain(reply_style=reply_style)
         # Only the connectors the owner named on this task (core/brain.py; none by default, field report item 41).
@@ -109,19 +123,43 @@ def _task_brain(task: dict, *, session_id: Optional[str] = None):
     return brain
 
 
+_asked_on: dict[str, Optional[dict]] = {}    # running task or card -> the default at the moment it was asked about
+
+
+def default_for(task: Optional[dict]) -> Optional[dict]:
+    """The default a task runs on. For a run that has begun, the one the person was asked about (services/key_consent.py), also when that
+    sign-in is gone a moment later: then the run fails and says so, and never goes on on a key instead (AR214)."""
+    from core import default_model
+    ident = (task or {}).get("id")
+    return _asked_on[ident] if ident in _asked_on else default_model.for_tasks()
+
+
+def _default_endpoint(task: Optional[dict] = None) -> Optional[str]:
+    """What a task or bot without a pick runs on (core/default_model.py). None: Claude through the CLI, as it always was for
+    a person with a Claude connection, or with Claude Code signed in on this computer. ValueError: nothing is connected."""
+    from core import default_model
+    endpoint = default_for(task)
+    if endpoint is None:
+        raise ValueError(default_model.CONNECT)
+    return None if endpoint.get("kind") == "claude_cli" else endpoint["id"]
+
+
 def task_endpoint_id(task: dict) -> Optional[str]:
-    """The model connection a task's usage counts toward on Home: the
-    agent's or the task's own. A task that names none runs on Claude through
-    the CLI (_task_brain), which is the one Claude Code connection when there
-    is exactly one; with none or several, which one it was is unknown, and
-    nothing is counted rather than guessed."""
+    """The model connection a task's usage counts toward on Home: the agent's or the task's own, else the default it runs on
+    (_task_brain). On Claude through the CLI that is the one Claude Code connection when there is exactly one; with none or
+    several, which one it was is unknown, and nothing is counted rather than guessed."""
     agent = agent_service.get(task.get("agent_id"))
     endpoint_id = agent["endpoint_id"] if agent else task.get("endpoint_id")
     if endpoint_id:
         return endpoint_id
     from core import model_endpoints
     claude = [e for e in model_endpoints.list_endpoints() if e.get("kind") == "claude_cli"]
-    return claude[0]["id"] if len(claude) == 1 else None
+    if claude:
+        return claude[0]["id"] if len(claude) == 1 else None
+    try:
+        return _default_endpoint(task)
+    except ValueError:
+        return None   # nothing is connected: the run itself says so
 
 
 async def complete(brain, prompt: str, task: dict, surface: str, used: Optional[dict] = None) -> str:
@@ -133,6 +171,9 @@ async def complete(brain, prompt: str, task: dict, surface: str, used: Optional[
     tally = runs.Tally()
     context = runs.RunContext(surface, session_id=getattr(brain, "session_id", None), endpoint_id=endpoint_id,
                               task_id=task.get("id"), agent_id=task.get("agent_id"), model=getattr(brain, "model", None))
+    picks = getattr(brain, "bind", None) if type(brain).__name__ == "TaskBrain" else None
+    if picks is not None:
+        picks(context)
     # The task's run record names this run, so its history opens the run's
     # timeline (roadmap phase 8).
     task_service.note_run(task.get("id"), context.run_id)
@@ -154,6 +195,8 @@ async def complete(brain, prompt: str, task: dict, surface: str, used: Optional[
         status = "stopped"
         raise
     finally:
+        if picks is not None:
+            endpoint_id = brain.picked_endpoint_id   # the model that really ran, a backup on its list included
         if endpoint_id and tally.usage is not None:
             try:
                 # Two small files read and rewritten: off the event loop, which a burst of routines all
@@ -164,6 +207,10 @@ async def complete(brain, prompt: str, task: dict, surface: str, used: Optional[
         if scope:
             await asyncio.to_thread(_finish_bot_turn, brain, prompt, task, surface, context, tally, status, outcome,
                                     outside)
+        if status != "stopped":
+            from services import know_how_learner   # shared know-how (know_how_learner)
+            if know_how_learner.enabled():
+                know_how_learner.observe_task(task, prompt, brain, tally, context, status, outcome, outside)
     if used is not None:
         used["tool_calls"] = outcome.tool_calls   # a stepped routine reads this to judge what its next step may trust
     return outcome.text
@@ -256,8 +303,11 @@ async def start_run(task: dict, source: str = "manual", wait: bool = False) -> b
             # (2026-10-15); helper cancellation is safe to repeat.
             if work.cancelled():
                 helpers.stop_parent(f"task:{task['id']}")
-                task_service.record_stopped(task["id"])
+                _record_stopped(task["id"])
             _running.pop(task["id"], None)
+            if task["id"] in _stopped:
+                _stopped.discard(task["id"])
+                task_service.stop_ended(task["id"])
             _scheduled.discard(task["id"])
         if work.cancelled():
             events.emit("task.stopped", f"{task['name']} was stopped", task_id=task["id"])
@@ -277,8 +327,18 @@ def stop_run(task_id: str) -> bool:
     work = _running.get(task_id)
     if work is None or work.done():
         return False
+    _stopped.add(task_id)
     work.cancel()
+    try:    # in the run's own account: the kill switch stops every account's
+        work.get_context().copy().run(_write_stop, task_id)
+    except Exception:
+        logger.exception("task %s was stopped, but that could not be written down yet", task_id)
     return True
+
+
+def _write_stop(task_id: str) -> None:
+    from core import bot_routine_runner
+    task_service.stop_asked(task_id, **bot_routine_runner.stop_of(task_id))
 
 
 def start_in_background(task: dict, source: str) -> asyncio.Task:
@@ -299,11 +359,17 @@ def start_in_background(task: dict, source: str) -> asyncio.Task:
 async def _run_task(task: dict, source: str = "manual") -> Optional[bool]:
     # Lines logged while the task runs name it (core/logs.py).
     tag = log_files.set_log_tag(f"task:{task['id']}")
-    card = task.get("schedule_kind") == "card"
+    card, work_id = task.get("schedule_kind") == "card", task["id"]
     raised: list = []
     try:
-        if source == "schedule" and not card and task_service.skip_overdue_occurrence(task["id"]):
-            return False
+        from core import default_model
+        late, due_at = recovery.catches_up(task), task.get("next_run_at")
+        if source == "schedule" and not card and task_service.skip_overdue_occurrence(task["id"], runs_late=late):
+            # Missed while Kairos was off: one catch-up run now with task_run_recovery on, else skipped as before.
+            caught = recovery.catch_up(task, due_at)
+            if caught is None:
+                return False
+            task, source = caught, "catchup"
         from core import safety_controls
         held = safety_controls.halted()
         if held:
@@ -312,15 +378,32 @@ async def _run_task(task: dict, source: str = "manual") -> Optional[bool]:
         if task.get("agent_id"):
             from services.bot_spend import check
             check(task["agent_id"])
+        if card and not job_origin.pressed(task, source) and task.get("status") != "running":
+            from services import routine_access
+            if routine_access.card_waits(task):
+                return False        # it stays in Ready until the person allows its API key; no attempt is spent
+        if card:
+            _asked_on[work_id] = default_model.for_tasks()
         # Every background surface enters here, before claiming work or
         # connecting a model. The context owns admission through recording
         # failures/stops and disconnecting (Agents 2.0, 2026-10-13).
         with task_scope.bind(task), (agent_service.run(task["agent_id"], card_id=task["id"] if card else None,
                                 task_id=None if card else task["id"])
               if task.get("agent_id") else nullcontext([])) as raised:
+            reservation = None
             if card and task.get("status") != "running":
+                # 2.4.0 Token §5 (team_token_reservations, off by default): a delegated card's start reserves its
+                # projected input against its job's ceiling, or waits; nothing is claimed while it waits.
+                from core import bot_assignments
+                from services import bot_team_dispatch
+                try:
+                    reservation = bot_team_dispatch.reserve_for(task)
+                except bot_assignments.Paused as paused:
+                    logger.info("card '%s' (%s) paused: %s", task["name"], task["id"], paused)
+                    return False
                 task = task_service.claim_next_card(card_id=task["id"], source=source)
                 if task is None:
+                    bot_assignments.release(reservation)
                     return False
             elif source == "schedule" and not card:
                 # Claim before the first await: a crash loses this occurrence
@@ -330,11 +413,16 @@ async def _run_task(task: dict, source: str = "manual") -> Optional[bool]:
             try:
                 if card:
                     task_service.mark_running(task["id"])
-                await _run_task_tagged(task, source)
+                with job_origin.job(job_origin.of_task(task)):
+                    await _run_task_tagged(task, source)
             except asyncio.CancelledError:
                 helpers.stop_parent(f"task:{task['id']}")
-                task_service.record_stopped(task["id"])
+                _record_stopped(task["id"])
                 raise
+            finally:
+                if reservation:
+                    from services import bot_team_dispatch
+                    bot_team_dispatch.release_for(reservation, task["id"])
     except SpendCap as exc:
         # A refusal is still a failed run receipt, with no model connection.
         context = runs.RunContext("card" if card else "goal", agent_id=task.get("agent_id"),
@@ -360,6 +448,7 @@ async def _run_task(task: dict, source: str = "manual") -> Optional[bool]:
                     and any(i["kind"] == "question" and i["status"] == "answered" for i in raised)
                     and not agent_service.open_items_for_card(task["id"])):
                 task_service.set_card_status(task["id"], "ready")
+        _asked_on.pop(work_id, None)
         log_files.reset_log_tag(tag)
 
 
@@ -368,6 +457,7 @@ async def _run_card(card: dict) -> None:
     back to Ready for a retry, or to Blocked when out of attempts."""
     brain = None
     agent = agent_service.get(card.get("agent_id"))
+    epoch = card.get("lease_epoch")  # the claim this run holds; a later claim of the same card fences it out
     # A card another bot assigned: nobody watches this run, so a step that needs the person's OK asks in the
     # teammate's work thread and their Inbox (Bot team approvals, 2026-11-11).
     from contextlib import ExitStack
@@ -382,17 +472,28 @@ async def _run_card(card: dict) -> None:
         await brain.connect()
         if card.get("context") and hasattr(brain, "pending_reference_taint"):
             brain.pending_reference_taint = "context from another conversation"
+        elif card.get("taint") and hasattr(brain, "pending_reference_taint"):
+            brain.pending_reference_taint = card["taint"]   # written by a turn that had read outside content (full_autonomy)
         prompt = task_service.card_prompt(card)
         if (agent and task_service.card_has_dependency_result(card)
                 and hasattr(brain, "pending_reference_taint") and not brain.pending_reference_taint):
             # Another card's result sits in this prompt: outside content, whatever wrote it.
             brain.pending_reference_taint = "result of another card"
+        earlier = task_service.outside_in_prompt(card)
+        if earlier and hasattr(brain, "pending_reference_taint") and not brain.pending_reference_taint:
+            brain.pending_reference_taint = earlier   # sent back or tried again: it carries on from what the first run read
+        given = str(getattr(brain, "pending_reference_taint", "") or "")
         if agent:
             await agent_service.aprefetch_context(agent["id"])
             prompt = agent_service.run_prompt(agent, prompt)
         async with file_checkpoints.around_turn(f"card:{card['id']}", bot=bool(card.get("agent_id"))):
             output = await complete(brain, prompt, card, "card")
-        task_service.finish_card(card["id"], output)
+        read = turn_taint_sources(brain)
+        if read == [] and getattr(getattr(brain, "turn_taint", None), "tainted", False):
+            read = ["outside content"]      # marked without a name
+        outside = given or (None if read is None else ", ".join(read)[:200])
+        if task_service.finish_card(card["id"], output, epoch=epoch, outside=outside) is None:
+            return
         from services.agent_handoff import delegated_by_bot, finished
         if delegated_by_bot(card):
             # A teammate's work for another bot goes back to that bot, not to the person's review (autonomous
@@ -404,8 +505,15 @@ async def _run_card(card: dict) -> None:
                 agent_service.notify_review(agent["id"], card)
             finished(card, output)
         logger.info("card '%s' (%s) finished; waiting for review", card["name"], card["id"])
+    except bot_model_holds.ModelsUnavailable as gone:
+        # None of its bot's allowed models can be used and nothing ran: back to Ready, no attempt spent, held.
+        if task_service.hold_card(card["id"], epoch=epoch) is not None:
+            bot_model_holds.hold(gone.bot, "card", gone.states, owner=task_scope.owner_for(card), task_id=card["id"],
+                                 title=card["name"])
     except Exception as e:
-        failed = task_service.fail_card(card["id"], str(e) or type(e).__name__)
+        failed = task_service.fail_card(card["id"], str(e) or type(e).__name__, epoch=epoch)
+        if failed is None:
+            return
         blocked = failed["status"] == "blocked"
         events.emit("card.blocked" if blocked else "card.retry",
                     f"{card['name']} {'is blocked' if blocked else 'failed and will retry'}: {e}",
@@ -454,7 +562,34 @@ def _bot_busy(account: str, agent_id: str) -> bool:
 
 
 def _card_startable(card: dict, account: str) -> bool:
-    return agent_may_run(card) and not _bot_busy(account, card.get("agent_id") or "")
+    from services import routine_access
+    return _card_free(card, account) and not routine_access.card_waits(card)     # asked last: only what would start now asks
+
+
+def _card_free(card: dict, account: str) -> bool:
+    if not (agent_may_run(card) and not _bot_busy(account, card.get("agent_id") or "")):
+        return False
+    if bot_model_holds.find(task_id=card["id"]):
+        return False   # waiting for one of its bot's models
+    if card.get("assignment_id"):
+        from services import bot_card_concurrency, bot_cost_ceiling, bot_team_dispatch
+        if bot_team_dispatch.would_pause(card) or not bot_card_concurrency.startable(card):
+            return False
+        if bot_cost_ceiling.enabled():
+            from core import bot_assignments
+            node = bot_assignments.get(card["assignment_id"]) or {}
+            return not bot_cost_ceiling.over(node.get("root_id"))
+        return True
+    return True
+
+
+def held_back(task: dict, waits: str) -> str | None:
+    """Why an answer could start no run of this task now (the kill switch, its bot's spend cap), or None. Asked before the
+    answer is taken: start_in_background has nobody to tell."""
+    from core import safety_controls
+    from services import bot_spend
+    held = safety_controls.halted()
+    return f"{held} {waits}" if held else bot_spend.refusal(task.get("agent_id"), waits)
 
 
 def agent_may_run(task: dict) -> bool:
@@ -482,6 +617,10 @@ async def _run_goal(task: dict, agent: dict) -> None:
             if item.get("run_count", 1) == 1:
                 agent_service.notify(item)
         events.emit("task.run", f"{agent['name']} checked \"{task['name']}\"", task_id=task["id"])
+    except bot_model_holds.ModelsUnavailable as gone:
+        task_service.drop_active_run(task["id"])
+        bot_model_holds.hold(gone.bot, "routine", gone.states, owner=task_scope.owner_for(task), task_id=task["id"],
+                             title=task["name"], missed=1, source="reconnect")
     except Exception as e:
         task_service.record_run(task["id"], output="", error=str(e))
         events.emit("task.failed", f"{agent['name']}'s goal \"{task['name']}\" failed: {e}", level="error",
@@ -492,7 +631,14 @@ async def _run_goal(task: dict, agent: dict) -> None:
             await brain.disconnect()
 
 
+def _routine_not_started(task: dict, source: str, reason: str) -> None:
+    if task.get("routine"):
+        from core import bot_routine_runner
+        bot_routine_runner.not_started(task, source, reason)
+
+
 async def _run_task_tagged(task: dict, source: str) -> None:
+    older_accounts.forget(task["id"])   # a note of a run that ended without a record
     if task.get("schedule_kind") == "card":
         await task_service.landed()  # the card's claim is on disk before its work starts
         await _run_card(task)
@@ -503,6 +649,38 @@ async def _run_task_tagged(task: dict, source: str) -> None:
     # The claim and the run record are on disk before any work starts, so a crash from here on loses this
     # occurrence rather than running it twice (saves are coalesced off the loop, core/store_writer.py).
     await task_service.landed()
+    from core import default_model
+    from services import routine_access
+    _asked_on[task["id"]] = default_model.for_tasks()
+    blocked = routine_access.before_run(task, source)
+    if blocked:
+        # It cannot reach what it needs (routine_access_check): not run, paused, the owner told once.
+        task_service.record_run(task["id"], output="", error=blocked)
+        events.emit("task.refused", f"{task['name']}: {blocked}", level="warning", task_id=task["id"])
+        _routine_not_started(task, source, blocked)
+        return
+    from services import task_needs
+    unmet = None if task.get("builtin_action") else task_needs.before_run(task, source)
+    if unmet:
+        # A tool or connector it declared is gone (task_declared_tools): a FAILED run that says so, never "nothing new".
+        task_service.record_run(task["id"], output="", error=unmet)
+        events.emit("task.refused", f"{task['name']}: {unmet}", level="warning", task_id=task["id"])
+        _routine_not_started(task, source, unmet)
+        return
+    held = limit_watch.hold(task)
+    if held:
+        # Its model's usage limit is reached (limit_watch): nothing started, one run after the reset.
+        task_service.record_run(task["id"], output="", error=held)
+        events.emit("task.held", f"{task['name']}: {held}", level="warning", task_id=task["id"])
+        return
+    task = routine_access.begin(limit_watch.begin(task, source), source)
+    await task_service.landed()   # on disk before the work, as the claim is: a crash loses the waiting run, never doubles it
+    # Only here is it known whether this run goes on after a yes to a step: such a run may have waited for a limit or access.
+    with job_origin.job(job_origin.of_run(task)):
+        await _run_begun(task, source)
+
+
+async def _run_begun(task: dict, source: str) -> None:
     if task.get("routine"):
         # A routine (Bots redesign phase 3): checks, a hidden run conversation,
         # classed failures and one result, in core/bot_routine_runner.py.
@@ -524,13 +702,22 @@ async def _run_task_tagged(task: dict, source: str) -> None:
         await brain.connect()
         if task.get("taint") and hasattr(brain, "pending_reference_taint"):
             brain.pending_reference_taint = task["taint"]
+        # A run resumed after its parked step was approved carries the earlier note (services/task_park.py).
+        prompt = task["prompt"] + (task.get("resume_note") or "")
+        from services import know_how_lookup   # a scheduled run's saved how-tos (know_how_lookup)
+        prompt += know_how_lookup.block(know_how_lookup.task_owner(task), task["prompt"])
         async with file_checkpoints.around_turn(f"task:{task['id']}"):
-            output = await complete(brain, dated_prompt(task, task["prompt"]), task, "task")
+            output = await complete(brain, dated_prompt(task, prompt), task, "task")
         delivery_id = _deliver(task, output)
+        recovery.on_success(task["id"], task)
         task_service.record_run(task["id"], output=output, delivery_id=delivery_id)
         events.emit("task.run", f"{task['name']} ran successfully", task_id=task["id"])
         logger.info("task '%s' (%s) ran successfully", task["name"], task["id"])
     except Exception as e:
+        # Why it failed, its steps so far and a safe retry (services/task_recovery.py, task_run_recovery).
+        from services import sent_check
+        await sent_check.prepare(task["id"])   # an email send in the failed run: look in Gmail Sent before any retry
+        recovery.on_failure(task["id"], e, run=task)
         task_service.record_run(task["id"], output="", error=str(e))
         events.emit("task.failed", f"{task['name']} failed: {e}", level="error", task_id=task["id"])
         logger.exception("task '%s' (%s) failed", task["name"], task["id"])
@@ -571,7 +758,9 @@ async def _run_builtin_task(task: dict, builtin_id: str) -> None:
         if defn["kind"] == "action":
             output = await defn["run"]()
         else:
-            prompt = await defn["build_prompt"]()
+            with accounts.by_itself() as notes:
+                prompt = await defn["build_prompt"]()
+            older_accounts.keep(task["id"], notes)
             if defn.get("tool_free"):
                 output = await _tool_free_builtin(task, prompt, builtin_id)
             else:
@@ -602,13 +791,10 @@ async def _tool_free_builtin(task, prompt, job):
     if endpoint_id and endpoint is None:
         raise ValueError("The model connection was removed. Pick another on Tasks.")
     if endpoint is None:
+        _default_endpoint(task)   # says so when nothing is connected
         endpoint = {"id": None, "kind": "claude_cli"}
-    elif endpoint["kind"] not in bot_side_jobs.SUPPORTED_KINDS:
-        selected = next((row for row in model_endpoints.list_endpoints()
-                         if row["kind"] in bot_side_jobs.SUPPORTED_KINDS), None)
-        endpoint = model_endpoints.get_endpoint(selected["id"]) if selected else None
-        if endpoint is None:
-            raise ValueError("Choose a model connection that can write the Daily Brief without tools.")
+    elif endpoint["kind"] not in bot_side_jobs.kinds():   # never another in its place: it could cost money
+        raise ValueError(f"{endpoint.get('name') or 'This connection'} cannot write this without tools here. Pick another model for it on Tasks.")
     taint = TurnTaint()
     if getattr(prompt, "taint", None):
         taint.mark(prompt.taint)
@@ -623,6 +809,34 @@ async def _tool_free_builtin(task, prompt, job):
 
 async def _run_due() -> None:
     """The scheduled lane: every task due now, one after another."""
+    from core import safety_controls
+    stopped = safety_controls.halted()   # what was promised waits for the kill switch: it starts when that is lifted
+    for task in [] if stopped else recovery.due_retries():
+        # A failed run's safe retry (services/task_recovery.py): after its wait, never past an outside action.
+        run = recovery.retry_run(task)
+        try:
+            if not await start_run(run, "retry"):
+                recovery.retry_later(run)   # still running: tried again on a later pass
+        except AdmissionDenied:
+            continue
+    for task in [] if stopped else limit_watch.due_after_reset():
+        # Held while its model's usage limit was reached: one run now, after the reset. While another run of the task is
+        # going it stays on the task: what that run covers it took with it (limit_watch.begin), the rest goes on a later pass.
+        if _lock(task["id"]).locked():
+            continue
+        try:
+            await start_run(limit_watch.after_reset_run(task), "after_reset")
+        except AdmissionDenied:
+            continue
+    from services import routine_access
+    for task in [] if stopped else routine_access.due_back():
+        # It could not reach what it needs at its time, and now can: one run now, as above.
+        if _lock(task["id"]).locked():
+            continue
+        try:
+            await start_run(routine_access.take(task), "after_access")
+        except AdmissionDenied:
+            continue
     for task in task_service.due_tasks():
         if task.get("routine"):
             continue  # the Bots lane (core/bot_routine_runner.py) decides when a routine starts
@@ -635,8 +849,11 @@ async def _run_due() -> None:
             # again never floods it with missed checks.
             continue
         if not started and task["id"] not in _scheduled and task_service.is_due(task["id"]):
-            # Already running (a Run now, say): this occurrence is covered.
-            task_service.skip_occurrence(task["id"], "the task was already running")
+            # Already running (a Run now, say): this occurrence is covered, or with task_run_recovery on, queued to
+            # run right after it.
+            queued = recovery.queue_after_current(task)
+            task_service.skip_occurrence(task["id"], "queued behind the run still going" if queued
+                                         else "the task was already running")
             logger.info("task '%s' (%s) was due while already running; skipped to its next time",
                         task["name"], task["id"])
 
@@ -666,6 +883,16 @@ async def _tick() -> None:
                 await _tick_account(loop, account_id)
             except Exception:
                 logger.exception("scheduler: the pass for account %s failed", account_id)
+    try:
+        from services import watchdog
+        watchdog.note_tick()
+    except Exception:  # noqa: BLE001
+        logger.exception("could not note the scheduler tick")
+    try:
+        from services import speech_idle
+        await speech_idle.tick()
+    except Exception:
+        logger.exception("could not give back an unused speech engine's memory")
     _youtube_daily(loop)
     _social_daily(loop)
     _hands_off_due(loop)
@@ -676,6 +903,11 @@ async def _tick() -> None:
         await tick()
     except Exception:
         logger.exception("cache upkeep tick failed")
+    try:
+        from services import chat_idle_close
+        chat_idle_close.tick()
+    except Exception:
+        logger.exception("could not close idle chats")
 
 
 _youtube = {"task": None, "last": 0.0}
@@ -752,6 +984,10 @@ async def _tick_account(loop, account_id: str) -> None:
     if _lane_free("schedule", account_id):
         try:
             has_due = any(not t.get("routine") for t in task_service.due_tasks())
+            # A planned retry or a run held for a usage limit's reset is due work too (services/task_recovery.py,
+            # services/limit_watch.py), and so is one that waited for a connector (services/routine_access.py).
+            from services import routine_access
+            has_due = has_due or bool(recovery.due_retries()) or bool(limit_watch.due_after_reset()) or bool(routine_access.due_back())
         except Exception:
             # One bad row must not stop the card lane, the outbox or the checks below.
             logger.exception("scheduler: could not scan for due tasks")
@@ -773,6 +1009,27 @@ async def _tick_account(loop, account_id: str) -> None:
         if _lane_free_key(key):
             _lanes[key] = loop.create_task(dispatch_cards())
             started += 1
+    if limit_watch.sweep_due(account_id):
+        # Sign-ins and usage limits of the connections scheduled work uses: warn early, alert once (limit_watch).
+        loop.create_task(limit_watch.sweep())
+    from services import email_batches, email_checks, routine_access
+    if routine_access.sweep_due(account_id):
+        # Paused routines whose access is fixed turn themselves back on (routine_access_check).
+        routine_access.sweep_paused()
+    if email_checks.sweep_due(account_id):
+        # Delivery failures naming an address sent to lately: the owner is told once per address (email_checks).
+        loop.create_task(email_checks.bounce_sweep())
+    if email_batches.enabled():
+        # Approved scheduled emails and mailings that are due, one message per batch per pass (email_batches).
+        try:
+            await email_batches.send_due()
+        except Exception:
+            logger.exception("scheduler: scheduled email sending failed")
+    from services import send_queue_texts
+    if send_queue_texts.enabled():
+        # Texts the owner approved in the morning queue, one per pass, through their own Mac (send_queue_texts). On its own
+        # task: a Mac that is slow to answer never holds up scheduled work.
+        loop.create_task(send_queue_texts.pass_due(account_id))
     await outbox.send_due()
     await _memory_tick()
 
@@ -799,7 +1056,10 @@ async def stop_memory() -> None:
 
 def _check_mcp_servers(loop) -> None:
     """Every CHECK_EVERY_SECONDS, in the background: how a held MCP tool
-    reaches Claude chats, whose tools Claude Code lists itself."""
+    reaches Claude chats, whose tools Claude Code lists itself. The first
+    pass after a start is due at once (`last` starts at 0): it is also what
+    writes down with which marks the tools of a connector from before
+    `connector_paid_calls` were accepted, so its plain looks stop asking."""
     import time as clock
     from core import integrations, mcp_client
     running = _mcp_check["task"]
@@ -838,14 +1098,46 @@ def _when(iso: Optional[str]) -> str:
         return iso
 
 
-def _report_lost(task: dict) -> None:
+_closing = False
+
+
+def closing() -> None:
+    """Kairos is closing: a run cancelled from here on was cut off, not stopped by a person."""
+    global _closing
+    _closing = True
+
+
+def _record_stopped(task_id: str) -> None:
+    """A cancelled run is the person's stop, except while Kairos closes (macOS asks the server to finish, so its runs are
+    cancelled too): then the marks of the run stay, and the next start reports and retries it as cut off. One stopped
+    before that, whose model's program was still ending, stays stopped."""
+    if not _closing or task_id in _stopped:
+        task_service.record_stopped(task_id)
+
+
+def _cut_off_runs() -> None:
+    """At the start: what Kairos was closed in. First what goes again by itself, then the notices, so that they say what is so."""
+    from core import bot_routine_runner
+    lost, stopped = task_service.recover_interrupted_runs(), {}
+    bot_routine_runner.recover(lost, stopped)
+    for task in lost:
+        _report_lost(task, stopped.get(task["id"]))
+
+
+def _report_lost(task: dict, used: Optional[list] = None) -> None:
     """A run cut off by Kairos closing: said in the feed, and on the task's
-    channel when it has one, since it will not run again by itself."""
+    channel when it has one. `used`: what a routine's run had used that cannot
+    be taken back; the feed has that already (bot_routine_runner.recover)."""
+    again = ((task.get("routine") or {}).get("status") or {}).get("retry") or {}
     after = (f"It runs again at {_when(task.get('next_run_at'))}" if task.get("enabled") and task.get("next_run_at")
              else "It won't run again by itself")
-    text = f"{task['name']} was cut off when Kairos closed. {after}; use Run now on the Automations tab to redo it."
+    if used:
+        after = f"It may already have acted outside Kairos, so it was not started again. It had already used: {', '.join(used[:5])}. Check what it did first"
+    text = f"{task['name']} was cut off when Kairos closed. " + (
+        "It runs again by itself in a moment." if again.get("cause") == "restart" else f"{after}; use Run now on the Automations tab to redo it.")
     logger.warning("task '%s' (%s): %s", task["name"], task["id"], text)
-    events.emit("task.lost", text, level="warning", task_id=task["id"])
+    if not used:
+        events.emit("task.lost", text, level="warning", task_id=task["id"])
     channel = task.get("deliver_to_channel")
     if channel:
         last = task_service.list_runs(task["id"])[0]
@@ -863,14 +1155,30 @@ async def _bots_loop() -> None:
                 with accounts.as_account(account_id):
                     from core import safety_controls
                     if not safety_controls.halted():   # the kill switch holds routines too
+                        await bot_model_holds.tick()   # jobs that wait for one of their bot's models
                         await bot_routine_runner.tick()
             except Exception:
                 logger.exception("routine lane iteration failed")
         await asyncio.sleep(bot_routine_runner.TICK_SECONDS)
 
 
+_watch_task = None
+
+
+async def _watch_loop() -> None:
+    """The non-AI watchdog (services/watchdog.py): its own loop, so a stalled poll loop is itself noticed."""
+    from services import watchdog
+    while True:
+        await asyncio.sleep(watchdog.SWEEP_SECONDS)
+        try:
+            await watchdog.sweep_all()
+        except Exception:
+            logger.exception("watchdog sweep failed")
+
+
 def start() -> None:
-    global _loop_task, _bots_task
+    global _loop_task, _bots_task, _watch_task, _closing
+    _closing = False
     if _loop_task is None:
         from core import bot_routine_runner
         bot_routine_runner.start_up_state()
@@ -878,18 +1186,28 @@ def start() -> None:
             with accounts.as_account(account_id):
                 outbox.recover()
                 helpers.recover()
-                lost = task_service.recover_interrupted_runs()
-                for task in lost:
-                    _report_lost(task)
-                bot_routine_runner.recover(lost)
+                _cut_off_runs()
+                _allowed_steps()
         _loop_task = asyncio.create_task(_poll_loop())
         _bots_task = asyncio.create_task(_bots_loop())
+        _watch_task = asyncio.create_task(_watch_loop())   # the code-only watchdog, on its own loop
         logger.info("task_scheduler started (poll every %ss, routines every %ss)", POLL_INTERVAL_SECONDS,
                     bot_routine_runner.TICK_SECONDS)
 
 
+def _allowed_steps() -> None:
+    try:
+        from services import parked_steps
+        parked_steps.recover()
+    except Exception:
+        logger.exception("the steps allowed before Kairos closed could not be looked at")
+
+
 def stop() -> None:
-    global _loop_task, _bots_task
+    global _loop_task, _bots_task, _watch_task
+    if _watch_task is not None:
+        _watch_task.cancel()
+        _watch_task = None
     if _bots_task is not None:
         _bots_task.cancel()
         _bots_task = None

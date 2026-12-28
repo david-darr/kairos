@@ -29,6 +29,8 @@ _OWN_POLICY_PATHS = (re.compile(r"/api/designs/[^/]+/boards/[^/]+/render"),
                      re.compile(r"/api/design-looks/[a-z0-9-]+/preview"),
                      re.compile(r"/api/bot-widgets/[^/]+/apps/[^/]+/frame"),
                      re.compile(r"/api/makes/[a-f0-9]{12}/frame"),
+                     # A connected app's own page in a chat (core/app_views.py): sandboxed in its header, only its declared addresses.
+                     re.compile(r"/api/app-results/[^/]+/ar_[a-f0-9]{32}/frame"),
                      # A share's viewer page, make frame and board (routes/share_routes.py): each carries its own strict policy.
                      re.compile(r"/s/[A-Za-z0-9_-]{32,64}(/frame|/board/[a-z0-9-]{1,48})?"),
                      # A copy someone shared with this account (routes/shared_with_me_routes.py): sandboxed in its header, no network.
@@ -151,6 +153,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # Only the authenticated, session-checked viewer may be framed.
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
             response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'self'; sandbox"
+            response.headers["Cache-Control"] = "no-store"
+        elif re.fullmatch(r"/api/sessions/[^/]+/workspace/website/preview/.*", path):
+            # A chat's running site, proxied to a paired phone (routes/phone_chats_routes.py): its own scripts run, but
+            # only as an opaque origin, never as Kairos's (no cookies, no same-origin calls).
+            from routes.phone_chats_routes import PREVIEW_CSP
+            response.headers["Content-Security-Policy"] = PREVIEW_CSP
             response.headers["Cache-Control"] = "no-store"
         elif re.fullmatch(r"/api/sessions/[^/]+/workspace/preview-image", path):
             # SVG is safe as an image. Keep it sandboxed if opened directly as a document.

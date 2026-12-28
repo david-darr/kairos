@@ -10,7 +10,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const slots = require(path.join(root, 'scripts/electron-slots.cjs'));
 const config = require(path.join(root, 'scripts/electron-slots.json'));
-const { perRunDir, freePortsSync } = require(path.join(root, 'scripts/run-isolation.cjs'));
+const { perRunDir, sweepOldRuns, freePortsSync } = require(path.join(root, 'scripts/run-isolation.cjs'));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-slots-test-'));
 const base = path.join(tmp, 'data', 'electron.lock');
@@ -141,13 +141,30 @@ try {
     assert.equal(mine, `${dirBase}-${process.pid}`);
     assert.equal(fs.existsSync(`${dirBase}-${deadPid}`), false, 'a dead run\'s folder is swept');
     assert.equal(fs.existsSync(`${dirBase}-${sleeper.pid}`), true, 'a live run\'s folder is kept');
+    // Timed output folders: the newest and the recent stay, only this suite's own kind goes, a chosen folder is never swept.
+    const review = path.join(tmp, 'data', 'ui-review'), now = Date.now(), hour = 3600e3, own = path.join(review, `run-${now}`);
+    const old = [1, 7, 8, 9].map(h => `run-${now - h * hour}`), others = [`studio-content-${now - 90 * hour}`, 'run-notes', 'window-controls'];
+    for (const name of [...old, ...others, `run-${now}`]) { fs.mkdirSync(path.join(review, name, 'profile'), { recursive: true }); fs.writeFileSync(path.join(review, name, 'a.png'), 'x'); }
+    assert.equal(sweepOldRuns(own, { keep: 2, now, home: review }), 2);
+    assert.deepEqual(fs.readdirSync(review).sort(), [old[0], old[1], `run-${now}`, ...others].sort());
+    assert.equal(sweepOldRuns(own, { keep: 0, now, home: review }), 1, 'a run of the last six hours stays, however few are kept');
+    assert.ok(fs.existsSync(path.join(review, old[0])));
+    // Never swept: a folder the person chose, even one called ui-review; a link, a file and a name with 12 digits.
+    const aged = now - 90 * hour, chosen = path.join(tmp, 'mine', 'ui-review'); fs.mkdirSync(path.join(chosen, `run-${aged}`), { recursive: true });
+    assert.equal(sweepOldRuns(path.join(chosen, `run-${now}`), { keep: 0, now }), 0);
+    assert.equal(fs.readdirSync(chosen).length, 1, 'only this repository\'s data/ui-review is swept');
+    const linked = path.join(tmp, 'linked'); fs.mkdirSync(linked); fs.writeFileSync(path.join(linked, 'keep.txt'), 'x');
+    fs.symlinkSync(linked, path.join(review, `run-${aged}`), 'junction');
+    fs.writeFileSync(path.join(review, `run-${aged - 1}`), 'x'); fs.mkdirSync(path.join(review, `run-${String(aged).slice(1)}`));
+    assert.equal(sweepOldRuns(own, { keep: 0, now, home: review }), 0);
+    assert.ok(fs.existsSync(path.join(linked, 'keep.txt')) && fs.existsSync(path.join(review, `run-${aged - 1}`)));
     // Free ports: distinct, none next to another.
     const ports = freePortsSync(4);
     assert.equal(new Set(ports).size, 4);
     for (const a of ports) for (const b of ports) if (a !== b) assert.ok(Math.abs(a - b) > 1, ports.join(','));
 
     finished = true;
-    console.log('PASS: Electron test slots (names, one-slot pass, serial-only order and wait, stale, own release), per-run folders, free ports.');
+    console.log('PASS: Electron test slots (names, one-slot pass, serial-only order and wait, stale, own release), per-run folders, old run folders, free ports.');
   })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { waiter.kill(); sleeper.kill(); fs.rmSync(tmp, { recursive: true, force: true }); });
 } catch (error) {
   sleeper.kill(); fs.rmSync(tmp, { recursive: true, force: true });

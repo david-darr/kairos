@@ -82,11 +82,20 @@ def append_accepted(sid: str, payload: dict, parent_id=_UNSET) -> int:
         extra["goal_root"] = payload.get("goal_root")
     if parent_id is not _UNSET:
         extra["parent_id"] = parent_id
+    from core import full_autonomy
+    if _by_person(payload) and full_autonomy.enabled():
+        extra[full_autonomy.BY_PERSON] = True
+        if payload.get("joined"):
+            extra["joined"] = payload["joined"]
+    if payload.get("parked_sends") or str(payload.get("send_id")).startswith("parked-"):
+        extra["carries_parked"] = True      # an approved step's own details go with it (services/parked_steps.py)
     return session_manager.append_message(sid, "user", payload["text"], extra=extra)
 
 
 def _prune(conn, sid: str) -> None:
-    conn.execute("DELETE FROM bot_followups WHERE session_id=? AND state IN ('consumed','cancelled') AND id NOT IN "
+    # One whose words went back into the box stays: they are not the person's, however much later they are sent.
+    conn.execute("DELETE FROM bot_followups WHERE session_id=? AND state IN ('consumed','cancelled') "
+                 "AND json_extract(payload,'$.taken_back') IS NULL AND id NOT IN "
                  "(SELECT id FROM bot_followups WHERE session_id=? AND state IN ('consumed','cancelled') "
                  "ORDER BY sequence DESC LIMIT ?)", (sid, sid, KEPT_TOMBSTONES))
 
@@ -205,6 +214,31 @@ def change(owner: str, sid: str, qid: str, state: str, expected_revision: int | 
         return _decode(row)
 
 
+def take_back(owner: str, sid: str, qid: str) -> dict:
+    """Cancel a waiting row whose text goes back into the person's box. When the words are not the person's, the row says so
+    from now on: `taken_back` is "box", "elsewhere" once a message was sent that they did not go with (perhaps from another window), and
+    "sent" once they went themselves (core/full_autonomy.py taken_back)."""
+    with store.transaction() as conn:
+        item = change(owner, sid, qid, "cancelled")
+        if not _by_person(item["payload"]):
+            conn.execute("UPDATE bot_followups SET payload=json_set(payload,'$.taken_back','box') WHERE id=?", (qid,))
+        return item
+
+
+def taken_back(sid: str) -> list[dict]:
+    with store.transaction() as conn:
+        rows = conn.execute("SELECT id, json_extract(payload,'$.text') AS text, json_extract(payload,'$.taken_back') AS place "
+                            "FROM bot_followups WHERE session_id=? AND state='cancelled' "
+                            "AND json_extract(payload,'$.taken_back') IS NOT NULL ORDER BY sequence", (sid,)).fetchall()
+    return [{"id": row["id"], "text": row["text"] or "", "place": row["place"]} for row in rows]
+
+
+def move_taken_back(ids: list[str], place: str) -> None:
+    with store.transaction() as conn:
+        for qid in ids:
+            conn.execute("UPDATE bot_followups SET payload=json_set(payload,'$.taken_back',?) WHERE id=?", (place, qid))
+
+
 def merged_payload(items: list[dict]) -> dict:
     """One send's payload from several queued rows (their texts in order). Each
     row keeps its own receipt; only the model sees them joined."""
@@ -224,7 +258,36 @@ def merged_payload(items: list[dict]) -> dict:
     pointed = [p for item in items for p in item["payload"].get("pointed") or []][:5]
     if pointed:
         payload["pointed"] = pointed
+    # Full autonomy (core/full_autonomy.py): joined with one the person did not type, none of it counts as their words;
+    # and an approved parked step keeps its own details (services/parked_steps.py).
+    if len(items) > 1 and not all(_by_person(item["payload"]) for item in items):
+        payload["joined_with_others"] = True
+    if len(items) > 1:
+        payload["joined"] = [len(item["payload"]["text"]) for item in items]    # each is read by itself (full_autonomy._each)
+    parked = [item["payload"]["send_id"] for item in items if str(item["payload"].get("send_id")).startswith("parked-")]
+    if parked:
+        payload["parked_sends"] = parked
+    from core import job_origin
+    payload["persons_job"] = job_origin.least(persons_job(item["payload"]) for item in items)
     return payload
+
+
+def persons_job(payload: dict) -> bool | str:
+    """Whether the person started the job this message belongs to (core/job_origin.py): they sent it, whoever wrote the words,
+    or what sent it says so (a goal's next step, a yes to a step)."""
+    from core import job_origin
+    if payload.get("persons_job") in (True, False, job_origin.STEP):
+        return payload["persons_job"]
+    if any(payload.get(key) is True for key in ("by_hand", "from_phone", "by_phone")):
+        return True
+    return job_origin.STEP if payload.get("parked_sends") or str(payload.get("send_id")).startswith("parked-") else False
+
+
+def _by_person(payload: dict) -> bool:
+    """Sent by the person's own hand, from the desktop or their paired phone: the marks are set by the route,
+    and `machine_text` by the service when the words are not the person's own (core/full_autonomy.py)."""
+    return (payload.get("by_hand") is True or payload.get("from_phone") is True or payload.get("by_phone") is True) \
+        and not payload.get("goal_step") and not payload.get("joined_with_others") and not payload.get("machine_text")
 
 
 def dispatch(items: list[dict], generation: str) -> tuple[int, dict]:
@@ -253,6 +316,15 @@ def dispatch(items: list[dict], generation: str) -> tuple[int, dict]:
                 raise Conflict("The queue changed")
         _bump(sid)
         return index, payload
+
+
+def payload_of(sid: str, generation: str) -> dict | None:
+    """What was sent for this turn (several queued messages joined as one), or None when it has no row."""
+    with store.transaction() as conn:
+        rows = conn.execute("SELECT * FROM bot_followups WHERE session_id=? AND generation=? ORDER BY sequence",
+                            (sid, generation)).fetchall()
+    items = [_decode(row) for row in rows]
+    return (merged_payload(items) if len(items) > 1 else dict(items[0]["payload"])) if items else None
 
 
 def terminal(sid: str, generation: str, *, pause: bool = False) -> None:
@@ -323,6 +395,17 @@ def fail_dispatch(sid: str, generation: str) -> None:
         conn.execute("UPDATE bot_followups SET state='interrupted',generation=NULL WHERE session_id=? AND generation=? "
                      "AND state='dispatching'", (sid, generation))
         _bump(sid, queue_paused=True)
+
+
+def withdraw(sid: str, send_id: str) -> bool:
+    """A message Kairos itself sent could not start its turn (fail_dispatch): nobody is asked to resume it, so its row goes
+    and the queue moves again, unless something else waits for Resume. True when there was one."""
+    with store.transaction() as conn:
+        gone = conn.execute("UPDATE bot_followups SET state='cancelled' WHERE session_id=? AND send_id=? AND state='interrupted'",
+                            (sid, send_id)).rowcount
+        if gone and not conn.execute("SELECT 1 FROM bot_followups WHERE session_id=? AND state='interrupted'", (sid,)).fetchone():
+            _bump(sid, queue_paused=False)
+    return bool(gone)
 
 
 def reply_to(sid: str, message_id: str) -> tuple[int, dict] | None:

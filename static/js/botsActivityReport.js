@@ -141,7 +141,7 @@ function runItem(kit, run, close) {
     steps, ...failed,
     run.truncated ? h('p', { class: 'bots-report-quiet', text: 'Some steps were left out of the record.' }) : null,
     h('div', { class: 'bots-report-actions' }, [
-      h('span', { class: 'bots-report-quiet', text: [tokensText(run.tokens), run.cost_usd != null ? spendText(run.cost_usd) : '', run.model || ''].filter(Boolean).join(' · ') }),
+      h('span', { class: 'bots-report-quiet', text: [tokensText(run.tokens), run.cost_usd != null ? spendText(run.cost_usd) : '', run.model_line || run.model || ''].filter(Boolean).join(' · ') }),
       openLink(kit, run.link, close),
     ]),
   ]);

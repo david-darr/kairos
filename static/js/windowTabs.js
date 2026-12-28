@@ -72,6 +72,16 @@ export function createTabs({ look = () => ({ label: '', icon: '' }), newId } = {
       changed();
       return { ...current };
     },
+    // A tab that is not the open one goes on to an address of its own: the chat a message sent from it has made (views/chat.js). Only
+    // while it still is where it was (`from`), and no other tab shows that address.
+    readdress(id, from, route, { title } = {}) {
+      const tab = find(id), key = safeRoute(route);
+      if (!tab || !key || id === active || tab.route !== from || tabs.some(other => other.route === key)) return null;
+      const shown = look(key) || {};
+      Object.assign(tab, { route: key, title: text(title, 200) || shown.label || '', icon: shown.icon || '', state: '' });
+      changed();
+      return { ...tab };
+    },
     activate(id) {
       if (!find(id)) return null;
       const moved = active !== id;

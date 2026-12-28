@@ -1,4 +1,5 @@
 import { api, el, customSelect, openPanelDialog } from "./api.js";
+import { openModelSetup } from "./modelSetup.js";
 
 export function builderMessage(skill, request, answers) {
   return [`First call read_skill with slug "${skill}" and follow it.`, "", request, ...answers].join("\n");
@@ -41,6 +42,28 @@ export function builderBriefMessage(kind, answers) {
   return builderMessage(config.skill, config.request, answers);
 }
 
+// The "Model to build it" field: the picker, or, with no model connected, the guide that connects one. What was typed in the
+// form stays. {node, value(), ready()}; onReady runs when a model has just been connected.
+export function builderModelField(endpoints, onReady = () => {}) {
+  let picker = null;
+  const slot = el("div", { class: "tab-build-model" });
+  const fill = (list, chosen) => {
+    picker = customSelect({ style: "width:100%;", "aria-label": "Model to build it" },
+      list.map(ep => el("option", { value: ep.id, text: `${ep.name} (${ep.model || "CLI default"})` })));
+    if (chosen) picker.value = chosen;
+    slot.replaceChildren(picker);
+  };
+  if (endpoints.length) fill(endpoints);
+  else slot.append(el("p", { class: "muted", text: "Kairos needs a model to build this." }),
+    el("button", { type: "button", class: "btn primary", text: "Connect a model", onclick: () => openModelSetup({ onConnected: async result => {
+      const list = await api("/api/models").catch(() => []);
+      if (!slot.isConnected || !list.length) return;
+      fill(list, result?.connection?.id); onReady();
+    } }) }));
+  return { node: el("div", { class: "tab-build-field" }, [el("label", { text: "Model to build it" }), slot]),
+    value: () => picker?.value || "", ready: () => !!picker };
+}
+
 // All briefs share the tab builder's classes and one chat handoff.
 export async function renderBuilderBrief(container, kind, dialog) {
   const config = BRIEFS[kind];
@@ -55,12 +78,10 @@ export async function renderBuilderBrief(container, kind, dialog) {
   container.append(form);
   const endpoints = await api("/api/models", { signal: dialog?.signal }).catch(() => []);
   if (!container.isConnected) return;
-  const model = endpoints.length ? customSelect({ style: "width:100%;", "aria-label": "Model to build it" },
-    endpoints.map(ep => el("option", { value: ep.id, text: `${ep.name} (${ep.model || "CLI default"})` }))) : null;
+  const model = builderModelField(endpoints, () => { button.disabled = false; });
   const error = el("div", { class: "tab-build-error hidden", role: "status" });
-  const button = el("button", { type: "button", class: "btn tab-build-build-btn", text: "Build with Kairos", disabled: !model });
-  form.append(el("div", { class: "tab-build-field" }, [el("label", { text: "Model to build it" }),
-    model || el("div", { class: "tab-build-error", text: "No models added yet. Add one in Settings > Add Models first." })]), error, button);
+  const button = el("button", { type: "button", class: "btn tab-build-build-btn", text: "Build with Kairos", disabled: !model.ready() });
+  form.append(model.node, error, button);
   // A "fill in" message must not outlive the typing that answers it.
   form.addEventListener("input", () => error.classList.add("hidden"));
   button.addEventListener("click", async () => {
@@ -73,7 +94,7 @@ export async function renderBuilderBrief(container, kind, dialog) {
     const answers = inputs.flatMap((input, index) => input.value.trim()
       ? [`${config.fields[index][0]} ${input.value.trim()}`] : []);
     button.disabled = true; button.textContent = "Starting...";
-    try { await startBuilderChat(builderBriefMessage(kind, answers), model.value, { signal: dialog?.signal, onStarted: dialog?.close }); }
+    try { await startBuilderChat(builderBriefMessage(kind, answers), model.value(), { signal: dialog?.signal, onStarted: dialog?.close }); }
     catch (e) {
       if (!container.isConnected) return;
       error.textContent = `Couldn't start: ${e.message}`; error.classList.remove("hidden");

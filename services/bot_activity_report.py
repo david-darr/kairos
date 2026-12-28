@@ -65,7 +65,7 @@ _TITLE = re.compile(r'"(?:title|name|topic|url|file_path|path)"\s*:\s*"([^"]{1,1
 def friendly(name: Optional[str]) -> str:
     if not name:
         return "A step"
-    name = name.removeprefix("mcp__hive_mind__")
+    name = _known(name)
     if name in FRIENDLY:
         return FRIENDLY[name][0]
     words = name.removeprefix("content_studio_").replace("__", " ").replace("_", " ").strip()
@@ -73,7 +73,13 @@ def friendly(name: Optional[str]) -> str:
 
 
 def _bucket(name: Optional[str]) -> Optional[str]:
-    return FRIENDLY.get((name or "").removeprefix("mcp__hive_mind__"), (None, None))[1]
+    return FRIENDLY.get(_known(name or ""), (None, None))[1]
+
+
+def _known(name: str) -> str:
+    from core import work_steps
+    name = name.removeprefix("mcp__hive_mind__")
+    return work_steps.AS_CLAUDE.get(name, name)
 
 
 def _clip(text, limit=160) -> str:
@@ -93,10 +99,16 @@ def _item(detail: str) -> str:
     return _clip(bot_policy.redact(value, 160), 120)
 
 
+def model_line(events: list[dict]) -> Optional[str]:
+    """"Opus 5.6 · long write-up" for a run of a bot that picks its model (core/runs.py writes it), else None."""
+    made = next((e for e in events if e["kind"] == "model_pick"), None)
+    return " · ".join(p for p in (made.get("name"), str(made.get("detail") or "").split(" · ")[0]) if p) if made else None
+
+
 def steps_of(run_id: str) -> dict:
     """One run's plain steps (tool calls counted in order), what it produced, and its failed steps."""
-    from core import session_manager_store as store
-    events = store.run_events(run_id)
+    from core import quiet_steps, session_manager_store as store
+    events = quiet_steps.visible(store.run_events(run_id))
     started = {}
     plain: list[dict] = []
     produced: dict[str, list] = {}
@@ -124,7 +136,7 @@ def steps_of(run_id: str) -> dict:
             produced.setdefault(bucket, []).append(_item(detail))
     lines = [f"{row['label']}" + (f" ({row['count']} times)" if row["count"] > 1 else "")
              + (f", {row['failed']} not done" if row["failed"] else "") for row in plain]
-    return {"steps": lines, "produced": produced, "failed_steps": failed,
+    return {"steps": lines, "produced": produced, "failed_steps": failed, "model_line": model_line(events),
             "truncated": any(e["kind"] == "truncated" for e in events)}
 
 
@@ -213,9 +225,10 @@ def bot_report(user: str, bot_id: str, *, days: int = DEFAULT_DAYS, limit: int =
     since = now - days * 86400
     runs = _runs(bot_id, since, limit)
     produced: dict[str, list] = {}
+    from services.bot_model_choice import shown
     rows, errors = [], []
     for run in runs:
-        facts = steps_of(run["id"]) if detail else {"steps": [], "produced": {}, "failed_steps": [], "truncated": False}
+        facts = steps_of(run["id"]) if detail else {"steps": [], "produced": {}, "failed_steps": [], "model_line": None, "truncated": False}
         for bucket, items in facts["produced"].items():
             produced.setdefault(bucket, []).extend(items)
         if run.get("session_id") and run.get("outcome") == "finished" and (run.get("surface") == "chat"):
@@ -229,7 +242,7 @@ def bot_report(user: str, bot_id: str, *, days: int = DEFAULT_DAYS, limit: int =
                            "fix": FIX.get(kind, FIX["other"]), "link": _link(run)})
         rows.append({"id": run["id"], "what": _what(run), "started_at": run.get("started_at"), "ended_at": run.get("ended_at"),
                      "outcome": run.get("outcome"), "result": OUTCOME.get(run.get("outcome"), run.get("outcome") or ""),
-                     "tokens": run.get("total_tokens"), "cost_usd": run.get("cost_usd"), "model": run.get("model"),
+                     "tokens": run.get("total_tokens"), "cost_usd": run.get("cost_usd"), "model": run.get("model"), "model_line": shown(run.get("agent_id"), facts["model_line"]),
                      "tool_calls": run.get("tool_calls") or 0, "steps": facts["steps"], "failed_steps": facts["failed_steps"],
                      "truncated": facts["truncated"], "link": _link(run)})
     approvals = approvals_of(user, bot_id, since)

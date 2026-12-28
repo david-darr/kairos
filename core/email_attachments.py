@@ -300,13 +300,22 @@ def summary(files: list[dict]) -> str:
                         f"from {f['source']}{', id ' + f['file_id'] if f.get('file_id') else ''})" for f in files))
 
 
+CARD_TEXT = 1500        # characters of the message on its card; `whole_text` opens the rest
+
+
+def whole_text(body) -> Optional[list[dict]]:
+    """A message its card shortens, in full, for the card's Show all."""
+    return [{"label": "The whole text", "value": str(body)}] if len(str(body or "")) > CARD_TEXT else None
+
+
 async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]:
     """A bot's send or draft card (core/permissions.py gate_bot_call): who it goes to and every attachment with its
     size, read without downloading (a Drive file's details only when the bot may use that Drive). Never raises: what
     cannot be checked says so, and the send itself checks again. When every file is allowed, the card's own file list
     (plan()) is kept for this call, so the handler sends exactly what the card showed or refuses (card_plan)."""
     args = args if isinstance(args, dict) else {}
-    lines = [f"To: {str(args.get('to') or '')[:500]}", f"Subject: {str(args.get('subject') or '')[:300]}"]
+    lines = [f"To: {str(args.get('to') or '')[:4000]}", *([f"Cc: {str(args['cc'])[:4000]}"] if args.get("cc") else []),
+             f"Subject: {str(args.get('subject') or '')[:300]}"]
     items = args.get("attachments") if isinstance(args.get("attachments"), list) else []
     _CARD_PLAN.set(None)
     planned = None
@@ -364,7 +373,7 @@ async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]
                          "refuses it if it is not allowed)")
     body = str(args.get("body") or "")
     lines.append("")
-    lines.append(body[:1500])
+    lines.append(body[:CARD_TEXT])
     if draft:
         where = str(args.get("account") or "its first writable inbox")[:200]
         return f"Let this bot save an email draft in {where}", "\n".join(lines)
@@ -445,7 +454,8 @@ def _prune(folder: str) -> None:
         pass
 
 
-async def read(owner: str, ref: str, which, *, account: Optional[str] = None) -> dict:
+async def read(owner: str, ref: str, which, *, account: Optional[str] = None, zip_entry=None,
+               zip_extract: bool = False) -> dict:
     """One attachment of a message from list_email: its text, or where it was saved."""
     from core import email_read
     if not isinstance(ref, str) or not ref:
@@ -480,6 +490,12 @@ async def read(owner: str, ref: str, which, *, account: Optional[str] = None) ->
             raise ReadRefused(f"Could not read that attachment: {problem}")
     name, data = safe_name(got["name"]), got["data"]
     result = {"account": box["email"], "attachment": name, "size": size_text(len(data)), "type": _mime(name, got["mime"])}
+    from core import host_features
+    if host_features.enabled("email_zip_open"):
+        from core import email_zip
+        if email_zip.is_zip(name):   # listed, one text file read, or unpacked; never run (core/email_zip.py)
+            result.update(await asyncio.to_thread(email_zip.answer, name, data, zip_entry, zip_extract))
+            return result
     text = await asyncio.to_thread(extract_text, name, data)
     if text is not None:
         clipped = len(text) > TEXT_CAP

@@ -64,7 +64,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
 
   const savedInterface = await js("localStorage.getItem('kairos:bots-interface') || ''");
   const savedSection = await js("localStorage.getItem('kairos:bots-last-section')");
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   let phone = false;
   try {
     demoState.botsLive = true;
@@ -89,10 +89,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     let start = writes.length;
     await js("import('/static/js/botsCreate.js').then(m => { m.openNewBot(); return true; })");
     await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog.simple .bots-text-row input')");
-    assert.equal(await js("document.querySelector('.bots-create-dialog .modal-header').textContent.includes('New bot')"), true);
+    // 2026-12-18, Codex's Kip and bot looks (8d9acf40): the Simple dialog is titled "Create bot"; its job is a long
+    // "What should this bot do?" box; the look is the Kip preview with "Edit look", which opens the shared look editor
+    // (botsLookDialog.js), where the six colours now are; only Save look lands a pick in the draft; and it has a Model card.
+    assert.equal(await js("document.querySelector('.bots-create-dialog .modal-header').textContent.includes('Create bot')"), true);
     assert.ok(await js("document.querySelector('.bots-create-dialog.simple input[aria-label=Name]').value.length > 0"), 'the name starts as a free suggestion');
     assert.equal(await js("document.activeElement === document.querySelector('.bots-create-dialog.simple input[aria-label=Name]')"), true, 'the name has focus');
-    assert.equal(await js("document.querySelectorAll('.bots-create-dialog.simple .blp-swatch').length"), 6, 'six Kip colours');
+    assert.ok(await exists('.bots-create-dialog.simple .kb-mini .kb-edit'), 'the Kip preview has Edit look');
+    assert.ok(await exists('.bots-create-dialog.simple textarea[aria-label="What should this bot do?"]'), 'the job is a long box');
+    assert.ok(await js("[...document.querySelectorAll('.bots-create-dialog.simple .bots-card')].some(c => /Model/.test(c.textContent) && c.querySelector('select'))"), 'and a Model card');
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).borderTopLeftRadius"),
       await js("getComputedStyle(document.documentElement).getPropertyValue('--rd-r-card').trim()"), 'the dialog takes the Bots corner radius (the shared card radius; 2026-12-10 from the corner scale)');
     assert.ok((await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).fontFamily")).includes('Geist'), 'and the Bots font');
@@ -103,9 +108,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await fill('.bots-create-dialog.simple input[aria-label=Name]', 'archivist');
     assert.match(await text('.bots-create-dialog.simple .bots-validity'), /already exists/, 'a taken name (any case) is refused before sending');
     await fill('.bots-create-dialog.simple input[aria-label=Name]', 'Fennel Test');
-    await fill('.bots-create-dialog.simple input[aria-label=Job]', 'Keeps the reading list');
-    await click('.bots-create-dialog.simple .blp-swatch[data-color="b5c7a5"]');
-    assert.equal(await js("document.querySelector('.bots-create-dialog.simple .blp-swatch[aria-checked=true]').dataset.color"), 'b5c7a5');
+    await fill('.bots-create-dialog.simple textarea[aria-label="What should this bot do?"]', 'Keeps the reading list');
+    await click('.bots-create-dialog.simple .kb-mini .kb-edit');
+    await waitFor("!!document.querySelector('dialog.kb-look[open] .kb-swatch')");
+    assert.equal(await js("document.querySelectorAll('dialog.kb-look .kb-swatch').length"), 6, 'six Kip colours');
+    await click('dialog.kb-look .kb-swatch[data-kb="color-b5c7a5"]');
+    assert.equal(await js("document.querySelector('dialog.kb-look .kb-swatch[aria-pressed=true]').dataset.kb"), 'color-b5c7a5');
+    await js("[...document.querySelectorAll('dialog.kb-look .kb-footer button')].find(b => b.textContent === 'Save look').click()");
+    await waitFor("!document.querySelector('dialog.kb-look')");
+    assert.equal(await js("JSON.parse(document.querySelector('.bots-create-dialog.simple .kb-mini [spec]')?.getAttribute('spec') || '{}').color"), '#B5C7A5', 'the preview shows the saved colour');
     await capture('bots-create-simple');
     await click('.bots-create-dialog.simple .bots-btn.primary');
     const made = await waitWrite(start, '/api/agents/configured', 'POST');
@@ -400,7 +411,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     const heroPatch = await waitWrite(start, '/api/agents/a1', 'PATCH');
     assert.deepEqual(JSON.parse(heroPatch.body), { role: 'Watches postings and replies' });
     await click('#bots-u4-host .bots-hero-edit');
-    await waitFor("!!document.querySelector('#bots-u4-host .bots-popover .blp-root')");
+    // 2026-12-18 (8d9acf40): the popover's avatar editor no longer holds the inline look picker (.blp-root); it offers
+    // "Edit look", which opens the shared look editor.
+    await waitFor("!!document.querySelector('#bots-u4-host .bots-popover .bots-avatar-editor [data-action=edit-look]')");
     await key('Escape', '#bots-u4-host .bots-popover button');
     await waitFor("!document.querySelector('#bots-u4-host .bots-popover')");
 

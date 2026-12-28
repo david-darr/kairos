@@ -6,9 +6,10 @@
 
 Kip is drawn here from the flat mascot's own geometry (static/js/mascot.js: a 140 box, body r44 at 70,76, the bite
 r20 and the gold point r9 at 100,36, pill eyes) in the Night and Parchment colours of static/css/kairos-theme.css.
-The app screenshots are real captures of the running app on sample data (never a person's own chats); pass the folder
-that holds kip-desktop-night-chat.png, kip-desktop-light-chat.png, kip-phone-night-chat.png and
-kip-phone-light-chat.png, and website.png (the current site, docs/index.html, at 1440 wide) when it changed.
+The app screenshots are real captures of the running app on sample data (never a person's own chats): Kip's page as
+people get it, taken by `node scripts/run-electron-test.cjs ui-smoke --bots-kippage-only`. Pass the folder it names
+under "Screenshots", which holds kit-desktop-night.png, kit-desktop-parchment.png, kit-phone-night.png and
+kit-phone-parchment.png; add website.png (the current site, docs/index.html, at 1440 wide) when the site changed.
 
 Staleness: kit.json records `look_fingerprint`, a hash of the files that decide how the app and the website look
 (core/design_grounding.py LOOK_FILES: the theme and shell CSS, the Kip mascot, the website, the logo).
@@ -34,8 +35,8 @@ from core import design_grounding  # noqa: E402
 OUT = ROOT / "core" / "design_kits" / "kairos"
 THEMES = {"night": {"body": "#F2E8D8", "eye": "#1B1612", "point": "#E2B154", "tile": "#2A221C"},
           "parchment": {"body": "#3A2A20", "eye": "#FBF6EE", "point": "#B8893B", "tile": "#FBF6EE"}}
-SHOTS = {"kip-desktop-night-chat.png": "app-desktop-night.webp", "kip-desktop-light-chat.png": "app-desktop-parchment.webp",
-         "kip-phone-night-chat.png": "app-phone-night.webp", "kip-phone-light-chat.png": "app-phone-parchment.webp",
+SHOTS = {"kit-desktop-night.png": "app-desktop-night.webp", "kit-desktop-parchment.png": "app-desktop-parchment.webp",
+         "kit-phone-night.png": "app-phone-night.webp", "kit-phone-parchment.png": "app-phone-parchment.webp",
          "website.png": "website-current.webp"}
 
 

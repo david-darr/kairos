@@ -78,7 +78,7 @@ class TheRealProgram(unittest.TestCase):
         (HOME / "CLAUDE.md").write_text(OWN_RULES, encoding="utf-8")
         (HOME / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}), encoding="utf-8")
         cls.folder = Path(_DATA.name) / "private folder"
-        cls.folder.mkdir()
+        cls.folder.mkdir(exist_ok=True)   # a file with two such classes sets up twice
         (cls.folder / "spaced.txt").write_text(INSIDE, encoding="utf-8")
         (cls.folder / f"{LISTED}.txt").write_text("x", encoding="utf-8")
         cls.plain = Path(_DATA.name) / "plain.txt"

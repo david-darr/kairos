@@ -61,8 +61,12 @@ GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 # Writing in the inbox (drafts, read/unread, archive, labels; core/email_write.py, 2026-11-16): same rules as reading,
 # asked for only when the user turns on "Let Kairos write in this inbox". Never permanent deletion.
 GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+# Gmail filters (field report item 44, core/email_filters.py): asked for only when the user turns on "Let Kairos manage
+# filters in this inbox" in Library, the fourth email switch.
+GMAIL_SETTINGS_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic"
 EMAIL_SWITCHES = {"read": (GMAIL_READ_SCOPE, "email_read_off"), "write": (GMAIL_MODIFY_SCOPE, "email_write_off"),
-                  "send": (GMAIL_SEND_SCOPE, "email_send_off")}
+                  "send": (GMAIL_SEND_SCOPE, "email_send_off"),
+                  "filter": (GMAIL_SETTINGS_SCOPE, "email_filter_off")}
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 KIP_SCOPES = {"mail": GMAIL_READ_SCOPE, "calendar": CALENDAR_SCOPE + ".readonly",
@@ -142,7 +146,7 @@ class GoogleOffline(GoogleError):
 def _reaching_google():
     try:
         yield
-    except (httpx.ReadTimeout, httpx.WriteTimeout) as error:
+    except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError) as error:
         # Sent, and no answer within what was left of the budget (answer_within): the change may have been made.
         if _deadline.get() is not None:
             raise GoogleError(NOT_CONFIRMED, 504) from error
@@ -259,7 +263,8 @@ def _state() -> dict:
 def _accounts(data: dict, user: str | None = None) -> list[dict]:
     """Accounts this Kairos user may use, oldest first; None means all."""
     items = sorted((data.get("accounts") or {}).values(), key=lambda item: item.get("added_at") or 0)
-    return [item for item in items if user is None or item.get("owner") in (None, user)]
+    from core import accounts
+    return items if user is None else accounts.own_accounts(items, user, shared=True)
 
 
 def _default(data: dict) -> dict | None:
@@ -272,30 +277,42 @@ def _library(items: list[dict]) -> list[dict]:
     return [item for item in items if not item.get("youtube_only")]
 
 
+def left_out(user: str | None, named: str | None = None) -> str:
+    """Why a run of its own finds no account of this person's, when that is one from before sign-in (core/older_accounts.py)."""
+    from core import older_accounts
+    return older_accounts.left_out(user, lambda: _library(_accounts(_state(), user)), named) if user else ""
+
+
 def resolve_account(user: str, account_id: str | None = None) -> str:
     """The account a Drive request uses: the one named, if this user may use
     it, else their default. Unknown and foreign ids get the same refusal."""
     data = _state()
-    usable = [a for a in _accounts(data) if a.get("owner") in (None, user)]
+    from core import accounts
+    usable = accounts.own_accounts(_accounts(data), user, shared=True)
     if account_id:
         match = next((item for item in usable if (item["id"] == account_id or (item.get("email") or "").lower() == str(account_id).strip().lower())), None)
         if match is None:
-            raise GoogleError("Unknown Google account", 404)
+            raise GoogleError(left_out(user, account_id) or "Unknown Google account", 404)
         return match["id"]
     usable = _library(usable)
     if not usable:
-        raise GoogleError("Connect Google Workspace in Library first", 401)
-    chosen = (data.get("library_defaults") or {}).get(user) or data.get("active_account") or data.get("default_account")
-    return next((item["id"] for item in usable if item["id"] == chosen), usable[0]["id"])
+        raise GoogleError(left_out(user) or "Connect Google Workspace in Library first", 401)
+    return accounts.usual_account(usable, user, data.get("library_defaults"), data.get("active_account") or data.get("default_account")) or usable[0]["id"]
 
 
 
 def resolve_calendar_account(user: str, account_id: str | None = None) -> str:
     data = _state()
-    chosen = account_id or (data.get("calendar_defaults") or {}).get(user) or data.get("calendar_account") or data.get("default_account")
+    if account_id:
+        return resolve_account(user, account_id)
+    from core import accounts
+    choices, usual = data.get("calendar_defaults") or {}, data.get("calendar_account") or data.get("default_account")
+    if not (choices.get(user) or usual):
+        raise GoogleError(left_out(user) or "Reconnect to add Calendar", 409)
+    chosen = accounts.usual_account(accounts.own_accounts(_accounts(data), user, shared=True), user, choices, *([] if choices.get(user) else [usual]))
     if not chosen:
-        raise GoogleError("Reconnect to add Calendar", 409)
-    return resolve_account(user, chosen)
+        raise GoogleError(left_out(user) or "Unknown Google account", 404)
+    return chosen
 
 
 def owns(user: str | None, ident: str, admin: bool = False) -> bool:
@@ -303,8 +320,9 @@ def owns(user: str | None, ident: str, admin: bool = False) -> bool:
     (an admin's chat, or a run whose user is an admin or the single local user), as the email tools rule it
     (core/email_read.py). field-report list item 2, 2026-12-02."""
     from core.email_read import _is_admin
-    owner = ((_state().get("accounts") or {}).get(ident) or {}).get("owner")
-    return bool(user) and (owner == user or (owner is None and (admin or _is_admin(user))))
+    from core import accounts
+    item = (_state().get("accounts") or {}).get(ident)
+    return bool(user and item) and bool(accounts.own_accounts([item], user, shared=admin or _is_admin(user)))
 
 
 def resolve_own_account(user: str, account_id: str | None = None, calendar: bool = False, admin: bool = False) -> str:
@@ -370,6 +388,7 @@ def _public(item: dict, chosen: str | None) -> dict:
             "can_send_email": can_send_email(item),
             "calendar_connected": CALENDAR_SCOPE in (item.get("granted_scopes") or []),
             "can_read_email": can_read_email(item), "can_write_email": can_write_email(item),
+            "can_filter_email": can_filter_email(item),
             # Which permissions Google holds, so Library can tell "switched off" from "never granted".
             "email_granted": {kind: scope in _email_scopes(item, kind) for kind, (scope, _) in EMAIL_SWITCHES.items()}}
 
@@ -419,8 +438,13 @@ def can_send_email(item: dict) -> bool:
     return _email_allowed(item, "send")
 
 
+def can_filter_email(item: dict) -> bool:
+    """Listing, making and removing Gmail filters: the filter permission was granted and is not switched off."""
+    return _email_allowed(item, "filter")
+
+
 def set_email_switch(account: str, kind: str, enabled: bool, user: str | None = None) -> dict:
-    """Turn reading, writing or sending on (only once Google holds that permission; else the caller starts the sign-in)
+    """Turn reading, writing, sending or filters on (only once Google holds that permission; else the caller starts the sign-in)
     or off. Off is kept locally; Google still holds the grant until the person removes it on their Google account."""
     if kind not in EMAIL_SWITCHES:
         raise GoogleError("Unknown email permission")
@@ -488,10 +512,13 @@ def status(user: str | None = None) -> dict:
             default = (data.get("accounts") or {})[resolve_calendar_account(user)]
         except GoogleError:
             default = {}
-    usable = _library([a for a in _accounts(data) if a.get("owner") in (None, user)])
+    from core import accounts
+    usable = _library(accounts.own_accounts(_accounts(data), user, shared=True))
     chosen = resolve_account(user, None) if usable else None
+    from core import email_filters
     return {"configured": bool(data.get("client_id")),
             "connected": bool(usable),
+            "email_filters": email_filters.enabled(),   # whether Library shows the filter switch
             "email": next((item.get("email") for item in usable if item["id"] == chosen), None),
             "client_id": data.get("client_id") or "",
             "granted_scopes": default.get("granted_scopes") or [],
@@ -529,19 +556,20 @@ def disconnect(account_id: str | None = None, user: str | None = None) -> dict:
     """Forget one of this user's accounts (their default when none is named);
     the others stay. Disconnecting when nothing is connected is a no-op. A
     shared (migrated) account may be disconnected by any admin, as before."""
+    from core import accounts
     with _lock:
         if not _library(_accounts(_state(), user)) and account_id is None:
             return status(user)
         ident = resolve_account(user, account_id)
         data = _state()
-        data["accounts"].pop(ident, None)
+        accounts.forget(data["accounts"], ident, user)
         _refresh_locks.pop(ident, None)
         if data.get("default_account") == ident:
             # Calendar passes to a shared account, else to one of the
             # disconnecting user's own, never to another user's account.
             remaining = _library(_accounts(data))
             heir = (next((item for item in remaining if item.get("owner") is None), None)
-                    or next((item for item in remaining if item.get("owner") == user), None))
+                    or next(iter(accounts.own_accounts(remaining, user)), None))
             data["default_account"] = heir["id"] if heir else None
             invalidate_calendar()
         _save(data)
@@ -570,7 +598,7 @@ def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False
     if kip_reads is not None and (not kip_reads or set(kip_reads) - KIP_SCOPES.keys() or
                                   account_id is not None or extra_scopes or only_extra):
         raise GoogleError("Choose what Kip may read")
-    if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES) | {GMAIL_READ_SCOPE, GMAIL_MODIFY_SCOPE}:
+    if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES) | {GMAIL_READ_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_SETTINGS_SCOPE}:
         raise GoogleError("Unknown Google permission requested")
     if only_extra and (not extra_scopes or account_id is not None):
         raise GoogleError("A YouTube-only sign-in adds a new account and needs its YouTube permissions")
@@ -578,8 +606,8 @@ def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False
         account_id = resolve_account(owner, account_id)
         record = (_state().get("accounts") or {}).get(account_id) or {}
         if not only_extra:
-            # A Library reconnect asks again for reading and writing when they are on, so it never quietly drops them.
-            for kind in ("read", "write"):
+            # A Library reconnect asks again for reading, writing and filters when they are on, so it never quietly drops them.
+            for kind in ("read", "write", "filter"):
                 scope = EMAIL_SWITCHES[kind][0]
                 if _email_allowed(record, kind) and scope not in extra_scopes:
                     extra_scopes = (*extra_scopes, scope)
@@ -658,6 +686,7 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
         if not email:
             raise GoogleError("Could not read the Google account's email address; try signing in again", 502)
     owner = pending["owner"]
+    from core import accounts as accounts_
     with _lock:
         data = _state()
         # Reconnect in place: the account named when the sign-in started, or
@@ -672,7 +701,7 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                                   f"Connect again and choose {named.get('email')}, or choose Use another Google account "
                                   f"in Kairos to add {email}", 409)
             raise GoogleError(f"Signed in as {email}, not {named.get('email')}. Choose that account to reconnect it", 409)
-        existing = named or next((item for item in _accounts(data) if item.get("owner") == owner and (item.get("email") or "").lower() == email.lower()), None)
+        existing = named or next((item for item in accounts_.own_accounts(_accounts(data), owner) if (item.get("email") or "").lower() == email.lower()), None)
     lock = _refresh_locks.setdefault(existing["id"], asyncio.Lock()) if existing else None
     if lock:
         await lock.acquire()
@@ -691,8 +720,9 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                 account = accounts[ident] = {"id": ident, "owner": owner, "added_at": time.time()}
                 if pending.get("only_extra"):
                     account["youtube_only"] = True
-            upgrade_kip = (account.get("kip_only") and GMAIL_MODIFY_SCOPE in pending.get("extra_scopes", ())
-                           and GMAIL_MODIFY_SCOPE in granted)
+            upgrade_kip = (account.get("kip_only") and
+                           any(scope in pending.get("extra_scopes", ()) and scope in granted
+                               for scope in (GMAIL_MODIFY_SCOPE, GMAIL_SETTINGS_SCOPE)))
             if upgrade_kip:
                 account["kip_auth"] = {k: account[k] for k in ("refresh_token", "access_token", "expires_at",
                                                                "granted_scopes", "error") if k in account}
@@ -711,6 +741,12 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                     account["kip_only"] = True
                 account.update(email=email, **auth)
                 account.pop("error", None)
+            # One from before sign-in was turned on: they signed in to it again. Not when they only gave Kip his read-only
+            # look or connected YouTube to it: neither says that scheduled work may use its mail and calendar.
+            extra = set(pending.get("extra_scopes") or [])
+            youtube = extra and extra <= {*YOUTUBE_SCOPES, *YOUTUBE_UPLOAD_SCOPES} and not account.get("youtube_only")
+            if accounts_.older(account, owner) and not kip_reads and not youtube:
+                account["again"] = owner
             for scope, off in EMAIL_SWITCHES.values():
                 if scope in (pending.get("extra_scopes") or []) and scope in granted:
                     account.pop(off, None)   # the person just turned this on in Library
@@ -1328,6 +1364,44 @@ async def calendar_event(calendar_id: str, event_id: str) -> dict:
     return _map_calendar_event(await request("calendar", "GET", path), calendar)
 
 
+async def calendar_guests(calendar_id: str, event_id: str) -> tuple[list[str], bool]:
+    """(the other people of an event, whether it is this calendar's own meeting). A deletion of one's own meeting takes it
+    from every guest; of somebody else's, only from this calendar."""
+    _calendar_access()
+    item = await request("calendar", "GET", f"/calendars/{_calendar_id(calendar_id)}/events/{_id(event_id)}")
+    guests = [str(guest.get("email") or "") for guest in item.get("attendees") or []
+              if not guest.get("self") and not guest.get("resource")]
+    organizer = item.get("organizer") or {}
+    return guests, not organizer or bool(organizer.get("self"))
+
+
+MAX_GUESTS = 50
+
+
+def guest_list(value) -> list[dict]:
+    """The guests of an event as Google takes them, from addresses or objects. One that cannot be read stops the whole
+    call: a guest left out in silence is a person who never hears of the meeting."""
+    from email.utils import parseaddr
+    if value in (None, "", []):
+        return []
+    rows, seen = value.split(",") if isinstance(value, str) else value, set()
+    if not isinstance(rows, list) or len(rows) > MAX_GUESTS:
+        raise GoogleError(f"attendees is a list of at most {MAX_GUESTS} email addresses. Nobody was invited and nothing was changed")
+    found = []
+    for row in rows:
+        given = row if isinstance(row, dict) else {}
+        text = given.get("email") if given else row
+        name, address = parseaddr(text.strip()) if isinstance(text, str) else ("", "")
+        if not re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+", address):
+            raise GoogleError(f"'{str(text)[:120]}' is not an email address. Nobody was invited and nothing was changed")
+        if address.lower() in seen:
+            continue
+        seen.add(address.lower())
+        name = str(given.get("displayName") or given.get("name") or name)[:200]
+        found.append({"email": address, **({"displayName": name} if name else {}), **({"optional": True} if given.get("optional") is True else {})})
+    return found
+
+
 def calendar_event_time(item: dict) -> float:
     return datetime.fromisoformat(_timed(item["start"], item.get("time_zone") or "UTC")).timestamp()
 
@@ -1398,9 +1472,14 @@ async def selected_calendar_events(start: str, end: str) -> list[dict]:
 
 
 async def calendar_action(action: str, *, calendar_id: str = "primary", event_id: str | None = None,
-                          event: dict | None = None, text: str | None = None) -> dict:
+                          event: dict | None = None, text: str | None = None, tell_guests: bool = False) -> dict:
+    """`tell_guests`: the change was approved with its guests, so Google writes to them. Without it nobody is told, and an
+    event that names guests is refused. An update adds the guests it names to the ones already there."""
     _calendar_access()
     path = f"/calendars/{_calendar_id(calendar_id)}/events"
+    guests = guest_list((event or {}).get("attendees")) if action in ("create", "update") else []
+    if guests and not tell_guests:
+        raise GoogleError("Guests cannot be invited from here. Nobody was invited and nothing was changed")
     if action not in ("create", "update", "delete", "quick_add"):
         raise GoogleError("Unknown Google Calendar action")
     if action in ("update", "delete"):
@@ -1455,6 +1534,17 @@ async def calendar_action(action: str, *, calendar_id: str = "primary", event_id
                     body["start"].get("date") if all_day else body["start"]["dateTime"], time_zone, all_day)
             except (ValueError, TypeError) as exc:
                 raise GoogleError(str(exc)) from exc
+    if guests and action == "update":       # Google replaces the whole list, so the ones already there are sent along
+        current = await request("calendar", "GET", path)
+        there = current.get("attendees") or []
+        if current.get("attendeesOmitted"):
+            raise GoogleError("Google does not list every guest of this meeting, so adding one could remove others. Add them in Google Calendar")
+        known = {str(guest.get("email") or "").lower() for guest in there}
+        guests = there + [guest for guest in guests if guest["email"].lower() not in known]
+    if guests:
+        body["attendees"] = guests
+    if tell_guests:
+        params = {**(params or {}), "sendUpdates": "all"}
     method = {"create": "POST", "update": "PATCH", "delete": "DELETE", "quick_add": "POST"}[action]
     result = await request("calendar", method, path, body=body, params=params)
     invalidate_calendar()

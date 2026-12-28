@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 from scripts.tab_test_support import TemporaryDirectory
 
 _DATA = TemporaryDirectory(prefix="kairos-kip-daily-", dir=tempfile.gettempdir())
@@ -20,7 +21,7 @@ os.environ["JARVIS_DATA_DIR"] = _DATA.name
 
 from core import account_migration, accounts, bot_outbound, model_endpoints, reach_me, safety_controls
 from services import bot_side_jobs, chat_live, front_desk_cards, front_desk_proactive as daily
-from services import front_desk_tasks, front_desk_watch as store, reach_me as delivery
+from services import front_desk_tasks, front_desk_watch as store, key_consent, reach_me as delivery
 from services.agent_service import AgentService
 
 MODEL = {"id": "fake-model", "kind": "api", "model": "test", "name": "Fixture"}
@@ -49,6 +50,7 @@ class DailyNotes(unittest.IsolatedAsyncioTestCase):
         self.install(daily, "available_sources", return_value={SOURCE, "files:google:account"})
         self.install(daily, "select_model", return_value=MODEL)
         self.install(model_endpoints, "get_endpoint", return_value=MODEL)
+        self.key_allowed = self.install(key_consent, "allowed", return_value=True)     # the person's yes to the fixture's key
         self.install(safety_controls, "halted", side_effect=lambda user: self.halted)
         self.install(AgentService, "_can_run", return_value=(True, ""))
         self.install(AgentService, "run", side_effect=lambda bot: nullcontext())
@@ -195,6 +197,181 @@ class DailyNotes(unittest.IsolatedAsyncioTestCase):
         self.assertLess(daily.score(high, {}, [{"id": "old", "sender": "ada@example.com"}], self.now), daily.BAR)
         self.assertEqual(list(daily.mail_findings([{**row, "replied": True}], {"ada@example.com"}, self.now)), [])
 
+
+
+class PrepStatus(DailyNotes):
+    """2.4.0 stage 7 (S2, K1), host feature kip_prep_status."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from core import host_features
+        self.flag = self.install(host_features, "enabled", side_effect=lambda name: name == "kip_prep_status")
+
+    async def test_three_written_notes_leave_the_failure_tries_unspent(self):
+        self.findings(count=4)
+        self.assertTrue(await daily.tick(self.now))
+        for minute in (16, 32):
+            self.findings(first=minute, count=2, due=self.now + 3600)
+            self.assertTrue(await daily.tick(self.now + minute * 60))
+        state = store.read("proactive")
+        self.assertEqual(state["admission"]["attempts"], 0, "written notes give their try back")
+        self.assertEqual(state["status"], {"checked_at": self.now + 32 * 60, "paused": None})
+
+    async def test_failures_spend_tries_then_say_why(self):
+        self.findings()
+        self.answer = '{"items":[{"item":2,"why":"Make up a result"}]}'
+        for step in range(3):
+            self.assertFalse(await daily.tick(self.now + step * 900))
+        self.assertIn("tries again in 15 minutes", store.read("proactive")["status"]["paused"])
+        self.answer = None
+        self.assertFalse(await daily.tick(self.now + 3 * 900))
+        self.assertIn("after three tries", store.read("proactive")["status"]["paused"])
+        self.assertEqual(self.cards, {})
+
+    async def test_an_unavailable_chosen_model_shows_a_paused_reason_and_never_falls_back(self):
+        self.findings()
+        store.write("watch-settings", {**store.settings(), "model_endpoint_id": "gone"})
+        daily.select_model.return_value = None
+        self.assertFalse(await daily.tick(self.now))
+        self.assertIn("not available", store.read("proactive")["status"]["paused"])
+        self.assertEqual(self.prompts, [], "no other model was used")
+
+    async def test_a_key_nobody_chose_waits_for_the_yes_and_uses_up_no_try(self):
+        self.findings()
+        self.key_allowed.return_value = False
+        for step in range(5):
+            self.assertFalse(await daily.tick(self.now + step * 900))
+        self.assertEqual((self.prompts, self.cards), ([], {}))
+        self.assertIn("costs money", store.read("proactive")["status"]["paused"])
+        self.assertRegex(store.read("proactive")["status"]["paused"], r"Choose it under Model in \S.*'s settings\.$")   # the one thing to do about it there
+        self.reach.assert_not_called()
+        self.key_allowed.return_value = True
+        self.assertTrue(await daily.tick(self.now + 5 * 900), "after the yes, the same day")
+        self.assertEqual(len(self.prompts), 1)
+
+    async def test_with_none_chosen_and_none_connected_it_asks_for_one(self):
+        self.findings()
+        daily.select_model.return_value = None
+        self.assertFalse(await daily.tick(self.now))
+        self.assertIn("Connect a model first", store.read("proactive")["status"]["paused"])
+
+    async def test_off_nothing_new_is_written(self):
+        self.flag.side_effect = lambda name: False
+        self.findings()
+        daily.select_model.return_value = None
+        self.assertFalse(await daily.tick(self.now))
+        self.assertNotIn("status", store.read("proactive"))
+        self.assertEqual(store.read("opportunities"), {}, "no shadow records either")
+        self.assertNotIn("status", daily.settings())
+
+    async def test_a_reason_clears_when_kip_can_go_on_and_is_not_rewritten_every_tick(self):
+        self.findings()
+        daily.select_model.return_value = None
+        writes = []
+        real = store.write
+        with patch.object(store, "write", side_effect=lambda name, value: writes.append(name) or real(name, value)):
+            for minute in (0, 1, 2):
+                self.assertFalse(await daily.tick(self.now + minute * 60))
+        self.assertEqual(writes.count("proactive"), 1, "the same reason is written once")
+        reach_me.save({"quiet": {"enabled": True, "start": "08:00", "end": "10:00"}})
+        daily.select_model.return_value = MODEL
+        self.assertFalse(await daily.tick(self.now + 180))
+        self.assertIn("Quiet hours", store.read("proactive")["status"]["paused"])
+        self.assertTrue(await daily.tick(self.now + 3600))
+        self.assertIsNone(store.read("proactive")["status"]["paused"])
+        self.assertFalse(await daily.tick(self.now + 3700))   # nothing new to say
+        self.assertIsNone(store.read("proactive")["status"]["paused"])
+
+
+class ShadowOpportunities(DailyNotes):
+    """2.4.0 stage 7, Kip §1 and the §3 dry run (host feature kip_shadow). Every daily-loop test above runs again with
+    it on: the loop's behaviour must not change."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from core import host_features
+        from services import kip_opportunities
+        self.shadow = kip_opportunities
+        self.install(host_features, "enabled", side_effect=lambda name: name == "kip_shadow")
+
+    def items(self):
+        return list(store.read("opportunities").get("items", {}).values())
+
+    async def test_a_note_is_recorded_as_references_and_counts_only(self):
+        self.findings(count=2)
+        self.assertTrue(await daily.tick(self.now))
+        rows = self.items()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({(r["state"], r["counts"]["drafted"], r["reason"]) for r in rows}, {("drafted", 1, "reply_mail")})
+        stored = json.dumps(store.read("opportunities"))
+        for private in ("Can you check this?", "you@example.com", "direct question", "g.fixture"):
+            self.assertNotIn(private, stored)
+
+    async def test_a_new_source_revision_supersedes_and_keeps_the_counts(self):
+        self.findings()
+        self.assertTrue(await daily.tick(self.now))
+        before, = self.items()
+        self.findings(title="Can you check this today?")
+        self.shadow.observe(store.read("proactive")["findings"], self.now + 60)
+        after, = self.items()
+        self.assertEqual((after["revisions"], after["state"], after["counts"]["drafted"]), (2, "observed", 1))
+        self.assertNotEqual(after["source_revision"], before["source_revision"])
+        self.shadow.observe([], self.now + 2 * daily.DAY)
+        self.assertEqual(self.items()[0]["state"], "expired")
+
+    async def test_an_opportunity_its_source_stops_reporting_is_resolved(self):
+        rows = self.findings()
+        rows[0]["expires_at"] = None
+        self.shadow.observe(rows, self.now)
+        self.shadow.observe([], self.now + 3600)
+        self.assertEqual(self.items()[0]["state"], "observed", "an hour away is not gone")
+        self.shadow.observe([], self.now + 2 * daily.DAY)
+        self.assertEqual(self.items()[0]["state"], "resolved")
+        self.assertIsNone(self.shadow.listing(self.now + 2 * daily.DAY)["items"][0]["preview"], "no contact for a closed one")
+
+    async def test_a_stalled_worker_writes_nothing_once_its_lease_is_taken(self):
+        findings = self.findings()
+        self.assertIsNotNone(self.shadow.claim(self.now, holder="stalled"))
+        self.assertEqual(self.shadow.observe(findings, self.now + 10, holder="fresh"), 0, "the live lease is respected")
+        self.assertEqual(self.items(), [])
+        later = self.now + self.shadow.LEASE_SECONDS + 1
+        self.assertEqual(self.shadow.observe(findings, later, holder="fresh"), 1, "an expired lease is taken over")
+        data = store.read("opportunities")
+        self.assertFalse(self.shadow._fenced(data, 1, "stalled"), "the stalled worker's epoch is fenced off")
+
+    async def test_the_dry_run_rechecks_now_and_never_sends(self):
+        self.findings()
+        self.shadow.observe(store.read("proactive")["findings"], self.now)
+        row, = self.items()
+        first = self.shadow.preview(row, self.now)
+        self.assertEqual((first["would_send"], first["channel"], first["held"]), (False, "app", None))
+        self.assertTrue(first["idempotency_key"].startswith(f"kip:{row['id']}:"))
+        reach_me.save({"quiet": {"enabled": True, "start": "08:00", "end": "10:00"}})
+        self.assertIn("Quiet hours", self.shadow.preview(row, self.now)["held"])
+        reach_me.pause("sms", by="reply")
+        self.assertIn("STOP", self.shadow.preview(row, self.now)["held"])
+        self.reach.assert_not_called()
+
+    async def test_the_listing_route_is_owner_only_and_hidden_when_off(self):
+        import httpx
+        from fastapi import FastAPI
+        from core import host_features
+        from core.middleware import require_user
+        from routes.front_desk_watch_routes import router
+        app = FastAPI(); app.include_router(router)
+        app.dependency_overrides[require_user] = accounts.effective_account
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            self.findings()
+            self.shadow.observe(store.read("proactive")["findings"], self.now)
+            listed = (await client.get("/api/front-desk/opportunities")).json()
+            self.assertEqual(len(listed["items"]), 1)
+            self.assertFalse(listed["items"][0]["preview"]["would_send"])
+            app.dependency_overrides[require_user] = lambda: "someone-else"
+            with self.assertRaises(KeyError):   # this harness's owner check refuses with KeyError (the real one with an HTTP error)
+                await client.get("/api/front-desk/opportunities")
+            app.dependency_overrides[require_user] = accounts.effective_account
+            with patch.object(host_features, "enabled", return_value=False):
+                self.assertEqual((await client.get("/api/front-desk/opportunities")).status_code, 404)
 
 if __name__ == "__main__":
     unittest.main()

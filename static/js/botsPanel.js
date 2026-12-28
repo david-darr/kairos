@@ -19,11 +19,13 @@ import { api, el, toast, confirmDialog, customSelect, openPanelDialog } from './
 import { agentAvatar } from './agentAvatar.js';
 import { shareWithKairos } from './libraryShare.js';
 import { agentModelPicker } from './agentModelPicker.js';
+import { defaultModel } from './defaultModel.js';
 import { creativeSelectionButton } from './creativeConnections.js';
 import { botStatusLine } from './botStatus.js';
 import { botKip, stateForBot } from './botsKip.js';
 import { Card, NavRow, TextRow, Segmented, Button, IconButton, PageHeader, openMenu, withBotColor, isAdvanced, setAdvanced, onBotsInterface, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
+import { withReach } from './botsEditImpact.js';
 import { createPatchQueue, setSharedQueue, flushBotEdits as flushShared } from './botsPatchQueue.js';
 import { archiveBotWithNotice, deleteBotWithConfirm, duplicateBot } from './botsArchived.js';
 import { SIMPLE_HOME, sections, setupCard, fact, note, caps, ago, messageOf, loading, mountModule, teamRow } from './botsPanelSections.js';
@@ -43,7 +45,7 @@ const announce = (name, detail = {}) => document.dispatchEvent(new CustomEvent(n
 // Saves that finished, per bot: a read that started before one finished may hold the settings from before it.
 const savedCount = new Map();
 const queue = createPatchQueue({
-  send: (id, body) => api(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify(body), toast: false }),
+  send: (id, body) => withReach(id, body, () => api(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify(body), toast: false })),
   reread: id => api(`/api/agents/${id}`, { toast: false }).then(r => r.agent),
   onSaved: (id, agent, body) => { savedCount.set(id, (savedCount.get(id) || 0) + 1); announce('kairos:bots-saved', { agentId: id, agent, body }); },
   onRollback: (id, agent, error) => { toast(messageOf(error), 'error'); announce('kairos:bots-rolledback', { agentId: id, agent }); },
@@ -71,10 +73,23 @@ const homeOf = id => SIMPLE_HOME[id] || 'page';
 
 // -- the bot's menu ----------------------------------------------------------------------------------------------
 // `lead` is a list of items put above the bot's own (the bot page's More button adds All settings and Its computer).
-export async function openBotMenu(anchor, agent, { onChanged, onClose, lead = [] } = {}) {
+// `drawn` (2.4.0, bots_redesign): the bot page's More as drawn, the lead then Duplicate, Share with this Kairos, Save as preset, Make chief, Archive, Delete.
+export async function openBotMenu(anchor, agent, { onChanged, onClose, lead = [], drawn = false } = {}) {
   let team;
   try { const raw = await api('/api/bot-departments', { toast: false }); team = (Array.isArray(raw) ? raw : raw.departments || []).find(t => t.name === agent.section); } catch { /* The dialog reports a missing team service when opened. */ }
   if (!anchor.isConnected) return;
+  const chief = { label: team?.chief_bot_id === agent.id ? 'Remove chief' : 'Make chief', iconName: 'crown', disabled: !!chiefDisabledReason(agent), meta: chiefDisabledReason(agent),
+    onSelect: () => openTeamDialog({ agentId: agent.id, departmentId: team?.id, mode: 'chief', onChanged }) };
+  const preset = { label: 'Save as preset', iconName: 'download', onSelect: async () => {
+    try { await api('/api/agents/presets', { method: 'POST', body: JSON.stringify({ from_agent_id: agent.id }), toast: false }); toast('Saved. Find it under Starting role in a new bot.', 'success'); }
+    catch (error) { toast(messageOf(error), 'error'); }
+  } };
+  const remove = agent.builtin ? [] : [{ label: 'Delete', iconName: 'trash-2', danger: true, onSelect: () => deleteBotWithConfirm(agent, { onDone: () => { onChanged?.(); onClose?.(); } }) }];
+  if (drawn) {
+    return openMenu(anchor, [...lead, { label: 'Duplicate', iconName: 'copy', onSelect: () => duplicateBot(agent) },
+      ...(agent.builtin ? [] : [{ label: 'Share with this Kairos', iconName: 'share-2', onSelect: () => shareWithKairos('bot', agent.id) }]), preset, chief,
+      { label: 'Archive', iconName: 'archive', onSelect: () => archiveBotWithNotice(agent, { onDone: onChanged }) }, ...remove], { align: 'end', className: 'bl-menu bv-menu' });
+  }
   return openMenu(anchor, [
     { heading: agent.name },
     ...lead,
@@ -86,7 +101,7 @@ export async function openBotMenu(anchor, agent, { onChanged, onClose, lead = []
       try { await api('/api/agents/presets', { method: 'POST', body: JSON.stringify({ from_agent_id: agent.id }), toast: false }); toast('Saved. Find it under Starting role in a new bot.', 'success'); }
       catch (error) { toast(messageOf(error), 'error'); }
     } },
-    { label: 'New-bot defaults', iconName: 'settings', onSelect: async () => { const { openBotDefaults } = await import('./botsCreate.js'); openBotDefaults(); } },
+    { label: 'New-bot defaults', iconName: 'settings', onSelect: async () => { const { openBotDefaults } = await import('./botsCreate.js'); await openBotDefaults().catch(error => toast(error.message, 'error')); } },
     { label: isAdvanced() ? 'Simple view' : 'Advanced view', iconName: 'sliders-horizontal', onSelect: () => setAdvanced(!isAdvanced()) },
     { separator: true },
     { label: 'Archive', iconName: 'archive', onSelect: () => archiveBotWithNotice(agent, { onDone: onChanged }) },
@@ -107,11 +122,11 @@ function conversationsCard(ctx) {
       await ctx.flush();
       const models = await ctx.ensure('models');
       const initial = { endpoint_id: thread.model_endpoint_id, model_override: thread.model_override, model_effort: thread.model_effort };
-      const picker = agentModelPicker(models, initial);
+      const picker = agentModelPicker(models, { ...initial, thread: true });
       let busy = false;
       const save = async selection => {
         if (busy) return;
-        const kind = id => models.find(m => m.id === id)?.kind || 'claude_cli';
+        const kind = id => (models.find(m => m.id === id) || defaultModel(models))?.kind;
         if (kind(initial.endpoint_id) !== kind(selection.endpoint_id) && !(await confirmDialog({ title: 'Switch model families?',
           message: 'This conversation will continue with a different model family using its saved transcript.', confirmLabel: 'Switch model', danger: false }))) return;
         busy = true;
@@ -124,7 +139,7 @@ function conversationsCard(ctx) {
       const dialog = openPanelDialog({ title: `Model for ${thread.title || 'this conversation'}`, className: 'bots-dialog', body: picker.root,
         footer: el('div', { class: 'bots-dialog-footer' }, [
           Button({ label: 'Follow bot model', onClick: () => save({ ...ctx.state.agent,
-            endpoint_id: ctx.state.agent.endpoint_id || models.find(m => m.kind === 'claude_cli')?.id || null }) }),
+            endpoint_id: ctx.state.agent.endpoint_id || defaultModel(models)?.id || null }) }),
           Button({ label: 'Save model', variant: 'primary', onClick: () => save(picker.get()) })]) });
     } catch (error) { toast(messageOf(error), 'error'); }
   }
@@ -218,7 +233,7 @@ function libraryPage(ctx) {
       NavRow({ title: 'Routines', hint: count((detail?.goals || []).length, 'routine', 'routines'), iconName: 'repeat', onClick: () => ctx.go('routines') })] }),
     Card({ label: 'Conversations', children: [fact('Open', count(live.length, 'conversation', 'conversations')), fact('Folders', folders.length ? folders.map(f => `${f.emoji ? `${f.emoji} ` : ''}${f.name}`) : 'No folders yet')] }),
     el('div', { class: 'bots-skill-library', 'data-panel-card': 'skill-library' }, [mountModule(ctx, 'SkillLibrary')]),
-    Card({ label: 'Saved files', children: [note('Files it saves are kept with the conversation that made them. A shared place for them comes with a later update.')] }),
+    Card({ label: 'Saved files', children: [note('Files it saves are kept with the conversation that made them. To see them, open that conversation, then Its computer, then Files.')] }),
     skills, topics,
   ].filter(Boolean));
 }
@@ -247,7 +262,7 @@ function computerPage(ctx) {
 }
 
 // -- the panel ------------------------------------------------------------------------------------------------------------
-export function mountBotPanel(host, { agentId, section = null, mode = null, onClose } = {}) {
+export function mountBotPanel(host, { agentId, section = null, mode = null, onClose, cardHead = null } = {}) {
   loadBotsCss(CSS); loadBotsCss(AVATAR_CSS);
   let advanced = mode ? mode === 'advanced' : isAdvanced();
   const state = { agent: null, detail: null, overview: null, threads: null, open: null, stack: [], tab: 'details', drawnTab: null, tabDir: 0, accPlayed: '', search: '', cache: {}, signature: '', stale: false, gone: false, popover: false, kept: new Map() };
@@ -268,6 +283,7 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
   const destroyTracked = () => { for (const handle of tracked) { try { handle.destroy?.(); } catch { /* a section's cleanup never blocks the panel */ } } tracked.clear(); };
   const ctx = {
     get agentId() { return agentId; }, state, get advanced() { return advanced; }, ensure,
+    cardHead,   // the side card's own title and Back, for a section that opens one thing of its own (the skill share card)
     ui: { api, el, toast, confirmDialog, customSelect, openPanelDialog, agentModelPicker, creativeSelectionButton },
     update(patch, options) {
       state.agent = { ...state.agent, ...patch };
@@ -433,6 +449,15 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
     return box;
   }
   function togglePopover(force) {
+    // 2.4.0 as drawn (bots_redesign): Edit look opens the look sheet (botsLookSheet.js); saving writes through ctx.update.
+    if (force !== false && document.documentElement?.classList?.contains('bots-v24')) {
+      import('./botsLookSheet.js').then(({ openLookSheet }) => openLookSheet({
+        agent: { ...state.agent, avatar_snapshot: state.detail?.avatar_snapshot },
+        onSave: async fields => { ctx.update(fields); await ctx.flush?.(); },
+        avatarCtx: { update: ctx.update, flush: ctx.flush, adopt: ctx.adopt, api, toast },
+      }));
+      return;
+    }
     state.popover = typeof force === 'boolean' ? force : !state.popover; render();
     if (!state.popover) queueMicrotask(() => root.querySelector('.bots-hero-edit')?.focus());
   }

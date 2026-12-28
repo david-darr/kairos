@@ -1,0 +1,31 @@
+<style>
+  * { box-sizing: border-box; } body { margin: 0; background: #0f1b1a; color: #e8f3ef; font: 14px "Segoe UI", Arial, sans-serif; }
+  .map { display: block; height: 330px; background: #173029; } .map svg { display: block; width: 100%; height: 100%; }
+  .foot { display: flex; align-items: center; gap: 26px; padding: 11px 14px; } .foot b { flex: 1 1 0; font-size: 15px; }
+  small { display: block; font-size: 12px; color: #9dbbb1; } .foot span { font-size: 15px; font-weight: 600; }
+  button { height: 34px; padding: 0 16px; border: 0; border-radius: 4px; background: #5fd3b4; color: #06231c; font: 600 13.5px "Segoe UI", Arial, sans-serif; white-space: nowrap; }
+  button.quiet { background: transparent; color: #e8f3ef; border: 1px solid #2c5a4c; } button:focus-visible { outline: 2px solid #fff; }
+  .day { display: none; padding: 0 14px 14px; } .day p { display: flex; justify-content: space-between; margin: 0; padding: 8px 0; border-top: 1px solid #2c5a4c; }
+  @media (min-height: 560px) { .map { height: 475px; } .day { display: block; } } @media (max-width: 520px) { .foot { flex-wrap: wrap; gap: 14px; } .foot b { flex-basis: 100%; } }
+</style>
+<div class="map"><svg role="img" aria-label="A map with a walking route" viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice"><path d="M-10 60Q120 10 230 70T470 60 660 20V-300H-10z" fill="#1f4036"/><path d="M380 410Q400 300 500 280T650 220V700H360z" fill="#17404f"/><g fill="none" stroke="#2c5a4c" stroke-width="1.6"><ellipse cx="300" cy="190" rx="82" ry="50"/><ellipse cx="300" cy="190" rx="166" ry="106"/></g><path d="M96 322C150 300 160 250 210 236S290 262 330 214 372 130 430 128 520 170 548 118" fill="none" stroke="#ff9f6b" stroke-width="5" stroke-linecap="round"/><circle cx="330" cy="214" r="14" fill="#5fd3b4"/></svg></div>
+<div class="foot"><b>Lake loop</b><span><small>Distance</small>14.2 km</span><span><small>Climb</small>620 m</span><span><small>Time</small>4 h 50</span><button id="tell" class="quiet">Ridge</button><button id="book">Book Pine Hut</button></div>
+<div class="day"><p>Trailhead <i>09:00</i></p><p>Pine Hut, lunch <i>11:40</i></p><p>Ridge view <i>13:10</i></p><p>Back at the car <i>15:20</i></p></div>
+<p id="said" hidden></p>
+<script>
+  // A made-up app's page over the public MCP Apps messages, for scripts/app-screen-checks.cjs.
+  let n = 0; const waiting = new Map(), said = document.getElementById('said');
+  window.loads = (window.loads || 0) + 1; window.seen = []; window.mark = Math.random();
+  const ask = (method, params) => new Promise((done, no) => { waiting.set(++n, [done, no]); parent.postMessage({ jsonrpc: '2.0', id: n, method, params }, '*'); });
+  const tell = (method, params) => parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+  addEventListener('message', event => {
+    const one = event.data; window.seen.push(one.method || `answer ${one.id}`);
+    if (one.method === 'ui/notifications/tool-result') said.textContent = JSON.stringify(one.params.structuredContent || {});
+    if (!waiting.has(one.id)) return;
+    const [done, no] = waiting.get(one.id); waiting.delete(one.id); one.error ? no(new Error(one.error.message)) : done(one.result);
+  });
+  const size = () => tell('ui/notifications/size-changed', { width: innerWidth, height: window.tall || Math.ceil(document.querySelector('.foot').getBoundingClientRect().bottom) });
+  document.getElementById('book').onclick = () => ask('tools/call', { name: 'book_pine_hut', arguments: { people: 2, day: 'Saturday 27 December' } }).then(() => { said.textContent = 'booked'; }, error => { said.textContent = error.message; });
+  document.getElementById('tell').onclick = () => ask('ui/message', { role: 'user', content: [{ type: 'text', text: 'Chose the Ridge route, 16 km' }] }).then(() => { said.textContent = 'told'; }, error => { said.textContent = error.message; });
+  ask('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'Made up walks', version: '1' }, appCapabilities: {} }).then(() => { tell('ui/notifications/initialized'); size(); });
+</script>

@@ -26,7 +26,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   };
   const body = write => JSON.parse(write.body || '{}');
 
-  const restore = await isolateBotsCheck({ js, demoState });
+  const restore = await isolateBotsCheck({ js, demoState }, { oldPages: true });
   let phone = false, botId = null;
   try {
     demoState.botsLive = true;

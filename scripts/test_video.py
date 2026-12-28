@@ -75,6 +75,17 @@ class ValidationTests(unittest.TestCase):
             video_store.validate(p)
         self.assertIn("use sub", str(caught.exception))
 
+    def test_shot_fields(self):
+        # 2.4.0 Editor (studio_editor_v2): a shot's name, direction, push in and title hold.
+        p = project(); p["beats"][0].update(name="First light", direction="Meet Kip inside the light tunnel.", push=.12, hold_title=1.2)
+        video_store.validate(p)
+        p["beats"][0]["push"] = .9
+        self.bad(p, "beats[0].push")
+        p["beats"][0].update(push=.1, hold_title=9)
+        self.bad(p, "beats[0].hold_title")
+        p["beats"][0].update(hold_title=0, name="x" * 61)
+        self.bad(p, "beats[0].name")
+
     def test_defaults_and_copy(self):
         p = project()
         for key in ("bpm", "fps", "aspects", "music"):
@@ -129,6 +140,10 @@ class ValidationTests(unittest.TestCase):
             for camera in video_store.CAMERAS:
                 if kind == "story":
                     continue      # a Story Short is its own format (9:16, story beats only): scripts/test_pack_c_classic.py
+                if kind == "screen":
+                    continue      # a recording of this very video, behind a host feature: scripts/test_video_screen.py
+                if kind == "drawn":
+                    continue      # a page kept with this very video, behind a host feature: scripts/test_video_drawn.py
                 p = project()
                 p["beats"][0].update(kind=kind, camera=camera, items=["x" * 60] * 5, text="x" * 140,
                                       sub="x" * 100, number="42%", image="assets/" + "a" * 64 + ".png")
@@ -400,6 +415,13 @@ class CheckTests(unittest.TestCase):
             notes = video_checks.check(project(), "9:16", layouts=[{"elements": [self.box(y=y, h=80)]}])
             self.assertTrue(any("safe area" in n for n in notes))
 
+    def test_the_bands_own_place_is_not_the_authors_to_move(self):
+        """The line under a recorded app stands where the engine puts it: a note to move it inward could not be followed."""
+        notes = video_checks.check(project(), "9:16", layouts=[{"elements": [self.box(y=1800, h=60, screen=True)]}])
+        self.assertFalse(any("safe area" in n for n in notes), notes)
+        notes = video_checks.check(project(), "9:16", layouts=[{"elements": [self.box(y=1800, h=60, screen=True, truncated=True, color="#888", bg="#999")]}])
+        self.assertTrue(any("ellipsis" in n for n in notes) and any("contrast" in n for n in notes), notes)
+
     def test_reading_and_short_beat_and_ending(self):
         p = project(bpm=180)
         p["beats"][0].update(bars=.5, text="Too many words all at once on this screen")
@@ -426,6 +448,21 @@ class ToolTests(unittest.TestCase):
         self.call("video_create", {"title": "Test", "look": "sport", "beats": project()["beats"]})
         return video_store.videos_for_chat(self.ctx.session_id)[0]
 
+    def test_a_film_with_a_moving_camera_runs_at_60_with_the_switch(self):
+        from core import host_features
+        real = host_features.enabled
+        stage = {"title": "Test", "look": "sport", "beats": [{"kind": "title", "text": "Hi", "bars": 1}, *[{"kind": "stage", "stage": {}, "bars": 1} for _ in range(3)]]}
+        newest = lambda: max(video_store.videos_for_chat(self.ctx.session_id), key=lambda p: p["created"])  # noqa: E731
+        self.assertNotIn("Plan notes", self.call("video_create", stage))
+        self.assertEqual(newest()["fps"], 30)
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "studio_smooth_film" or real(name)):
+            said = self.call("video_create", stage)
+            self.assertIn("runs at 60 frames a second", said)
+            self.assertIn("same layout 3 times in a row", said)
+            self.assertEqual(newest()["fps"], 60)
+            self.assertNotIn("runs at 60", self.call("video_create", {**stage, "fps": 30}))
+            self.assertEqual(newest()["fps"], 30)
+
     def test_create_outline_and_direction(self):
         reply = self.call("video_create", {"title": "Test", "look": "sport", "beats": project()["beats"]})
         p = video_store.videos_for_chat(self.ctx.session_id)[0]
@@ -434,7 +471,28 @@ class ToolTests(unittest.TestCase):
         self.assertIn("hook", self.call("video_outline", {}))
         self.assertIn("video", creative_direction.KINDS)
         self.assertTrue(creative_direction.directions("A product launch video", "video", owner="alice"))
-        self.assertIn("Pick a look first", self.call("video_create", {"title": "Test", "beats": project()["beats"]}))
+        from core import host_features
+        real, bare = host_features.enabled, {"title": "Test", "beats": project()["beats"]}
+        self.assertIn("Nobody picked a look, so this film has its own direction", self.call("video_create", bare), "as a person has it who set nothing")
+        with patch.object(host_features, "enabled", side_effect=lambda name: name != "studio_free_direction" and real(name)):
+            self.assertIn("Pick a look first", self.call("video_create", bare))
+        self.assertEqual(len(video_store.videos_for_chat(self.ctx.session_id)), 1, "neither made a film")
+
+    def test_a_drawn_shots_page_is_read_only_in_its_own_chat(self):
+        """video_read_shot runs without asking (test_tools.py), so it reads what video_outline may read and no more."""
+        from dataclasses import replace
+        from core import video_drawn
+        p = self.create()
+        page = video_drawn.write(p["id"], "<!doctype html><p>A private page</p>")
+        video_store.save(p["id"], {**p, "beats": [{"id": "d1", "kind": "drawn", "drawn": {"page": page, "seconds": 1}}]})
+        asked = {"video_id": p["id"], "beat_id": "d1"}
+        self.assertIn("A private page", self.call("video_read_shot", asked))
+        for other in ("chat-of-another", None):
+            self.ctx = replace(self.ctx, session_id=other)
+            for tool in ("video_read_shot", "video_outline"):
+                said = self.call(tool, asked)
+                self.assertTrue(said.startswith("Not run: "), said)
+                self.assertNotIn("private page", said)
 
     def test_render_status_wait_returns_the_file_and_leaves_a_pending_job_running(self):
         p = self.create()
@@ -868,6 +926,9 @@ assert(JOB_PATH.test(`/api/designs/${id}/boards/main/render?rt=1999999999.AAAAAA
 const ok = value => allowedRequest(origin + value, origin, '', id, path, 'sport');
 assert(ok(path)); assert(ok('/static/motion/engine.js')); assert(ok('/static/motion/illustrated.js')); assert(ok('/api/design-fonts/sport/test.ttf'));
 assert(ok(`/api/videos/${id}/assets/${'a'.repeat(64)}.png`));
+// A recorded shot's pictures, by number, and nothing else of the recording.
+assert(ok(`/api/videos/${id}/assets/recording/rec-${id}/12.jpg?rt=x`));
+for (const bad of [`/api/videos/${id}/assets/recording/rec-${id}`, `/api/videos/${id}/assets/recording/rec-${id}/recording.json`, `/api/videos/${'f'.repeat(12)}/assets/recording/rec-${id}/12.jpg`, `/api/videos/${id}/assets/recording/../12.jpg`]) assert(!ok(bad), bad);
 for (const bad of ['/api/settings', '/static/js/app.js', '/api/design-fonts/other/test.ttf', `/api/videos/${id}/project.json`, '/static/motion/player.html']) assert(!ok(bad), bad);
 assert(!allowedRequest('https://example.com/static/motion/engine.js', origin, '', id, path, 'sport'));
 '''
@@ -1771,14 +1832,101 @@ class PlanGateTests(unittest.TestCase):
         client = TestClient(app)
         p = make_long()
         self.assertEqual(client.get(f"/api/videos/{p['id']}/plan").json()["status"], "none")
-        self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/reject", json={"reason": "Shorter, please"}).json()["status"], "rejected")
-        self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/approve").json()["status"], "approved")
+        # No hash named: decided on the plan as it is now only where plan_approval_hash is switched off (the default is on).
+        from core import settings
+        settings.update_settings(host_features={"plan_approval_hash": False})
+        try:
+            self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/reject", json={"reason": "Shorter, please"}).json()["status"], "rejected")
+            self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/approve").json()["status"], "approved")
+        finally:
+            settings.update_settings(host_features={})
         renders = client.get(f"/api/videos/{p['id']}/long-renders").json()
         self.assertEqual(renders["renders"], [])
         self.assertIn("parts", renders["disk"])
         self.assertEqual(client.post(f"/api/videos/{p['id']}/parts/clean").json()["freed"], 0)
         self.assertEqual(client.get(f"/api/videos/{p['id']}/renders/16-9-v1.chapters.txt").status_code, 404, "allowed name, no file yet")
         self.assertEqual(client.get(f"/api/videos/{p['id']}/renders/..%2Fplan.json").status_code, 404)
+
+    def test_a_decision_is_for_the_plan_the_person_read(self):
+        """2.4.0, R3: the decision names GET /plan's current_hash; a plan changed since is refused, nothing recorded."""
+        from core import host_features, settings, video_plan
+        app = FastAPI()
+        app.include_router(video_routes.router)
+        app.dependency_overrides[require_user] = lambda: "alice"
+        client = TestClient(app)
+        p = make_long()
+        seen = client.get(f"/api/videos/{p['id']}/plan").json()["current_hash"]
+        self.assertEqual(seen, video_plan.plan_hash(video_store.get(p["id"])))
+        changed = video_store.get(p["id"])
+        changed["beats"][0]["say"] = "A line the person never read."
+        video_store.save(p["id"], changed)
+        refused = client.post(f"/api/videos/{p['id']}/plan/approve", json={"expected_hash": seen})
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(video_plan.state(video_store.get(p["id"]))["status"], "none")
+        fresh = client.get(f"/api/videos/{p['id']}/plan").json()["current_hash"]
+        self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/approve", json={"expected_hash": fresh}).json()["status"], "approved")
+        # Without a hash: decided on the plan as it is now while plan_approval_hash is switched off, refused when on (the default).
+        settings.update_settings(host_features={"plan_approval_hash": False})
+        self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/reject", json={}).status_code, 200)
+        settings.update_settings(host_features={"plan_approval_hash": True})
+        try:
+            self.assertTrue(host_features.enabled("plan_approval_hash"))
+            self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/approve").status_code, 409)
+            self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/approve", json={"expected_hash": fresh}).status_code, 200)
+        finally:
+            settings.update_settings(host_features={})
+
+    def test_an_approvals_card_decides_only_the_plan_it_shows(self):
+        """2.4.0, R3 end to end: the waiting list carries the shown plan's hash; a card for plan A cannot approve or
+        reject plan B; B stays waiting for the person once it is sent; a retry of a landed decision is harmless."""
+        from core import video_plan
+        app = FastAPI()
+        app.include_router(video_routes.router)
+        app.dependency_overrides[require_user] = lambda: "alice"
+        client = TestClient(app)
+        p = make_long()
+        video_plan.submit(p["id"], "Editor")
+        card = next(w for w in video_plan.waiting() if w["video_id"] == p["id"])
+        self.assertEqual(card["hash"], video_plan.plan_hash(video_store.get(p["id"])), "plan A as shown")
+        changed = video_store.get(p["id"])              # edited to B elsewhere, then sent again
+        changed["beats"][0]["say"] = "Plan B, which this card never showed."
+        video_store.save(p["id"], changed)
+        video_plan.submit(p["id"], "Editor")
+        for what, body in (("approve", {}), ("reject", {"reason": "Not this one"})):
+            refused = client.post(f"/api/videos/{p['id']}/plan/{what}", json={**body, "expected_hash": card["hash"]})
+            self.assertEqual(refused.status_code, 409, what)
+            self.assertIn("changed since you opened it", refused.json()["detail"])
+            self.assertEqual(video_plan.state(video_store.get(p["id"]))["status"], "awaiting_approval", "B undecided")
+        # The card drawn again shows B, and its decision lands; sending it twice (a lost answer) changes nothing.
+        card = next(w for w in video_plan.waiting() if w["video_id"] == p["id"])
+        self.assertEqual(card["hash"], video_plan.plan_hash(video_store.get(p["id"])), "plan B as shown")
+        first = client.post(f"/api/videos/{p['id']}/plan/approve", json={"expected_hash": card["hash"]})
+        self.assertEqual(first.status_code, 200)
+        again = client.post(f"/api/videos/{p['id']}/plan/approve", json={"expected_hash": card["hash"]})
+        self.assertEqual((again.status_code, again.json()["status"], again.json()["hash"]), (200, "approved", card["hash"]))
+        self.assertEqual(video_plan.waiting(), [w for w in video_plan.waiting() if w["video_id"] != p["id"]])
+        # A malformed hash is refused by the route, not taken as "no hash".
+        self.assertEqual(client.post(f"/api/videos/{p['id']}/plan/approve", json={"expected_hash": ""}).status_code, 422)
+
+    def test_a_save_from_an_older_version_is_a_conflict_even_in_a_race(self):
+        """2.4.0, S1: the route's version check and the save are two steps; the store checks again under its lock."""
+        app = FastAPI()
+        app.include_router(video_routes.router)
+        app.dependency_overrides[require_user] = lambda: "alice"
+        client = TestClient(app)
+        p = make()
+        body = client.get(f"/api/videos/{p['id']}").json()
+        real_save = video_store.save
+
+        def racing_save(video_id, project, expected_version=None):
+            other = video_store.get(video_id)
+            other["title"] = "Saved by someone else in between"
+            real_save(video_id, other)
+            return real_save(video_id, project, expected_version=expected_version)
+        with patch.object(video_store, "save", racing_save):
+            response = client.put(f"/api/videos/{p['id']}", json={**body, "title": "Mine"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(video_store.get(p["id"])["title"], "Saved by someone else in between")
 
 
 class LongRenderTests(unittest.IsolatedAsyncioTestCase):

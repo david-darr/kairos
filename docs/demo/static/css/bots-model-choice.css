@@ -1,0 +1,124 @@
+/* A bot picks its model for each job (botsModelChoice.js; Designs/Chats and bots additions, section 3): Access, the line under a reply with
+   its card, and the card of a job that waits. Night and Parchment through the Bots page tokens, or the shared ones outside them. */
+.bmc { --bmc-surface: var(--bv-surface, var(--rd-raised, var(--sidebar-bg))); --bmc-pop: var(--bv-card, var(--sidebar-bg)); --bmc-ink: var(--bv-ink, var(--text)); --bmc-dim: var(--bv-dim, var(--text-dim)); --bmc-faint: var(--bv-faint, var(--text-faint));
+  --bmc-line: var(--bv-line, rgba(var(--ink-rgb), .12)); --bmc-edge: var(--bv-line-strong, rgba(var(--ink-rgb), .2)); --bmc-fill: var(--bv-fill, rgba(var(--ink-rgb), .06)); --bmc-on: var(--bv-fill-strong, rgba(var(--ink-rgb), .12));
+  --bmc-gold: var(--bv-gold, var(--point, var(--accent))); --bmc-gold-text: var(--bv-gold-hi, var(--accent)); --bmc-on-gold: var(--bv-on-gold, var(--on-accent)); --bmc-bad: var(--danger);
+  color: var(--bmc-ink); font-family: var(--k-font-sans, Jost, system-ui, sans-serif); }
+.bmc :is(p) { margin: 0; }
+.bmc[hidden], .bmc [hidden] { display: none; }
+.bmc-mark { display: inline-block; flex: none; background-color: currentColor; }
+.bmc-letter { display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; border: 1.2px solid currentColor; border-radius: 50%; font-weight: 600; line-height: 1; }
+.bmc-spin { width: 14px; height: 14px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--bmc-edge); border-top-color: var(--bmc-gold); animation: bmc-spin .9s linear infinite; }
+.bmc-btn.is-gold .bmc-spin { border-color: color-mix(in srgb, var(--bmc-on-gold) 30%, transparent); border-top-color: var(--bmc-on-gold); }
+@keyframes bmc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bmc-spin { animation-duration: 3s; } }
+.bmc-btn:not(#_) { height: 30px; min-height: 0; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--bmc-edge); border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none;
+  background: transparent; box-shadow: none; color: var(--bmc-ink); font: 400 13px/1 var(--k-font-sans, Jost, system-ui, sans-serif); white-space: nowrap; cursor: pointer; }
+.bmc-btn:not(#_):hover { background-image: linear-gradient(var(--bmc-fill), var(--bmc-fill)); }
+.bmc-btn.is-gold:not(#_) { border-color: transparent; background-color: var(--bmc-gold); color: var(--bmc-on-gold); font-weight: 500; }
+.bmc-btn.is-quiet:not(#_) { border-color: transparent; color: var(--bmc-dim); }
+.bmc-btn:not(#_):disabled { opacity: .6; cursor: default; }
+.bmc :is(button):focus-visible, .bmc-line-btn:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+
+/* Access */
+.bmc-section { box-sizing: border-box; min-width: 0; padding: 0 15px; border: 1px solid var(--bmc-edge); border-radius: 12px; background: var(--bmc-surface); }
+.bmc-row { display: flex; align-items: center; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 6px 0; }
+.bmc-row + :is(.bmc-row, .bmc-foot) { border-top: 1px solid var(--bmc-line); }
+.bmc-text { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.35; overflow-wrap: anywhere; }
+.bmc-title { font-size: 14px; color: var(--bmc-ink); }
+.bmc-title > span + span { margin-left: 8px; }
+.bmc-default { font-size: 12.5px; color: var(--bmc-gold-text); }
+.bmc-detail { font-size: 12.5px; color: var(--bmc-dim); }
+.bmc-detail.is-bad, .bmc-hold-body.is-bad { color: var(--bmc-bad); }
+.bmc-model { flex-wrap: wrap; gap: 4px 11px; }
+.bmc-model .bmc-text { flex: 1 1 150px; }
+.bmc-face { width: 20px; flex: none; display: inline-flex; justify-content: center; color: var(--bmc-dim); }
+.bmc-model.is-lost .bmc-face { color: var(--bmc-faint); }
+.bmc-tools { display: inline-flex; align-items: center; gap: 11px; flex: none; }
+.bmc-fix:not(#_) { height: 28px; }
+.bmc-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--bmc-edge); border-radius: 12px; }
+.bmc-seg > button:not(#_) { height: 24px; min-height: 0; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--bmc-dim); font: 400 12.5px/1 var(--k-font-sans, Jost, system-ui, sans-serif); cursor: pointer; }
+.bmc-seg > button[aria-checked="true"]:not(#_) { background: var(--bmc-on); color: var(--bmc-ink); }
+.bmc-more:not(#_) { width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--bmc-dim); cursor: pointer; }
+.bmc-more:not(#_):hover, .bmc-value:not(#_):hover { background: var(--bmc-fill); }
+.bmc-value:not(#_) { height: 28px; min-height: 0; max-width: 62%; padding: 0 8px; border: 0; border-radius: 12px; display: inline-flex; align-items: center; gap: 7px; background: transparent; color: var(--bmc-ink); font: 400 13.5px/1.2 var(--k-font-sans, Jost, system-ui, sans-serif); cursor: pointer; }
+.bmc-value-name { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bmc-value-eff { color: var(--bmc-dim); }
+.bmc-switch:not(#_) { position: relative; width: 40px; height: 24px; min-height: 0; flex: none; padding: 0; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--bmc-ink) 24%, transparent); cursor: pointer; transition: background-color .18s; }
+.bmc-switch > i { position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--k-night-ink); transition: transform .18s; }
+.bmc-switch[aria-checked="true"]:not(#_) { background: var(--bmc-gold); }
+.bmc-switch[aria-checked="true"] > i { transform: translateX(16px); background: var(--bmc-on-gold); }
+.bmc-switch:not(#_):disabled { opacity: 1; cursor: default; }
+.bmc-saving, .bmc-removed { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--bmc-dim); }
+.bmc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; }
+.bmc-add:not(#_) { height: 30px; min-height: 0; padding: 0 4px; border: 0; border-radius: 12px; display: inline-flex; align-items: center; gap: 8px; background: transparent; color: var(--bmc-gold-text); font: 400 13px/1 var(--k-font-sans, Jost, system-ui, sans-serif); cursor: pointer; }
+.bmc-add:not(#_):disabled { opacity: .55; cursor: default; }
+.bmc-note { font-size: 13px; color: var(--bmc-dim); }
+.bmc-removed { margin-left: auto; }
+/* The menu in an ordinary chat, where the Bots mode's own (bots.css, bots-v24.css) does not reach: the same card and rows. */
+:root:not([data-app-mode="bots"]) .bmc-menu { position: fixed; z-index: 61; box-sizing: border-box; border: 1px solid rgba(var(--ink-rgb), .2); border-radius: 12px; background: var(--bg-panel-solid); box-shadow: 0 18px 50px rgba(var(--shade-rgb), .35);
+  color: var(--text); font: 400 13px/1.3 var(--k-font-sans, Jost, system-ui, sans-serif); }
+:root:not([data-app-mode="bots"]) .bmc-menu[data-closing] { opacity: 0; transition: opacity var(--rd-dur-fade, .2s); pointer-events: none; }
+:root:not([data-app-mode="bots"]) .bmc-menu .bots-menu-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; border: 0; box-shadow: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+:root:not([data-app-mode="bots"]) .bmc-menu .bots-menu-row:is(:hover, :focus-visible) { background: rgba(var(--ink-rgb), .08); }
+:root:not([data-app-mode="bots"]) .bmc-menu .bots-menu-row:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
+:root:not([data-app-mode="bots"]) .bmc-menu .bots-menu-row:disabled { opacity: .5; cursor: default; }
+.bots-menu.bmc-menu:not(#_) { width: 290px; max-width: calc(100vw - 16px); padding: 6px; }
+.bots-menu.bmc-menu.is-short:not(#_) { width: 220px; }
+.bmc-menu .bots-menu-label:not(#_) { padding: 7px 10px 2px; font-size: 12px; }
+.bmc-menu .bots-menu-row:not(#_) { min-height: 36px; height: 36px; padding: 0 10px; border-radius: 10px; gap: 11px; font-size: 13.5px; }
+.bmc-menu .bots-menu-row[role="menuitemcheckbox"]:is(::before, ::after) { display: none; }
+.bmc-menu .bots-menu-row[aria-checked="true"]:disabled { opacity: 1; cursor: default; }
+.bmc-menu .bots-menu-row-label { flex: 1 1 0; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bmc-menu .bots-menu-meta { font-size: 12.5px; }
+.bmc-menu :is(.bmc-mark, .bmc-letter) { opacity: .82; }
+
+/* Access as a page (views/botsShell.js accessPage): the face and name on top, one 720 px column that scrolls below them.
+   The page's own sizes are in bots-v24.css, Set 4. A setting opened from it shows in the side card, and the column keeps to the room left of it. */
+:root.bots-v24 .bv-chat .bots-secwrap > .bots-sec-access:not(#_) { top: var(--bv-head-h, 138px); padding: 0; overflow: hidden; --top-blur-h: 0px; }
+:root.bots-v24 .bv-access-scroll { height: 100%; box-sizing: border-box; overflow: hidden auto; padding: 22px calc(20px + var(--bv-card-room, 0px)) 40px 32px; }
+:root.bots-v24 .bv-chat .bots-sec-access .bots-access { display: block; font-family: var(--k-font-sans, Jost, system-ui, sans-serif); }
+:root.bots-v24 .bv-chat .bots-sec-access .bv-ac .bv-ib-head { margin-top: 8px; padding: 0; border: 0; }
+:root.bots-v24 .bv-chat .bots-sec-access .bv-ac .bv-ib-head:first-child { margin-top: 0; }
+:root.bots-v24 .bv-chat .bots-sec-access .bv-ac .bv-ib-head h3 { font-size: 15px; }
+:root.bots-v24 .bv-chat .bots-sec-access .bv-ac-tile { padding: 0 15px; }
+:root.bots-v24 .bv-chat .bots-sec-access .bv-ac-row { flex-wrap: wrap; row-gap: 6px; }
+:root.bots-v24 .bv-chat[data-section="access"] .bv-left { margin-left: max(0px, calc((var(--bv-page-w, 0px) - var(--bv-card-room, 0px) - 752px) / 2)); }
+/* The line, and why */
+.bmc-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; font-size: 12.5px; color: var(--bmc-dim); }
+.bmc-line > * { flex: none; }
+.bmc-line-name { color: var(--bmc-ink); }
+.bmc-line > .bmc-line-why, .bmc-line-btn > .bmc-line-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.bmc-line-btn:not(#_) { align-self: flex-start; height: 28px; min-height: 0; width: max-content; max-width: min(520px, 72vw); white-space: nowrap; margin: 0 0 0 -8px; padding: 0 8px; border: 0; border-radius: 12px; display: inline-flex; align-items: center; gap: 7px; background: transparent; box-shadow: none; color: var(--bmc-dim);
+  font: 400 13px/1 var(--k-font-sans, Jost, system-ui, sans-serif); cursor: pointer; }
+.bmc-line-btn:not(#_):hover { background: var(--bmc-fill); }
+.bmc-line-btn[aria-expanded="true"]:not(#_) { background: var(--bmc-on); }
+.bmc-routine { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; min-width: 0; }
+.bots-grow-main + .bmc-routine, .bots-grow ~ .bmc-routine { padding: 0 14px; border-top: 1px solid var(--bmc-line); }
+.bots-auto-details-body > .bmc-routine { border-top: 1px solid var(--bmc-line); border-bottom: 1px solid var(--bmc-line); }
+.bmc-runs h3 { margin: 0; padding: 6px 0 10px; font-size: 14px; font-weight: 500; color: var(--bmc-ink); }
+.bmc-run { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-top: 1px solid var(--bmc-line); font-size: 13.5px; color: var(--bmc-ink); }
+.bmc-why { position: fixed; z-index: 60; width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box; overflow: auto; border: 1px solid var(--bmc-edge); border-radius: 12px; background: var(--bv-surface, var(--bg-panel-solid)); box-shadow: var(--bv-shadow, 0 18px 50px rgba(var(--shade-rgb), .35)); }
+.bmc-why:focus { outline: none; }
+.bmc-why-head { padding: 14px 16px 10px; }
+.bmc-why-name { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; }
+.bmc-why-head p { margin-top: 4px; font-size: 13.5px; line-height: 1.45; color: var(--bmc-dim); overflow-wrap: anywhere; }
+.bmc-facts { padding: 8px 16px 6px; border-top: 1px solid var(--bmc-line); }
+.bmc-fact { display: flex; gap: 12px; padding: 4px 0; font-size: 13px; line-height: 1.45; }
+.bmc-fact-label { width: 62px; flex: none; color: var(--bmc-dim); }
+.bmc-fact-value { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.bmc-why-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--bmc-line); }
+
+/* A job that waits */
+.bmc-hold { display: flex; gap: 12px; box-sizing: border-box; width: 100%; max-width: 680px; margin: 0 auto; padding: 14px; border: 1px solid color-mix(in srgb, var(--bmc-gold) 55%, transparent); border-radius: 12px; background: var(--bmc-surface); text-align: left; }
+.bmc-hold:is(.is-failed, .is-going) { border-color: var(--bmc-edge); }
+.bmc-hold-mark { width: 34px; height: 34px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--bmc-on); color: var(--bmc-gold-text); }
+.bmc-hold.is-failed .bmc-hold-mark { color: var(--bmc-bad); }
+.bmc-hold-main { flex: 1 1 0; min-width: 0; }
+.bmc-hold-title { font-size: 15px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.bmc-hold-body:not(#_) { margin: 1px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--bmc-dim); overflow-wrap: anywhere; }
+.bmc-hold-body.is-bad:not(#_) { color: var(--bmc-bad); }
+.bmc-hold-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.bmc-other:not(#_) { height: 32px; }
+.bv-ib .bmc-hold { max-width: none; }
+.bmc-hold-slot[hidden] { display: none; }

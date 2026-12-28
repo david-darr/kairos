@@ -1,7 +1,7 @@
 """Kip's per-account read switches. Provider grants and local choices are independent."""
 import logging
 
-from core import google_workspace as google, microsoft_graph as graph
+from core import accounts, google_workspace as google, microsoft_graph as graph
 from services import front_desk_watch as store
 
 KINDS = ("mail", "calendar", "files", "contacts")
@@ -16,17 +16,25 @@ def _provider_rows(load):
         return []
 
 
+def _before(item) -> bool:
+    """An account from before sign-in was turned on that Kip does not watch today: he does not start to by himself, only
+    when its person sets his switch for it."""
+    from services.bot_attention import legacy_owner
+    return accounts.older(item, legacy_owner()) and accounts.older(item, store.owner())
+
+
 def _imap_rows(user):
     from core.email_read import _is_admin
     from services.email_service import email_service
 
-    return [{"id": item["id"], "address": item["email"], "read": {"mail": bool(item.get("read_enabled"))}}
-            for item in email_service.list_accounts()
-            if item.get("owner") == user or (item.get("owner") is None and _is_admin(user))]
+    return [{"id": item["id"], "address": item["email"], "older": _before(item),
+             "read": {"mail": bool(item.get("read_enabled"))}}
+            for item in accounts.own_accounts(email_service.list_accounts(), user, shared=_is_admin(user))]
 
 
 def sources(user):
-    google_rows = _provider_rows(lambda: google.watch_accounts(user))
+    google_rows = _provider_rows(lambda: [{**row, "older": _before((google._state().get("accounts") or {}).get(row["id"]) or {})}
+                                          for row in google.watch_accounts(user)])
     legacy_calendar = None
     if google_rows:
         try:
@@ -37,7 +45,7 @@ def sources(user):
     microsoft_rows = []
     for item in _provider_rows(lambda: graph.status(user)["accounts"]):
         blocked = item.get("needs_admin") or {}
-        microsoft_rows.append({"id": item["id"], "address": item.get("email") or "",
+        microsoft_rows.append({"id": item["id"], "address": item.get("email") or "", "older": _before(graph.record(item["id"])),
                                "error": item.get("error") or blocked.get("message"),
                                "unavailable": {"files": "File activity is unavailable on personal OneDrive."}
                                               if item.get("kind") == "personal" else {},
@@ -54,6 +62,8 @@ def sources(user):
             default = {"calendar": provider == "local" or
                        (provider == "google" and ident == legacy_calendar)}
             saved = stored.get(provider, {}).get(ident, default)
+            if item.get("older") and not saved.get("again"):
+                saved = {}
             rows.append({**item, "provider": provider,
                          "switches": {kind: bool(saved.get(kind)) for kind in KINDS},
                          "read": {kind: bool(item["read"].get(kind)) for kind in KINDS}})
@@ -97,7 +107,7 @@ def _write_switches(user, provider, ident, updates):
             raise KeyError(ident)
         saved = store.read("access")
         switches = {**row["switches"], **updates}
-        saved.setdefault(provider, {})[ident] = switches
+        saved.setdefault(provider, {})[ident] = {**switches, **({"again": True} if row.get("older") else {})}
         store.write("access", saved)
         return {**row, "switches": switches}
 

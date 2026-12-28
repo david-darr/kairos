@@ -27,6 +27,9 @@ from services import bot_connection_catalog as catalog, bot_connections, bot_key
 from services.agent_service import agent_service  # noqa: E402
 from services.bot_app_adapters import AdapterError, EmailAdapter, GoogleAdapter, McpAdapter  # noqa: E402
 from services.bot_connections import ConnectionError_  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold")
 
 app = FastAPI()
 app.include_router(bot_connections_routes.router)
@@ -109,9 +112,16 @@ class Inventory(Base):
         self.assertTrue({server["id"], "google", "email", "highlevel", "x", "whop", "catalog:linear"} <= ids)
         mine = next(a for a in found["apps"] if a["id"] == server["id"])
         self.assertEqual((mine["kind"], mine["state"], mine["category"]), ("mcp", "pending", "Other"))
-        self.assertTrue(all(a["category"] in catalog.CATEGORIES for a in found["apps"]))
+        self.assertTrue({a["category"] for a in found["apps"]} <= {*catalog.CATEGORIES, *found["categories"]})
         self.assertEqual(self.app("catalog:linear")["category"], "Productivity")
         self.assertEqual(self.app("google")["state"], "available")
+
+    def test_creative_is_a_category_only_with_connected_apps(self):
+        from core import host_features
+        real = host_features.enabled
+        for on, names, higgsfield in ((False, "Productivity", "Other"), (True, "Creative", "Creative")):
+            with patch.object(host_features, "enabled", lambda name, *a, **k: on if name == "chat_app_results" else real(name, *a, **k)):
+                self.assertEqual((self.inventory()["categories"][0], catalog.category_for("higgsfield"), catalog.category_for("", "Higgsfield")), (names, higgsfield, higgsfield))
 
     def test_search_category_and_connected_filters(self):
         bot_mcp_config.save({"name": "acme", "transport": "http", "url": "https://mcp.acme.test/mcp"})

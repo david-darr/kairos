@@ -25,6 +25,9 @@ from core.brain import Brain  # noqa: E402
 from core.codex_brain import CodexBrain  # noqa: E402
 from core.external_brain import ExternalBrain  # noqa: E402
 from routes import bot_approval_routes, permission_routes  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("send_daily_limits", "send_guard_block")
 
 app = FastAPI()
 app.include_router(permission_routes.router)
@@ -284,6 +287,20 @@ class Native(ApprovalCase):
         self.assertIs(events[2].kind, runs.EventKind.TOOL_STARTED)
         self.assertEqual([event for event in events[3:] if event.kind is runs.EventKind.TEXT], [runs.text("Ready.")])
 
+    async def test_a_step_is_recorded_under_the_tool_that_ran(self):
+        """AR73: reading send_email's arguments was recorded as send_email."""
+        bot = make_bot("Codex steps")
+        brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True)
+        asked = [(tool_search.SEARCH, {"query": "email"}), (tool_search.DESCRIBE, {"name": "send_email"}),
+                 (tool_search.CALL, {"name": "list_notes", "arguments": {}})]
+        events = await self.scripted_turn(brain, self.START + [
+            {"id": 4 + n, "method": "item/tool/call", "params": {"threadId": "t", "turnId": "u", "callId": f"c{n}", "tool": tool, "arguments": args}}
+            for n, (tool, args) in enumerate(asked)] + self.DONE)
+        started = [e.data["name"] for e in events if e.kind is runs.EventKind.TOOL_STARTED]
+        self.assertEqual(started, [tool_search.SEARCH, tool_search.DESCRIBE, "list_notes"])
+        shown = next(e.data for e in events if e.kind is runs.EventKind.TOOL_STARTED and e.data["name"] == tool_search.DESCRIBE)
+        self.assertIn("send_email", str(shown), "which tool was looked up is kept")
+
     async def test_a_codex_tool_of_its_own_stops_the_turn(self):
         bot = make_bot("Codex guard")
         brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True)
@@ -385,6 +402,10 @@ class CodexApprovals(ApprovalCase):
         permissions.answer(payload["id"], "once", "local")
         await peer.drain()
         self.assertEqual(sent[0]["result"], {"decision": "accept"})
+        from core import host_features
+        from services import bot_outward
+        with patch.dict(host_features.FEATURES, {"bot_outward_switches": True}):
+            bot_outward.write(bot, {"delete": True})     # off below Full: it would be declined before a card
         await peer.feed(json.dumps(self.request(bot_codex_transport.COMMAND, command="rm -rf /")))
         payload = await asyncio.wait_for(queue.get(), 5)
         while "permission_closed" in payload:
@@ -404,6 +425,9 @@ class CodexApprovals(ApprovalCase):
         self.assertEqual(sent[0]["result"], {"decision": "accept"})
 
     async def test_full_accepts_without_asking(self):
+        # This native door (no bot turn uses it) cannot say what the turn read, so full_autonomy holds its commands.
+        from core import host_features
+        self.enterContext(patch.dict(host_features.FEATURES, {"full_autonomy": False}))
         bot = make_bot("CdxC")
         sid = make_thread(bot)
         peer, sent = await self.peer(bot, sid)

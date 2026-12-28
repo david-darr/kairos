@@ -33,7 +33,9 @@ const SHOT_SECTIONS = ['added-models', 'connections', 'bot-usage'];
 const MOVED = { channels: 'connections' };
 // Controls renamed since the recording: the Connectors page's last filter (2026-12-02) was "Tool servers".
 // Kip's flat style is named Soft light (b11b1640, 2026-12-12); the computer steps menu is named by its label, not its value.
-const RENAMED = { 'button Tool servers': 'button Connectors', 'button zzFlat': 'button zzSoft light',
+// Kip's style buttons (2026-12-19): each preview's sleeping "zz" is read twice since the layered Kip (ccd78419, David approved),
+// so the recorded "zzFlat" and "zzPixel" now read "zzzzSoft light" and "zzzzPixel".
+const RENAMED = { 'button Tool servers': 'button Connectors', 'button zzFlat': 'button zzzzSoft light', 'button zzPixel': 'button zzzzPixel',
   'button Keep computer steps for # days': 'button Keep computer steps' };
 // Controls removed on purpose since the recording: the admin-only Catalog card (2026-12-02), whose servers are the app list now.
 const RETIRED = { connections: ['summary Browse the MCP catalog (# servers)', 'input:search Search catalog servers', 'a Documentation', 'a Documentation',
@@ -41,10 +43,13 @@ const RETIRED = { connections: ['summary Browse the MCP catalog (# servers)', 'i
   // Backups no longer carry saved passwords or keys (security H2, 32671cf9, 2026-12-12), so the System page lost its toggle.
   system: ['button Include saved passwords and keys'],
   // Change password asks for the current password in its own confirm step now (security H4, 32671cf9), so the signed-in
-  // Account page has one new-password field where it had a current and a new one.
-  'auth:account': ['input:password ', 'input:password '],
+  // Account page has one new-password field where it had a current and a new one. "Disable" for two-factor was recorded while it
+  // still showed with two-factor off: a hidden button in Settings is off the screen since 42144367 (2026-12-25), as settings.js always meant.
+  'auth:account': ['input:password ', 'input:password ', 'button Disable'],
   // The same change gave Users' new-account password a placeholder, so it is recorded under its old, empty name.
-  'auth:users': ['input:password '] };
+  'auth:users': ['input:password '],
+  // Halftone is no longer a Kip style (8d9acf40 dropped it from kipStyle.js KIP_STYLES).
+  appearance: ['button zzHalftone'] };
 const renamed = (list, id) => { const out = (list || []).map(c => ({ ...c, key: RENAMED[c.key] || c.key }));
   for (const key of RETIRED[id] || []) { const at = out.findIndex(c => c.key === key && c.visible); if (at >= 0) out.splice(at, 1); }
   return out; };
@@ -68,6 +73,9 @@ const COLLECT = `(() => {
   }
   return { controls: out, clipped, scrollWidth: root.scrollWidth, clientWidth: root.clientWidth };
 })()`;
+
+// The rows of the list whose name, value and chevron need more room than the row has.
+const WIDER = `[...document.querySelectorAll('.settings-nav-item')].filter(n => n.getClientRects().length).filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.dataset.section)`;
 
 // Every visible text field, with how it is drawn: its own border, and any bordered box around it that is nearly the same size (a field
 // boxed inside a field: the search pill that gets a second rounded box inside it). Rows, groups and sections are the page's own frame.
@@ -198,6 +206,8 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
   };
 
   const restoreLook = async () => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${lookBefore}))`); await delay(300); };
+  const featuresBefore = demoState.hostFeatures;
+  const askBots = () => js("import('/static/js/botsRedesign.js').then(m => { m.forgetBotsRedesign(); return m.botsRedesignReady(); })");
   try {
 
   // -- recording, once, on dev --------------------------------------------------------------------------------------------
@@ -215,6 +225,26 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
       sections: Object.keys(labels), labels, controls, clipped, authControls }, null, 1));
     console.log(`Recorded ${Object.keys(labels).length} sections, ${Object.values(controls).reduce((n, c) => n + c.length, 0)} controls, ${Object.values(authControls).reduce((n, c) => n + c.length, 0)} signed-in controls to ${record}`);
   }
+
+  // -- the Bots rows in the 2.4.0 pages --------------------------------------------------------------------------------------
+  // Since the Bots redesign (host feature bots_redesign, on) these rows open the Bots settings page at their tab. The pages this check
+  // compares control by control are the ones Kairos shows with the feature off, so the rest of it runs that way. The same goes for
+  // two-step sign-in (two_step_signin, on), whose controls moved from Your account to Remote access: two-step-checks.cjs has those.
+  await setLook('night'); await unpin();
+  if (await js("document.documentElement.classList.contains('bots-v24')")) {
+    demoState.botsLive = true;
+    for (const [id, tab] of [['bots', 'bots'], ['bot-voice', 'voice'], ['bot-usage', 'usage'], ['bot-housekeeping', 'usage'], ['bot-computers', 'computers']]) {
+      await open('appearance'); await waitFor("document.querySelectorAll('.settings-nav-item').length > 20");
+      await js(`document.querySelector('.settings-nav-item[data-section="${id}"]').click()`);
+      await waitFor(`document.documentElement.dataset.view === 'botsSettings' && document.querySelector('.bv-rest-top [role=tab][aria-selected="true"]')?.dataset.view === ${JSON.stringify(tab)} && !document.querySelector('.bv-rest-col > .bv-quiet') && !!document.querySelector('.bv-rest-col.bv-set > *')`, 15000);
+      await delay(400);
+      expect(!(await js("!!document.querySelector('.modal-backdrop:not(.hidden) .settings-window')")), `the ${id} row opens the Bots settings page, not covered by the Settings window`);
+      await close(); await navigate('home');
+    }
+    demoState.botsLive = botsLiveBefore;
+  }
+  demoState.hostFeatures = { ...(demoState.hostFeatures || {}), bots_redesign: false, two_step_signin: false };
+  await askBots();
 
   // -- pictures -----------------------------------------------------------------------------------------------------------
   // The main list (top and bottom) and the sections. The Bots-backed pages are drawn with their fixtures on, as a person would see them.
@@ -298,9 +328,11 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
         return { h: Math.round(r.height), radius: parseFloat(c.borderTopLeftRadius), want: Math.min(r.height / 2, parseFloat(getComputedStyle(i).getPropertyValue('--rd-radius-pill'))), iconShown: icon.width > 0, left: parseFloat(c.paddingLeft) }; })()`);
       expect(pill.h >= 46 && Math.abs(pill.radius - pill.want) <= 1 && pill.iconShown && pill.left >= 36, label + ' the search has the pill corner and a magnifier ' + JSON.stringify(pill));
       const values = await js(`(() => { const v = (id) => document.querySelector('.settings-nav-item[data-section="' + id + '"] .settings-nav-value');
-        const a = v('appearance'), c = v('account'); return { theme: a?.textContent, themeCut: a ? a.scrollWidth > a.clientWidth + 1 : null, account: c?.textContent, accountCut: c ? c.scrollWidth > c.clientWidth + 1 : null }; })()`);
+        const a = v('appearance'), c = v('account'); return { theme: a?.textContent, themeCut: a ? a.scrollWidth > a.clientWidth + 1 : null, room: a ? [a.scrollWidth, a.clientWidth] : null, account: c?.textContent, accountCut: c ? c.scrollWidth > c.clientWidth + 1 : null }; })()`);
       expect(values.theme === (look === 'night' ? 'Night' : 'Parchment') && !values.themeCut, label + ' the Appearance row names the theme in full ' + JSON.stringify(values));
       expect(values.account === 'Sign-in off' && !values.accountCut, label + ' the Account row says sign-in is off ' + JSON.stringify(values));
+      const pushed = await js(WIDER);
+      expect(!pushed.length, label + ' a row of the list is wider than the list: ' + pushed.join(', '));
       const aria = await js(`(() => ({
         headings: [...document.querySelectorAll('.settings-nav-group')].map(g => g.getAttribute('role') + g.getAttribute('aria-level') + (g.dataset.group === 'you' ? g.getAttribute('aria-hidden') : '')),
         groups: [...document.querySelectorAll('.settings-nav-block')].map(b => b.dataset.group === 'you' ? b.hasAttribute('role') : b.getAttribute('role') + ':' + (document.getElementById(b.getAttribute('aria-labelledby'))?.textContent === [...document.querySelectorAll('.settings-nav-group')].find(g => g.dataset.group === b.dataset.group).textContent)),
@@ -361,8 +393,8 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
         input.focus(); const rings = []; for (let n = input; n && n !== document.body; n = n.parentElement) { const s = getComputedStyle(n); if (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 1) rings.push(n.className); }
         input.blur();
         return { border: c.borderTopWidth, bg: c.backgroundColor, radius: parseFloat(b.borderTopLeftRadius), boxH: box.getBoundingClientRect().height, inputH: input.getBoundingClientRect().height, rings }; })()`);
-      expect(conn.border === '0px' && /rgba\(0, 0, 0, 0\)|transparent/.test(conn.bg) && conn.radius >= conn.boxH / 2 - 1 && conn.rings.length === 1,
-        label + ' the Integrations search is one pill with one ring ' + JSON.stringify(conn));
+      expect(conn.border === '0px' && /rgba\(0, 0, 0, 0\)|transparent/.test(conn.bg) && conn.radius === 12 && conn.rings.length === 1,
+        label + ' the Integrations search is one field (the 12 px corner) with one ring ' + JSON.stringify(conn));
       const catalog = await js(`(() => { const d = document.querySelector('.mcp-catalog'); if (d) d.open = true; const i = document.querySelector('.mcp-catalog-search'); if (!i) return null;
         const c = getComputedStyle(i), r = i.getBoundingClientRect(); return { radius: parseFloat(c.borderTopLeftRadius), h: r.height }; })()`);
       expect(catalog === null, label + ' the old Catalog card is gone: the app list is the directory ' + JSON.stringify(catalog));
@@ -455,11 +487,27 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
       const inside = await js(FIELDS);
       expect(!inside.some(f => f.boxedIn.length), `${label} ${id} a field is drawn inside another box: ` + JSON.stringify(inside.filter(f => f.boxedIn.length)));
     });
+    // The demo's account has two-factor off, so there is nothing to disable (with it on: settings-panels-checks.cjs).
+    expect(gotAuth.account.controls.some(c => c.key === 'button Enable' && c.visible), label + ' account offers Enable while two-factor is off');
+    expect(!gotAuth.account.controls.some(c => c.key === 'button Disable' && c.visible), label + ' account shows no Disable while two-factor is off');
     for (const id of AUTH_PAGES) {
       const missed = missingControls(renamed(before.authControls[id], 'auth:' + id), gotAuth[id].controls);
       assert.deepEqual(missed, [], `${label} ${id} every control that was there is still there`);
       expect(gotAuth[id].controls.some(c => c.visible), `${label} ${id} is not blank`);
     }
+  }
+
+  // -- the smallest window: the list keeps every row's chevron inside it ---------------------------------------------------------------
+  for (const look of Object.keys(LOOKS)) {
+    await setLook(look); win.setContentSize(1440, 900); await delay(350); await unpin();
+    await open('appearance'); await waitFor("document.querySelectorAll('.settings-nav-item').length > 20"); await settled('appearance');
+    const kept = await js("(() => { const w = document.querySelector('.settings-window'), was = w.getAttribute('style') || ''; w.style.width = '600px'; w.style.height = '450px'; return was; })()"); await delay(400);
+    const small = await js(WIDER);
+    expect(!small.length, `${look} in the smallest window a row of the list is wider than the list: ${small.join(', ')}`);
+    const letters = await js("[...document.querySelectorAll('.settings-nav-value')].filter(n => n.getClientRects().length && n.scrollWidth > n.clientWidth + 1).map(n => n.textContent)");
+    expect(!letters.length, `${look} in the smallest window a value is cut down to letters: ${letters.join(', ')}`);
+    await capture(`settings-desk-smallest-${look}`);
+    await js(`document.querySelector('.settings-window').setAttribute('style', ${JSON.stringify(kept)})`); await close();
   }
 
   // -- a blank page FAILS ---------------------------------------------------------------------------------------------------------------
@@ -486,7 +534,8 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
   } finally {
     // Leave the app as it was found: the default look, sign-in off, the Bots fixtures as they were (later checks and pictures run in the user's look).
     if (authBefore === undefined) delete demoState.authOn; else demoState.authOn = authBefore;
-    try { await close(); await restoreLook(); } catch { /* the page is already gone */ }
+    if (featuresBefore === undefined) delete demoState.hostFeatures; else demoState.hostFeatures = featuresBefore;
+    try { await close(); await askBots(); await restoreLook(); } catch { /* the page is already gone */ }
   }
 };
 

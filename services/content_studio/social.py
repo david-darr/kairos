@@ -42,6 +42,7 @@ def package_for(store, post_id, by, platform, allow_schedule=False):
     if prep is None:
         prep = prepare.prepare(store, post_id, by or "you")
     package = prep["package"]
+    prepare.refuse_other_cut(post, package, social_auth.SocialError)
     if package.get("problems"):
         raise social_auth.SocialError("This post has a problem to fix first: " + package["problems"][0], 409)
     if not allow_schedule and prep.get("scheduled_at") and prep["scheduled_at"] > time.time() + 60:

@@ -41,8 +41,9 @@ def is_read(tool: str) -> bool:
     return plain_read(tool)
 
 
-def hints_of(tool: dict) -> dict:
-    """What a check keeps about one tool: the server's annotations and whether it takes free text or an address."""
+def hints_of(tool: dict, watched: Optional[bool] = None) -> dict:
+    """What a check keeps about one tool: the server's annotations and whether it takes free text or an address. `watched`:
+    `app_spend.watches()`, from a caller that goes through a whole list, so that the settings are read once for it."""
     props = ((tool.get("schema") or {}).get("properties") or {}) if isinstance(tool.get("schema"), dict) else {}
     free = any(FREE_TEXT.match(str(name)) or (isinstance(spec, dict) and spec.get("format") in ("uri", "url", "email"))
                for name, spec in props.items())
@@ -50,7 +51,8 @@ def hints_of(tool: dict) -> dict:
     for key in ("read_only", "destructive", "open_world"):
         if isinstance(tool.get(key), bool):
             out[key] = tool[key]
-    return out
+    from core import app_spend
+    return {**out, **app_spend.more_hints(tool)} if (app_spend.watches() if watched is None else watched) else out
 
 
 def _hints(item: Optional[dict], tool: str) -> dict:
@@ -75,18 +77,49 @@ def _risky(item: Optional[dict], tool: str) -> bool:
 
 
 def default_mode(tool: str, item: Optional[dict] = None) -> str:
-    return ALLOW if kind_of(item, tool) == "read" and not _risky(item, tool) else ASK
+    from core import app_spend      # a tool its server calls a read although it shares, deletes or spends asks like any change
+    return ALLOW if kind_of(item, tool) == "read" and not _risky(item, tool) and not app_spend.asks_first(item, tool) else ASK
 
 
 def mode_of(item: Optional[dict], tool: str) -> str:
+    if (item or {}).get("carried_in"):
+        from core import creative_move
+        if not creative_move.moved():
+            return OFF          # its switch went off while Kairos runs: nothing of it is called before the next start brings it back
     stored = ((item or {}).get("tool_modes") or {}).get(tool)
     return stored if stored in MODES else default_mode(tool, item)
 
 
-def effective_for(item: Optional[dict], tool: str, tainted: bool = False) -> str:
+def named_mode(item: Optional[dict], tool: str, arguments) -> Optional[str]:
+    """What the person set for the tool that a call names, when `tool` carries out others by name (Atlassian's `executeRead`): ASK or
+    OFF, None when nothing of theirs applies. Only ever stricter: an Allowed of the named tool gives this one nothing. A name that
+    cannot be read, or that names yet another such tool, asks as soon as any tool of the app has an Ask or Off of theirs."""
+    from core import app_spend
+    if not app_spend.names_another(item, tool):
+        return None
+    kept = [(app_spend._bare(name), mode) for name, mode in (item.get("tool_modes") or {}).items()
+            if mode in (ASK, OFF) and not app_spend.names_another(item, name)]
+    if not kept:
+        return None
+    said = app_spend.named_in(arguments)
+    if not said or any(one.startswith("execute") for one in said):
+        return ASK
+    found = {mode for one, mode in kept if one in said}
+    return OFF if OFF in found else ASK if found else None
+
+
+def stricter(one: Optional[str], other: Optional[str]) -> Optional[str]:
+    """The stricter of two modes: what the person set while a question waited may only tighten it."""
+    return max(one, other, key=(None, ALLOW, ASK, OFF).index)
+
+
+def effective_for(item: Optional[dict], tool: str, tainted: bool = False, arguments=None) -> str:
     """The mode that applies to a call now: once the turn read outside text, Allowed asks again unless the tool is a
-    plain read that takes no free text or address."""
+    plain read that takes no free text or address. `arguments`: the call's own, for a tool that names another one in them."""
     mode = mode_of(item, tool)
+    named = named_mode(item, tool, arguments) if arguments is not None and mode != OFF else None
+    if named:
+        return named
     if mode == ALLOW and tainted and (kind_of(item, tool) != "read" or _risky(item, tool) or _hints(item, tool).get("free_text")):
         return ASK
     return mode
@@ -99,9 +132,21 @@ def effective(mode: Optional[str], tool: str, tainted: bool = False) -> Optional
     return mode
 
 
+def sends_or_removes(tool: str) -> bool:
+    """A tool whose name sends, shares, posts or deletes (core/bot_policy.py's word lists). Allowed never lets one of
+    these run in a scheduled task nobody watches (task_connectors_unattended): it still asks."""
+    from core import bot_policy, bot_tool_catalog
+    words = bot_tool_catalog.tokens(str(tool or ""))
+    return any(w in bot_policy.SEND_TOKENS or w in bot_policy.DESTRUCTIVE_TOKENS for w in words)
+
+
 def tool_rows(item: dict) -> list[dict]:
     """Every tool the server's last good check found, held ones included, each with its mode."""
     held = item.get("held_tools") or {}
+    from core import app_spend
+    asks = app_spend.enabled()
+    if asks:        # whether the app counts credits is one answer for all of its tools
+        item = {**item, "counts_credits": app_spend.counts_credits(item), "counts_rule": app_spend.COUNTS_RULE, "says_costs": app_spend.speaks_of_cost(item)}
     names = sorted(set(item.get("discovered_tools") or {}) | set(held))
     rows = []
     for name in names:
@@ -109,7 +154,9 @@ def tool_rows(item: dict) -> list[dict]:
         kind = kind_of(item, name)
         rows.append({"name": name, "description": (found.get("description") or "")[:500],
                      "kind": kind, "risky": kind == "read" and _risky(item, name), "mode": mode_of(item, name),
-                     "default": default_mode(name, item), "held": name in held})
+                     "default": default_mode(name, item), "held": name in held,
+                     # Paid for: it asks each time with the price, whatever the mode (core/app_spend.py).
+                     **({"spends": True} if asks and app_spend.spends(item, name) else {})})
     return rows
 
 
@@ -121,23 +168,29 @@ def _for_server(server: str, only_ids=None) -> Optional[dict]:
     return None
 
 
-def mode_for(server: str, tool: str, only_ids=None, tainted: bool = False) -> Optional[str]:
+def mode_for(server: str, tool: str, only_ids=None, tainted: bool = False, arguments=None) -> Optional[str]:
     """The mode that applies to one tool of one of this account's connectors; None when it is not one of them."""
     item = _for_server(server, only_ids)
-    return effective_for(item, tool, tainted) if item else None
+    return effective_for(item, tool, tainted, arguments) if item else None
 
 
-def claude_mode(tool_name: str, only_ids=None, tainted: bool = False) -> Optional[str]:
-    """The mode behind a Claude tool name (mcp__<server>__<tool>), for this account's connectors; None otherwise."""
+def claude_mode(tool_name: str, only_ids=None, tainted: bool = False, arguments=None, handed=None) -> Optional[str]:
+    """The mode behind a Claude tool name (mcp__<server>__<tool>), for this account's connectors; None otherwise. Every tool of a
+    connector that is switched off is off: a session that is running still holds its tools. `handed`: the servers Kairos gave that
+    session; one it did not give is the person's own of the same name, which a connector that is off here says nothing about."""
     if not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
         return None
+    off = None
     for item in integrations._load().values():
         if item.get("kind") != "mcp_server" or (only_ids is not None and item["id"] not in only_ids):
             continue
         for tool in set(item.get("discovered_tools") or {}) | set(item.get("tool_modes") or {}):
             if integrations.claude_tool_name(item["name"], tool) == tool_name:
-                return effective_for(item, tool, tainted)
-    return None
+                if item.get("enabled", True):
+                    return effective_for(item, tool, tainted, arguments)
+                if handed is None or item["name"] in handed:
+                    off = OFF
+    return off
 
 
 def off_tools(only_ids=None) -> dict[str, set]:
@@ -172,5 +225,5 @@ def set_modes(item_id: str, modes: dict) -> list[dict]:
         else:
             stored[name] = mode
     item["tool_modes"] = stored
-    integrations.write_json_atomic(integrations.integrations_file(), data)
+    integrations._save(data)
     return tool_rows(item)

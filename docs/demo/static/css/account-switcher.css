@@ -62,7 +62,7 @@
 .acct-chooser-label { margin-top: 10px; }
 .acct-chooser-row {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 10px;
-  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-panel-solid); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--k-r); background: var(--bg-panel-solid); color: var(--text);
   font: inherit; text-align: left; cursor: pointer;
 }
 .acct-chooser-row:hover { border-color: var(--text-dim); }
@@ -71,7 +71,7 @@
 
 /* The PIN sheet. */
 .acct-pin-dialog {
-  width: min(340px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border-strong); border-radius: 14px;
+  width: min(340px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border-strong); border-radius: var(--k-r);
   background: var(--bg-panel-solid); color: var(--text); box-shadow: var(--shadow-elevated);
 }
 .acct-pin-dialog::backdrop { background: color-mix(in srgb, var(--text) 35%, transparent); }
@@ -93,11 +93,11 @@
    at its corner; "This computer" is a monitor on a quiet ring. */
 .acct-chip-host {
   position: absolute; left: -3px; bottom: -3px; display: grid; place-items: center; min-width: 12px; height: 12px; padding: 0 2px;
-  border-radius: 4px; background: var(--k-surface); color: var(--text); font: 700 8px/1 var(--k-font-sans);
+  border-radius: 4px; background: var(--bg-panel-opaque, var(--bg-panel-solid)); color: var(--text); font: 700 8px/1 var(--k-font-sans);
   box-shadow: 0 0 0 1.5px var(--chip-color);
 }
 .acct-chip-large .acct-chip-host { min-width: 15px; height: 15px; font-size: 10px; }
-.acct-chip-local { background: var(--k-surface); color: var(--text); box-shadow: 0 0 0 2px var(--sidebar-bg), inset 0 0 0 1px var(--border-strong); }
+.acct-chip-local { background: var(--bg-panel-opaque, var(--bg-panel-solid)); color: var(--text); box-shadow: 0 0 0 2px var(--sidebar-bg), inset 0 0 0 1px var(--border-strong); }
 .acct-chip-local[aria-pressed="true"] { --chip-color: var(--text-dim); }
 .acct-chip-local svg { display: block; }
 .acct-profile-section .acct-chip-local { box-shadow: 0 0 0 2px var(--bg-panel-solid), inset 0 0 0 1px var(--border-strong); }

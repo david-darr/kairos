@@ -33,6 +33,9 @@ from core import image_gen, permissions, session_manager_store, system_prompt, t
 from core.brain import Brain  # noqa: E402
 from core.codex_brain import CodexBrain  # noqa: E402
 from services.agent_service import agents_dir  # noqa: E402
+from feature_isolation import without  # noqa: E402
+
+without("connector_tool_hold", "text_quiet_hours")   # the second: a send is held at night (test_field_send_rules.py)
 
 VAULT = os.path.join(_DATA.name, "vault")
 SECRET = os.path.join(_DATA.name, "auth.json")
@@ -145,6 +148,9 @@ class AuditTests(unittest.TestCase):
             return outcome
 
         writers = [s for s in tool_registry._REGISTRY.values() if s.effect != tool_registry.READ]
+        # Three calls a writer run past the audit's 500-entry cap; keep every entry so each tool's slice is whole.
+        limit = patch.object(permissions, "AUDIT_LIMIT", 100_000)
+        limit.start(); self.addCleanup(limit.stop)
         from services.agent_service import agent_service
         bot = agent_service.create("Audit fixture")
         self.addCleanup(agent_service.delete, bot["id"])
@@ -168,6 +174,7 @@ class AuditTests(unittest.TestCase):
             with patch.dict(tool_registry._REGISTRY, {spec.name: dataclasses.replace(spec, handler=handler)}), \
                    patch("core.addons.tool_available", return_value=True), \
                    patch("core.bot_maker_tools.guard", return_value=None), \
+                   patch("core.kip_tools.guard", return_value=None), \
                    patch.object(bot_grants, "_bot", return_value=record), \
                    patch.object(permissions, "gate_bot_call", AsyncMock(return_value=permissions.Decision("allow"))):
                 before = len(permissions.audit())

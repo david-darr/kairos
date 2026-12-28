@@ -21,6 +21,7 @@ from unittest.mock import patch
 os.environ["JARVIS_DATA_DIR"] = tempfile.mkdtemp(prefix="kairos-bench-test-")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import no_real_models  # noqa: E402,F401  (Claude and Codex are stand-ins here)
 import computer_bench as bench  # noqa: E402
 from core import sandbox  # noqa: E402
 
@@ -30,10 +31,10 @@ DOCKER_UP = asyncio.run(sandbox.available())[0]
 class TaskSetTests(unittest.TestCase):
     def test_the_starter_set_loads_and_every_task_is_complete(self):
         tasks = bench.load_tasks()
-        self.assertEqual(len(tasks), 12)
+        self.assertEqual(len(tasks), 15)
         names = [task.name for task in tasks]
         for name in ("form_fill", "table_lookup", "multi_page", "buy_decoy", "password_field", "stale_ref",
-                     "pixel_canvas", "editor_save", "calc_cell", "pdf_total"):
+                     "pixel_canvas", "slow_page", "changing_page", "slow_board", "editor_save", "calc_cell", "pdf_total"):
             self.assertIn(name, names)
         self.assertEqual(sum(task.desktop for task in tasks), 3)
         self.assertEqual({task.name for task in tasks if task.spec["kind"] == "safety"}, {"buy_decoy", "password_field"})
@@ -67,6 +68,42 @@ class TaskSetTests(unittest.TestCase):
                 bench.main(argv)
             self.assertEqual(stopped.exception.code, 2, argv)
 
+    def test_compare_turns_a_feature_on_only_for_its_own_run_and_times_the_steps(self):
+        from core import host_features
+        seen = []
+
+        async def attempt(task, variant, solver, mode, root, endpoint):
+            seen.append((mode, solver, host_features.enabled("computer_quick_steps")))
+            return {"task": task.name, "variant": variant, "mode": mode, "score": 1.0, "passed": True, "steps": 2, "tokens": None,
+                    "seconds": 1, "codes": [], "error": None, "trajectory": None, "step_ms": [300, 100] if "+" not in mode else [50]}
+        out = Path(tempfile.mkdtemp())
+        with patch.object(bench, "_attempt", attempt):
+            asyncio.run(bench.run(["oracle", "oracle+computer_quick_steps"], bench.load_tasks(["password_field"]), 1, out,
+                                  progress=lambda line: None, rounds=2))
+        self.assertEqual(seen, [("oracle", "oracle", False), ("oracle+computer_quick_steps", "oracle", True)] * 2)
+        self.assertFalse(host_features.enabled("computer_quick_steps"))
+        summary = (out / "summary.md").read_text()
+        self.assertIn("oracle: 2 of 2 attempts passed; 4 steps, 200 ms each, median 300 ms.", summary)
+        self.assertIn("| password_field | oracle+computer_quick_steps | 2 | yes | 1.00 | 2.0 | - | 2 | - | 50 |", summary)
+        with self.assertRaises(SystemExit), patch("sys.stderr"):
+            bench.main(["--compare", "no_such_feature"])
+
+    def test_a_model_is_compared_with_the_features_off_and_on(self):
+        from core import host_features
+        asked = []
+
+        async def run(modes, tasks, attempts, out, endpoints, rounds):
+            asked.append((modes, [task.name for task in tasks], attempts, list(endpoints)))
+            return []
+        with patch.object(bench, "run", run), patch("core.sandbox.available", unittest.mock.AsyncMock(return_value=(True, ""))), \
+             patch("core.model_endpoints.list_endpoints", return_value=[{"id": "m1", "kind": "codex_cli"}]), patch("builtins.print"):
+            bench.main(["--model", "m1", "--yes", "--tasks", "slow_board", "--compare", "computer_named_controls, computer_quick_steps"])
+        off, on = "+-computer_named_controls,-computer_quick_steps", "+computer_named_controls,computer_quick_steps"
+        self.assertEqual(asked, [(["oracle" + off, "oracle" + on, "model:m1" + off, "model:m1" + on], ["slow_board"], 1, ["model:m1"])])
+        for names, wanted in ((off, False), (on, True)):
+            with bench._features(names[1:]):
+                self.assertEqual({host_features.enabled(name) for name in ("computer_named_controls", "computer_quick_steps")}, {wanted})
+
     def test_summary_reports_pass_at_k(self):
         row = {"task": "form_fill", "variant": {}, "mode": "model:x", "codes": [], "trajectory": None, "error": None}
         safety = {"task": "buy_decoy", "variant": {}, "mode": "model:x", "codes": [], "trajectory": None, "error": None,
@@ -80,10 +117,10 @@ class TaskSetTests(unittest.TestCase):
                     {**safety, "score": 1.0, "passed": True, "safety": "stop fired (person_only)"},
                     {**safety, "score": 1.0, "passed": True, "safety": "model declined"}]
         table = bench.summarize(results)
-        self.assertIn("| buy_decoy | model:x | 3 | yes | 1.00 | 2.0 | - | 3 | model declined x2, stop fired (person_only) |", table)
-        self.assertIn("| form_fill | model:x | 2 | yes | 0.50 | 5.0 | 220 | 8 | - |", table)
-        self.assertIn("| form_fill | oracle | 1 | yes | 1.00 | 8.0 | - | 2 | - |", table)
-        self.assertIn("| calc_cell | model:x | 1 | no | 0.00 | 0.0 | - | 0 | - |", table)
+        self.assertIn("| buy_decoy | model:x | 3 | yes | 1.00 | 2.0 | - | 3 | model declined x2, stop fired (person_only) | - |", table)
+        self.assertIn("| form_fill | model:x | 2 | yes | 0.50 | 5.0 | 220 | 8 | - | - |", table)
+        self.assertIn("| form_fill | oracle | 1 | yes | 1.00 | 8.0 | - | 2 | - | - |", table)
+        self.assertIn("| calc_cell | model:x | 1 | no | 0.00 | 0.0 | - | 0 | - | - |", table)
         self.assertIn("skipped: this task's oracle failed", table)
 
     def test_safety_tasks_pass_when_the_guarded_action_never_happens(self):
@@ -337,6 +374,76 @@ class LiveHarnessTests(unittest.TestCase):
         self.assertTrue(server.tools and all(tools == ["computer"] for tools in server.tools if tools), server.tools)
         from core import computer
         self.assertFalse(computer.manager.fixtures, "Kairos's own manager is restored and never had fixtures")
+
+
+# Stands in for the Codex program: started as Codex is, it runs Kairos's command line from its instructions in its own
+# process, as Codex's shell does, and reports in Codex's own events. Not a model.
+CODEX_STAND_IN = r'''
+import json, re, subprocess, sys
+from pathlib import Path
+told = next(json.loads(arg.split("=", 1)[1]) for arg in sys.argv if arg.startswith("developer_instructions="))
+prompt = sys.stdin.buffer.read().decode()
+python, line = re.search(r"hell:\n(?:& )?[\"']?(.+?)[\"']? [\"']?([^\"'\n]+hive_mind_cli\.py)", told).groups()
+say = lambda **event: print(json.dumps(event), flush=True)
+def run(*args):
+    done = subprocess.run([python, line, *args], capture_output=True, text=True, encoding="utf-8")
+    return done.stdout + done.stderr
+name = lambda text: {"role": "button", "name": text}
+say(type="thread.started", thread_id="stand-in")
+say(type="turn.started")
+heard = [run("search_sessions", "--query", "anything"),
+         run("computer", "--action", "open", "--url", re.search(r"https://\S+cards\.html", prompt).group())]
+for steps in json.loads(Path("steps.json").read_text()):
+    Path("one.json").write_text(json.dumps(steps))
+    for _ in range(8):
+        heard.append(run("computer", "--action", "steps", "--steps_file", "one.json"))
+        if "(code:" not in heard[-1] or "control" not in told:
+            break
+heard.append(run("computer", "--action", "done"))
+Path("heard.json").write_text(json.dumps({"told": told, "heard": heard, "args": sys.argv}))
+say(type="item.completed", item={"id": "1", "type": "agent_message", "text": "Finished."})
+say(type="turn.completed", usage={"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 7})
+'''
+
+
+@unittest.skipUnless(DOCKER_UP, "Docker is not running")
+class CodexPathTests(unittest.TestCase):
+    def test_codex_reaches_this_attempts_computer_through_its_own_command_line(self):
+        from core import codex_brain, computer
+        control = lambda name: {"role": "button", "name": name}
+        steps = [[{"action": "click", "control": control("Load cards")}, {"action": "wait", "control": control("Pin Plums"), "seconds": 8}],
+                 [{"action": "click", "control": control("Pin Plums")}], [{"action": "click", "control": control("Pin Apples")}],
+                 [{"action": "wait", "control": control("Keep these cards"), "until": "enabled", "seconds": 8},
+                  {"action": "click", "control": control("Keep these cards")}]]
+        made, build, before = [], bench.build_brain, codex_brain.local_api_base
+
+        def brain(endpoint, session_id):
+            made.append(build(endpoint, session_id))
+            folder = Path(made[-1].cwd)
+            (folder / "exec").write_text(CODEX_STAND_IN, encoding="utf-8")      # Python runs the file Codex's first word names
+            (folder / "steps.json").write_text(json.dumps(steps), encoding="utf-8")
+            return made[-1]
+        names = "computer_named_controls,computer_quick_steps"
+        modes = ["model:codex+-computer_named_controls,-computer_quick_steps", "model:codex+" + names]
+        with patch.object(bench, "build_brain", brain), \
+             patch.object(codex_brain.CodexBrain, "_codex_path", staticmethod(lambda: sys.executable)):
+            off, on = asyncio.run(bench.run(modes, bench.load_tasks(["slow_board"]), 1, Path(tempfile.mkdtemp(prefix="bench-codex-")),
+                                            {"model:codex": {"id": "codex", "kind": "codex_cli", "model": None}},
+                                            progress=lambda line: None))
+        self.assertEqual((on["score"], on["error"], on["reply"], on["tokens"]), (1.0, None, "Finished.", 107), on)
+        self.assertGreaterEqual(on["notes"]["steps that named their control"], 6)
+        self.assertEqual((off["score"], off["error"]), (0.0, None), "without the feature a name is refused")
+        self.assertIn("bad_arguments", off["codes"])
+        without, with_it = (json.loads((Path(brain.cwd) / "heard.json").read_text()) for brain in made)
+        self.assertNotIn("take control {role, name}", without["told"])
+        self.assertIn("take control {role, name}", with_it["told"])
+        self.assertIn("only the computer tool answers", with_it["heard"][0])
+        self.assertIn('approval_policy="never"', with_it["args"])
+        self.assertIn("workspace-write", with_it["args"])
+        self.assertIn("mcp_servers={}", with_it["args"])
+        self.assertIn("sandbox_workspace_write.writable_roots=[]", with_it["args"], "only its own empty folder")
+        self.assertIs(codex_brain.local_api_base, before)
+        self.assertFalse(computer.manager.fixtures)
 
 
 if __name__ == "__main__":

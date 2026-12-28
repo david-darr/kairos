@@ -17,7 +17,7 @@ Keep a copy of your currently working project. This upgrade adds files, resource
 1. Unzip this package and open its `KairosMobile.xcodeproj` on your Mac.
 2. Click the blue project icon, select **KairosMobile** under TARGETS, and open **Signing & Capabilities**. Select your team and check Automatically manage signing. Use the same Bundle Identifier you used in your working project to upgrade its installed app.
 3. Select **KairosLiveActivity**, choose the same team and set its identifier to your app identifier plus `.liveactivity`.
-4. To sync usage: in **Build Settings**, select **All**, search `KAIROS_APP_GROUP`, and set it to a unique group such as `group.com.david.kairos`. Set exactly the same value for both targets, Debug and Release. Under **Signing & Capabilities**, add **App Groups** if needed and register/select that same group for both targets. App Groups availability depends on your Apple team/membership. See [Apple's guide](https://developer.apple.com/documentation/xcode/configuring-app-groups).
+4. To sync usage: in **Build Settings**, select **All**, search `KAIROS_APP_GROUP`, and set it to a unique group such as `group.com.example.kairos`. Set exactly the same value for both targets, Debug and Release. Under **Signing & Capabilities**, add **App Groups** if needed and register/select that same group for both targets. App Groups availability depends on your Apple team/membership. See [Apple's guide](https://developer.apple.com/documentation/xcode/configuring-app-groups).
 5. Choose your iPhone and the **KairosMobile** scheme, then press **⌘R**. Sign in if needed. The bottom tabs are gone immediately in this build; iOS's status bar, Dynamic Island and Home indicator remain.
 6. In Kairos's sidebar choose **iPhone & widgets**, turn on **Share model usage with widgets**, then **Sync usage now**. Return to the Home Screen, hold empty space, choose **Edit → Add Widget** (or the + button on older iOS), search **Kairos**, and choose **Kairos shortcuts** or **Model usage** in small, medium or large. Shortcuts also have circular/rectangular Lock Screen sizes.
 
@@ -29,10 +29,10 @@ Optional Terminal setup before opening Xcode, from the unzipped project folder:
 
 ```sh
 # Set the identifiers and usage-sharing group, then select/register the group in Xcode:
-python3 configure_signing.py --bundle-id com.david.kairos --app-group group.com.david.kairos
+python3 configure_signing.py --bundle-id com.example.kairos --app-group group.com.example.kairos
 
 # Or build without App Groups (shortcut widgets remain available):
-python3 configure_signing.py --bundle-id com.david.kairos --without-app-groups
+python3 configure_signing.py --bundle-id com.example.kairos --without-app-groups
 ```
 
 Do not rerun `generate_project.py` after configuring signing; it restores the sample identifiers and capabilities. Use your existing unique identifier rather than the example above.

@@ -83,7 +83,8 @@ export function normalizeTracks(input, media = {}) {
         color: COLORS.includes(c.color) ? c.color : (c.kind === 'shape' ? 'accent' : 'text'), align: ['left', 'right'].includes(c.align) ? c.align : 'center',
         image: assetName(c.image), fit: c.fit === 'cover' ? 'cover' : 'contain', shape: ['ellipse', 'line', 'arrow'].includes(c.shape) ? c.shape : 'rect',
         fill: c.fill !== false, stroke: clamp(finite(c.stroke, .006), .001, .05),
-        video, frames: video ? Math.max(1, Math.floor(finite(media?.[video]?.frames, 1))) : 0 });
+        video, frames: video ? Math.max(1, Math.floor(finite(media?.[video]?.frames, 1))) : 0,
+        ...(video && finite(media?.[video]?.fps) > 0 ? { fps: Math.min(60, finite(media[video].fps)) } : {}) });
     }
   });
   return out.sort((a, b) => a.layer - b.layer || a.start - b.start);
@@ -109,6 +110,8 @@ export function alphaAt(clip, t, opacity = clip.opacity) {
 }
 // The video frame a clip shows at timeline time t: a whole-number lookup, never a seek.
 export function frameIndex(clip, t) {
+  // A file kept at its own rate (core/video_smooth.py) says so; every other one is MEDIA_FPS.
+  if (clip.fps) return clamp(Math.floor((clip.in + (t - clip.start)) * clip.fps + 1e-6), 0, Math.max(0, clip.frames - 1));
   return clamp(Math.floor((clip.in + (t - clip.start)) * MEDIA_FPS + 1e-6), 0, Math.max(0, clip.frames - 1));
 }
 

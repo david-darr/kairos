@@ -217,7 +217,9 @@ async def get_outbound(bot_id: str, user: str = Depends(require_user)) -> dict:
     agent = _bot(bot_id)
     outbound = agent.get("outbound") or {"policy": "ask", "daily_cap": 25}
     cap = int(outbound.get("daily_cap") or 25)
-    return {"policy": outbound.get("policy", "ask"), **bot_outbound.usage(user, bot_id, cap)}
+    from core import full_autonomy
+    return {"policy": outbound.get("policy", "ask"), "always_ask": bot_policy.asks_before_sends(bot_id), **bot_outbound.usage(user, bot_id, cap),
+            "counts_at_full": full_autonomy.enabled()}     # at Full it sends on its own up to the allowance, then asks
 
 
 def _decision_rows(user: str, bot_id: Optional[str], thread_id: Optional[str], since: Optional[float],

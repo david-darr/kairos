@@ -21,6 +21,7 @@ from services import chat_service
 logger = logging.getLogger(__name__)
 _runs: dict[str, dict] = {}
 _tasks: dict[str, asyncio.Task] = {}
+_past: dict[str, dict[str, dict]] = {}  # session -> ended turn id -> its run (gap fill for earlier turns)
 _subscribers: set[asyncio.Queue] = set()
 _FINISHED_SECONDS = 300
 _HEARTBEAT_SECONDS = 10  # a tiny packet while any run is active; the client calls 30 s of silence lost contact
@@ -30,10 +31,11 @@ _ticker: asyncio.Task | None = None
 
 
 def require_session(session_id: str, user: str) -> dict:
+    from core import accounts
     session = chat_service.session_manager.get_session(session_id)
     if not session:
         raise HTTPException(404, "session not found")
-    if session.get("owner_user") != user and not auth_manager.is_admin(user):
+    if not accounts.same_person(session.get("owner_user"), user) and not auth_manager.is_admin(user):
         if session.get("owner_user") is not None or user != SINGLE_USER:
             raise HTTPException(404, "session not found")
     if session.get("forge") and not auth_manager.is_admin(user):
@@ -50,7 +52,7 @@ def visible_packet(packet: dict, user: str, app_window: bool = False) -> dict | 
             return False
     if packet['type'] == 'heartbeat':
         return packet
-    if packet['type'] == 'workspace_changed':
+    if packet['type'] in ('workspace_changed', 'file_status'):
         from core import accounts
         from services import chat_workspace
         try:
@@ -63,6 +65,8 @@ def visible_packet(packet: dict, user: str, app_window: bool = False) -> dict | 
     if packet['type'] in ('bg_tasks', 'bg_followup'):
         from services.background_tasks import owner_allowed
         return packet if owner_allowed(packet.get('sessionId'), user) else None
+    if packet["type"] == "bot_model_hold":   # a job waiting for a model; a routine's names no conversation
+        return packet if packet.get("owner") == user else None
     if packet["type"] in APP_ONLY_PACKETS:
         # Terminal pairing prompts (core/cli_access.py) go to the app window
         # alone; a paired terminal never sees, let alone answers, the next one.
@@ -123,7 +127,7 @@ def agent_activity(agent_id: str) -> dict | None:
         if run.get("status") != "processing":
             continue
         session = chat_service.session_manager.get_session(session_id)
-        if session and session.get("agent_id") == agent_id:
+        if session and run.get("_agent_id") == agent_id:
             active.append(run)
     if not active:
         return None
@@ -145,7 +149,215 @@ def unsubscribe(queue: asyncio.Queue) -> None:
     _subscribers.discard(queue)
 
 
+_ITEM_KINDS = {"chunk": "text", "interim": "text_end", "tool_step": "tool_step", "tool_event": "tool_event",
+               "update": "turn", "started": "turn"}
+
+
+def _itemize(packet: dict) -> None:
+    """What one turn packet is about (2.4.0, Chat §1), while this Kairos has chat_item_ids on: `kind`, a stable
+    `itemId` and the `parentId` it belongs under. A turn's own packets name the turn; its text segments (one per run
+    of text between interims), steps and events name themselves under it. Ids are positions in the turn's append-only
+    lists, so a viewer that reconnects and reads the snapshot holds the same items under the same ids. turnId and
+    revision are unchanged; a viewer that does not know these fields ignores them."""
+    session_id = packet.get("sessionId")
+    run = _runs.get(session_id) if session_id else None
+    kind = _ITEM_KINDS.get(packet.get("type"))
+    turn_id = packet.get("turnId") or (packet.get("run") or {}).get("turnId")
+    if not kind or not run or not run.get("_items") or turn_id != run["turnId"]:
+        return
+    if kind == "turn":
+        packet.update(kind=kind, itemId=turn_id, parentId=None)
+        if run.get("_kinds"):
+            _categorize(packet, run, kind, None)
+        return
+    if kind in ("text", "text_end"):
+        item = f"{turn_id}:text:{run.get('_segment', 0)}"
+        if kind == "text_end":
+            run["_segment"] = run.get("_segment", 0) + 1
+    else:
+        listed = run["toolSteps"] if kind == "tool_step" else run["toolEvents"]
+        item = f"{turn_id}:{'step' if kind == 'tool_step' else 'event'}:{len(listed) - 1}"
+    packet.update(kind=kind, itemId=item, parentId=turn_id)
+    if run.get("_kinds"):
+        _categorize(packet, run, kind, packet.get("value"))
+
+
+def category_of(kind: str, value: dict | None = None, changes: dict | None = None) -> str | None:
+    """What a turn item is, for a viewer that draws each differently (2.4.0, Chat §1, host feature chat_item_kinds):
+    `text`, `progress` (a tool working), `check` (a test, lint, type or build command, by its words), `file` (a write),
+    `proposal` (the turn asks the person: an approval or a question), `error` (a failed step, or the turn failed), or
+    None for a turn packet that changes nothing a viewer draws. Never the model's private reasoning: only what the
+    packet itself already carries."""
+    if kind in ("text", "text_end"):
+        return "text"
+    if kind == "turn":
+        changes = changes or {}
+        if changes.get("permission"):
+            return "proposal"
+        if changes.get("status") == "failed" or changes.get("error"):
+            return "error"
+        return None
+    value = value if isinstance(value, dict) else {}
+    if kind == "tool_event":
+        return "progress"
+    if value.get("phase") == "finished" and value.get("ok") is False:
+        return "error"
+    try:
+        from services import chat_file_status
+        if chat_file_status.is_check(value):
+            return "check"
+    except Exception:
+        pass
+    if value.get("kind") == "edit":
+        return "file"
+    return "progress"
+
+
+def _evidence(run: dict, kind: str, value: dict | None, changes: dict | None) -> dict | None:
+    """Where the item's proof lives, as ids only: the run (whose kept timeline holds the step's detail), the tool call
+    and, for an approval, its request. Never a tool's output, arguments or a path."""
+    pointer = {"runId": run.get("runId")} if run.get("runId") else {}
+    if kind == "tool_step" and isinstance(value, dict) and value.get("id"):
+        pointer["callId"] = str(value["id"])[:120]
+    permission = (changes or {}).get("permission")
+    if isinstance(permission, dict) and permission.get("id"):
+        pointer["requestId"] = str(permission["id"])[:120]
+    return pointer or None
+
+
+def _categorize(packet: dict, run: dict, kind: str, value: dict | None) -> None:
+    category = category_of(kind, value, packet.get("changes"))
+    if category is None:
+        return
+    packet["category"] = category
+    if category != "text":
+        evidence = _evidence(run, kind, value, packet.get("changes"))
+        if evidence:
+            packet["evidence"] = evidence
+
+
+_ENDED_CHARS = 1000  # an ended segment is shown as one line of at most 240 characters (chatStream.js interimLine)
+
+
+def items(session_id: str, turn_id: str) -> dict | None:
+    """What a viewer that missed packets reads to fill the gap (2.4.0, Chat §1, host feature chat_gap_fill): the
+    turn as it stands and every item it holds under the ids its packets carried (_itemize). Ended text segments are
+    `text_end` items with their text, then steps and events in order; the current segment's text is the run's `text`.
+    None when this is not the session's current turn or the turn has no item ids. The caller checks the owner."""
+    run = _runs.get(session_id)
+    if not run or run["turnId"] != turn_id or not run.get("_items"):
+        return _earlier_items(session_id, turn_id)
+    turn = run["turnId"]
+    listed = [{"itemId": f"{turn}:text:{index}", "kind": "text_end", "parentId": turn, "text": text}
+              for index, text in enumerate(run.get("_ended", []))]
+    listed += [{"itemId": f"{turn}:step:{index}", "kind": "tool_step", "parentId": turn, "value": deepcopy(step)}
+               for index, step in enumerate(run["toolSteps"])]
+    listed += [{"itemId": f"{turn}:event:{index}", "kind": "tool_event", "parentId": turn, "value": deepcopy(event)}
+               for index, event in enumerate(run["toolEvents"])]
+    if run.get("_kinds"):
+        for entry in listed:
+            _categorize(entry, run, entry["kind"], entry.get("value"))
+    state = {key: value for key, value in _visible(run).items() if key not in ("toolSteps", "toolEvents")}
+    return {"turnId": turn, "revision": run["revision"], "segment": run.get("_segment", 0), "run": state,
+            "items": listed}
+
+
+_PAST_TURNS = 20  # earlier turns of one chat whose run a gap fill can still find
+
+
+def _remember_turn(session_id: str, run: dict) -> None:
+    """A turn that ended, by its id, so a viewer that missed it can fill it in later (chat_gap_fill_history)."""
+    if not run.get("_items") or not run.get("runId"):
+        return
+    past = _past.setdefault(session_id, {})
+    past[run["turnId"]] = {"runId": run["runId"], "status": run["status"]}
+    while len(past) > _PAST_TURNS:
+        past.pop(next(iter(past)))
+
+
+def _earlier_items(session_id: str, turn_id: str) -> dict | None:
+    """An earlier turn, filled in from what it saved (2.4.0, Chat §1, host feature chat_gap_fill_history): the reply
+    as one ended text item and its saved work steps, under the same id scheme, and `settled` so the viewer closes it.
+    Only a turn this Kairos ran since it started (by its id), and only from the chat's own saved reply. A stopped or
+    failed turn stays as it ended: nothing here can reopen it."""
+    try:
+        from core import host_features
+        if not host_features.enabled("chat_gap_fill_history"):
+            return None
+    except Exception:
+        return None
+    known = _past.get(session_id, {}).get(turn_id)
+    if not known:
+        return None
+    from core import session_manager_store
+    found = session_manager_store.reply_for_run(session_id, known["runId"])
+    if not found:
+        return None
+    from core import quiet_steps
+    index, message = found[0], quiet_steps.shown_message(found[1])
+    text = str(message.get("content") or "")
+    listed = [{"itemId": f"{turn_id}:text:0", "kind": "text_end", "parentId": turn_id, "text": text[:_ENDED_CHARS]}]
+    steps = ((message.get("work") or {}).get("steps") or []) if isinstance(message.get("work"), dict) else []
+    listed += [{"itemId": f"{turn_id}:step:{position}", "kind": "tool_step", "parentId": turn_id,
+                "value": deepcopy(step)} for position, step in enumerate(steps)]
+    return {"turnId": turn_id, "settled": True, "status": known["status"], "messageIndex": index,
+            "runId": known["runId"], "text": text, "items": listed}
+
+
+def _items_on() -> bool:
+    """Read once when a turn starts, not on every chunk: the setting is a file read."""
+    try:
+        from core import host_features
+        return host_features.enabled("chat_item_ids")
+    except Exception:
+        return False
+
+
+def _kinds_on() -> bool:
+    """chat_item_kinds, which needs chat_item_ids. Read once when a turn starts."""
+    try:
+        from core import host_features
+        return host_features.enabled("chat_item_ids") and host_features.enabled("chat_item_kinds")
+    except Exception:
+        return False
+
+
+def _file_tracker():
+    """A turn's file status tracker (2.4.0, Chat §2), or None while chat_file_status is off. Read once per turn."""
+    try:
+        from services import chat_file_status
+        return chat_file_status.Tracker() if chat_file_status.enabled() else None
+    except Exception:
+        return None
+
+
+def _file_status(session_id: str, run: dict, feed) -> None:
+    """Send what one event did to the turn's files. Like workspace_changed it stays out of the turn's revisions (a
+    viewer that does not know it loses nothing) and is filtered like it (visible_packet). Never stops a turn."""
+    tracker = run.get("_files")
+    if tracker is None:
+        return
+    try:
+        change = feed(tracker)
+        if change:
+            broadcast_owner({"type": "file_status", "sessionId": session_id, "turnId": run["turnId"], **change})
+    except Exception:
+        logger.exception("could not follow the files of a turn in %s", session_id)
+
+
+def file_status(session_id: str) -> dict:
+    """The files of this chat's live or just finished turn as they stand: what a viewer reads when it opens or
+    reconnects (the packets are not kept in the snapshot). The caller checks who may read the chat's workspace."""
+    run = _runs.get(session_id)
+    tracker = run.get("_files") if run else None
+    if tracker is None:
+        return {"turnId": run["turnId"] if run else None, "running": bool(run and run["status"] == "processing"),
+                "seq": 0, "files": []}
+    return {"turnId": run["turnId"], "running": run["status"] == "processing", **tracker.snapshot()}
+
+
 def _broadcast(packet: dict) -> None:
+    _itemize(packet)
     _mobile_packet(packet)
     for queue in tuple(_subscribers):
         if queue.full():
@@ -207,12 +419,29 @@ def _update(session_id: str, run: dict, **changes) -> None:
                 "revision": run["revision"], "changes": changes})
 
 
+def renamed(session_id: str) -> None:
+    """A chat was renamed: what shows its turn (the floating progress, the notch, the sidebar, the phone's pill) says the name it
+    has now, not the one it had when the turn started. A turn that just ended is told too, while its result still shows."""
+    run = _runs.get(session_id)
+    title = (chat_service.session_manager.get_session(session_id) or {}).get("title") or "Chat"
+    if run and run.get("sessionTitle") != title:
+        _update(session_id, run, sessionTitle=title)
+
+
+def _first_title(session: dict, text: str) -> str:
+    """A new chat takes its name from its first message (core/session_manager.py add_message), so its first turn does too."""
+    title = session.get("title") or "Chat"
+    return text[:60] if title == "New Chat" and text.strip() else title
+
+
 def _finish(session_id: str, run: dict, status: str, error: str | None = None) -> None:
     if run["status"] != "processing":
         return
     _update(session_id, run, status=status, stopping=False, permission=None, error=error,
             waitingSince=None, providerDetail=None, waitingOnOpenAI=False)
     run["endedAt"] = time.time()
+    _remember_turn(session_id, run)
+    _file_status(session_id, run, lambda tracker: tracker.end())
     from services import chat_workspace
     chat_workspace.forget(session_id)
     checkpoint = chat_service.LIVE_CHECKPOINT.get() or {}
@@ -241,6 +470,16 @@ def _stepped(run: dict, step: dict) -> None:
     run.pop("_checkedAt", None)
     if step.get("phase") == "finished":
         run["waitingSince"] = step.get("at") or time.time()
+
+
+def _reads_folder(session_id: str, run: dict, source: str, waiting: bool) -> None:
+    """This turn waits until its folder is read for undo (core/file_checkpoints.py), or no longer. Work the turn starts in
+    another chat carries this context with it, so the source says whose folder it is."""
+    if source == f"chat:{session_id}" and run["status"] == "processing" and _runs.get(session_id) is run:
+        changes = {"readingFolder": waiting}
+        if not waiting:
+            changes["waitingSince"] = time.time()    # the model is asked only now
+        _update(session_id, run, **changes)
 
 
 def _ollama_target(session_id: str) -> tuple[str, str] | None:
@@ -311,14 +550,7 @@ def _ensure_ticker() -> None:
 
 
 def _client_error(error: Exception) -> str:
-    kind = chat_service.failure_kind(error)
-    if kind == "rate_limited":
-        return "The selected model is rate limited. Choose another model to retry."
-    if kind == "request_error":
-        return "The message could not be completed. Check its attachments and references before retrying."
-    if message := chat_service.user_error_message(error):
-        return message
-    return "The selected model failed. Check its connection or choose another model. Any partial reply has been saved."
+    return chat_service.failure_words(error)
 
 
 def _model_display_name(session_id: str) -> str:
@@ -343,14 +575,22 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
           reference_context: str, references: list[dict], *, user: str = SINGLE_USER,
           request_id: str | None = None, turn_id: str | None = None, accepted_index: int | None = None,
           claimed: bool = False, turn_note: str = "", chunk_filter=None, from_phone: bool = False,
-          by_hand: bool = False, unattended: bool = False, report_to: str | None = None) -> dict:
+          by_hand: bool = False, unattended: bool = False, report_to: str | None = None,
+          answer_by: str | None = None, model_key: str | None = None, persons_job: bool | str | None = None,
+          person_here: bool = False) -> dict:
     """Begin a server-owned turn. The Bots admission door (services/bot_chat_service.py)
     passes the pieces it already settled: `turn_id` (its generation), the saved
     message's `accepted_index` (so the turn does not append it again), `claimed`
     (it holds the session claim) and, for goal mode, a private `turn_note` and
     a `chunk_filter` that keeps the control envelope out of the live text.
     Nested chats (services/chat_family.py) start turns nobody started by hand: `unattended` (their approvals wait in
-    the owner's Inbox, and the kill switch stops them) and `report_to`, the parent chat that gets the answer."""
+    the owner's Inbox, and the kill switch stops them) and `report_to`, the parent chat that gets the answer.
+    `model_key`: the model for this answer only ("Run again with…"); it goes with this turn, however the turn ends.
+    `persons_job`: whether the person started the job this turn belongs to (core/job_origin.py); not said, only a message
+    sent by hand is."""
+    # `person_here`: the person sent this message just now and is there (services/chat_settings.py watched). Only a route of
+    # theirs says so, never a message that waited, a goal's step or a turn that the chat goes on with by itself.
+    persons_job = bool(by_hand or from_phone) if persons_job is None else persons_job
     _prune()
     session = require_session(session_id, user)
     fingerprint = hashlib.sha256(json.dumps([text, attachment_ids, references], sort_keys=True).encode()).hexdigest()
@@ -361,14 +601,35 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
         return {"turn_id": existing["id"]}
     if not claimed:
         chat_service.claim_session(session_id)
-    run = {"turnId": turn_id or uuid.uuid4().hex, "sessionTitle": session.get("title") or "Chat",
+    # An ordinary chat a bot answers in (core/chat_bot.py): this turn is the bot's, unless the person gave this one message
+    # to Kairos (`answer_by`), or nobody typed it and the bot is off or gone. With none of its models usable it waits instead.
+    from core import chat_bot
+    attached = None
+    if session.get("attached_agent_id"):
+        from services import chat_bot_service
+        chat_bot.kairos_turn(session_id, answer_by == "kairos" or (unattended and answer_by is None and chat_bot_service.gives_way(session)))
+        attached = chat_bot.answering(session)
+        # The bot's own limits hold for it too: it is kept and starts later (`answer_by` "bot": it waited, and may now).
+        if attached and unattended and answer_by is None and accepted_index is not None and chat_bot_service.hold_back(
+                session, text=text, index=accepted_index, owner=user, context=reference_context, turn_note=turn_note,
+                report_to=report_to, is_admin=is_admin, persons_job=persons_job):
+            chat_service.release_session(session_id)
+            return {"turn_id": None, "queued": True}
+    bot_name = chat_bot_service.name_of(attached) if attached else ""
+    run = {"turnId": turn_id or uuid.uuid4().hex, "sessionTitle": _first_title(session, text),
            "prompt": text, "text": "", "startedAt": time.time(), "status": "processing",
-           "stopping": False, "permission": None, "toolEvents": [], "toolSteps": [],
+           "stopping": False, "permission": None, "toolEvents": [], "toolSteps": [], "appResults": [],
            "handoffs": None, "runId": None, "error": None, "revision": 1,
            "provider": (chat_service._resolve_endpoint(session_id) or {}).get("name") or "",
            "waitingSince": time.time(), "providerDetail": None, "_ollama": _ollama_target(session_id),
-           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter,
-           "_unattended": unattended, "_report_to": report_to}
+           "_agent_id": session.get("agent_id") or attached, "_attached": bool(attached), "_owner": user, "_filter": chunk_filter,
+           "_unattended": unattended, "_report_to": report_to, "_from_phone": from_phone, "_by_hand": by_hand,
+           "_persons_job": persons_job, "_person_here": person_here is True and not unattended, "_items": _items_on(), "_kinds": _kinds_on(),
+           "_files": _file_tracker(), "_model_key": model_key}
+    if references:   # the message's chips as they are saved with it: a window that did not send it draws them too
+        run["references"] = references
+    if session.get("attached_agent_id"):   # every window heads the live reply with who writes it
+        run["answeredBy"] = chat_bot_service.answered_by(session).get("answered_by")
     _runs[session_id] = run
     if run.get("_agent_id"):
         from core import bot_policy
@@ -379,13 +640,17 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
     try:
         # A phone push names the model for a model chat; a bot's chat is named after the bot at send time.
         mobile_activity.create_run(run["turnId"], session, user, request_id, fingerprint,
-                                   who="" if run.get("_agent_id") else _model_display_name(session_id),
+                                   who=bot_name or ("" if run.get("_agent_id") else _model_display_name(session_id)),
                                    from_phone=from_phone, by_hand=by_hand)
+        if model_key:
+            from services import bot_model_turn
+            bot_model_turn.once(session_id, model_key)
         task = asyncio.create_task(_run(session_id, run, attachment_ids, is_admin, reference_context, references,
                                         accepted_index, turn_note))
     except Exception:
         chat_service.release_session(session_id)
         _runs.pop(session_id, None)
+        mobile_activity.drop_run(run["turnId"])
         raise
     _tasks[session_id] = task
     _ensure_ticker()
@@ -406,34 +671,48 @@ def _task_done(session_id: str, run: dict, task: asyncio.Task) -> None:
     if not task.cancelled() and task.exception():
         logger.error("live chat task failed for %s", session_id, exc_info=task.exception())
     run["_settled"] = True
-    if run.get("_report_to"):
+    if run.get("_report_to") and not run.get("_waits_for_model"):   # one that waits reports when it has run, or is given up
         from services import chat_family
         chat_family.turn_ended(session_id, run)
     if run.get("_agent_id"):
         from core import bot_policy
         if bot_policy.generation(session_id) == run.get("_card_generation"):
-            permissions.cancel_pending(lambda meta: meta.get("surface") == f"chat:{session_id}",
+            permissions.cancel_pending(lambda meta: meta.get("surface") == f"chat:{session_id}" and not meta["own"],
                                        "The turn ended, so the action did not run.")
             store = bot_policy.cards()
             if store is not None:
-                store.close_thread(session_id)
+                store.close_thread(session_id, keep=permissions.own_requests(f"chat:{session_id}"))
         # The slot and the claim are free now. Only this turn's own record is
         # touched: a newer turn of the session is never modified from here.
         try:
             from services import bot_chat_service
-            bot_chat_service.turn_ended(session_id, run)
+            if run.get("_attached"):
+                bot_chat_service.schedule_drain(run["_agent_id"])   # an ordinary chat keeps no bot queue: only the place is free
+            else:
+                bot_chat_service.turn_ended(session_id, run)
         except Exception:
             logger.exception("bot turn bookkeeping failed for %s", session_id)
+    from core import chat_bot
+    from services import chat_bot_service
+    if not (_runs.get(session_id) is not run and is_processing(session_id)):
+        chat_bot.kairos_turn(session_id, False)
+        if run.get("_model_key") and not run.get("_waits_for_model"):   # stopped or failed before the model was put on
+            from services import bot_model_turn
+            bot_model_turn.not_used(session_id, run["_model_key"])
+    chat_bot_service.turn_ended(session_id, run.get("_agent_id"))   # a change of who answers, and messages for a busy bot
+    from core import chat_archive
+    chat_archive.turn_ended()   # a chat that waited for this reply is archived now
 
 
 async def _run(session_id: str, run: dict, attachment_ids: list[str], is_admin: bool,
                reference_context: str, references: list[dict], accepted_index: int | None = None,
                turn_note: str = "") -> None:
-    from core import bot_policy
+    from core import bot_policy, job_origin
     endpoint = chat_service._resolve_endpoint(session_id) or {}
     with bot_policy.bind_turn({"bot_id": run.get("_agent_id"), "owner": run.get("_owner"),
                                "session_id": session_id, "provider": endpoint.get("provider"),
-                               "unattended": False, "run_id": run.get("runId")}):
+                               "unattended": False, "run_id": run.get("runId")}), \
+            job_origin.job(run.get("_persons_job")):     # not what the turn was started from (core/job_origin.py)
         await _run_stream(session_id, run, attachment_ids, is_admin, reference_context, references,
                           accepted_index, turn_note)
 
@@ -445,11 +724,14 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
     chat_service.LIVE_STEPS.set(True)  # this task's own context only
     checkpoint_token = chat_service.LIVE_CHECKPOINT.set(None)
     chat_service.UNATTENDED_TURN.set(bool(run.get("_unattended")))  # and this: a nested chat's turn nobody watches
+    from core import file_checkpoints
+    file_checkpoints.WAITING.set(lambda source, waiting: _reads_folder(session_id, run, source, waiting))
     runs.DRAFTS_WATCHED.set(True)      # and so its API or local model streams its tool rounds (core/providers/tool_stream.py)
     try:
         stream = chat_service.stream_message(session_id, run["prompt"], attachment_ids, is_admin,
                                              reference_context, references, claimed=True,
-                                             accepted_index=accepted_index, turn_note=turn_note)
+                                             accepted_index=accepted_index, turn_note=turn_note,
+                                             **({"person_here": True} if run.get("_person_here") else {}))
         async with contextlib.aclosing(stream):
             async for item in stream:
                 # Output after a request used to mean it was settled. A Codex
@@ -473,6 +755,9 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                                 "turnId": run["turnId"], "revision": run["revision"], "chunk": visible})
                 elif isinstance(item, dict):
                     if item.get("type") == "interim":
+                        if run.get("_items"):
+                            # The ended segment's text, for a viewer that missed this interim (items(), Chat §1).
+                            run.setdefault("_ended", []).append(run["text"][:_ENDED_CHARS])
                         run["text"] = ""
                         # The steps' marks pointed into the text that just left the screen: they start again at 0,
                         # so a window that reads the snapshot splits notes from the answer as a watching one does.
@@ -499,11 +784,23 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             _update(session_id, run, handoffs=value)
                         elif key == "waiting_on_openai":
                             _update(session_id, run, waitingOnOpenAI=value)
+                        elif key == "model_pick":
+                            _update(session_id, run, modelPick=value, provider=value.get("name") or run["provider"])
+                        elif key == "model_hold":
+                            run["_model_hold"] = value
                         elif key == "tool_event":
                             _responded(run)
                             run["toolEvents"].append(value)
                             run["revision"] += 1
                             _broadcast({"type": "tool_event", "sessionId": session_id,
+                                        "turnId": run["turnId"], "revision": run["revision"], "value": value})
+                        elif key == "app_result":     # a record is sent whole on each change, under one id
+                            _responded(run)
+                            kept = run["appResults"]
+                            place = next((i for i, one in enumerate(kept) if one["id"] == value["id"]), len(kept))
+                            kept[place:place + 1] = [value]
+                            run["revision"] += 1
+                            _broadcast({"type": "app_result", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
                         elif key == "tool_step":
                             value["text_at"] = len(run["text"])   # what the screen holds: where the working notes end (A2)
@@ -512,6 +809,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             run["revision"] += 1
                             _broadcast({"type": "tool_step", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
+                            _file_status(session_id, run, lambda tracker: tracker.step(value))
                         elif key == "workspace_write":
                             from services import chat_workspace
                             checkpoint_id, targets = value
@@ -528,6 +826,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                                 if write.done() and not write.cancelled() and (changed := write.result()):
                                     run["_workspace_written"] = True
                                     broadcast_owner(changed)
+                                    _file_status(session_id, run, lambda tracker: tracker.saved(changed.get("paths")))
                         elif key == "tool_input":
                             _draft(session_id, run, value)
         if run.get("_filter"):
@@ -537,6 +836,20 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                 run["revision"] += 1
                 _broadcast({"type": "chunk", "sessionId": session_id,
                             "turnId": run["turnId"], "revision": run["revision"], "chunk": held})
+        if run.get("_model_hold"):
+            # None of the bot's allowed models can be used: nothing ran and the job waits. To every client the turn
+            # has ended with no reply; the card that says why is the conversation's own (bot_chat_service.state).
+            if run.get("_attached"):
+                from services import chat_bot_service
+                run["_waits_for_model"] = chat_bot_service.hold_turn(
+                    session_id, run, is_admin=is_admin, attachment_ids=attachment_ids, references=references,
+                    context=reference_context, turn_note=turn_note)
+            else:
+                from services import bot_chat_service
+                bot_chat_service.hold_turn(session_id, run)
+            run["_stop_reason"] = "model_hold"
+            _finish(session_id, run, "stopped")
+            return
         from core import session_manager_store
         failed = (session_manager_store.get_run(run["runId"]) or {}).get("outcome") == "failed" if run["runId"] else False
         _finish(session_id, run, "failed" if failed else "done")
@@ -639,7 +952,8 @@ def text_control_turn(session_id: str, user: str, prompt: str, line: str, contro
            "prompt": prompt, "text": "", "startedAt": time.time(), "status": "processing", "stopping": False,
            "permission": None, "toolEvents": [], "toolSteps": [], "handoffs": None, "runId": None, "error": None,
            "revision": 1, "provider": "", "waitingSince": None, "providerDetail": None, "textControl": None,
-           "_owner": user, "_started": True, "_settled": True}
+           "_owner": user, "_started": True, "_settled": True, "_items": _items_on(),
+           "_kinds": _kinds_on()}
     _runs[session_id] = run
     _broadcast({"type": "started", "sessionId": session_id, "run": _visible(run)})
     run["text"] = line

@@ -8,8 +8,9 @@ line (the envelope below). The person never sees it: it is held back while the
 reply streams and removed from the saved text afterwards.
 
 Bounds: 13 steps; the same assignment three times is blocked; one failed step
-is retried once; a missing or unreadable control line stops the goal with a
-plain explanation the person can act on. Stop names the goal's root and its
+is retried once, unless it may already have acted outside Kairos (`_acted`); a
+missing or unreadable control line stops the goal with a plain explanation the
+person can act on. Stop names the goal's root and its
 current turn. A room goal (services/bot_room_goals.py) drives the same loop with its own
 runner: `begin_custom` takes a runner whose `settle` runs one coordinator turn and returns
 (status, raw reply), `next_step` queues the next instruction and `cancel` stops it. The bounds,
@@ -108,7 +109,8 @@ def begin(owner: str, sid: str, bot_id: str, payload: dict, generation: str, mes
     run = {"root_id": uuid.uuid4().hex, "session_id": sid, "owner": owner, "bot_id": bot_id,
            "goal": " ".join(payload["text"].split())[:180], "status": "working", "turn": 1, "detail": "",
            "started_at": now, "updated_at": now, "current_turn_id": generation, "cancelled": False,
-           "retried": False, "seen": {}, "run_ids": [], "message_id": message_id, "outcome": None, "instruction": payload["text"]}
+           "retried": False, "seen": {}, "run_ids": [], "message_id": message_id, "outcome": None, "instruction": payload["text"],
+           "persons_job": store.persons_job(payload)}
     _RUNS[sid] = run
     _frame(run, force=True)
     try:
@@ -166,12 +168,28 @@ def stop(owner: str, sid: str, root_id: str) -> dict:
     return {"outcome": "stopping", "root_id": root_id}
 
 
+def hold_over(sid: str, turn_id: str | None) -> bool:
+    """A goal's step that waited for a model starts again as this turn, or (None) the person cancelled it. False when
+    no goal of this thread was waiting."""
+    run = _RUNS.get(sid)
+    if not run or run["status"] != "working" or not run.get("held"):
+        return False
+    if turn_id is None:
+        run["cancelled"] = True
+    else:
+        run.update(current_turn_id=turn_id, outcome=None)
+    run["held"] = False
+    return True
+
+
 def turn_ended(sid: str, turn: dict) -> None:
     """Hook from the runtime when any turn of the session ends. The driver
     waits on the turn itself; this only records its provider run."""
     run = _RUNS.get(sid)
     if run and run["status"] == "working" and run["current_turn_id"] == turn["turnId"]:
-        run["outcome"] = {"turn_id": turn["turnId"], "status": turn["status"]}
+        if turn.get("_model_hold"):
+            run["held"] = True   # the step waits for a model (services/bot_model_holds.py); the goal waits with it
+        run["outcome"] = {"turn_id": turn["turnId"], "status": turn["status"], "run_id": turn.get("runId")}
         if turn.get("runId"):
             run["run_ids"].append(turn["runId"])
 
@@ -215,8 +233,14 @@ class SoloRunner:
     async def settle(self, run: dict) -> tuple[str, str | None]:
         sid, turn_id = run["session_id"], run["current_turn_id"]
         await chat_live.wait_settled(sid, turn_id, timeout=6 * 3600)
+        if run.get("held"):
+            while run.get("held") and not run["cancelled"]:
+                await asyncio.sleep(0.5)
+            if not run["cancelled"]:
+                return await self.settle(run)
         outcome = run.get("outcome")
         status = outcome["status"] if outcome and outcome["turn_id"] == turn_id else "done"
+        run["step_runs"] = [outcome["run_id"]] if status == "failed" and outcome.get("run_id") else []
         reply = _reply(run)
         run["_reply_index"] = reply["index"] if reply else None
         return status, (reply["content"] if reply else "")
@@ -239,6 +263,18 @@ class SoloRunner:
 _SOLO = SoloRunner()
 
 
+STOPPED_SHORT = ("A step stopped part-way. It was not started again, because it may already have acted outside Kairos. It had already used: "
+                 "{}. Look at what it did, then send a message to carry on.")
+
+
+def _acted(run: dict) -> str:
+    """What the step that just failed used that cannot be taken back (posted, sent, run a command, handed on), in words. `step_runs`:
+    the runs of that step, set by `settle`."""
+    from services import task_recovery
+    done = [words for run_id in run.get("step_runs") or [] for words in task_recovery.beyond_reading(None, 0, run_id=run_id)]
+    return ", ".join(list(dict.fromkeys(done))[:5])
+
+
 async def _drive(run: dict) -> None:
     runner = run.get("runner") or _SOLO
     try:
@@ -247,6 +283,8 @@ async def _drive(run: dict) -> None:
             if run["cancelled"] or status == "stopped":
                 return _finish(run, "stopped", "You stopped this.")
             if status == "failed":
+                if done := _acted(run):
+                    return _finish(run, "failed", STOPPED_SHORT.format(done))
                 if run["retried"]:
                     return _finish(run, "failed", "A step failed twice, so the goal stopped.")
                 run["retried"] = True
@@ -316,7 +354,8 @@ async def _next_step(run: dict, instruction: str) -> dict | None:
         leaf = (session_manager.get_session(sid) or {}).get("thread", {}).get("active_leaf_id")
         payload = {"send_id": f"goal-{run['root_id']}-{number}", "text": instruction, "expected_leaf_id": leaf,
                    "attachment_ids": [], "reply_to_id": None, "citations": [], "references": [],
-                   "mode": "goal-step", "goal_step": number, "goal_root": run["root_id"]}
+                   "mode": "goal-step", "goal_step": number, "goal_root": run["root_id"],
+                   "persons_job": run.get("persons_job") is True}      # a goal is its person's until it ends (core/job_origin.py)
         try:
             result = bot_chat_service._admit(run["owner"], sid, bot, payload, "", direct_only=True)
         except HTTPException as error:

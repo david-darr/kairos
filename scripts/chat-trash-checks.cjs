@@ -194,7 +194,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, trash, root }) => {
     for (const [mode, look] of [['default', 'parchment'], ['night', 'night']]) {
       await setTheme(mode);
       await waitFor(`!!document.querySelector(${q(entry('#rd-history'))})`);
-      assert.equal(await js("document.querySelector('#rd-history .chat-trash-toggle').textContent"), 'Recently deleted', `${look}: the entry is there with something in Recently deleted`);
+      assert.equal(await js("document.querySelector('#rd-history .chat-trash-toggle').textContent"), 'Deleted6', `${look}: the entry is there with something in Recently deleted: its short name and how many, beside Archived`);
       const foot = await box('#rd-history .rd-history-foot'), panel = await box('#rd-history');
       assert.ok(foot && foot.b <= panel.b + 1 && foot.l >= panel.l, `${look}: the entry sits in the popout's footer: ${JSON.stringify([foot, panel])}`);
       await shot(`desktop-entry-${look}`);
@@ -215,7 +215,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, trash, root }) => {
       assert.ok(!(await js("document.querySelector('.chat-trash-row[data-session-id=\"d3\"]')")), 'a chat that went with its parent is not listed on its own');
       assert.ok(!(await js("document.querySelector('.chat-trash-row[data-session-id=\"d1\"]').innerText.includes('with ')")), 'a chat alone has no "with"');
       assert.equal(await focused().then(f => f.split('|')[0]), 'd1', 'focus goes to the first Restore: ' + await focused());
-      assert.ok(await js("[...document.querySelectorAll('#rd-history .chat-trash-purge')].every(b => /danger/.test(b.className) && b.textContent === 'Delete forever')"), 'Delete forever is the quiet red button');
+      assert.ok(await js("[...document.querySelectorAll('#rd-history .chat-trash-purge')].every(b => /danger/.test(b.className) && b.textContent === 'Delete forever')"), 'Delete forever keeps its danger role (drawn as a bin button in the desktop list)');
       assert.ok(!(await js("document.documentElement.scrollWidth > innerWidth + 1")), `${look}: no sideways scroll`);
       await shot(`desktop-list-${look}`);
 
@@ -332,6 +332,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, trash, root }) => {
     const confirmText = await js("document.querySelector('.confirm-panel').innerText");
     assert.match(confirmText, /"Budget review" moves to Recently deleted\. You can restore it there for 30 days/, 'the confirm says it goes to Recently deleted: ' + confirmText);
     assert.doesNotMatch(confirmText, /undone|permanently/i, 'and no longer says it is permanent');
+    // The question stands over the list it was asked from (the list's card once covered its left half).
+    assert.ok(await js("(() => { const p = document.querySelector('.confirm-panel'), r = p.getBoundingClientRect(), list = document.querySelector('#rd-history').getBoundingClientRect(); return r.left < list.right && [.02, .2, .5, .98].every(x => p.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2))); })()"), 'nothing covers the question');
+    assert.equal(await js("getComputedStyle(document.querySelector('.rd-chat-header #chat-history-toggle')).borderRadius"), '12px', 'the header\'s buttons have the one corner');
     for (const [mode, look] of [['default', 'parchment'], ['night', 'night']]) { await setTheme(mode); await shot(`desktop-delete-confirm-${look}`); }
     await setTheme('default');
     await js("[...document.querySelectorAll('.confirm-panel button')].find(b => b.textContent === 'Delete chat').click()");
@@ -387,6 +390,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, trash, root }) => {
       await waitFor(`!!document.querySelector(${q(entry('.ms-history-foot'))})`);
       const phoneEntry = await box('.ms-history-foot .chat-trash-toggle');
       assert.ok(phoneEntry && phoneEntry.t >= 0 && phoneEntry.b <= phoneEntry.H, `${look}: the entry is in view without scrolling: ${JSON.stringify(phoneEntry)}`);
+      // The search field has room for its words, and a chat with children stands like every other: same start, same height.
+      assert.ok(await js("document.querySelector('.ms-history-search input').clientWidth") > 200, `${look}: the search field is as wide as its row`);
+      const rows = await js("[...document.querySelectorAll('.ms-history-row:not([hidden]):not(.is-nested-chat)')].map(n => ({ h: Math.round(n.getBoundingClientRect().height), x: Math.round(n.querySelector('strong').getBoundingClientRect().left), fold: !!n.querySelector('.chat-family-fold') }))");
+      assert.ok(rows.some(r => r.fold) && rows.some(r => !r.fold), JSON.stringify(rows));
+      assert.equal(new Set(rows.map(r => r.x)).size, 1, `${look}: titles start at one line: ${JSON.stringify(rows)}`);
+      assert.ok(Math.max(...rows.map(r => r.h)) - Math.min(...rows.map(r => r.h)) <= 1, `${look}: rows are one height: ${JSON.stringify(rows)}`);
       await shot(`phone-entry-${look}`);
       await click('.ms-history-foot .chat-trash-toggle');
       await waitFor("document.querySelectorAll('.ms-history-trash .chat-trash-row').length === 6");

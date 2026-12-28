@@ -671,7 +671,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
       live.showInactive();
       await live.loadURL(base);
       const dbg = live.webContents.debugger;
-      dbg.attach('1.3');
+      if (!dbg.isAttached()) dbg.attach('1.3');  // the coverage recorder may have attached first
       await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
       const ljs = code => live.webContents.executeJavaScript(code);
       const lwait = async (cond, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await ljs(cond).catch(() => false)) return true; await delay(100); } throw new Error('timed out: ' + cond); };

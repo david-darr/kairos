@@ -557,6 +557,10 @@ async def token(channel_id, platform, force=False):
                               data={"client_key": app["key"], "client_secret": secret, "grant_type": "refresh_token",
                                     "refresh_token": refresh},
                               headers={"Content-Type": "application/x-www-form-urlencoded", "Cache-Control": "no-cache"})
+        again = _load()["connections"].get(str(int(channel_id))) or {}
+        if again.get("refresh_token") != conn.get("refresh_token"):
+            return _open(_conn(channel_id, platform)["access_token"])     # connected again meanwhile: what comes back for the old sign-in is not about it
+        # The same tokens with an error: another Kairos on the same data was refused, since this one had renewed them. A good answer clears it.
         tokens = body(response)
         if response.status_code >= 400 or not tokens.get("access_token") or tokens.get("error"):
             mark_error(channel_id, "TikTok refused to renew this channel's sign-in (revoked or expired). Connect it again.")

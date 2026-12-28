@@ -23,6 +23,7 @@ Sign-in has to happen on the machine running Kairos: the provider sends the
 browser back to 127.0.0.1.
 """
 import asyncio
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -34,7 +35,6 @@ from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
 from core import integrations
-from core.atomic_io import write_json_atomic
 from core.secret_storage import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ def _item(item_id: str) -> dict:
     return item
 
 
-def _save_oauth(item_id: str, oauth: Optional[dict]) -> None:
+def _save_oauth(item_id: str, oauth: Optional[dict], change=None) -> None:
     data = integrations._load()
     if item_id not in data:
         return
@@ -79,7 +79,9 @@ def _save_oauth(item_id: str, oauth: Optional[dict]) -> None:
         data[item_id].pop("oauth", None)
     else:
         data[item_id]["oauth"] = oauth
-    write_json_atomic(integrations.integrations_file(), data)
+    if change is not None:
+        change(data[item_id])
+    integrations._save(data)
 
 
 def _oauth(item_id: str) -> dict:
@@ -97,8 +99,9 @@ class ItemTokenStorage:
     launches) reads as none, so the SDK registers again rather than fail on a
     provider that pins the exact redirect URI."""
 
-    def __init__(self, item_id: str, redirect_uri: str):
-        self.item_id, self.redirect_uri = item_id, redirect_uri
+    def __init__(self, item_id: str, redirect_uri: str, came_back=lambda: False):
+        """`came_back`: the person has been to the provider's page, so the next tokens are a new sign-in's and not renewed ones."""
+        self.item_id, self.redirect_uri, self.came_back, self.marked = item_id, redirect_uri, came_back, False
 
     async def get_tokens(self):
         from mcp.shared.auth import OAuthToken
@@ -110,7 +113,11 @@ class ItemTokenStorage:
         oauth["tokens"] = encrypt(tokens.model_dump_json(exclude_none=True))
         oauth["expires_at"] = time.time() + tokens.expires_in if tokens.expires_in else None
         oauth.pop("needs_sign_in", None)
-        _save_oauth(self.item_id, oauth)
+        oauth.pop("refused", None)      # it was about the tokens of before
+        from core import app_spend
+        fresh = self.came_back() and not self.marked
+        _save_oauth(self.item_id, oauth, app_spend.new_sign_in if fresh else None)       # in one step: whatever comes after may fail
+        self.marked = self.marked or fresh
 
     async def get_client_info(self):
         from mcp.shared.auth import OAuthClientInformationFull
@@ -148,7 +155,7 @@ class _SignIn:
 _pending: dict[str, _SignIn] = {}
 # item id -> why its last sign-in failed, for the status the UI polls.
 _last_error: dict[str, str] = {}
-_refresh_lock = asyncio.Lock()
+_refresh_locks: dict[str, asyncio.Lock] = {}     # item id -> one renewal at a time: it ends the token before it
 
 
 def _client_metadata(redirect_uri: str):
@@ -226,7 +233,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     if item.get("auth") != "oauth":
         data = integrations._load()
         data[item_id]["auth"] = "oauth"
-        write_json_atomic(integrations.integrations_file(), data)
+        integrations._save(data)
     _last_error.pop(item_id, None)
     for state, pending in list(_pending.items()):
         if pending.item_id == item_id:  # a new attempt replaces an abandoned one
@@ -253,14 +260,18 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     async def callback_handler():
         return await sign_in.code
 
+    storage = ItemTokenStorage(item_id, redirect_uri, sign_in.code.done)
     provider = OAuthClientProvider(server_url=item["url"], client_metadata=_client_metadata(redirect_uri),
-                                   storage=ItemTokenStorage(item_id, redirect_uri),
+                                   storage=storage,
                                    redirect_handler=redirect_handler, callback_handler=callback_handler)
 
     async def run() -> None:
         try:
             await asyncio.wait_for(_connect_signed_in(item["url"], provider), SIGN_IN_TIMEOUT_SECONDS)
             _remember_endpoints(item_id, provider.context)
+            if not storage.marked:      # the stored tokens still worked
+                from core import app_spend
+                app_spend.connected_again(item_id)
             logger.info("signed in to MCP server %s", item["name"])
         except asyncio.CancelledError:
             raise
@@ -275,7 +286,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
 
     sign_in.task = asyncio.create_task(run())
     # Its failure is kept in _last_error for the page to show; nothing else may be left with an unread exception.
-    sign_in.task.add_done_callback(lambda task: task.cancelled() or task.exception())
+    sign_in.task.add_done_callback(lambda task: task.cancelled() or task.exception() or _check_soon(item_id))
     done, _ = await asyncio.wait({url_ready, sign_in.task}, timeout=START_TIMEOUT_SECONDS,
                                  return_when=asyncio.FIRST_COMPLETED)
     if url_ready in done:
@@ -292,6 +303,19 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
         raise ValueError(_last_error.get(item_id) or _describe(error))
     sign_in.task.cancel()
     raise ValueError("the server did not answer the sign-in request in time")
+
+
+_checks: set = set()      # held until they end: the loop itself keeps only a weak reference
+
+
+def _check_soon(item_id: str) -> None:
+    """Signed in: its tools are asked for now, beside the page that says so. Without this the connector counts as not tested, and
+    Settings > Connectors calls it signed out, until the task loop's next pass (up to half an hour)."""
+    from core import mcp_client
+    check = asyncio.get_running_loop().create_task(mcp_client.check(item_id))
+    _checks.add(check)
+    check.add_done_callback(_checks.discard)
+    check.add_done_callback(lambda task: task.cancelled() or task.exception())
 
 
 def _describe(error: BaseException) -> str:
@@ -362,18 +386,50 @@ def _token_request(oauth: dict, tokens: dict) -> tuple[dict, dict]:
     return data, headers
 
 
+def _still(item_id: str, tokens: dict) -> Optional[dict]:
+    """The stored sign-in, while it still holds the very tokens a renewal was asked for. None once the person signed in again
+    (maybe as somebody else) or out, or removed the server: what the provider says of the old tokens is not about the new ones."""
+    try:
+        oauth = _oauth(item_id)
+    except KeyError:
+        return None
+    return oauth if _secret(oauth, "tokens") == tokens else None
+
+
+def _which(tokens: dict) -> str:
+    return hashlib.sha256(json.dumps(tokens, sort_keys=True).encode()).hexdigest()
+
+
+def _refused_elsewhere(item_id: str, tokens: dict) -> Optional[dict]:
+    """The stored sign-in when another Kairos on the same data asked with these very tokens too, was refused because this one had
+    already renewed them, and so dropped them. The answer that came here is then the only living one. None when it cannot be told
+    for sure: signed out, signed in again, or a refusal of other tokens."""
+    try:
+        oauth = _oauth(item_id)
+    except KeyError:
+        return None
+    return oauth if not oauth.get("tokens") and oauth.get("needs_sign_in") and oauth.get("refused") == _which(tokens) else None
+
+
 async def _refresh(item_id: str, oauth: dict) -> None:
     tokens = _secret(oauth, "tokens") or {}
+    if _still(item_id, tokens) is None:
+        return      # the list was read before another server's renewal was waited for
     data, headers = _token_request(oauth, tokens)
     from core import net_guard
     async with net_guard.client(timeout=20) as http:
         response = await http.post(oauth["token_endpoint"], data=data, headers=headers)
+    fresh = _still(item_id, tokens)
+    if fresh is None and response.is_success:
+        fresh = _refused_elsewhere(item_id, tokens)
+    if fresh is None:
+        logger.info("MCP token refresh for %s came after its sign-in had changed; left as it is", item_id)
+        return
     if response.status_code in (400, 401):
         # invalid_grant and friends: the refresh token is dead. Keep the
         # registration, drop the tokens, and say so in Settings.
-        fresh = _oauth(item_id)
         fresh.pop("tokens", None)
-        fresh["needs_sign_in"] = True
+        fresh["needs_sign_in"], fresh["refused"] = True, _which(tokens)
         _save_oauth(item_id, fresh)
         logger.warning("MCP token refresh for %s refused (%s); sign-in needed", item_id, response.status_code)
         return
@@ -382,7 +438,10 @@ async def _refresh(item_id: str, oauth: dict) -> None:
     # RFC 6749 section 6: an omitted refresh token or scope is unchanged.
     new.setdefault("refresh_token", tokens.get("refresh_token"))
     new.setdefault("scope", tokens.get("scope"))
-    fresh = _oauth(item_id)
+    if not new.get("access_token"):
+        raise ValueError("the answer named no token")
+    fresh.pop("needs_sign_in", None)
+    fresh.pop("refused", None)
     fresh["tokens"] = encrypt(json.dumps({k: v for k, v in new.items() if v is not None}))
     fresh["expires_at"] = time.time() + new["expires_in"] if new.get("expires_in") else None
     _save_oauth(item_id, fresh)
@@ -392,8 +451,9 @@ async def _refresh(item_id: str, oauth: dict) -> None:
 async def refresh_due(only_ids: Optional[list[str]] = None, margin: float = REFRESH_MARGIN_SECONDS) -> None:
     """Renew every signed-in server's token that expires within `margin`
     seconds. A failure is logged, never raised: the chat still starts, and
-    that one server is reported unreachable as any down server is."""
-    async with _refresh_lock:
+    that one server is reported unreachable as any down server is. Several are renewed at the same time."""
+    def due() -> dict[str, dict]:
+        out = {}
         for item in integrations._load().values():
             oauth = item.get("oauth") or {}
             if item.get("kind") != "mcp_server" or item.get("auth") != "oauth" or not oauth.get("tokens"):
@@ -403,12 +463,21 @@ async def refresh_due(only_ids: Optional[list[str]] = None, margin: float = REFR
             expires_at = oauth.get("expires_at")
             if not expires_at or expires_at - time.time() > margin or not oauth.get("token_endpoint"):
                 continue
-            if not (_secret(oauth, "tokens") or {}).get("refresh_token"):
-                continue
+            if (_secret(oauth, "tokens") or {}).get("refresh_token"):
+                out[item["id"]] = item
+        return out
+
+    async def renew(item_id: str) -> None:
+        async with _refresh_locks.setdefault(item_id, asyncio.Lock()):
+            item = due().get(item_id)       # read again: another turn may have renewed it while this one waited
+            if item is None:
+                return
             try:
-                await _refresh(item["id"], oauth)
+                await _refresh(item_id, item["oauth"])
             except Exception as e:
                 logger.warning("MCP token refresh for %s failed: %s", item["name"], _describe(e))
+
+    await asyncio.gather(*(renew(item_id) for item_id in due()))
 
 
 def access_token(item: dict) -> Optional[str]:

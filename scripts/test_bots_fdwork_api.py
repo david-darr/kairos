@@ -68,6 +68,19 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(start.json()["id"], repeat.json()["id"])
         self.assertEqual((await self.client.post('/api/front-desk/suggestions/missing/hide', json={})).status_code, 404)
 
+    async def test_dont_suggest_this_and_undo_only_with_kip_notices(self):
+        from core import host_features
+        from services import front_desk_suggestions as suggestions
+        row = suggestions.add("Tidy the drive", "", None, "check_in")
+        base = '/api/front-desk/suggestions/' + row["id"]
+        with patch.dict(host_features.FEATURES, {"kip_notices": False}):
+            self.assertEqual((await self.client.post(base + '/never', json={})).status_code, 404, "off")
+            self.assertEqual((await self.client.post(base + '/unhide', json={})).status_code, 404, "off")
+        with patch.object(host_features, "enabled", side_effect=lambda name: name == "kip_notices"):
+            self.assertTrue((await self.client.post(base + '/never', json={})).json()["never"])
+            self.assertEqual((await self.client.post(base + '/unhide', json={})).json()["status"], "open")
+            self.assertEqual((await self.client.post('/api/front-desk/suggestions/missing/never', json={})).status_code, 404)
+
     async def test_bounds_extra_fields_and_owner_scoping(self):
         for body in ({"text": "", "send_id": "a"}, {"text": "x" * 4001, "send_id": "long-enough"},
                      {"text": "x", "send_id": "long-enough", "owner": OWNER},

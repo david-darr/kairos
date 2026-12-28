@@ -33,12 +33,29 @@ export async function readEvents(path, body, signal, onEvent, keepalive = false)
   } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
 }
 
+// Where a call is heard from, for the server's voice timing (2.4.0 Voice §1): the desktop app, a phone or tablet's
+// browser, or a computer's browser. The audio route is not known to a web page, so it is always "unknown".
+export function callDevice(win = globalThis.window) {
+  if (win?.jarvis) return 'desktop';
+  const coarse = win?.matchMedia?.('(pointer: coarse)')?.matches;
+  if (coarse) return Math.min(win.screen?.width || 0, win.screen?.height || 0) >= 600 ? 'tablet' : 'phone';
+  return win ? 'browser' : 'unknown';
+}
+
 export function callTransport(controller, onStatus, onPush) {
-  let record=null, abort=null, poll=null, disposed=false, epoch=0, savedSummary='', watcher=null;
+  let record=null, abort=null, poll=null, disposed=false, epoch=0, savedSummary='', watcher=null, lastRequestId=null;
+  // The generation of the reply being heard (2.4.0 Voice §2). The server moves it on at every new reply, so the record
+  // from the last poll may name the previous one: it counts only when it names this turn (voice.turn_id), or when a
+  // turn event carries it. Unknown: the interrupt names none, and the server takes it for the reply now playing.
+  let heardGeneration=null;
+  const noteGeneration=(voice)=>{ if(voice&&Number.isInteger(voice.generation)&&(lastRequestId===null||voice.turn_id===lastRequestId)) heardGeneration=voice.generation; };
+  // Whether the server records the microphone and the audio route (host feature voice_capture_state): its voice
+  // block then says capture. Otherwise nothing is sent (the routes would answer 404).
+  const voiceStates=()=>!!record&&!record.ended&&typeof record.voice?.capture==='string';
   async function check() {
     if (!record || disposed) return;
     const ident=record.id, mine=epoch;
-    try { const next=await api(`/api/agent-calls/${ident}`);if(mine!==epoch||disposed)return;record=next; onStatus?.(record); if(record.summary_state==='saved'&&savedSummary!==record.summary){await controller.summarySaved?.(record);savedSummary=record.summary;} }
+    try { const next=await api(`/api/agent-calls/${ident}`);if(mine!==epoch||disposed)return;record=next; noteGeneration(record.voice); onStatus?.(record); if(record.summary_state==='saved'&&savedSummary!==record.summary){await controller.summarySaved?.(record);savedSummary=record.summary;} }
     catch {}
     if (!disposed && record && (!record.ended || record.summary_state==='pending' || record.summary_state==='saved'&&savedSummary!==record.summary || record.jobs.some(j=>['running','ready'].includes(j.status)))) poll=setTimeout(check,2000);
   }
@@ -68,14 +85,26 @@ export function callTransport(controller, onStatus, onPush) {
   window.addEventListener('pagehide',unload);
   return {
     get record(){return record;},
-    async start(agent,endpoint,model,ringId=null) { clearTimeout(poll);const mine=++epoch; const parent_id=await controller.ensureSession(); const room_id=controller.roomId?.()||null; const next=await api('/api/agent-calls',{method:'POST',body:JSON.stringify({parent_id,agent_id:controller.agentId?.()||agent.id,endpoint_id:endpoint,model:model||null,...(room_id?{room_id}:{}),...(ringId?{ring_id:ringId}:{})})});if(disposed||mine!==epoch){api(`/api/agent-calls/${next.id}/end`,{method:'POST',keepalive:true,toast:false}).catch(()=>{});throw new Error('Call ended during setup.');}record=next;savedSummary='';check();if(onPush)watch(next.id,mine); return record; },
-    async turn(text,onEvent) { abort=new AbortController(); const current=abort; try {await readEvents(`/api/agent-calls/${record.id}/turn`,{text,request_id:crypto.randomUUID()},current.signal,onEvent);}finally{if(abort===current)abort=null;} },
+    // The request id of the newest turn, so its timing marks land on the same server record (voice_trace).
+    get lastRequestId(){return lastRequestId;},
+    async start(agent,endpoint,model,ringId=null,realtime=false) { clearTimeout(poll);const mine=++epoch; const parent_id=await controller.ensureSession(); const room_id=controller.roomId?.()||null; const next=await api('/api/agent-calls',{method:'POST',body:JSON.stringify({parent_id,agent_id:controller.agentId?.()||agent.id,endpoint_id:endpoint,model:model||null,...(room_id?{room_id}:{}),...(ringId?{ring_id:ringId}:{}),...(realtime?{realtime:true}:{})})});if(disposed||mine!==epoch){api(`/api/agent-calls/${next.id}/end`,{method:'POST',keepalive:true,toast:false}).catch(()=>{});throw new Error('Call ended during setup.');}record=next;savedSummary='';lastRequestId=null;heardGeneration=null;check();if(onPush)watch(next.id,mine); return record; },
+    async turn(text,onEvent,{typed=false,planned=false}={}) { abort=new AbortController(); const current=abort; lastRequestId=crypto.randomUUID(); heardGeneration=null; try {await readEvents(`/api/agent-calls/${record.id}/turn`,{text,request_id:lastRequestId,...(typed?{typed:true}:{}),...(planned?{speech_plan:true}:{})},current.signal,event=>{ if(Number.isInteger(event?.generation)) heardGeneration=event.generation; onEvent(event); });}finally{if(abort===current)abort=null;} },
     // The bot's first words on a call that answers a ring: the reason it rang.
     async opening(onEvent) {abort=new AbortController();const current=abort;try{await readEvents(`/api/agent-calls/${record.id}/opening`,{},current.signal,onEvent);}finally{if(abort===current)abort=null;}},
     async update(taskId,onEvent) {abort=new AbortController();const current=abort;try{await readEvents(`/api/agent-calls/${record.id}/work/${taskId}/update`,{},current.signal,onEvent);}finally{if(abort===current)abort=null;}},
     // `spoken` = a barge-in: the user talked over the reply while it was being said, so the server marks it cut off.
     // `heard` = the sentences that had begun to play: the server keeps only those (plus an [interrupted] marker) in the history.
-    interrupt(spoken=false,heard=null){abort?.abort();if(record&&!record.ended)api(`/api/agent-calls/${record.id}/interrupt`,{method:'POST',toast:false,...(spoken||heard?{body:JSON.stringify({spoken:!!spoken,...(Array.isArray(heard)?{heard}:{})})}:{})}).catch(()=>{});},
+    // `generation` (2.4.0 Voice §2): the reply being heard, when the server shares its turn state; a late interrupt
+    // for an older reply then changes nothing.
+    interrupt(spoken=false,heard=null){abort?.abort();const generation=lastRequestId===null?record?.voice?.generation:heardGeneration;if(record&&!record.ended)api(`/api/agent-calls/${record.id}/interrupt`,{method:'POST',toast:false,...(spoken||heard||Number.isInteger(generation)?{body:JSON.stringify({spoken:!!spoken,...(Array.isArray(heard)?{heard}:{}),...(Number.isInteger(generation)?{generation}:{})})}:{})}).catch(()=>{});},
+    // Mute and unmute (2.4.0 Voice §4): the microphone is already stopped or started here; the server records it so
+    // every device shows Muted and a spoken turn that still arrives is refused. Best effort: the call goes on without it.
+    capture(state){ if(!voiceStates()||!['open','muted'].includes(state)) return Promise.resolve(null);
+      return api(`/api/agent-calls/${record.id}/capture`,{method:'POST',toast:false,body:JSON.stringify({state})}).then(next=>{ if(next&&record?.voice) record={...record,voice:{...record.voice,...next}}; return next; },()=>null); },
+    // The audio route (2.4.0 Voice §4): `lost` when the headphones or the chosen speaker went away (playback is
+    // already paused here), `resume` when the person chose to hear the voice again.
+    route(event){ if(!voiceStates()||!['lost','resume'].includes(event)) return Promise.resolve(null);
+      return api(`/api/agent-calls/${record.id}/route`,{method:'POST',toast:false,body:JSON.stringify({event})}).then(next=>{ if(next&&record?.voice) record={...record,voice:{...record.voice,...next}}; return next; },()=>null); },
     stopWork(id){return api(`/api/agent-calls/${record.id}/work/${id}/stop`,{method:'POST'}).then(check);},
     // Look at the call record now (a pushed finish), instead of waiting out the poll.
     refresh(){clearTimeout(poll);return check();},

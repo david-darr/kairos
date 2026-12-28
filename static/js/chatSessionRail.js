@@ -13,7 +13,7 @@
 // A session that is not showing costs no extra request: it reads the family as before, a showing one reads /rail (which
 // carries it). Both answers say whether the chat has a reason to offer its workspace (`workspace`), passed on as
 // `kairos:workspace-reason` so the Workspace button costs no request of its own.
-import { api, el } from './api.js';
+import { api, atHand, el } from './api.js';
 import * as chatStream from './chatStream.js';
 import { registry } from './chatRailSections.js';
 import './chatRailContext.js';   // the Context section (R2) registers itself
@@ -100,6 +100,7 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
     const ticket = ++request;
     if (!sessionId) { family = null; data = null; reason = null; paint(); return; }
     const wide = shown();   // a showing session reads /rail, which carries the family: still one request
+    const asked = performance.now();
     const next = await api(`/api/sessions/${encodeURIComponent(sessionId)}/${wide ? 'rail' : 'family'}`, { toast: false }).catch(() => null);
     if (disposed || ticket !== request || getSessionId() !== sessionId) return;
     if (wide) { data = next?.folder ? next : null; family = data?.family?.self ? data.family : null; }
@@ -110,7 +111,7 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
     }
     // How many designs and makes the chat has, for the toolbar's buttons (chatPaneToolbar.js), in the same answer.
     if (next?.outputs && typeof next.outputs === 'object') {
-      document.dispatchEvent(new CustomEvent('kairos:chat-outputs', { detail: { sessionId, ...next.outputs } }));
+      document.dispatchEvent(new CustomEvent('kairos:chat-outputs', { detail: { sessionId, asked, ...next.outputs } }));
     }
     paint();
     if (contextPending && wide && shown()) { contextPending = false; body.querySelector('[data-rail-section="context"]')?.scrollIntoView({ block: 'nearest' }); }
@@ -123,7 +124,7 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
   const soon = (wait = 300) => { clearTimeout(timer); timer = setTimeout(load, wait); };
 
   const view = side.register('session', {
-    title: 'Session', label: 'Session rail', node: body, priority: 1, sheet: true,
+    title: 'Session', label: 'Session rail', node: body, priority: 1, sheet: true, yields: true,
     // A chat with a session shows it as remembered. The start screen (Home, a new chat before its first message) keeps
     // its own look: the button is there, and the session opens when the person asks for it.
     wanted: () => isOpen && (!!getSessionId() || askedBlank),
@@ -174,7 +175,12 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
   toggle.addEventListener('click', () => (shown() ? side.dismiss('session') : show()));
   document.addEventListener('keydown', onKey, true);
   // Another chat opened: read its session (the panel stays and follows the chat).
-  const onSession = () => { reason = null; stops.clear(); side.sync(); soon(0); };
+  // What the chat before had is not left standing while this one's answer is on its way; an answer that is here comes in its place at once.
+  let session = getSessionId();
+  const onSession = () => {
+    const sid = getSessionId(), late = sid !== session && !atHand(`/api/sessions/${sid}/${shown() ? 'rail' : 'family'}`); session = sid;
+    reason = null; stops.clear(); side.sync(); if (late) { ++request; family = data = null; paint(); } soon(0);
+  };
   document.addEventListener('kairos:chat-session', onSession);
   // The panel changed what it shows (the workspace opened or closed, a side pane took the place): the button follows.
   const onPanel = () => { toggle.setAttribute('aria-expanded', String(shown())); toggle.setAttribute('aria-pressed', String(shown())); };

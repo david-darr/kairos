@@ -6,7 +6,7 @@ import json
 import logging
 
 from core import mcp_bridge, runs, system_prompt, task_scope, tool_registry, tool_search
-from core.turn_taint import TurnTaint
+from core.turn_taint import TurnTaint, carry_on, take_input_mark
 
 logger = logging.getLogger(__name__)
 
@@ -38,19 +38,13 @@ class Broker:
 
         run = runs.current_for(brain.session_id)
         active = agent_service._current.get() or {}
-        taint = TurnTaint()
+        taint = TurnTaint(session_id=brain.session_id)
         # The same outside-content marks a Claude turn starts with (security review, 2026-11-17): a context from another
         # conversation, a routine's outside content, or a thread already holding untrusted content.
-        # Taken once into the Kairos turn's carried mark, which every ask_user round of the turn starts from.
-        pending = getattr(brain, "pending_reference_taint", False)
-        if pending:
-            brain.carried_turn_taint = pending if isinstance(pending, str) else "selected reference"
-            brain.pending_reference_taint = False
-        carried = getattr(brain, "carried_turn_taint", False)
-        if carried:
-            taint.mark(str(carried))
+        take_input_mark(brain, taint)
+        from core import session_manager_store
         from core.session_manager import session_manager
-        untrusted = (session_manager.get_session(brain.session_id) or {}).get("untrusted_context") if brain.session_id else None
+        untrusted = session_manager_store.turn_mark(session_manager.get_session(brain.session_id) or {}) if brain.session_id else None
         if untrusted:
             taint.mark(str(untrusted))
         self.ctx = tool_registry.ToolContext(
@@ -61,6 +55,7 @@ class Broker:
         )
         self.integration_ids = brain.integration_ids
         self.external = None
+        self.unanswered: list[str] = []     # connectors that did not answer when they were asked for their tools
         self.discovery_lock = asyncio.Lock()
 
     @staticmethod
@@ -89,13 +84,15 @@ class Broker:
         if not is_native:
             async with self.discovery_lock:
                 if self.external is None:
-                    self.external, _ = await mcp_bridge.discover(self.integration_ids)
+                    failed = []
+                    self.external, _ = await mcp_bridge.discover(self.integration_ids, failed=failed)
+                    self.unanswered = failed
             enabled = bot_grants.filter_mcp_catalog(ctx, self.external)
             if enabled:
                 ctx.turn_taint.mark("MCP tool catalog")
             native.update(enabled)
         if gateway == tool_search.SEARCH:
-            return tool_search.search(native, args.get("query", ""), args.get("limit", 5))
+            return tool_search.search(native, args.get("query", ""), args.get("limit", 5)) + tool_search.absent(failed=self.unanswered)
         if not isinstance(selected, str) or selected not in native:
             return "Tool not available for this bot."
         spec = native[selected]
@@ -195,8 +192,9 @@ async def events(brain, proc, cwd, prompt):
                     has_text = final_answer = False
                     call_id = str(params.get("callId", request_id))
                     gateway, args = params.get("tool"), params.get("arguments")
-                    yield runs.tool_started(call_id, args.get("name", gateway) if isinstance(args, dict) else gateway,
-                                            args.get("arguments", args) if isinstance(args, dict) else {})
+                    named = args if isinstance(args, dict) else {}
+                    ran = gateway == tool_search.CALL     # finding a tool or reading its arguments is a step of its own, not that tool's
+                    yield runs.tool_started(call_id, named.get("name", gateway) if ran else gateway, named.get("arguments", named) if ran else named)
                     task = asyncio.create_task(handle(request_id, call_id, gateway, args))
                     tools.add(task)
                 else:
@@ -272,8 +270,7 @@ async def events(brain, proc, cwd, prompt):
                 return
     finally:
         brain.last_turn_taint_sources = list(broker.ctx.turn_taint.sources)   # reported for the run's bookkeeping
-        if broker.ctx.turn_taint.tainted:   # outside content read this round stays marked for the next ask_user round
-            brain.carried_turn_taint = broker.ctx.turn_taint.reason
+        carry_on(brain, broker.ctx.turn_taint)
         reading.cancel()
         for tool in tools:
             tool.cancel()

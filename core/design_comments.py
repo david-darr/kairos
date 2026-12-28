@@ -50,7 +50,7 @@ def _label(text: str) -> str:
     return text[:60] + ("..." if len(text) > 60 else "")
 
 
-def resolve(session_id: str, reference: dict) -> str:
+def resolve(session_id: str, reference: dict, *, limited: bool = True) -> str:
     ref = validate(reference)
     try:
         data = design_store.require_chat_access(ref["design_id"], session_id)
@@ -85,6 +85,15 @@ def resolve(session_id: str, reference: dict) -> str:
             break
     if not excerpts:
         excerpts.append(design_html.outline(root, 1500))
+    from core import host_features
+    if host_features.enabled("chat_scoped_edits"):
+        from core import chat_scope
+        # Chats §4: with one layer selected, only that layer (and what is in it) may change this turn. The scope comes
+        # from the person's selection, never from the model; the turn holds it (chat_scope.start_turn) and design_edit
+        # checks it before it saves.
+        scope = chat_scope.layer_of(ref, found) if limited else None
+        if scope:
+            sentence += "\n" + chat_scope.describe(scope)
     return sentence + "\n\n" + wrap_untrusted("selected design content", "\n\n".join(excerpts)[:MAX_EXCERPT])
 
 

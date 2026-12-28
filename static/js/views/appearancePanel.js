@@ -4,10 +4,12 @@ import { ART_CATALOG, ART_CATEGORIES } from '../artCatalog.js';
 import { mountArt, DEFAULT_ART_PIECE } from '../artPlayer.js';
 import { mountBackgroundEffect } from '../backgroundEffects.js';
 import { group, row, toggle, staggerEntrance } from '../settingsKit.js';
+import { fieldFeatureOn } from '../fieldFeatures.js';
+import { SCENES, ROTATE_ID, ROTATE_MS } from '../homeScenes.js';
 import { kipChoices } from '../kipPicker.js';
 import { getAppearance, updateAppearance, setAppearanceImage, removeAppearanceImage,
   resetAppearance, setAppearancePreview, halftoneSource, GLASS_WALLPAPERS, canSeeThroughWindow, setHalftoneImage, removeHalftoneImage, setHalftoneFocus,
-  setAppearanceArt, removeAppearanceArt, ownArtSource } from '../appearance.js';
+  setAppearanceArt, removeAppearanceArt, ownArtSource, halftoneIsCustom } from '../appearance.js';
 
 // The three halftone slots (Build spec, 2026-10-08): Home's banner and the
 // chat's two scenes. Each is optional - an empty slot keeps the Kairos picture.
@@ -130,7 +132,26 @@ export function renderAppearancePanel(content, _status, page) {
     return { card, thumb, reset };
   }
   const halftoneCards = Object.fromEntries(HALFTONE_SLOTS.map(([slot, title, description]) => [slot, halftoneCard(slot, title, description)]));
+  // Home scene (2.4.0, host feature home_scenes): the built-in Home figure, one of four paintings, or Rotate.
+  const sceneButtons = new Map();
+  const sceneNote = el('p', { class: 'meta appearance-scenes-note', role: 'status' });
+  const scenePicker = el('div', { class: 'appearance-scenes', hidden: true }, [
+    el('h3', { text: 'Home scene' }),
+    el('div', { class: 'appearance-scene-grid', role: 'radiogroup', 'aria-label': 'Home scene' },
+      [...SCENES.map((scene) => [scene.id, scene.title, scene.src]), [ROTATE_ID, 'Rotate', '']].map(([id, title, src]) => {
+        const button = el('button', { type: 'button', class: `appearance-scene${id === ROTATE_ID ? ' is-rotate' : ''}`, role: 'radio', 'aria-checked': 'false',
+          'data-scene': id, onclick: () => { updateAppearance({ homeScene: id }); sync(); } }, [
+          src ? el('img', { class: 'appearance-scene-thumb', src, alt: '', loading: 'lazy' })
+            : el('span', { class: 'appearance-scene-thumb appearance-scene-cycle', 'aria-hidden': 'true' }, [el('span'), el('span'), el('span'), el('span')]),
+          el('span', { class: 'appearance-scene-name', text: title }),
+        ]);
+        sceneButtons.set(id, button); return button;
+      })),
+    sceneNote,
+  ]);
+  fieldFeatureOn('home_scenes').then((on) => { scenePicker.hidden = !on; }).catch(() => {});
   const halftoneSection = el('div', { class: 'appearance-halftone-setting' }, [
+    scenePicker,
     group({}, [row({ title: 'Halftone backgrounds', description: "Home's card and the chat's figure and sky, drawn with your chosen background effect.", control: halftone })]),
     el('div', { class: 'appearance-halftone-grid' }, HALFTONE_SLOTS.map(([slot]) => halftoneCards[slot].card)),
     el('p', { class: 'meta', text: 'Replace any scene with your own picture. PNG, JPEG or WebP · Up to 12 MB · Stored only on this device.' }),
@@ -473,6 +494,12 @@ export function renderAppearancePanel(content, _status, page) {
       effectPreviewStops = [...effectChoices].map(([effect, { thumb }]) =>
         mountBackgroundEffect(thumb, nextPreviewSource, { effect, preview: true, focusX: .7, focusY: .4 }));
     }
+    const sceneCustom = halftoneIsCustom('figure'), sceneDithered = value.backgroundEffect === 'dithered';
+    for (const [id, button] of sceneButtons) button.setAttribute('aria-checked', String(value.homeScene === id));
+    scenePicker.classList.toggle('is-idle', sceneCustom || !sceneDithered);
+    sceneNote.textContent = sceneCustom ? 'Your own New chat picture is in use. Reset it to use a scene.'
+      : !sceneDithered ? 'Scenes show with the Dithered background effect.'
+      : value.homeScene === ROTATE_ID ? `Changes scene every ${ROTATE_MS / 60000} minutes while Home is open, never while you are typing.` : 'Applies to the empty New chat screen.';
     for (const [slot, { thumb, reset }] of Object.entries(halftoneCards)) {
       const info = value.halftoneSlots[slot];
       thumb.src = halftoneSource(slot);

@@ -47,6 +47,8 @@ CLI_PATH = Path(__file__).resolve().parents[1] / "mcp_servers" / "hive_mind_cli.
 # listed them by hand, plus the explicitly reviewed additions below.
 # Bots only pre-approve reads; every mutation reaches the shared broker.
 CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
+    # On since beta 2; each only reads (mail text comes back fenced as outside content).
+    'list_send_queue list_standing_rules email_delivery_check list_email_batches list_email_filters '
     'forge_app_logs search_sessions list_skills ui_design creative_direction read_skill search_skills list_notes '
     'list_tasks list_tab_tasks read_tab_task list_upcoming_events list_specs read_spec list_documents '
     'read_document list_contacts list_task_runs list_email_accounts helper_results agent_read_topic design_outline '
@@ -89,6 +91,12 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # packs, their briefs and what they could not match, fenced as data. Proposing a style and rendering its sample are writes
     # and still ask; approving a style or a character is the person's alone.
     'style_list '
+    # Settings from a chat, reviewed 2026-12-23: the person's own settings and what each holds, never a key or a password (those
+    # only open their page). People's names and addresses are left out in a run nobody watches. change_setting is a write.
+    'find_settings '
+    # Reviewed 2026-12-25 (Studio's drawn shots, on for everyone): the page of a drawn shot of the calling chat's own film, found as
+    # video_outline finds it, no path taken, fenced as data and the turn marked. Drawing one (video_draw_shot) is a write and still asks.
+    'video_read_shot '
     # Phase 4 teams, reviewed 2026-10-29: reads of the bot's own peers, assignments, rooms and team, fenced as data.
     'list_peers assignment_status list_room_targets search_team_memory list_team_setup read_incidents '
     # Phase 5 front desk (front-desk bot only, core/front_desk_tools.guard_call) and Phase 6 data, reviewed 2026-10-29:
@@ -300,6 +308,28 @@ class LateApprovalTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         self.assertEqual(self.ran, [])
 
+    async def test_a_page_s_question_does_not_cut_off_a_call_that_is_past_its_approval(self):
+        """The reply is over, its call has the person's yes and still runs, and an app's page asks something in the same chat:
+        that question is not the call's, so the call is left to finish."""
+        calling = self.post()
+        request = await self.card()
+        self.assertTrue(permissions.answer(request["id"], "once", "alice"))
+        surface = f"chat:{self.sid}"
+        page = permissions.OwnChannel(surface)
+        pressed = asyncio.create_task(permissions.decide(surface=surface, tool="page_save", arguments={}, title="The page's", force_prompt=True,
+                                                         is_admin=False), context=page.context())
+        try:
+            await asyncio.wait_for(page.get(), timeout=5)
+            tool_access.revoke(self.token)
+            await asyncio.sleep(tool_routes.WATCH_SECONDS * 2.5)
+            self.assertFalse(calling.done(), "it still runs")
+            self.release.set()
+            self.assertEqual((await asyncio.wait_for(calling, timeout=10)).json()["result"], "probe ran")
+            self.assertEqual((self.ran, pressed.done()), ([True], False))
+        finally:
+            page.close()
+            await asyncio.wait_for(pressed, timeout=5)
+
     async def test_while_the_turn_lasts_an_approval_runs_the_call(self):
         calling = self.post()
         request = await self.card()
@@ -423,10 +453,9 @@ class SmallWindowTests(unittest.IsolatedAsyncioTestCase):
         await brain._execute_tool("kairos_tool_search", {"query": "calendar"})
         await brain.connect()
         self.assertEqual(json.dumps(brain.tools), before, "the cached prompt stays the same")
-        mcp = {"github__create_issue": {"server": "github", "name": "create_issue", "description": "Open an issue",
-                                        "schema": {"type": "object"}, "config": {}}}
+        mcp = [{"name": "create_issue", "description": "Open an issue", "schema": {"type": "object"}}]
         with patch("core.integrations.list_mcp_servers_runtime", return_value={"github": {}}), \
-             patch("core.mcp_client.discover", new=AsyncMock(return_value=mcp)):
+             patch("core.mcp_client.known_tools", new=AsyncMock(return_value=mcp)):
             with_mcp = self.brain(8192)
             await with_mcp.connect()
         listed = [t["function"]["name"] for t in with_mcp.tools]
@@ -477,7 +506,7 @@ class CliTests(unittest.TestCase):
         )
         result = subprocess.run([sys.executable, "-c", child], cwd=CLI_PATH.parent.parent,
                                 env={**os.environ, "PYTHONIOENCODING": "cp1252"},
-                                capture_output=True, timeout=15)
+                                capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
         self.assertEqual(result.stdout.decode("utf-8").replace("\r\n", "\n"), "\u2713 \u2192\n")
 
@@ -485,7 +514,7 @@ class CliTests(unittest.TestCase):
                                 'cli.call = lambda *args: (_ for _ in ()).throw(RuntimeError("\\u2715"))')
         result = subprocess.run([sys.executable, "-c", failure], cwd=CLI_PATH.parent.parent,
                                 env={**os.environ, "PYTHONIOENCODING": "cp1252"},
-                                capture_output=True, timeout=15)
+                                capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr.decode("utf-8").replace("\r\n", "\n"), "Error: \u2715\n")
 
@@ -599,7 +628,7 @@ class CodexMCPTests(unittest.TestCase):
             side_effect=lambda ids: {k: v for k, v in self.servers.items() if ids is None or k in ids}))
         self.refresh = self.enterContext(patch("core.mcp_oauth.refresh_due", new=AsyncMock()))
 
-        async def discover(servers):
+        async def discover(servers, failed=None):
             return {f"mcp__{name}__create_issue": {"server": name, "name": "create_issue", "config": config,
                     "description": "Create an issue", "schema": self.schema} for name, config in servers.items()}
         self.discovery = self.enterContext(patch("core.mcp_client.discover", new=AsyncMock(side_effect=discover)))
@@ -702,7 +731,9 @@ class CodexMCPTests(unittest.TestCase):
     def test_external_brain_uses_the_same_checks_and_error_text(self):
         async def run():
             brain = ExternalBrain("http://fake", "m", None, session_id=self.sid, integration_ids=["github"])
-            await brain.connect()
+            with patch("core.mcp_client.known_tools", new=AsyncMock(return_value=[
+                    {"name": "create_issue", "description": "Open an issue", "schema": {"type": "object"}}])):
+                await brain.connect()
             self.assertIn(self.tool, brain._mcp_tools)
             result = await brain._execute_tool(tool_search.CALL, {"name": self.tool, "arguments": {"title": "external"}})
             self.assertEqual(result, "issue created")

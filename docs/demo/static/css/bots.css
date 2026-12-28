@@ -75,9 +75,9 @@
      token puts D12's hard corners back. */
   /* 2026-11-17: cards follow the shared role-named radius (20px) instead of their own 14px. */
   --bots-radius-card: var(--rd-r-card);
-  --bots-radius-bubble: 18px;
-  --bots-radius-menu: 12px;
-  --bots-radius-pill: 999px;
+  --bots-radius-bubble: var(--k-r);
+  --bots-radius-menu: var(--k-r);
+  --bots-radius-pill: var(--k-r);
 
   --bots-shadow-float: var(--popup-shadow);
 
@@ -197,7 +197,7 @@
 }
 [data-app-mode="bots"] .bots-card-body > * + * { border-top: 1px solid var(--bots-hairline-dense); }
 @media (max-width: 767px) {
-  [data-app-mode="bots"] .bots-card-body { border-radius: 20px; }
+  [data-app-mode="bots"] .bots-card-body { border-radius: var(--k-r); }
 }
 
 [data-app-mode="bots"] .bots-row {
@@ -248,7 +248,7 @@
 [data-app-mode="bots"] .bots-text-row input, [data-app-mode="bots"] .bots-text-row textarea {
   flex: 1; min-width: 0; min-height: 32px; padding: 4px 10px;
   font: 400 var(--bots-text-row)/1.35 var(--bots-font-sans); color: var(--bots-ink);
-  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: 8px;
+  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--k-r);
 }
 [data-app-mode="bots"] .bots-text-row .bots-row-main { flex: 0 1 45%; }
 
@@ -289,7 +289,7 @@
 [data-app-mode="bots"] .bots-menu-row {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--bots-menu-row-h); padding: 4px 8px;
   font: inherit; color: inherit; text-align: left; background: transparent; border: 0;
-  border-radius: 8px; cursor: pointer;
+  border-radius: var(--k-r); cursor: pointer;
   transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] .bots-menu-row:hover, [data-app-mode="bots"] .bots-menu-row:focus-visible { background: var(--bots-raised-hover); }
@@ -330,3 +330,11 @@
   html[data-app-mode="bots"][data-app-mode="bots"][data-app-mode="bots"] body :is(.bots-hero-name, .bots-hero-job, .bots-search, .bots-panel select, .bots-dialog select) { min-height: 44px; }
   html[data-app-mode="bots"][data-app-mode="bots"][data-app-mode="bots"] body .bots-create-nav { flex-wrap: wrap; overflow-x: visible; }
 }
+
+/* "Show all" under a held step: the code or message its question had to shorten (botsWholeStep.js). */
+[data-app-mode="bots"] .bots-whole { min-width: 0; }
+[data-app-mode="bots"] .bots-whole > summary { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; list-style: none; color: var(--bots-ink-secondary); font-size: var(--bots-text-hint-lg); text-decoration: underline; text-underline-offset: 3px; }
+[data-app-mode="bots"] .bots-whole > summary::-webkit-details-marker { display: none; }
+[data-app-mode="bots"] .bots-whole > summary:hover { color: var(--bots-ink); }
+[data-app-mode="bots"] .bots-whole-label { margin: 8px 0 4px; color: var(--bots-ink-tertiary); font-size: var(--bots-text-hint-lg); }
+[data-app-mode="bots"] .bots-whole-text { margin: 0 0 8px; padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 var(--bots-text-hint-lg)/1.5 var(--bots-font-mono); color: var(--bots-ink); background: var(--bots-inset); border-radius: var(--k-r); }

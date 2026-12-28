@@ -2,7 +2,7 @@
 import asyncio
 import json
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 from test_crm import CRMService, settings, tab_api
@@ -109,8 +109,10 @@ class RoutineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.task('alice', self.task['id'])['status'], 'active')
 
     async def test_daily_scheduled_occurrence_completes_and_advances_once(self):
-        self.routine['next_run_at'] = datetime.now(timezone.utc).isoformat()
-        await task_scheduler.start_run(self.routine, 'schedule')
+        # Due a moment ago, not "now": the stamp and time.time() round differently, so in about one try in a hundred
+        # "now" was still 0.2 microseconds ahead, start_run rightly said "not due" and nothing ran.
+        self.routine['next_run_at'] = (datetime.now(timezone.utc) - timedelta(milliseconds=1)).isoformat()
+        self.assertTrue(await task_scheduler.start_run(self.routine, 'schedule'), 'the due occurrence did not start')
         await completion.process()
         self.assertEqual(self.store.task('alice', self.task['id'])['status'], 'done')
         self.assertEqual(len(task_service.list_runs(self.routine['id'])), 1)

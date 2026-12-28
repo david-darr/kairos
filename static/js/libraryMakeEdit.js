@@ -19,6 +19,7 @@
 import { api, el } from './api.js';
 import { iconButton, numberField, segmented, slider, swatchPicker, textArea, textButton, textField, toast, tooltip } from './libraryControls.js';
 import { newChannel, newNonce, pagePicker, readPick } from './makesBridge.js';
+import { savedWords } from './makesSideCardModel.js';
 
 // The Tweak colours, by token: core/make_patch.py COLOURS. Their values are the theme's --make-tweak-* tokens
 // (static/css/style.css :root; scripts/test_library_make.py keeps the two the same). The make's page has none of
@@ -285,8 +286,8 @@ export function mountMakeEdit(view) {
       const result = await api(`/api/makes/${view.makeId}/edits`, { method: 'POST', body: JSON.stringify(body), toast: false });
       previewing = false;
       await view.make.refresh({ version: result.version });
-      view.setStatus(`Saved as version ${result.version}.`);
-      toast(`Saved as version ${result.version}.`, 'success');
+      view.setStatus(savedWords(result));
+      toast(savedWords(result), result.conflict ? undefined : 'success');
       return true;
     } catch (error) {
       toast(error.message || 'Could not save that edit.', 'error');

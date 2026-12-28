@@ -10,8 +10,8 @@ door itself, so it can be tested before anything is public:
      and with accounts off every request would be the local admin, core/middleware.py get_current_user);
   2. refuses a request without exactly one valid `CF-Connecting-IP` (Cloudflare sets it to the caller's address);
   3. refuses what the public address never serves: `refused_path` (internal routes, 404) and any route
-     core/route_access.py does not class as public or remote (desktop only or unclassified, 403). A tab a person made
-     is judged by the tab, never by the address (`_tab_may_answer`). Internal:
+     core/route_access.py does not class as public or remote (desktop only or unclassified, 403), except an installed
+     custom tab's own declared routes for a signed-in account that can see that tab (`_tab_may_answer`). Internal:
      model tool callbacks, render workers, desktop internals, "open on this computer", the accounts-off and terminal-pairing routes, first-run setup, telephone
      provider webhooks, the API schema pages, anything outside the app's own top-level paths, and any request
      carrying a model's tool token;
@@ -136,14 +136,23 @@ async def _caller_sees_tab(app, slug: str, headers) -> bool:
         return await asyncio.to_thread(custom_tabs.active_mounted_entry, app, slug) is not None
 
 
-async def _tab_may_answer(app, slug: str, path: str, method: str, headers) -> bool:
+async def _tab_may_answer(app, scope, slug: str, path: str, method: str, headers) -> bool:
     """May the tab a person made (`slug`, the one that would answer) serve this request here? Its routes carry no sign-in
-    check of Kairos's own, so the class of the address is not enough (2.3.4: a tab's route outside /api/, or under a
-    broad account prefix, answered with nobody signed in). Only its own /api/tab-<slug>/ where the table already serves
-    that prefix (a person's version of a tab Kairos ships), and only for a signed-in account that can see the tab. The
-    tab's own checks (an admin-only route, say) still run behind this."""
-    return (path.startswith(f"/api/tab-{slug}/") and route_access.classify(path, method) == route_access.REMOTE_ACCOUNT
-            and await _caller_sees_tab(app, slug, headers))
+    check of Kairos's own, so the class of the address is not enough (found 2026-12-23: a tab's route outside /api/, or
+    under a broad account prefix, answered with nobody signed in). Two ways only, both for a signed-in account that can
+    see the tab, and the tab's own checks (an admin-only route, say) still run behind this:
+      - its own /api/tab-<slug>/ where the table already serves that prefix (a person's version of a tab Kairos ships);
+      - with the host feature `tab_routes_remote`, an HTTP route it declared (core/phone_tab_routing.py owning_tab) that
+        nobody classified, so the desktop-only and internal lists always win. Its websockets stay on this computer."""
+    from core import host_features, phone_tab_routing
+    known = route_access.classify(path, method)
+    if known == route_access.REMOTE_ACCOUNT:
+        if not path.startswith(f"/api/tab-{slug}/"):
+            return False
+    elif known is not None or scope.get("type") != "http" or not host_features.enabled("tab_routes_remote") \
+            or phone_tab_routing.owning_tab(app, scope) != slug:
+        return False
+    return await _caller_sees_tab(app, slug, headers)
 
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -373,7 +382,7 @@ class TunnelGate:
         from core import phone_tab_routing
         tab = phone_tab_routing.user_tab_answering(self.app, scope)
         if not (route_access.allowed_on_tunnel(path, method) if tab is None
-                else await _tab_may_answer(self.app, tab, path, method, headers)):
+                else await _tab_may_answer(self.app, scope, tab, path, method, headers)):
             # Desktop only, or a route nobody classified (core/route_access.py): never served here.
             logger.warning("remote_tunnel: refused desktop-only %s %s from %s", method, _shown(path), address)
             return await refuse(403, route_access.DESKTOP_ONLY_MESSAGE, address, "desktop only")

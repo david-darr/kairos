@@ -58,13 +58,19 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   await js(shell.pickApp('kairos'));
   await waitFor("document.documentElement.hasAttribute('data-home') && !document.documentElement.classList.contains('tab-transition')");
   await navigate('chat', { sessionId: 's1' }); await closeDocuments();
-  await waitFor("!!document.querySelector('.chat-documents-toggle') && !!document.querySelector('.artifact-card')");
+  await waitFor("!!document.querySelector('.chat-documents-toggle') && !!document.querySelector(':is(.artifact-card, .mr-doc-preview)')");
   const entries = [
     ['documents', "document.querySelector('.chat-documents-toggle').click()"],
     ['session-files', "document.querySelector('.chat-files-toggle').click()"],
-    ['session-document', "document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))"],
+    ['session-document', "document.querySelector(':is(.artifact-card, .mr-doc-preview)').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))"],
   ];
   const hidePanes = () => js("Promise.all([import('/static/js/chatContent.js'), import('/static/js/chatFilesPane.js')]).then(([docs, files]) => { docs.hideArtifact(); files.closeChatFiles(); })");
+  // The Session panel stands open beside this chat (the Session Rail is on by default) and comes back when a pane closes. A pane opening
+  // in a panel that is already there has no entrance to measure, so it is closed first: these are the entrances from a closed side.
+  const closeSession = async () => {
+    await js("(() => { const s = document.querySelector('.chat-side-panel'); if (s && !s.hidden && s.dataset.view === 'session') s.querySelector('.sp-close').click(); return true; })()");
+    await waitFor("!document.querySelector('.chat-side-panel') || document.querySelector('.chat-side-panel').hidden");
+  };
   // Since 2026-12-05 every side pane is hosted inside the chat's ONE side panel (chatSidePanel.js hostPane): the pane's own root
   // (.artifact-panel.chat-pane-stack) sits in .chat-side-panel.is-pane > .csp-pane-holder, no longer directly in .chat-layout.
   // The split is still the pane layout's (chat.css .has-pane #chat-main). Hosting settles in a microtask (hostPane release), so wait for it.
@@ -93,7 +99,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   // loading a preview cannot race the animation assertions.
   for (const saved of [null, 580, 99999]) {
     for (const [label, trigger] of entries) {
-      await hidePanes(); await closeMenus();
+      await hidePanes(); await closeMenus(); await closeSession();
       await js(saved === null ? "localStorage.removeItem('kairos:chat-pane-width')" : `localStorage.setItem('kairos:chat-pane-width', '${saved}')`);
       const result = await js(`(() => {
         const main = document.querySelector('#chat-main'), before = main.getBoundingClientRect().width;
@@ -126,6 +132,33 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
       if (saved === null) await capture(`patch-${label}-open`);
     }
   }
+  // The everyday start: the Session panel stands open, and Files opens over it in the same panel. The chat goes from the one width to
+  // the other in one direction, the panel never leaves the screen, and closing Files gives the Session back at its own width.
+  await hidePanes(); await closeMenus(); await closeSession();
+  await js("localStorage.removeItem('kairos:chat-pane-width'); document.querySelector('.chat-family-toggle').click()");
+  await waitFor("document.querySelector('.chat-side-panel')?.dataset.view === 'session' && !document.querySelector('.chat-side-panel').hidden");
+  await delay(750);
+  const beside = () => js("({ main: document.querySelector('#chat-main').getBoundingClientRect().width, view: document.querySelector('.chat-side-panel').dataset.view, hidden: document.querySelector('.chat-side-panel').hidden })");
+  const sampled = trigger => js(`new Promise(resolve => {
+    const widths = [document.querySelector('#chat-main').getBoundingClientRect().width], began = performance.now(); let gone = false;
+    ${trigger};
+    const look = () => { widths.push(document.querySelector('#chat-main').getBoundingClientRect().width); gone ||= document.querySelector('.chat-side-panel').hidden;
+      if (performance.now() - began < 1000) requestAnimationFrame(look); else resolve({ widths, gone }); };
+    requestAnimationFrame(look);
+  })`);
+  const oneWay = (label, { widths, gone }) => {
+    const way = Math.sign(widths.at(-1) - widths[0]);
+    assert.ok(!gone, `${label}: the side panel stays on screen`);
+    assert.ok(widths.every((w, i) => !i || (w - widths[i - 1]) * way >= -1), `${label}: the chat never moves back: ${JSON.stringify(widths.map(Math.round))}`);
+  };
+  const session = await beside();
+  oneWay('Files over the Session panel', await sampled("document.querySelector('.chat-files-toggle').click()"));
+  await assertSettled('Files over the Session panel');
+  await capture('patch-files-over-session');
+  oneWay('Back to the Session panel', await sampled("import('/static/js/chatFilesPane.js').then(m => m.closeChatFiles())"));
+  const back = await beside();
+  assert.ok(back.view === 'session' && !back.hidden && Math.abs(back.main - session.main) < 2, `the Session panel is back at its own width: ${JSON.stringify({ session, back })}`);
+  await js(entries[2][1]); await delay(750);     // the document the rest of this check starts with
   await waitFor("!!document.querySelector('.chat-layout .artifact-document')");
   await js("window.patchRetainedDocument = document.querySelector('.chat-layout .artifact-document'); import('/static/js/chatContent.js').then(m => m.hideArtifact())");
   await js("document.querySelector('.chat-documents-toggle').click()"); await delay(750);
@@ -144,7 +177,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   })()`);
   assert.ok(Math.abs(switchResult.before - switchResult.after) < 2, 'Selecting a session file keeps the open split steady');
   await assertSettled('Session file selection');
-  await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true})); document.querySelector('.chat-documents-toggle').click()");
+  await js("document.querySelector(':is(.artifact-card, .mr-doc-preview)').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true})); document.querySelector('.chat-documents-toggle').click()");
   // The picker replaced the tab strip: switch to an already-open make through it.
   await js("document.querySelector('.makes-picker-btn').click()");
   await waitFor("!!document.querySelector('.makes-picker-menu [data-tab-index=\"0\"] .makes-pick')");
@@ -177,6 +210,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
       await hidePanes(); await closeMenus(); await js(trigger);
       await assertSettled(`Reduced motion ${label}`);
       assert.equal(await js("getComputedStyle(document.querySelector('#chat-main')).transitionDuration"), '0s');
+      assert.deepEqual(await js("['.chat-side-panel', '.chat-side-panel > .sp-body', '.csp-pane-holder'].map(s => getComputedStyle(document.querySelector(s)).transitionProperty)"), ['none', 'none', 'none'], 'the side panel has its size at once');
     }
   } finally {
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });

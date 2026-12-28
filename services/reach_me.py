@@ -61,7 +61,7 @@ def _owner(account: str) -> str:
     return settings.owner_of(account)
 
 
-TASK_SENDER = "task:"   # a plain scheduled task's task_message_me sends as "task:<task id>" (2.3.3)
+TASK_SENDER = "task:"   # a plain scheduled task's task_message_me sends as "task:<task id>" (2.3.2)
 
 
 def task_sender(task_id: str) -> str:
@@ -276,8 +276,10 @@ def _via_note(kind: str, via: Optional[str], way: Optional[str], unusable: str, 
 # -- messages -----------------------------------------------------------------------------------------------------
 
 async def _send_on(account: str, channel: str, bot: dict, text: str) -> str:
-    """Send on one way, or raise Skip with why not. Returns a short note on what went, or ''."""
-    from core.connectors.base import ConnectorError
+    """Send on one way, or raise Skip with why not. Returns a short note on what went, or ''. A send that may have arrived
+    raises email_send.Unconfirmed, so that no other way is tried."""
+    from core.connectors.base import ConnectorError, may_have_arrived
+    from core.email_send import Unconfirmed
     name = bot.get("name") or "Your bot"
     if channel == "app":
         ready, detail = _app_reachable(account)
@@ -290,15 +292,22 @@ async def _send_on(account: str, channel: str, bot: dict, text: str) -> str:
         if not ready:
             raise Skip(detail)
         from core.channels import discord_channel
-        if not await discord_channel.send_direct_message(f"**{name}**: {text}"):
-            raise Skip("Discord did not take the message.")
+        try:
+            if not await discord_channel.send_direct_message(f"**{name}**: {text}"):
+                raise Skip("Discord did not take the message.")
+        except Unconfirmed as why:      # also when only a part went: its rest is not sent alone on another way
+            raise Unconfirmed(str(why)) from None
         return ""
     if channel == "sms":
         if not phone_calls.text_target(account)[0]:
             raise Skip("No Phone connection or SMS connector.")
         try:
             await phone_calls.send_text(account, f"{name}: {text}")
-        except (phone_calls.ProviderError, ConnectorError, phone_calls.PhoneRefused) as error:
+        except Exception as error:
+            if may_have_arrived(error):
+                raise Unconfirmed("The text got no answer, so it may have arrived.") from None
+            if not isinstance(error, (phone_calls.ProviderError, ConnectorError, phone_calls.PhoneRefused)):
+                raise Skip(f"The text failed ({type(error).__name__}).") from None
             raise Skip(f"The text was refused: {error}") from None
         return ""
     record, target = _connector(CONNECTOR_KINDS[channel])
@@ -310,9 +319,11 @@ async def _send_on(account: str, channel: str, bot: dict, text: str) -> str:
             how = await adapter.send(target, text, bot_name=name)
             return "as your approved template" if how == "template" else ""
         await adapter.send(target, f"{name}: {text}")
-    except ConnectorError as error:
-        raise Skip(str(error)) from None
     except Exception as error:
+        if may_have_arrived(error):
+            raise Unconfirmed(f"{settings.MESSAGE_LABELS[channel]} gave no answer, so it may have arrived.") from None
+        if isinstance(error, ConnectorError):
+            raise Skip(str(error)) from None
         raise Skip(f"{settings.MESSAGE_LABELS[channel]} failed ({type(error).__name__}).") from None
     return ""
 
@@ -341,11 +352,13 @@ def _leave_in_app(account: str, bot: dict, text: str) -> None:
 
 async def deliver(account: str, bot_id: str, text: str, via: Optional[str] = None) -> dict:
     """Walk the bot's message order now, the way the person named first. {ok, channel, note, via, tried: [{channel,
-    reason}]}; logged without the text."""
+    reason}]}; logged without the text. A way that gave no answer ends the walk, since the message may be there: the app's
+    feed keeps a copy when it is in the order, else email_send.Unconfirmed."""
+    from core.email_send import Unconfirmed
     bot = _bot(account, bot_id)
     base = settings.order_for(bot_id, "message", account)
     order, way, unusable = _via_order("message", via, base) if base else ([], None, "")
-    tried, result = [], None
+    tried, result, unsure = [], None, None
     with accounts.as_account(account):
         for channel in order:
             try:
@@ -354,15 +367,22 @@ async def deliver(account: str, bot_id: str, text: str, via: Optional[str] = Non
                 break
             except Skip as why:
                 tried.append({"channel": channel, "reason": str(why)})
+            except Unconfirmed as why:
+                tried.append({"channel": channel, "reason": str(why)})
+                unsure = why
+                break
         if result is None and "app" in order:
             _leave_in_app(account, bot, text)        # never lost: the feed holds it until they open Kairos
-            result = {"ok": True, "channel": "app", "note": "left in the app; nothing else in the order took it"}
+            result = {"ok": True, "channel": "app", "note": "left in the app; " + (
+                f"{_channel_label(tried[-1]['channel'])} may have it too" if unsure else "nothing else in the order took it")}
     result = result or {"ok": False, "channel": None, "note": ""}
     result["tried"] = tried
     result["via"] = _via_note("message", via, way, unusable, result["channel"], tried) if result["ok"] else ""
     settings.log({"kind": "message", "bot_id": bot_id, "bot_name": bot.get("name") or "", "ok": result["ok"],
                   "channel": result["channel"], "note": result["note"], "tried": tried,
                   **({"via": way or via} if via else {})}, account)
+    if unsure is not None and not result["ok"]:
+        raise unsure
     return result
 
 
@@ -447,6 +467,8 @@ async def message_me(account: str, bot_id: str, message, invocation_id: str, via
     if row and row.get("status") == "pending":
         return (f"Not delivered yet ({_skipped(box.get('tried') or [])}). Kairos tries the same order again in a "
                 "minute, and keeps trying for a day. Do not send it again.")
+    if row and row.get("status") == "unknown":
+        return f"Not confirmed: {row.get('last_error') or 'no answer came.'} Do not send it again."
     return f"Not delivered: {_skipped(box.get('tried') or []) or 'the message could not be sent'}."
 
 
@@ -535,7 +557,7 @@ async def call_me(account: str, bot_id: str, reason, invocation_id: str, ask: bo
         raise ReachRefused("The person turned off calls from this bot in Settings > Reach me.")
     order, way, unusable = _via_order("call", via, order)
     named = {"via": way or via} if via else {}
-    held = settings.quiet_until(account)
+    held = settings.quiet_until(account, kind="calls")   # "Still gets through: Calls" (kip_quiet_hours)
     if held:
         raise ReachRefused(f"It is the person's quiet hours until {settings.clock(held, account)} their time, so no "
                            "calls. Use message_me instead; it waits until then.")

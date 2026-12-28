@@ -11,6 +11,7 @@ import { mountMobileHome } from "../mobileShell.js";
 export async function render(container, tabId, options = {}) {
   if (!options.mobileLaunchSurface) {
     const chat = await import("./chat.js");
+    if (!container.isConnected) return undefined;   // left while the chat view was loading: drawing here now would take the open page's second chat and panels
     return chat.render(container, "chat", options);
   }
   return renderLaunch(container, options);

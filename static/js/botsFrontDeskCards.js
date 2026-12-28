@@ -172,7 +172,7 @@ export function renderFrontDeskCard(message, ctx = {}) {
         else {
           if (!ctx.sessionId) throw new Error('Open this conversation to reply.');
           const state = await call(`/api/bot-chat/${enc(ctx.sessionId)}/state`);
-          await call(`/api/bot-chat/${enc(ctx.sessionId)}/send`, { text: words, send_id: crypto.randomUUID(), expected_leaf_id: state.active_leaf_id ?? null });
+          await call(`/api/bot-chat/${enc(ctx.sessionId)}/send`, { text: words, pressed: true, send_id: crypto.randomUUID(), expected_leaf_id: state.active_leaf_id ?? null });
         }
         sent = true; row.dataset.answered = 'true'; chip.setAttribute('aria-pressed', 'true');
       });
@@ -197,7 +197,7 @@ export function renderFrontDeskCard(message, ctx = {}) {
       document.dispatchEvent(new CustomEvent('kairos:frontdesk-watch'));
     });
     call('/api/front-desk/watch').then(watch => { if (!disposed && watch && !watch.enabled && watch.routine_id) flip.textContent = 'Resume'; }).catch(() => {});
-    const settingsButton = button('Watch settings', () => import('./botsPanelHost.js').then(m => m.openBotSettings(ctx.agent?.id || ctx.agentId, { section: 'routines' })));
+    const settingsButton = button('Watch settings', () => (ctx.onWatchSettings ? ctx.onWatchSettings() : import('./botsPanelHost.js').then(m => m.openBotSettings(ctx.agent?.id || ctx.agentId, { section: 'routines' }))));
     actions([flip, settingsButton]);
     row.append(state);
   } else if (kind === 'welcome') {
@@ -212,7 +212,7 @@ export function renderFrontDeskCard(message, ctx = {}) {
       else {
         if (!ctx.sessionId) throw new Error('Open this conversation to reply.');
         const state = await call(`/api/bot-chat/${enc(ctx.sessionId)}/state`);
-        await call(`/api/bot-chat/${enc(ctx.sessionId)}/send`, { text: words, send_id: crypto.randomUUID(), expected_leaf_id: state.active_leaf_id ?? null });
+        await call(`/api/bot-chat/${enc(ctx.sessionId)}/send`, { text: words, pressed: true, send_id: crypto.randomUUID(), expected_leaf_id: state.active_leaf_id ?? null });
       }
     })));
   } else if (kind === 'onboarding') {

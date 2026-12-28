@@ -31,19 +31,26 @@ def _gpt_live() -> Optional[dict]:
 
 
 def _state() -> dict:
-    from core import kokoro_voice
+    from core import kokoro_voice, pocket_voice
     saved = call_voices.stored()
     ready, reason = kokoro_voice.ready()
     live = _gpt_live()
     return {"choice": saved["choice"], "notice": saved["notice"], "quality": saved["quality"],
             "hd_voice": saved["hd_voice"] or hd_voice.DEFAULT_VOICE, "hd": hd_voice.status(),
-            "kairos": {"kokoro_ready": ready, "kokoro_reason": reason or ""},
+            "kairos": {"kokoro_ready": ready, "kokoro_reason": reason or "", **({"pocket": _pocket(saved)} if pocket_voice.enabled() else {})},
             "gpt_live": {"available": bool(live), "endpoint_id": (live or {}).get("id"), "price_per_minute": GPT_LIVE_PRICE,
                          "key_page": openai_key.KEY_PAGE, "verified": False},
             "elevenlabs": {"has_key": voice_keys.has("elevenlabs"), "key_page": elevenlabs_voice.KEY_PAGE,
                            "models": list(elevenlabs_voice.MODELS), "price_per_1k": elevenlabs_voice.PRICE_PER_1K, "verified": False},
             "voicebox": {"url": saved["voicebox_url"] or voicebox_voice.DEFAULT_URL, "repo": voicebox_voice.REPO, "verified": False},
             "compatible": {"url": saved["compatible_url"], "voices": saved["compatible_voices"]}}
+
+
+def _pocket(saved: dict) -> dict:
+    """The eight Kairos voices (host feature pocket_voice), named only while it is on."""
+    from core import pocket_voice
+    ok, reason = pocket_voice.ready()
+    return {"ready": ok, "reason": reason or "", "voice": saved["pocket_voice"] or pocket_voice.DEFAULT_VOICE, "voices": pocket_voice.VOICES}
 
 
 class Key(BaseModel):
@@ -64,6 +71,10 @@ class Quality(BaseModel):
 
 class HDVoice(BaseModel):
     voice: Literal["iris", "ryan", "aiden"]
+
+
+class PocketVoice(BaseModel):
+    voice: Literal["eve", "azelma", "anna", "jane", "george", "michael", "stuart", "javert"]
 
 
 class Choice(BaseModel):
@@ -97,6 +108,29 @@ async def choose_quality(body: Quality, user: str = Depends(require_user)):
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     return _state()
+
+
+@router.put("/pocket/voice")
+async def pocket_choose_voice(body: PocketVoice, user: str = Depends(require_user)):
+    """The account's standard Kairos voice: every speaker with no voice of its own uses it."""
+    from core import pocket_voice
+    if not pocket_voice.enabled():
+        raise HTTPException(404, "Not available on this Kairos.")
+    call_voices.set_pocket_voice(body.voice)
+    return _state()
+
+
+@router.post("/pocket/preview")
+async def pocket_preview(body: PocketVoice, user: str = Depends(require_user)):
+    """A short sample of one of the Kairos voices as a WAV file."""
+    from core import pocket_voice
+    if not pocket_voice.enabled():
+        raise HTTPException(404, "Not available on this Kairos.")
+    try:
+        data = await pocket_voice.preview(body.voice)
+    except pocket_voice.PocketUnavailable as error:
+        raise HTTPException(422, f"{error}".rstrip(".") + ".") from None
+    return Response(content=data, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/hd")

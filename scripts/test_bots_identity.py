@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from core import tool_registry  # noqa: E402
 from core.middleware import require_admin, require_user  # noqa: E402
+from core.turn_taint import TurnTaint  # noqa: E402
 from routes import agent_routes  # noqa: E402
 from services import bot_record  # noqa: E402
 from services.agent_service import SOUL_LIMIT_BYTES, agent_service, identity_block  # noqa: E402
@@ -159,7 +160,7 @@ class ProposalTests(unittest.TestCase):
         self.addCleanup(cleanup)
 
     def call(self, name, args, session_id=None):
-        ctx = tool_registry.ToolContext(agent_id=self.bot["id"], session_id=session_id)
+        ctx = tool_registry.ToolContext(agent_id=self.bot["id"], session_id=session_id, turn_taint=TurnTaint())   # a clean turn
         return asyncio.run(tool_registry.call(name, args, ctx, tool_registry.OPENAI))
 
     def test_the_tools_are_registered_once_for_agents_and_need_the_bots_own_chat(self):

@@ -11,6 +11,8 @@
    --top-blur is not inherited (2026-12-11): topBlur.js writes it on each element that reads it, so a change works out
    those few elements, not every message under the host. A pseudo-element that reads it takes it with `inherit`. */
 @property --top-blur { syntax: '<number>'; inherits: false; initial-value: 0; }
+/* The fade is the scroller's own mask: not inherited, so a change restyles the scroller, not every message under it (2026-12-18). */
+@property --top-blur-fade { syntax: '*'; inherits: false; }
 .top-blur-layer {
   position: absolute; left: 0; right: var(--top-blur-right, 12px); top: 0; height: calc(100% + 40px); z-index: -1; pointer-events: none;
   opacity: var(--top-blur, 0); visibility: hidden;
@@ -25,7 +27,7 @@
     color-mix(in srgb, black calc(100% - var(--top-blur, 0) * 100%), transparent) 0,
     color-mix(in srgb, black calc(100% - var(--top-blur, 0) * 92%), transparent) calc(var(--top-blur-h, 0px) * .5),
     color-mix(in srgb, black calc(100% - var(--top-blur, 0) * 50%), transparent) var(--top-blur-h, 0px),
-    black calc(var(--top-blur-h, 0px) + 40px));
+    black calc(var(--top-blur-h, 0px) + 40px), var(--jl-bottom-fade, black 100%));
   /* The 12 px scroll bar is left out of the mask, so the thumb never fades. */
   -webkit-mask-image: var(--top-blur-fade), linear-gradient(black, black);
   mask-image: var(--top-blur-fade), linear-gradient(black, black);

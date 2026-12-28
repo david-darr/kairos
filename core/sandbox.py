@@ -49,7 +49,7 @@ DEFAULT_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 900
 MAX_OUTPUT_CHARS = 20_000
 MAX_DIFF_CHARS = 40_000
-MAX_INPUT_BYTES = 200 * 1024 * 1024
+MAX_INPUT_BYTES = 300 * 1024 * 1024
 MAX_CHANGE_BYTES = 5 * 1024 * 1024  # a change set larger than this is shown, never kept for applying
 SKIPPED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "data"}
 LABEL = "jarvis-sandbox"
@@ -174,7 +174,7 @@ def _copy_in(source_dir: str, workspace: Path) -> None:
             continue  # local secrets stay out even of a sealed copy
         total += src.stat().st_size
         if total > MAX_INPUT_BYTES:
-            raise ValueError("the input folder is larger than the sandbox accepts (200 MB)")
+            raise ValueError("the input folder is larger than the sandbox accepts (300 MB)")
         dest = workspace / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)

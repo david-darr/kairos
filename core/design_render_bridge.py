@@ -97,9 +97,10 @@ def complete(job_id: str, data: bytes, error: Optional[str] = None) -> bool:
 
 
 async def render(design_id: str, slug: str, kind: str = "png", *, scale: int = 1,
-                 version: Optional[int] = None, hide: Optional[list[dict]] = None) -> bytes:
+                 version: Optional[int] = None, hide: Optional[list[dict]] = None,
+                 layout_id: str = "") -> bytes:
     """A board's PNG, PDF or layout JSON. `hide` ({id, mode: text|box|all}) blanks
-    elements in a PNG, for the PowerPoint background picture."""
+    elements in a PNG, for the PowerPoint background picture. `layout_id`: see `look`."""
     if kind not in ("png", "pdf", "layout"):
         raise ValueError("kind is png, pdf or layout")
     if not available():
@@ -117,6 +118,7 @@ async def render(design_id: str, slug: str, kind: str = "png", *, scale: int = 1
     await _q().put({"id": job_id, "kind": kind, "path": path, "w": int(meta["w"]), "h": int(meta["h"]),
                     "scale": 2 if scale == 2 else 1, "grow": design_formats.grows(meta),
                     "paged": design_formats.paged(meta), "min_h": int(meta.get("min_h") or 0),
+                    **({"layout_id": layout_id} if layout_id else {}),
                     "hide": [{"id": h["id"], "mode": h["mode"]} for h in (hide or [])
                              if h.get("mode") in ("text", "box", "all") and design_html.ID_RE.fullmatch(str(h.get("id") or ""))]})
     try:
@@ -212,6 +214,26 @@ async def layout(design_id: str, slug: str) -> dict:
     return json.loads((await render(design_id, slug, "layout")).decode("utf-8"))
 
 
+async def look(design_id: str, slug: str) -> tuple[bytes, dict]:
+    """A board's PNG and its layout from one window: the page is loaded, given its fonts and measured once, where asking
+    for the two one after the other did all of that twice between a model's calls. The window answers the layout
+    first, under an id of its own; a desktop app that does not know `layout_id` leaves it unanswered, and then the
+    layout is asked for as before."""
+    layout_id = secrets.token_hex(8)
+    measured = _pending[layout_id] = asyncio.get_running_loop().create_future()
+    try:
+        png = await render(design_id, slug, "png", layout_id=layout_id)
+        if measured.done() and not measured.exception() and measured.result().startswith(b"{"):
+            return png, json.loads(measured.result().decode("utf-8"))
+    finally:
+        _pending.pop(layout_id, None)
+        measured.cancel()
+    try:
+        return png, await layout(design_id, slug)
+    except Exception:
+        return png, {}
+
+
 def page_images(pdf: bytes, width: int = PAGE_WIDTH) -> list[bytes]:
     """Each page of a printed document as a PNG `width` px wide (pypdfium2, no desktop app needed)."""
     import pypdfium2 as pdfium
@@ -238,7 +260,7 @@ async def pages(design_id: str, slug: str) -> list[bytes]:
         return [p.read_bytes() for p in sorted(folder.glob("page-*.png"))]
     if not available():
         return [p.read_bytes() for p in sorted(folder.glob("page-*.png"))] if folder.is_dir() else []
-    images = page_images(await render(design_id, slug, "pdf"))
+    images = await asyncio.to_thread(page_images, await render(design_id, slug, "pdf"))
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("page-*.png"):
         old.unlink()
@@ -254,6 +276,17 @@ def cached_pages(design_id: str, slug: str) -> list:
     return sorted(folder.glob("page-*.png")) if folder.is_dir() else []
 
 
+def _small(png: bytes) -> bytes:
+    """A card's picture. Kept on disk and sent often, so it is packed as small as it goes, off the event loop."""
+    from PIL import Image
+    image = Image.open(io.BytesIO(png))
+    if image.width > THUMB_WIDTH:
+        image = image.resize((THUMB_WIDTH, max(1, round(image.height * THUMB_WIDTH / image.width))))
+    out = io.BytesIO()
+    image.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
 async def thumbnail(design_id: str, slug: str) -> Optional[bytes]:
     """A cached small PNG of the board, rendered again when it changed."""
     path = design_store.thumb_path(design_id, slug)
@@ -265,13 +298,7 @@ async def thumbnail(design_id: str, slug: str) -> Optional[bytes]:
         return path.read_bytes() if path.is_file() else None
     png = await render(design_id, slug, "png")
     try:
-        from PIL import Image
-        image = Image.open(io.BytesIO(png))
-        if image.width > THUMB_WIDTH:
-            image = image.resize((THUMB_WIDTH, max(1, round(image.height * THUMB_WIDTH / image.width))))
-        out = io.BytesIO()
-        image.save(out, "PNG", optimize=True)
-        png = out.getvalue()
+        png = await asyncio.to_thread(_small, png)
     except Exception:
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -310,10 +337,20 @@ def _remember_failure(make_id: str, version: str) -> None:
         pass
 
 
+def picture_failed(make_id: str) -> bool:
+    """Whether the latest version's picture was tried and failed (not: there is no desktop app to draw one)."""
+    from core import chat_makes
+    failed = _failed_path(make_id)
+    try:
+        return failed.is_file() and failed.read_text() == str(chat_makes.get(make_id)["latest"])
+    except (OSError, LookupError):
+        return False
+
+
 async def make_thumbnail(make_id: str) -> Optional[bytes]:
     """An app's card picture at its latest version: cached beside the make, rendered again when the version changes.
     Without the desktop app it is the cached one, or None (the gallery shows a placeholder). A version whose picture
-    failed is not tried again. A job that runs too long is cancelled, so the worker's window for it is destroyed."""
+    failed is not tried again; one that only waited behind other work is. A job that runs too long is cancelled, so the worker's window for it is destroyed."""
     from core import chat_makes
     data = chat_makes.get(make_id)
     if data["type"] != "app":
@@ -330,13 +367,15 @@ async def make_thumbnail(make_id: str) -> Optional[bytes]:
         return path.read_bytes() if path.is_file() else None
     job_id = secrets.token_hex(8)
     future = asyncio.get_running_loop().create_future()
+    waits = bool(_pending)      # the window draws one job at a time: this one may spend its whole time behind a film
     _pending[job_id] = future
     await _q().put({"id": job_id, **make_job(make_id, data["latest"])})
     try:
         png = await asyncio.wait_for(future, timeout=MAKE_JOB_SECONDS)
     except asyncio.TimeoutError:
         await _q().put({"id": job_id, "kind": "cancel"})     # the worker destroys the window and moves on
-        _remember_failure(make_id, current)
+        if not waits:
+            _remember_failure(make_id, current)
         raise Unavailable("The desktop app did not finish the app's picture in time.") from None
     except RuntimeError:
         _remember_failure(make_id, current)                 # the worker gave up on it (its own deadline, a crash)
@@ -347,13 +386,7 @@ async def make_thumbnail(make_id: str) -> Optional[bytes]:
         _remember_failure(make_id, current)
         raise RuntimeError("The render window returned something other than a PNG.")
     try:
-        from PIL import Image
-        image = Image.open(io.BytesIO(png))
-        if image.width > THUMB_WIDTH:
-            image = image.resize((THUMB_WIDTH, max(1, round(image.height * THUMB_WIDTH / image.width))))
-        out = io.BytesIO()
-        image.save(out, "PNG", optimize=True)
-        png = out.getvalue()
+        png = await asyncio.to_thread(_small, png)
     except Exception:
         pass
     # The make may have gone to the trash meanwhile (its folder moved): then the picture is returned but not kept (L4).
@@ -494,3 +527,61 @@ async def complete_video(job_id: str, data: bytes, part=None, error=None) -> boo
             if not future.done():
                 future.set_exception(RuntimeError(str(exc)))
             return False
+
+
+# A job the worker talks about while it runs (a screen recording, core/video_screen_recorder.py): each part is heard once, in
+# order, and answered; the last one, without a number, ends it.
+_talks: dict[str, dict] = {}
+TALK_SECONDS = 900      # with the wait behind a film that is being drawn
+
+
+async def talk(job: dict, hear) -> dict:
+    """Queue one job. `hear(packet, final)` runs off the event loop, as the account that started it; what it returns for a part
+    is the worker's answer, and for the last one the result. What it raises ends the job."""
+    if not available():
+        raise Unavailable("This needs the Kairos desktop app. Open the desktop app and try again.")
+    job_id = secrets.token_hex(8)
+    future = _pending[job_id] = asyncio.get_running_loop().create_future()
+    state = _talks[job_id] = {"next": 0, "hear": hear, "lock": asyncio.Lock(), "account": accounts.effective_account()}
+    await _q().put({**job, "id": job_id})
+    try:
+        return await asyncio.wait_for(future, timeout=TALK_SECONDS)
+    except asyncio.TimeoutError:
+        raise Unavailable(f"The desktop app did not finish within {TALK_SECONDS // 60} minutes.") from None
+    finally:
+        _pending.pop(job_id, None)
+        _talks.pop(job_id, None)
+        await _q().put({"id": job_id, "kind": "cancel"})
+        async with state["lock"]:       # a part still being written is done before the caller clears up
+            pass
+
+
+async def complete_talk(job_id: str, data: bytes, part=None, error=None) -> dict:
+    state, future = _talks.get(job_id), _pending.get(job_id)
+    if state is None or future is None or future.done():
+        return {"ok": False}
+    async with state["lock"]:
+        if future.done():
+            return {"ok": False}
+        if error:
+            return {"ok": complete(job_id, b"", error)}
+        try:
+            if part is not None and (type(part) is not int or part != state["next"]):
+                raise ValueError("Parts must arrive once, in order, starting at zero.")
+            packet = json.loads(data)
+
+            def heard():
+                with accounts.as_account(state["account"]):
+                    return state["hear"](packet, part is None)
+            answer = await asyncio.to_thread(heard)
+        except Exception as exc:
+            if not future.done():
+                future.set_exception(RuntimeError(str(exc)))
+            return {"ok": False}
+        if future.done():
+            return {"ok": False}
+        if part is None:
+            future.set_result(answer)
+            return {"ok": True}
+        state["next"] += 1
+        return {"ok": True, **answer}

@@ -1,3 +1,4 @@
+import { FRAME_SCROLLBARS } from './frameScrollbars.js';
 import { isOnHost } from './hostCheck.js';
 import { renderPDF } from './pdfViewer.js';
 import { api, el, toast, confirmDialog } from './api.js';
@@ -249,12 +250,15 @@ function renderDrive(host, status, refreshAll, header, onOpenFile = null) {
     next => Boolean((next.accounts || []).find(a => a.id === current.id)?.can_send_email), refreshAll);
   // Only for an account that never granted sending; one that switched sending off turns it back on with its switch.
   enableSending.className = 'btn quiet'; enableSending.hidden = Boolean(current.can_send_email || current.email_granted?.send);
-  // Three switches per account: read, write (drafts, read/unread, archive, labels) and send. Each can be turned off.
+  // Four switches per account: read, write (drafts, read/unread, archive, labels), send, and Gmail filters (only while
+  // the filter tools are on: core/email_filters.py, whose refusal names this switch). Each can be turned off.
   const EMAIL_SWITCH = {
     read: ['Let Kairos read this inbox', 'Stop reading this inbox', 'search and read this inbox (read-only)'],
     write: ['Let Kairos write in this inbox', 'Stop writing in this inbox', 'save drafts, mark mail read or unread, archive and label (never delete)'],
     send: ['Let Kairos send from this inbox', 'Stop sending from this inbox', 'send email (each send still asks you, or follows a bot\'s approval level)'],
+    ...(status.email_filters ? { filter: ['Let Kairos manage filters in this inbox', 'Stop managing filters in this inbox', 'list your Gmail filters and make or remove one (each change asks you first; never forwards or deletes mail; writing must be on too)'] } : {}),
   };
+  const emailCan = Object.keys(EMAIL_SWITCH).filter(k => current[`can_${k}_email`]).map(k => k === 'filter' ? 'manage filters' : k);
   const emailSwitches = current.id && !current.error ? Object.entries(EMAIL_SWITCH).map(([kind, [onLabel, offLabel, what]]) => {
     const on = Boolean(current[`can_${kind}_email`]);
     const control = button(on ? offLabel : onLabel, async event => {
@@ -270,8 +274,7 @@ function renderDrive(host, status, refreshAll, header, onOpenFile = null) {
   main.append(el('div', { class: 'google-toolbar' }, [search, kind, gridButton, listButton, button('Refresh', () => load())]),
     quick, breadcrumbs, selectionBar, statusLine,
     el('div', { class: 'google-content' }, [el('div', { class: 'google-files' }, [list, more]), detail]));
-  host.append(el('div', { class: 'google-account-line' }, [picker || el('strong', { text: label(current) }), el('span', { class: 'meta', text: ['read', 'write', 'send'].filter(k => current[`can_${k}_email`]).length
-    ? `Email: can ${['read', 'write', 'send'].filter(k => current[`can_${k}_email`]).join(', ')}` : 'Email: off' }), enableSending, ...emailSwitches, desktopReconnect, desktopAdd, disconnect]),
+  host.append(el('div', { class: 'google-account-line' }, [picker || el('strong', { text: label(current) }), el('span', { class: 'meta', text: emailCan.length ? `Email: can ${emailCan.join(', ')}` : 'Email: off' }), enableSending, ...emailSwitches, desktopReconnect, desktopAdd, disconnect]),
     chips, el('div', { class: 'google-browser' }, [rail, main]));
   header.querySelectorAll('.library-drive-search, .library-drive-options').forEach(node => node.remove());
   const find = button('Search Drive', () => { search.scrollIntoView({ block: 'center' }); search.focus(); }, 'btn workspace-phone-only workspace-round library-drive-search');
@@ -575,7 +578,7 @@ async function fileViewer(host, actions, file, controller) {
       const frame = el('iframe', { sandbox: '', title: file.name, class: 'google-reader', referrerpolicy: 'no-referrer' });
       const theme = getComputedStyle(document.documentElement);
       const ink = theme.getPropertyValue('--text').trim(), paper = theme.getPropertyValue('--bg-panel-solid').trim();
-      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>body{margin:24px;font-family:system-ui;line-height:1.6;color:${ink};background:${paper}}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:8px}pre{white-space:pre-wrap}</style>${text}`;
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${FRAME_SCROLLBARS}body{margin:24px;font-family:system-ui;line-height:1.6;color:${ink};background:${paper}}table{border-collapse:collapse}td,th{border:1px solid currentColor;padding:8px}pre{white-space:pre-wrap}</style>${text}`;
       host.replaceChildren(el('div', { class: 'meta', text: 'Read-only preview. Open in Google to edit.' }), frame);
     } else {
       const text = await response.text();

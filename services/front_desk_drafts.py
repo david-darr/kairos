@@ -3,6 +3,7 @@ import time
 import uuid
 from email.utils import parseaddr
 
+from core.accounts import same_person
 from services import front_desk_watch as store, front_desk_ledger as ledger
 
 _SENDING = set()
@@ -21,7 +22,7 @@ def save(to, subject, body, *, in_reply_to=None, account, source_row=None):
     to, subject, body = _text(to, 320, "recipient"), _text(subject, 300, "subject"), _text(body, 50000, "draft")
     if any(c in to + subject + (in_reply_to or "") for c in "\r\n\x00"):
         raise ValueError("Invalid email header")
-    chosen = next((a for a in email_service.list_accounts() if account in (a["id"], a["email"]) and a.get("owner") in (None, store.owner())), None)
+    chosen = next((a for a in email_service.list_accounts() if account in (a["id"], a["email"]) and (a.get("owner") is None or same_person(a["owner"], store.owner()))), None)
     if not chosen:
         raise ValueError("Choose a connected email account")
     if is_watch() and not source_row:
@@ -91,7 +92,7 @@ async def send(ident, user):
         if row.get("send_started_at"):
             raise ValueError("Delivery could not be confirmed. Check Sent mail before trying again.")
         account = email_service.get_account(row["account"])
-        if not account or account.get("owner") not in (None, user):
+        if not account or not (account.get("owner") is None or same_person(account["owner"], user)):
             raise KeyError("Email account not found")
         message = email_send.validate({"from_account": account["email"], "to": row["to"], "subject": row["subject"],
                                        "body": row["body"], "in_reply_to": row.get("in_reply_to")}, user)

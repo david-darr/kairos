@@ -54,22 +54,24 @@ function frontmatterExtension(cm) {
   };
 }
 
-function noteCompletion(store) {
+const MOST_NOTES = 60;
+export function noteCompletion(store) {
   return context => {
     const match = context.matchBefore(/\[\[[^\]\n|#]*$/);
     if (!match) return null;
     const query = match.text.slice(2).toLowerCase();
-    const options = store.notes
+    const found = store.notes
       .filter(note => !query || note.name.toLowerCase().includes(query) || note.id.toLowerCase().includes(query))
-      .sort((a, b) => (a.name.toLowerCase().startsWith(query) ? 0 : 1) - (b.name.toLowerCase().startsWith(query) ? 0 : 1) || a.name.localeCompare(b.name))
-      .slice(0, 60)
+      .sort((a, b) => (a.name.toLowerCase().startsWith(query) ? 0 : 1) - (b.name.toLowerCase().startsWith(query) ? 0 : 1) || a.name.localeCompare(b.name));
+    const options = found.slice(0, MOST_NOTES)
       .map(note => ({ label: note.name, detail: note.folder || 'Vault root', type: 'text',
         apply(view, completion, from, to) {
           const closed = view.state.sliceDoc(to, to + 2) === ']]';
           const insert = closed ? note.name : note.name + ']]';
           view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length + (closed ? 2 : 0) } });
         } }));
-    return { from: match.from + 2, options, validFor: /^[^\]\n|#]*$/ };
+    // A shortened list is right only for what was typed so far: then the editor asks again at the next key.
+    return { from: match.from + 2, options, ...(found.length > MOST_NOTES ? {} : { validFor: /^[^\]\n|#]*$/ }) };
   };
 }
 

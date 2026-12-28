@@ -146,23 +146,25 @@ async def start(body: SignInRequest | None = None, user: str = Depends(require_u
 
 
 class EmailSwitchRequest(BaseModel):
-    kind: Literal["read", "write", "send"] = "read"
+    kind: Literal["read", "write", "send", "filter"] = "read"
     enabled: bool
 
 
 @router.post("/accounts/{account_id}/email-read")
 @router.post("/accounts/{account_id}/email-switch")
 async def email_switch(account_id: str, body: EmailSwitchRequest, user: str = Depends(require_user)) -> dict:
-    """Library's per-account email switches: read, write (drafts, read/unread, archive, labels) and send. Turning one on
+    """Library's per-account email switches: read, write (drafts, read/unread, archive, labels), send and Gmail
+    filters. Turning one on
     for an account that has not granted it yet answers {"url": ...}: Google's page asking for that permission, kept on
     top of what the account has. Sending comes with every Library sign-in, so its "on" never needs Google again unless
     the account predates it."""
     try:
         ident = google.resolve_account(user, account_id)
-        from core.email_read import _is_admin
-        owner = ((google._state().get("accounts") or {}).get(ident) or {}).get("owner")
-        if owner != user and not (owner is None and _is_admin(user)):
+        from core import email_filters
+        if not google.owns(user, ident):
             raise HTTPException(404, "Unknown Google account")
+        if body.kind == "filter" and body.enabled and not email_filters.enabled():
+            raise HTTPException(404, "Gmail filters are not available in this version of Kairos")
         info = google.account_info(ident) or {}
         scope = google.EMAIL_SWITCHES[body.kind][0]
         if body.enabled and scope not in info.get("granted_scopes", []):

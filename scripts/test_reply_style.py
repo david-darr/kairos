@@ -67,6 +67,36 @@ class ReplyStyleTests(unittest.TestCase):
             return brain._developer_args()[1]
         return brain._messages[0]['content']
 
+    def test_row23_routine_outcomes_follow_the_flag_and_the_direct_setting(self):
+        from core import host_features
+        real = host_features.enabled
+        mark = 'write once at the end'
+        with patch.object(host_features, 'enabled', lambda n: n == 'short_routine_outcomes' or real(n)):
+            self.assertIn(mark, system_prompt.reply_guidance(True))
+            self.assertIn('never shortened', system_prompt.reply_guidance(True))
+            self.assertNotIn(mark, system_prompt.reply_guidance(False), 'the Detailed setting is left alone')
+            self.assertEqual(system_prompt.reply_guidance(None), '')
+        with patch.object(host_features, 'enabled', lambda n: n != 'short_routine_outcomes' and real(n)):
+            self.assertNotIn(mark, system_prompt.reply_guidance(True), 'off: as before')
+
+    def test_reply_shapes_name_only_what_kairos_draws(self):
+        """One drawing for every model (host feature reply_shapes): both reply settings, and nothing while it is off."""
+        from core import host_features
+        def on(*names):
+            return patch.object(host_features, 'enabled', lambda n: n in names)
+        with on():
+            self.assertEqual((system_prompt.reply_shapes(), system_prompt.reply_guidance(True)), ('', '\n\n' + system_prompt.REPLY_STYLE))
+        with on('reply_shapes'):
+            for direct in (True, False):
+                self.assertIn('```mermaid', system_prompt.reply_guidance(direct))
+            self.assertEqual(system_prompt.reply_guidance(None), '')
+            self.assertNotIn('[!WARNING]', system_prompt.reply_shapes(), 'note boxes are not drawn, so not asked for')
+            self.assertNotIn('LaTeX', system_prompt.reply_shapes())
+        with on('reply_shapes', 'chat_note_boxes', 'chat_maths'):
+            self.assertIn('[!WARNING]', system_prompt.reply_shapes())
+            self.assertIn('$$...$$', system_prompt.reply_shapes())
+            self.assertIn('money is plain text', system_prompt.reply_shapes())
+
     def test_every_chat_engine_uses_the_reply_setting_including_bots_and_kip(self):
         chat = session_manager.create_session()
         bot = session_manager.set_agent(session_manager.create_session()['id'], 'bot', 'You are the research bot.')
@@ -104,7 +134,8 @@ class ReplyStyleTests(unittest.TestCase):
         bot_id = '1234567890'
         for style, guidance in (('direct', system_prompt.REPLY_STYLE), ('detailed', system_prompt.DETAILED_REPLY_STYLE)):
             settings_store.update_settings(chat_reply_style=style)
-            self.assertIn(guidance, self.prompt(task_scheduler._task_brain({})))
+            with patch('core.default_model.claude_here', return_value=True):   # never this computer's own sign-in
+                self.assertIn(guidance, self.prompt(task_scheduler._task_brain({})))
             for kind in ('claude_cli', 'codex_cli', 'antigravity_cli', 'api', 'local'):
                 endpoint = {'id': 'fixture', 'kind': kind, 'model': 'm'}
                 with self.subTest(kind=kind), \

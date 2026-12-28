@@ -32,8 +32,8 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
   let sessionId = null, items = [], opened = false, selected = null, disposed = false;
   let sheet = null, revision = 0, detailTimer = null, detailAt = 0, request = 0, dock = null;
   let wasLive = false, lingerUntil = 0, lingerTimer = null;
-  // Hidden unless something is running, it just finished, or its list is open.
-  const syncHidden = () => { host.hidden = !(items.some(active) || opened || Date.now() < lingerUntil); };
+  // Hidden unless something is running, it just finished (and is still in the list to say so), or its list is open.
+  const syncHidden = () => { host.hidden = !(items.some(active) || opened || (items.length && Date.now() < lingerUntil)); };
   const canDock = () => typeof window !== 'undefined' && desktopPanes(host.closest('.chat-layout'));
   const notify = () => { if (typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:background-ui')); };
   const seen = new Set();
@@ -103,7 +103,7 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
     syncHidden();
     const finished = items.filter(i => ['done', 'failed', 'stopped'].includes(i.status)).length;
     caption.textContent = count ? `${count} running in background${waiting ? ` · ${waiting} waiting on you` : ''}`
-      : finished ? `${finished} finished in background` : `${items.length} scheduled in background`;
+      : finished ? `${finished} finished in background` : items.length ? `${items.length} scheduled in background` : 'Nothing in the background';
     host.dataset.state = count ? 'running' : items.some(i => i.status === 'failed') ? 'failed' : items.every(i => i.status === 'done') ? 'done' : 'idle';
     if (dock) dock.count.textContent = `${count} running`;
     notify();
@@ -197,6 +197,7 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
     }
   }
   function insertNotes(notes, historical) {
+    if (!notes?.length) return;
     const scroll = messages.closest('.forge-transcript') || messages;
     const pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
     for (const note of notes || []) {

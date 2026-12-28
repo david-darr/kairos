@@ -12,6 +12,8 @@ const SHARE_MS = 1000;
 const sharedReads = new Map();
 const recentReads = new Map();
 const RECENT_MS = 30000;
+const warmed = new Map();
+let warmMark = 0;   // moves with every write: an answer asked for before it is not kept
 
 function sharedGet(path, options) {
   let entry = sharedReads.get(path);
@@ -26,16 +28,52 @@ function sharedGet(path, options) {
 
 // A "something changed" event means the server's answer may differ, so the share is dropped
 // (this listener is registered first, so it runs before the views' own refresh handlers).
-for (const name of typeof document === "undefined" ? [] : ["jarvis:agents-changed", "jarvis:tabs-changed", "kairos:models-changed", "kairos:addons-changed", "kairos:design-changed", "kairos:forge-apps", "kairos:forge-projects", "kairos:turn-state", "kairos:chat-trash"]) {
-  document.addEventListener(name, () => { sharedReads.clear(); recentReads.clear(); });
+for (const name of typeof document === "undefined" ? [] : ["jarvis:agents-changed", "jarvis:tabs-changed", "kairos:models-changed", "kairos:addons-changed", "kairos:design-changed", "kairos:forge-apps", "kairos:forge-projects", "kairos:turn-state", "kairos:chat-trash", "kairos:chat-archive"]) {
+  document.addEventListener(name, () => clearSharedReads());
+}
+
+// A page about to open (app.js tabFade): what it reads is asked for while the old page still shows, and the page then has
+// its answers at once instead of drawing empty first. An answer waits WARM_MS for its page and no longer, and every write
+// or change event drops it, as with the share above. `traceReads` notes what a page asks for, for the next time.
+const WARM_MS = 1500;
+function warmHit(path) {
+  const hit = warmed.get(path);
+  if (!hit) return null;
+  if (Date.now() - hit.at < WARM_MS) return hit;
+  warmed.delete(path);
+  return null;
+}
+// What no page came for is let go with the next answer kept: a read-ahead chat is a whole conversation.
+function keepWarm(path, value) {
+  const now = Date.now();
+  for (const [key, { at }] of warmed) if (now - at >= WARM_MS) warmed.delete(key);
+  warmed.set(path, { at: now, value });
+}
+export function warmReads(paths) {
+  return Promise.all([...paths].map(path => {
+    if (warmHit(path)) return null;
+    const kept = recentReads.get(path);
+    if (kept && Date.now() - kept.at < RECENT_MS - WARM_MS) return null;
+    const mark = warmMark;
+    return api(path, { toast: false }).then(value => { if (mark === warmMark && value && typeof value === "object" && !(value instanceof Response)) keepWarm(path, value); }, () => {});
+  }));
+}
+// Whether a read is answered in this very moment, from what is kept here.
+export const atHand = path => !!warmHit(path) || Date.now() - (recentReads.get(path)?.at ?? 0) < RECENT_MS;
+export const warmValue = path => warmHit(path)?.value ?? null;
+let tracing = null;
+export function traceReads() {
+  const seen = tracing = new Set();
+  return () => { if (tracing === seen) tracing = null; return seen; };
 }
 
 // For writes that bypass api() (the live chat send) and for turn completion.
-export function clearSharedReads() { sharedReads.clear(); recentReads.clear(); }
+export function clearSharedReads() { sharedReads.clear(); recentReads.clear(); warmed.clear(); warmMark += 1; }
 
 // A slow-changing JSON GET (the signed-in user, the connection and project lists) reused for 30 s,
 // so reopening Chats or Home does not ask again. Any write, change event or finished turn drops it.
 export async function apiRecent(path, options = {}) {
+  tracing?.add(path);   // kept here now, asked for again when a page opens after that
   const hit = recentReads.get(path);
   if (hit && Date.now() - hit.at < RECENT_MS) return structuredClone(hit.value);
   const value = await api(path, options);
@@ -46,12 +84,17 @@ export async function apiRecent(path, options = {}) {
 // Signed out mid-use (the session ended or the account was removed): say so once a minute at most.
 // Never reload on its own, which would throw away what someone is typing; the next load signs in again.
 let recovering = false, lastSignedOutNotice = 0;
+// The sign-in card (auth.js) stands over the page, or the page is only starting and the card is on its way: one signs in there.
+function signingIn() {
+  const over = document.querySelector("#onboarding-overlay:not(.hidden)");
+  return !!over && (!over.childElementCount || !!over.querySelector(".welcome-auth-card"));
+}
 async function recoverSignIn() {
   if (recovering || Date.now() - lastSignedOutNotice < 60000) return;
   recovering = true;
   try {
     const status = await fetch("/api/auth/status").then(r => r.json()).catch(() => null);
-    if (!status || !status.auth_enabled || status.username) return;
+    if (!status || !status.auth_enabled || status.username || signingIn()) return;
     lastSignedOutNotice = Date.now();
     toast("You were signed out. Reload Kairos to sign in again.", "error");
     document.dispatchEvent(new CustomEvent("kairos:signed-out"));
@@ -98,6 +141,12 @@ export async function api(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const shareable = method === "GET" && typeof path === "string" && !options.signal && !options.cache && !options.headers;
   if (method !== "GET") clearSharedReads();
+  // A read that can be stopped (options.signal) is not shared, but its answer can be here already.
+  if (shareable || (method === "GET" && typeof path === "string" && options.signal && !options.signal.aborted && !options.cache && !options.headers)) {
+    tracing?.add(path);
+    const warm = warmHit(path);
+    if (warm) return structuredClone(warm.value);
+  }
   let res;
   try {
     res = shareable ? await sharedGet(path, options) : await fetch(path, {
@@ -114,11 +163,14 @@ export async function api(path, options = {}) {
     if (await unlockForge()) return api(path, { ...options, forgeRetried: true });
   }
   if (!res.ok) {
-    let detail = res.statusText;
+    let detail = res.statusText, said = null;
     try {
       const body = await res.json();
       detail = body.detail || detail;
     } catch (_) {}
+    // A failure sent as { message, state, action } (Studio's product states, core/studio_states.py) reads as its message;
+    // the caller finds the rest in error.detail.
+    if (detail && typeof detail.message === "string") { said = detail; detail = detail.message; }
     // Auto-toast failed mutations only (David's ask 2026-09-02: background/
     // action failures were invisible). GETs stay silent on purpose — views
     // handle their own empty/fallback states (Home alone fires 7 GETs with
@@ -131,11 +183,12 @@ export async function api(path, options = {}) {
     // A 403 on a read stays quiet (the view shows its own fallback); a refused write says why in plain words.
     if (res.status === 403 && (!detail || detail === "Forbidden")) detail = "Your account can't do that. Ask an admin of this Kairos.";
     if (method !== "GET" && options.toast !== false) toast(`${detail}`, "error");
-    throw new Error(`${res.status}: ${detail}`);
+    throw Object.assign(new Error(`${res.status}: ${detail}`), said ? { detail: said } : {});
   }
   if (res.status === 204) return null;
   const contentType = res.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) return res.json();
+  // `raw: true` is for a file to save: its bytes as they were sent, also when the file is JSON.
+  if (contentType.includes("application/json") && !options.raw) return res.json();
   return res;
 }
 
@@ -293,10 +346,11 @@ export function openPanelDialog({ title, body, footer, wide = false, className =
 
 // `onConfirm` (optional, may be async): runs before the dialog closes. While it runs the confirm button
 // shows busy and both buttons wait; if it throws, the dialog stays open so the person can try again or cancel.
-export function confirmDialog({ title, message, confirmLabel = "Delete", danger = true, onConfirm = null }) {
+export function confirmDialog({ title, message, confirmLabel = "Delete", cancelLabel = "Cancel", danger = true, onConfirm = null, className = "" }) {
   return new Promise((resolve) => {
-    const cancelBtn = el("button", { class: "btn", type: "button", text: "Cancel" });
-    const confirmBtn = el("button", { class: danger ? "btn danger" : "btn", type: "button", text: confirmLabel });
+    const drawn = className === "ds-confirm";   // the drawn question (css/drawn-states.css): outlined Cancel, gold yes
+    const cancelBtn = el("button", { class: drawn ? "ds-btn" : "btn", type: "button", text: cancelLabel });
+    const confirmBtn = el("button", { class: drawn ? "ds-btn is-gold" : danger ? "btn danger" : "btn", type: "button", text: confirmLabel });
     let settled = false, working = false;
     const finish = async (result) => {
       if (settled || working) return;
@@ -319,7 +373,7 @@ export function confirmDialog({ title, message, confirmLabel = "Delete", danger 
       resolve(result);
     };
     const dialog = openPanelDialog({ title, body: el("div", { class: "muted", text: message }), describe: true,
-      footer: el("div", {}, [cancelBtn, confirmBtn]), className: "confirm-panel", initialFocus: confirmBtn,
+      footer: el("div", {}, [cancelBtn, confirmBtn]), className: className ? `confirm-panel ${className}` : "confirm-panel", initialFocus: confirmBtn,
       onClose: () => { if (!settled) { settled = true; resolve(false); } } });
     // Enter confirms, except on another focused button: Enter on Cancel cancels.
     dialog.panel.addEventListener("keydown", event => {
@@ -616,7 +670,7 @@ export function customSelect(attrs = {}, optionEls = []) {
   if (attrs["aria-labelledby"]) btn.setAttribute("aria-labelledby", attrs["aria-labelledby"]);
   const icon = el("span", { class: "custom-select-icon", "aria-hidden": "true", hidden: true });
   const label = el("span", { class: "custom-select-label" });
-  btn.append(icon, label, el("span", { class: "custom-select-chevron" }));
+  btn.append(icon, label);  // 2.4.0: no small dropdown arrow; the button shows its current value
   const wrap = el("div", { class: "custom-select" });
   wrap.append(btn);
 

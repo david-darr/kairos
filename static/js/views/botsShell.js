@@ -19,22 +19,26 @@
 // ONE panel opens on the right (the shared shell, sidePanel.js, filled by kipPanel.js): Details, the look editor and Today are its
 // views. The page's other sections (Tasks, Make, Inbox, Routines, Access) open from the More menu.
 import { api, confirmDialog, toast } from '../api.js';
-import { noteRoute } from '../router.js';
+import { noteRoute, noteTitle } from '../router.js';
+import { mountKipCall, kipCallEngine } from '../kipCall.js';
 import { mountBotsChat } from '../botsChat.js';
 import { botKip, stateForBot } from '../botsKip.js';
 import { botStatus, botStatusLine } from '../botStatus.js';
 import { agentAvatar } from '../agentAvatar.js';
 import { loadBotsCss, withBotColor, applyBotsInterface, openMenu } from '../botsUi.js';
 import { icon } from '../botsIcons.js';
+import { withReach } from '../botsEditImpact.js';
 import { visibleBots } from '../botsRail.js';
 import { openNewBot, openBotSettings, closeBotSettings, onBotPanelChange, botPanelState } from '../botsPanelHost.js';
 import { GlassSwitch, reducedMotion } from '../botsPageParts.js';
 import { playFaceZoom } from '../botsFaceZoom.js';
 import { ongoingCallName } from '../agentCall.js';
 import * as chatStream from '../chatStream.js';
-import { companion as kipRecord, onCompanion, refreshCompanion } from '../kipCompanion.js';
+import { calledKip, companion as kipRecord, onCompanion, refreshCompanion } from '../kipCompanion.js';
 import { statusLine as kipStatusLine } from '../kipRowModel.js';
 import { createSidePanel } from '../sidePanel.js';
+import { botsAccessPageOn } from '../botsRedesign.js';
+import { mountTopBlur } from '../topBlur.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
 const PAGE_CSS = '/static/css/bots-page.css';
@@ -47,6 +51,7 @@ const SECTIONS = ['chat', 'inbox', 'routines', 'access'];
 const FD_TABS = ['chat', 'tasks', 'make'];
 const SECTIONS_FD = [...FD_TABS, 'inbox', 'routines', 'access'];
 const SECTION_LABELS = { chat: 'Chat', tasks: 'Tasks', make: 'Make', inbox: 'Inbox', routines: 'Routines', access: 'Access' };
+const SECTION_ICONS = { chat: 'message-square', tasks: 'check', make: 'sparkles', inbox: 'inbox', routines: 'repeat', access: 'shield' };
 // The approval level in the words the meta line and the switch use.
 export const APPROVAL_WORDS = { ask: 'Ask first', edits: 'Edits allowed', auto: 'Auto', full: 'Just do it', custom: 'Custom' };
 const COLLAPSE_MS = 420;
@@ -120,8 +125,13 @@ export async function render(container, tabId, options = {}) {
   container.classList.add('bots-shell-view');
   let disposed = false, mainId = '', kipState = '', models = [], approval = '';
   let threads = [], currentId = '', needsCount = 0, tasksCount = 0, sectionNow = 'chat', chat = null, opening = 0, fdTab = 'chat';
+  // The conversation's call keys (agentCall.js `controls`): the front desk holds its chat inside (chat.chat()); a bot's own chat is the chat.
+  const callControls = () => (typeof chat?.chat === 'function' ? chat.chat() : chat)?.callControls?.() || null;
   const fdMode = agent.builtin === 'front_desk';
   const companionPage = fdMode && !!options.companion;
+  // 2.4.0 (host feature bots_redesign): the page as drawn in Designs/Bots, set 2 (botsChatPage.js). Kip keeps its own page.
+  const drawn = !fdMode && document.documentElement?.classList?.contains('bots-v24');
+  let page24 = null;
   const SECTIONS_NOW = fdMode ? SECTIONS_FD : SECTIONS;
   const threadIds = () => new Set(threads.map(item => item.id));
   const offs = [];
@@ -130,20 +140,39 @@ export async function render(container, tabId, options = {}) {
 
   // -- Top row: back, Call, More ----------------------------------------------------------------
   const back = h('button', { type: 'button', class: 'bots-glass-btn bots-head-back rd-press rd-press-round', 'aria-label': 'All bots', title: 'All bots', onclick: () => go('botsHome') }, [icon('arrow-left', { size: 18 })]);
-  const callButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-call rd-press rd-press-round', 'aria-label': `Call ${agent.name}`, title: 'Call', disabled: true }, [icon('phone', { size: 18 })]);
-  const moreButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-more rd-press rd-press-round', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' }, [icon('ellipsis', { size: 18 })]);
+  const designedPage = companionPage && !!options.designed;
+  // Access is a page of its own where a bot can pick its model for each job (Designs/Chats and bots additions, Model-on); elsewhere
+  // it stays a view of the side card, as Inbox and Routines are.
+  const accessPage = drawn && botsAccessPageOn();
+  // The designed page's top bar wears the Kip boards' own icons (Designs/Kip Main: 15 px, 1.7 stroke).
+  const BAR_SVG = 'aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"';
+  const BAR_ICONS = {
+    phone: '<path d="M6 4h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2 2A15 15 0 0 1 4 6a2 2 0 0 1 2-2z"/>',
+    ellipsis: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+    'panel-right': '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/>',
+    // The settings cog (David, 2026-12-18: not the board's sun-like mark).
+    settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  };
+  const barIcon = name => {
+    if (!designedPage) return icon(name, { size: 18 });
+    const span = h('span', { class: 'kc-bar-icon' }); span.innerHTML = `<svg ${BAR_SVG}>${BAR_ICONS[name]}</svg>`; return span.firstChild;
+  };
+  const callButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-call rd-press rd-press-round', 'aria-label': `Call ${agent.name}`, title: 'Call', disabled: true }, [barIcon('phone')]);
+  const moreButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-more rd-press rd-press-round', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' }, [barIcon('ellipsis')]);
   // Kip's page: no way back to All bots (Kip is a place of its own). On a phone the menu opens the drawer; at the right, More, Call and Details.
-  const menuButton = h('button', { type: 'button', class: 'bots-glass-btn kc-menu rd-press rd-press-round', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', 'aria-controls': 'ms-drawer', 'aria-expanded': 'false' }, [icon('ellipsis', { size: 18 })]);
+  const menuButton = h('button', { type: 'button', class: 'bots-glass-btn kc-menu rd-press rd-press-round', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', 'aria-controls': 'ms-drawer', 'aria-expanded': 'false' }, [barIcon('ellipsis')]);
   menuButton.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h11"/></svg>';
   menuButton.addEventListener('click', () => import('../mobileSidebar.js').then(module => module.openDrawer(menuButton)));
-  const detailsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-details rd-press rd-press-round', 'aria-label': 'Details', title: 'Details', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [icon('panel-right', { size: 18 })]);
+  const detailsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-details rd-press rd-press-round', 'aria-label': 'Details', title: 'Details', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [barIcon('panel-right')]);
   // The gear: Kip's settings, in the same right-side panel as Details.
-  const settingsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-settings rd-press rd-press-round', 'aria-label': 'Kip settings', title: 'Settings', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [icon('settings', { size: 18 })]);
+  const settingsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-settings rd-press rd-press-round', 'aria-label': 'Kip settings', title: 'Settings', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [barIcon('settings')]);
   const topbar = companionPage ? null : h('div', { class: 'bots-topbar' }, [back, h('span', { class: 'bots-head-fill' }), callButton, moreButton]);
 
   // -- Hero ---------------------------------------------------------------------------------------------
   const faceBox = h('div', { class: 'bots-hero-face' });
-  const FACE = companionPage ? 64 : 104;
+  // Kip's page as designed (kip_page, views/kip.js options.designed): the face is 52 px with its name in a pill under it.
+  // A bot's chat page as drawn (bots_redesign): 72 px.
+  const FACE = designedPage ? 72 : companionPage ? 64 : drawn ? 72 : 104;
   let kip = null, faceKey = '';
   const paintFace = () => {
     const key = JSON.stringify([agent.avatar, agent.avatar_image, agent.color, agent.id]);
@@ -172,12 +201,19 @@ export async function render(container, tabId, options = {}) {
     nameEl.textContent = shownName();
   };
   const sectionSwitch = GlassSwitch({ kind: 'tabs', label: `${agent.name} sections`, value: 'chat', className: 'bots-sections-switch',
-    options: SECTIONS_NOW.map(id => ({ value: id, label: SECTION_LABELS[id], id: `bots-sec-tab-${id}`, controls: `bots-sec-${id}` })),
+    // The 2.4.0 chat page draws them as icons (David, 2026-12-18).
+    options: SECTIONS_NOW.map(id => ({ value: id, label: SECTION_LABELS[id], icon: drawn && !companionPage ? SECTION_ICONS[id] : undefined, id: `bots-sec-tab-${id}`, controls: `bots-sec-${id}` })),
     onChange: (value, move) => showSection(value, move) });
   // Kip's identity: the face with the name under it, centred below the top bar, is one button (it opens Details, where the name and the
   // look are changed). The one status line ("Checked your day ...") is not drawn here any more: it is in Details (.kp-status) and is
   // read out by this button's label.
-  const whoButton = h('button', { type: 'button', class: 'kc-who rd-press', 'aria-controls': 'kc-panel', onclick: () => togglePanel('details', whoButton) }, companionPage
+  // Pressing Kip at the top (designed page): the face dips and springs up, the name pill answers (kip-page.css kc-who-hop).
+  const hopWho = () => {
+    if (!designedPage) return;
+    whoButton.classList.remove('is-hop'); void whoButton.offsetWidth; whoButton.classList.add('is-hop');
+    clearTimeout(whoButton._hop); whoButton._hop = setTimeout(() => whoButton.classList.remove('is-hop'), 700);
+  };
+  const whoButton = h('button', { type: 'button', class: 'kc-who rd-press', 'aria-controls': 'kc-panel', onclick: () => { hopWho(); togglePanel('details', whoButton); } }, companionPage
     ? [faceBox, nameEl] : []);
   // Kip's header is the window's top bar, as a chat's is (kip-companion.css, windowTabStrip.js): the window's tabs sit in .rd-bar-lead,
   // More, Call, Settings and Details at the right.
@@ -208,7 +244,8 @@ export async function render(container, tabId, options = {}) {
   // 2026-11-17: the conversations are a column that collapses on the snappy spring (they were a popover from a header button). Open by
   // default on a wide window, remembered per device; on a phone they open over the chat and start closed.
   // 2026-11-30: the same sheet behaviour applies to a desktop window whose Chat section is narrow (squeezed), not only to a phone.
-  let squeezed = false, convosOpen = fdMode || phone() ? false : storedConvos() !== '0', convosTimer = 0;
+  // Drawn (2.4.0): the conversations are a menu on the top line, never a column.
+  let squeezed = false, convosOpen = fdMode || drawn || phone() ? false : storedConvos() !== '0', convosTimer = 0;
   const sheet = () => phone() || squeezed;
   const setConvos = (open, { focus = false, remember: keep = true } = {}) => {
     clearTimeout(convosTimer);
@@ -238,7 +275,7 @@ export async function render(container, tabId, options = {}) {
   // The column's state follows the window: a phone closes it (it would be a sheet over the chat), a wide window brings back what was chosen.
   const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : null;
   const onNarrow = () => {
-    if (fdMode) return;
+    if (fdMode || drawn) return;
     const held = convos.contains(document.activeElement);
     chatGrid.classList.toggle('is-sheet', sheet());
     setConvos(sheet() ? false : storedConvos() !== '0', { remember: false });
@@ -288,15 +325,177 @@ export async function render(container, tabId, options = {}) {
   const todayHost = h('div', { class: 'kc-today' });
   const sidePanel = companionPage ? createSidePanel({ id: 'kc-panel', label: 'Details', title: 'Details', onClose: () => closePanel() }) : null;
   const panelHost = sidePanel?.root || h('aside', { hidden: true });
-  const page = h('div', { class: 'bots-page' }, companionPage ? [kcHead, whoButton, sectionBar, secWrap] : [topbar, hero, secWrap]);
+  const page = h('div', { class: 'bots-page' }, companionPage ? [kcHead, whoButton, sectionBar, secWrap] : drawn ? [secWrap] : [topbar, hero, secWrap]);
   const main = h('div', { class: 'bots-shell-main' }, [page]);
-  const shell = h('div', { class: agent.builtin === 'front_desk' ? `bots-shell is-frontdesk${companionPage ? ' is-companion' : ''}` : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name, 'data-section': 'chat' }, companionPage ? [main, panelHost] : [main]);
+  const shell = h('div', { class: agent.builtin === 'front_desk' ? `bots-shell is-frontdesk${companionPage ? ' is-companion' : ''}${designedPage ? ' is-designed' : ''}` : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name, 'data-section': 'chat' }, companionPage ? [main, panelHost] : [main]);
+  // A call with Kip on the designed page takes the page as the Kip boards draw it (kipCall.js): its own tab title, the stage and the
+  // call's keys; minimised, it floats over the conversation. The engine is the conversation's call (kipCall.js kipCallEngine, through botsChat.js `callEngine`).
+  const kipCall = designedPage ? mountKipCall({ page, agentId: agent.id, name: shownName,
+    face: (size, state) => (agent.avatar_image ? agentAvatar(agent, size) : botKip(agent, { size, state })),
+    controls: callControls,
+    onCaptions: open => {
+      if (open) openPanel('card', { opener: callHeadKeys[1], card: { view: 'captions', title: 'Live captions', draw: body => kipCall.drawCaptions(body) } });
+      else if (panelMode && sidePanel.root.dataset.view === 'captions') closePanel();
+    },
+    onChange: (calling, minimised) => {
+      shell.classList.toggle('is-calling', calling && !minimised); shell.classList.toggle('has-kip-call', calling);
+      secWrap.inert = calling && !minimised; whoButton.inert = calling && !minimised;
+      if (calling && !minimised && panelMode && sidePanel.root.dataset.view !== 'captions') closePanel({ restore: false });
+    },
+    onTitle: title => noteTitle(title || shownName()),
+  }) : null;
+  // A bot's call on its 2.4.0 chat page: Kip's call (kipCall.js) with the bot's face, in the bot's own call slot (David, 2026-12-18:
+  // the Bots call boards with Kip's finished call). Live captions open in the page's side card (botsChatPage.js openCard).
+  if (drawn) { shell.classList.add('kcl-host'); await loadBotsCss('/static/css/kip-call.css'); }
+  const botCall = drawn ? mountKipCall({ page, agentId: agent.id, home: { tab: 'botsShell', agentId: agent.id }, view: 'botsShell', name: () => agent.name,
+    face: (size, state) => (agent.avatar_image ? agentAvatar(agent, size) : botKip(agent, { size, state })),
+    controls: callControls,
+    onCaptions: open => (open ? page24?.openCard({ view: 'captions', title: 'Live captions', draw: body => botCall.drawCaptions(body) }) : page24?.closeCard('captions')),
+    onChange: (calling, minimised) => {
+      shell.classList.toggle('is-calling', calling && !minimised); shell.classList.toggle('has-kip-call', calling);
+      if (calling && !minimised && sectionNow !== 'chat') showSection('chat');   // a call has the chat's page
+      secWrap.inert = calling && !minimised; page24?.setCalling(calling && !minimised);
+    },
+    onTitle: () => {},   // the tab keeps the bot's name through a call, as Kip's does (David, 2026-12-18)
+  }) : null;
+  if (botCall) offs.push(() => botCall.dispose());
+  const callHeadKeys = kipCall ? kipCall.headKeys() : [];
+  if (kipCall) { kcHead.insertBefore(callHeadKeys[0], moreButton); kcHead.insertBefore(callHeadKeys[1], moreButton); offs.push(() => kipCall.dispose()); }
   withBotColor(shell, agent.color);
   container.replaceChildren(shell);
   if (companionPage) {
     // The window's tabs move into this header once it is on the page (windowTabStrip.js), and back to their own bar when the page goes.
     document.dispatchEvent(new Event('kairos:top-bar-lead'));
-    offs.push(() => { barLead.querySelector(':scope > .wt-strip')?.remove(); document.dispatchEvent(new Event('kairos:top-bar-lead')); });
+    offs.push(() => { document.dispatchEvent(new CustomEvent('kairos:top-bar-lead', { detail: { leaving: barLead } })); barLead.querySelector(':scope > .wt-strip')?.remove(); });
+  }
+  // 2.4.0 as drawn: a bot's settings and its computer open in the page's side card, like Inbox, Routines and Access, never as
+  // the older panel beside the page (David, 2026-12-18). The setting is the panel's own section (botsPanel.js), shown alone.
+  // The bot's face in its details card opens the look sheet (botsLookSheet.js), as Edit look does in its settings (David,
+  // 2026-12-18). The look and expression save at once; a picture saves itself through the same route.
+  async function editLook() {
+    const { openLookSheet } = await import('../botsLookSheet.js');
+    const id = agent.id;
+    const save = async fields => {
+      const saved = await withReach(id, fields, () => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(fields), toast: false }));
+      if (agent.id === id) agent = { ...agent, ...(saved?.agent || fields) };
+      document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: id, source: 'look' } }));
+    };
+    let pending = {};
+    openLookSheet({ agent: { ...agent }, onSave: save, avatarCtx: {
+      update: async patch => { pending = { ...pending, ...patch }; },
+      flush: async () => { const fields = pending; pending = {}; if (Object.keys(fields).length) await save(fields); },
+      adopt: saved => { if (agent.id === id) agent = { ...agent, ...saved }; document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: id, source: 'look' } })); },
+      api, toast } });
+  }
+  let cardFrom = '';
+  // The bot's face before the side card's title, while the card shows one of its skills (botsSkillCard.js).
+  function setCardFace(card, bot) {
+    card.head.querySelector('.bss-face')?.remove();
+    if (bot) card.head.insertBefore(h('span', { class: 'bss-face', 'aria-hidden': 'true' }, [bot.avatar_image ? agentAvatar(bot, 26) : botKip(bot, { size: 26, state: 'idle' })]), card.head.querySelector('.sp-title'));
+  }
+  const SETTING_TITLES = { model: 'Model', overview: 'Overview and setup', identity: 'Name, job and look', soul: 'Instructions', skills: 'Skills',
+    memory: 'Memory', library: 'Library', computer: 'Computer', permissions: 'Permissions and limits', voice: 'Voice and alerts', who: 'Who can see it',
+    history: 'History', usage: 'Usage' };
+  function settingsCard(section) {
+    if (!page24) { openBotSettings(agent.id, { section, opener: moreButton }); return; }
+    // Computer is Kip's computer card too; Library is one of the panel's simple pages, not a section.
+    if (section === 'computer') { computerCard('computer'); return; }
+    const title = SETTING_TITLES[section] || 'Settings';
+    page24.openCard({ view: 'settings', title, draw: (body, card) => {
+      let handle = null, gone = false;
+      body.classList.add('bv-set-body');
+      import('../botsPanel.js').then(m => {
+        if (gone) return;
+        handle = m.mountBotPanel(body, { agentId: agent.id, section, mode: section === 'library' ? 'simple' : 'advanced', onClose: () => page24.closeCard('settings'),
+          cardHead: { show: (name, back, face = false) => { card.setTitle(name); card.setBack(back); setCardFace(card, face ? agent : null); }, reset: () => { card.setTitle(title); card.setBack(null); setCardFace(card, null); } } });
+      }).catch(problem => { if (!gone) body.textContent = problem?.message || 'This setting could not open.'; });
+      return () => { gone = true; card.setBack(null); setCardFace(card, null); body.classList.remove('bv-set-body'); try { handle?.destroy?.(); } catch { /* the card closes regardless */ } };
+    } });
+  }
+  function computerCard(tab = 'computer') {
+    if (!page24) { import('../botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: currentId, tab, opener: moreButton })); return; }
+    // Its computer is Kip's computer card (kipMore.js drawComputer: the screen, Take over and Stop, its browser and where it works;
+    // David, 2026-12-18). Files keeps the workbench's Files view in the card.
+    if (tab === 'computer') {
+      page24.openCard({ view: 'computer', title: 'Its computer', draw: body => {
+        let card = null, gone = false;
+        Promise.all([import('../kipMore.js'), loadBotsCss('/static/css/kip-page.css')]).then(([m]) => {
+          if (!gone) card = m.drawComputer(body, { agentId: () => agent.id, threadId: () => currentId || '', kipName: () => agent.name });
+        }).catch(problem => { if (!gone) body.textContent = problem?.message || 'Its computer could not open.'; });
+        return () => { gone = true; card?.dispose?.(); };
+      } });
+      return;
+    }
+    page24.openCard({ view: 'computer', title: 'Files', draw: body => {
+      let handle = null, gone = false;
+      const abort = new AbortController();
+      body.classList.add('bv-wb-body');
+      import('../botsWorkbenchHost.js').then(async m => {
+        if (gone) return;
+        handle = await m.mount(body, { agentId: agent.id, threadId: currentId, tab, signal: abort.signal, onClose: () => page24.closeCard('computer') });
+        if (gone) handle?.destroy?.();
+      }).catch(problem => { if (!gone) body.textContent = problem?.message || 'Its computer could not open.'; });
+      return () => { gone = true; abort.abort(); body.classList.remove('bv-wb-body'); try { handle?.destroy?.(); } catch { /* the card closes regardless */ } };
+    } });
+  }
+  if (drawn) {
+    const { mountChatPage } = await import('../botsChatPage.js');
+    page24 = mountChatPage(shell, page, {
+      agent: () => agent, threads: () => threads, currentId: () => currentId, faceBox, switchEl: sectionSwitch, callButton, moreButton,
+      approvalWord: () => (approval ? APPROVAL_WORDS[approval] || approval : ''), modelLabel,
+      openThread: id => { showSection('chat'); return openThread(id); }, newThread: () => { showSection('chat'); return newThread(); }, refreshThreads: () => readThreads(), leaveThread: id => leaveThread(id),
+      openSection: id => showSection(id), openSettings: section => settingsCard(section),
+      openFiles: () => computerCard('files'), editLook,
+      call: () => chat?.openCall?.(), back: () => go('botsHome'), scroller: () => chatHost.querySelector('.bots-transcript'),
+      callKeys: botCall ? botCall.headKeys() : [],
+      // Inbox, Routines and Access (unless it is a page, accessPage) open in the page's right side card, as Kip's More items do (David, 2026-12-18). The Inbox and
+      // Access keep their own drawing, lent to the card while it shows them; Routines is Kip's routines card (kipMore.js).
+      drawView: (view, host) => {
+        let gone = false, moved = null;
+        if (view === 'routines') {
+          // List / Calendar on top (the Fourth set's two views; David, 2026-12-18): List is Kip's routines list, Calendar the page's own
+          // month, lent to the card while it shows.
+          let card = null, lent = null, which = 'list';
+          const content = document.createElement('div'); content.className = 'bv-rt-card';
+          const seg = document.createElement('div'); seg.className = 'bv-seg bv-rt-seg'; seg.setAttribute('role', 'tablist'); seg.setAttribute('aria-label', 'Routines view');
+          const giveBack = () => { if (lent) { mounted.routines?.showView?.('list'); secNodes.routines.replaceChildren(...lent); lent = null; } };
+          const show = next => {
+            which = next;
+            for (const tab of seg.children) tab.setAttribute('aria-selected', String(tab.dataset.view === next));
+            card?.dispose(); card = null; giveBack(); content.replaceChildren();
+            if (next === 'list') {
+              Promise.all([import('../kipMore.js'), loadBotsCss('/static/css/kip-page.css')]).then(([m]) => { if (!gone && which === 'list') card = m.drawRoutines(content, { agentId: () => agent.id, next: true }); });
+            } else mountSection('routines').then(() => {
+              if (gone || which !== 'calendar' || !mounted.routines) return;
+              mounted.routines.showView?.('calendar');
+              lent = [...secNodes.routines.childNodes];
+              content.replaceChildren(...lent);
+            });
+          };
+          for (const [id, label] of [['list', 'List'], ['calendar', 'Calendar']]) {
+            const tab = document.createElement('button');
+            Object.assign(tab, { type: 'button', className: 'rd-press', textContent: label });
+            tab.dataset.view = id; tab.setAttribute('role', 'tab');
+            tab.addEventListener('click', () => { if (which !== id) show(id); });
+            seg.append(tab);
+          }
+          host.replaceChildren(seg, content);
+          show('list');
+          return () => { gone = true; card?.dispose(); giveBack(); };
+        }
+        mountSection(view).then(() => {
+          if (gone || !secNodes[view]) return;
+          moved = [...secNodes[view].childNodes];
+          host.replaceChildren(...moved);
+          if (view === 'inbox') mounted.inbox?.redraw?.();
+        });
+        return () => { gone = true; if (moved) secNodes[view].replaceChildren(...moved); };
+      },
+      // A setting opened from Access goes back to Access when it closes (David, 2026-12-18).
+      onViewClosed: was => { if ((was === 'settings' || was === 'computer') && cardFrom === 'access') { cardFrom = ''; mounted.access?.refresh?.();   // what was changed there shows at once
+        if (!accessPage) { page24.openView('access'); return; } } cardFrom = ''; sectionSwitch.select(sectionNow); },
+    });
+    offs.push(() => page24?.dispose());
   }
   document.documentElement.dataset.botsAgent = agent.id;
   document.dispatchEvent(new CustomEvent('kairos:bots-selected', { detail: { agentId: agent.id } }));
@@ -317,6 +516,18 @@ export async function render(container, tabId, options = {}) {
       const { mountInbox } = await import('../botsPageInbox.js');
       if (disposed || mounted.inbox) return;
       mounted.inbox = mountInbox(secNodes.inbox, { agent: () => agent, threadIds, threadTitle: sid => threads.find(t => t.id === sid)?.title,
+        openReport: row => page24?.openReport(row),
+        // A skill this bot asks to share, read in the page's side card, then back to the Inbox (host feature skill_sharing_by_level).
+        openSkill: (row, options) => {
+          if (!page24) { import('../botsAttentionHost.js').then(m => m.openAttention('inbox', { agentId: agent.id, sourceId: row.id })); return; }
+          const back = () => page24.openView('inbox');
+          page24.openCard({ view: 'skill', title: `/${options.name}`, draw: (body, card) => {
+            let handle = null, gone = false;
+            card.setBack(back); setCardFace(card, agent);
+            import('../botsSkillCard.js').then(m => { if (!gone) handle = m.drawSkillCard(body, { ...options, ask: { deny: async () => { await options.ask.deny(); setTimeout(back); }, share: async () => { await options.ask.share(); setTimeout(back); } } }); });
+            return () => { gone = true; card.setBack(null); setCardFace(card, null); handle?.dispose(); };
+          } });
+        },
         onCount: n => { needsCount = n; paintBadge(); } });
     } else if (id === 'routines') {
       const { mountRoutines } = await import('../botsPageRoutines.js');
@@ -325,11 +536,31 @@ export async function render(container, tabId, options = {}) {
     } else if (id === 'access') {
       const { mountAccess } = await import('../botsPageAccess.js');
       if (disposed || mounted.access) return;
-      mounted.access = mountAccess(secNodes.access, { agent: () => agent, threadId: () => currentId, onChanged: () => { document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: agent.id, source: 'access' } })); readApproval(); reread(); } });
+      let accessHost = secNodes.access;
+      if (accessPage) {   // it scrolls under the head, with the shared fade at its top edge
+        accessHost = h('div', { class: 'bv-access-scroll' });
+        secNodes.access.replaceChildren(accessHost);
+        const blur = mountTopBlur({ scroller: accessHost, edge: true });
+        offs.push(() => blur.dispose());
+      }
+      mounted.access = mountAccess(accessHost, { agent: () => agent, threadId: () => currentId,
+        ...(page24 ? { openSettings: section => { cardFrom = 'access'; settingsCard(section); }, openComputer: tab => { cardFrom = 'access'; computerCard(tab); } } : {}), onChanged: () => { document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: agent.id, source: 'access' } })); readApproval(); reread(); } });
     }
   };
   // Move to a section. The incoming one slides 40px in from the side you moved toward and fades; the outgoing one goes the other way.
   function showSection(next, move = null) {
+    // The 2.4.0 chat page: Inbox, Routines and Access open in its right side card and the conversation stays.
+    // Access is a page where a bot can pick its model (accessPage): the side card closes for it, and the chat waits underneath as it was.
+    const asPage = accessPage && next === 'access';
+    if (page24?.openView && next !== 'chat' && !asPage && secNodes[next]) {
+      if (sectionNow !== 'chat') showSection('chat');
+      page24.openView(next); sectionSwitch.select(next); return;
+    }
+    if (page24 && (asPage ? sectionNow !== 'access' : page24.viewOpen?.())) {
+      const here = document.activeElement;
+      if (asPage) page24.closeSide(); else page24.openView(null);
+      if (here?.isConnected && sectionSwitch.contains(here)) here.focus({ preventScroll: true });   // closing the card moves it
+    }
     if (next === sectionNow || !secNodes[next]) { if (next !== sectionNow) sectionSwitch.select(sectionNow); return; }
     const dir = (move ? move.to >= move.from : SECTIONS_NOW.indexOf(next) >= SECTIONS_NOW.indexOf(sectionNow)) ? 1 : -1;
     const from = secNodes[sectionNow], to = secNodes[next];
@@ -339,6 +570,7 @@ export async function render(container, tabId, options = {}) {
     }
     if (fdMode && FD_TABS.includes(next)) { fdTab = next; chat?.selectTab?.(next); }
     sectionNow = next; shell.dataset.section = next;
+    page24?.setSection(next);
     if (companionPage) { sectionBar.hidden = next === 'chat'; sectionBar.querySelector('.kc-section-title').textContent = SECTION_LABELS[next] || ''; shell.classList.toggle('kc-away', next !== 'chat'); }
     sectionSwitch.select(next);
     mountSection(next);
@@ -404,7 +636,7 @@ export async function render(container, tabId, options = {}) {
     threads = list;
     mainId = String(list.find(item => item.thread?.main)?.id || '');
     if (preselect) currentId = pickThread(options.sessionId || '') || currentId;
-    paintConvos(); paintTitle();
+    paintConvos(); paintTitle(); page24?.paint();
     return threads;
   };
 
@@ -472,21 +704,28 @@ export async function render(container, tabId, options = {}) {
     // Its address (router.js): the first conversation a bot page opens on replaces the bot's own; a later one is a navigation.
     noteRoute(companionPage ? 'kip' : 'botsShell', companionPage ? { sessionId: id } : { agentId: agent.id, sessionId: id },
       { replace: mine === 1, title: shownName() });
-    paintConvos(); paintTitle(); paintState();
+    paintConvos(); paintTitle(); paintState(); page24?.paint();
     // The front desk (Phase 5) has its own page around the conversation: Chat, Tasks and Make tabs.
     const next = fdMode
       ? (await import('../botsFrontDesk.js')).mountFrontDesk(chatHost, { agent, sessionId: id, embedded: true, tab: fdTab, slots: { status: fdStatus },
         todayHost: companionPage ? todayHost : undefined,
         // The companion page: the Chats prompt bar, the brief as conversation, the top blur under the page's floating header, and the
         // quiet "see recent activity" line opening Details.
-        ...(companionPage ? { companion: true, displayName: shownName, topBlur: { host: page, layerHost: kcHead }, onOpenActivity: () => openPanel('details', { section: 'activity' }) } : {}),
+        ...(companionPage ? { companion: true, displayName: shownName, topBlur: { host: page, layerHost: kcHead }, onOpenActivity: () => openPanel('details', { section: 'activity' }),
+          designed: designedPage ? designedContext() : null, callEngine: kipCall ? kipCallEngine : undefined,
+          // The + card's Connectors: Kip's are set in its Details.
+          onConnectors: () => openPanel('details') } : {}),
         kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => { tasksCount = n; sectionSwitch.setBadge('tasks', n); }, onChatReady: () => setCall(),
         onThreadChanged: () => { readThreads(); } })
       : await mountBotsChat(chatHost, { agent, sessionId: id, initialMessage: landOn, onRetry: () => openThread(id),
-        onThreadChanged: () => { readThreads(); }, mentions: () => visibleBots(knownBots).filter(bot => bot.id !== agent.id) });
+        onThreadChanged: () => { readThreads(); }, mentions: () => visibleBots(knownBots).filter(bot => bot.id !== agent.id),
+        // The + card's Connectors: a bot's own are set on its Access page.
+        onConnectors: () => showSection('access'),
+        // The 2.4.0 chat page: messages dissolve under its floating head, as on Kip's page; its call is Kip's (kipCall.js).
+        ...(page24 ? { topBlur: page24.topBlur(), callEngine: kipCallEngine } : {}) });
     if (disposed || mine !== opening || !shell.isConnected) { next.dispose(); return; }
     chat = next;
-    setCall();
+    setCall(); page24?.paint();
     const none = () => {};
     active = { owner: shell, jumpToMessage: next.jumpToMessage || none, insert: next.insert || none, focus: next.focus || none, sessionId: () => id };
     paintState();
@@ -506,9 +745,17 @@ export async function render(container, tabId, options = {}) {
     closeChat();
     const choose = h('button', { type: 'button', class: 'bots-btn primary', text: 'Choose its model' });
     // Kip's model is chosen in its one panel (Details); every other bot's in its settings sheet.
-    choose.addEventListener('click', () => (companionPage ? openPanel('details', { opener: choose, section: 'model' }) : openBotSettings(agent.id, { section: 'model', opener: choose })));
+    choose.addEventListener('click', () => (designedPage ? openPanel('settings', { opener: choose, section: 'model' }) : companionPage ? openPanel('details', { opener: choose, section: 'model' }) : openBotSettings(agent.id, { section: 'model', opener: choose })));
     const retry = h('button', { type: 'button', class: 'bots-btn', text: 'Try again' });
     retry.addEventListener('click', () => newThread({ first: true }));
+    // The designed page (Designs/Kip "No model yet"): a gold notice card at the foot of the page, over the prompt bar.
+    if (designedPage) {
+      chatHost.replaceChildren(h('div', { class: 'kc-blocked', role: 'status' }, [h('article', { class: 'kn-card kn-needs kc-nomodel', 'data-notice': 'needs' }, [
+        h('div', { class: 'kn-head' }, [h('span', { class: 'kn-tile', 'aria-hidden': 'true' }, [icon('shield', { size: 13 })]), h('span', { class: 'kn-kind', text: `${shownName()} needs a model` })]),
+        h('div', { class: 'fd-card kn-inner' }, [h('p', { class: 'fd-card-text', text: `${shownName()} needs a model before it can chat. Add a model connection in Settings, or choose a model for ${shownName()}.` }),
+          h('div', { class: 'fd-card-actions' }, [choose, retry])])])]));
+      return;
+    }
     chatHost.replaceChildren(h('div', { class: 'bots-chat-blocked', role: 'status' }, [
       h('p', { class: 'bots-chat-blocked-title', text: `${agent.name} needs a model before it can chat.` }),
       h('p', { class: 'bots-chat-blocked-detail', text: /claude connection|model/i.test(problem?.message || '')
@@ -519,14 +766,45 @@ export async function render(container, tabId, options = {}) {
     if (!await confirmDialog({ title: 'Delete this conversation?', message: `"${item.title || 'Untitled'}" moves to Recently deleted. You can restore it there for 30 days.`, confirmLabel: 'Delete conversation' })) return;
     try { await api(`/api/sessions/${encodeURIComponent(item.id)}`, { method: 'DELETE' }); }
     catch (problem) { toast(problem.message, 'error'); return; }
-    await readThreads();
-    if (item.id === currentId) { rememberThread(agent.id, null); await openThread(pickThread('')); }
+    await leaveThread(item.id);
   }
+  // A conversation was archived or deleted: when it was the open one, another takes its place.
+  async function leaveThread(id) {
+    await readThreads();
+    if (id !== currentId || threads.some(item => item.id === id && !item.thread?.archived_at)) return;   // kept: it is working
+    rememberThread(agent.id, null);
+    const next = pickThread('');
+    if (next) await openThread(next); else await newThread({ first: true });   // its only one: a new conversation takes its place
+  }
+  // -- Kip's page as designed (kip_page): what the conversation's notices, work lines and call cards open ---------------------------------
+  const SEEN_KEY = 'kairos:kip-work-seen';
+  const seenWork = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch { return {}; } };
+  const markSeen = id => { try { const all = seenWork(); all[id] = Date.now() / 1000; localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-200)))); } catch { /* Device storage is optional. */ } };
+  function openWork(taskId, opener) {
+    if (!taskId) return;
+    markSeen(taskId);
+    import('../kipPage.js').then(({ drawWorkCard }) => openPanel('card', { opener, card: { view: 'work', title: 'A piece of work',
+      draw: (body, setTitle) => drawWorkCard(body, { taskId, kipName: shownName, navigate: target => go(target.tab, target), onTitle: setTitle }) } }));
+  }
+  function openCallTranscript(message, details) {
+    import('../callSummaryDetails.js').then(({ callDetailsNode }) => openPanel('card', { card: { view: 'transcript', title: 'Call transcript',
+      draw: body => {
+        const node = callDetailsNode({ ...(details || {}), seconds: undefined }, (target, text) => { target.textContent = text; });
+        if (node) node.open = true;
+        const copy = h('button', { type: 'button', class: 'bots-btn kc-copy', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(String(details?.transcript || message.content || '')); copy.textContent = 'Copied'; } catch { copy.textContent = 'Could not copy'; } } });
+        body.replaceChildren(h('div', { class: 'kc-transcript' }, [node || h('p', { class: 'sp-note', text: 'No transcript was saved for this call.' }), copy]));
+      } } }));
+  }
+  function designedContext() {
+    return { designed: true, page: kipRecord()?.page || {}, kipName: shownName, seen: id => seenWork()[id] || 0, openWork,
+      openCallTranscript, onSeeToday: () => openPanel('today'), onWatchSettings: () => openPanel('settings', { section: 'watch' }) };
+  }
+
   // -- Kip's right side: one panel, three views (kipPanel.js): Details, Look, Today -----------------------------------------------------
   // Closed until the person opens it; whether Details was open is kept on this device. Close and Escape put focus back on the control
   // that opened it. A phone shows it as a full sheet (side-panel.css).
   const PANEL_KEY = 'kairos:kip-panel';
-  const SETTINGS_VIEWS = new Set(['settings', 'instructions', 'memory']);
+  const SETTINGS_VIEWS = { has: view => ['settings', 'instructions', 'memory'].includes(view) || String(view || '').startsWith('set-') };
   const keepPanel = mode => { try { localStorage.setItem(PANEL_KEY, mode); } catch { /* Device storage is optional. */ } };
   const paintPanelMode = mode => {
     panelMode = mode; shell.dataset.kipPanel = mode;
@@ -537,19 +815,62 @@ export async function render(container, tabId, options = {}) {
     settingsButton.setAttribute('aria-pressed', String(inSettings || (mode === 'look' && panelFrom === 'settings')));
     settingsButton.setAttribute('aria-label', inSettings || (mode === 'look' && panelFrom === 'settings') ? 'Hide Kip settings' : 'Kip settings');
   };
+  // The designed page's motion (David, 2026-12-18): the side card slides in from the right and back out; the dock glides from the
+  // page's right edge to a row under the card and back (one move, measured before and after). None under reduced motion.
+  const still = () => !designedPage || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let cardLeave = null;
+  const moveDock = change => {
+    const node = mounted.kipDock?.node;
+    const before = node && !node.hidden ? node.getBoundingClientRect() : null;
+    change(); paintCardRoom();
+    if (still() || !before || node.hidden) return;
+    const after = node.getBoundingClientRect();
+    const dx = before.left + before.width / 2 - (after.left + after.width / 2), dy = before.top + before.height / 2 - (after.top + after.height / 2);
+    if (Math.abs(dx) + Math.abs(dy) < 2) return;
+    node.animate([{ translate: `${dx}px ${dy}px`, opacity: .55 }, { translate: '0 0', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.22, 1.2, .36, 1)' });
+    node.querySelectorAll('.kd-face, .kd-mark').forEach((mark, i) => mark.animate([{ scale: .7, opacity: 0 }, { scale: 1, opacity: 1 }],
+      { duration: 260, delay: 120 + i * 40, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' }));
+  };
+  // The card's height, for the dock's row under it and for centring the two together (kip-page.css --kc-card-h).
+  const cardSize = new ResizeObserver(() => paintCardRoom());
+  function paintCardRoom() {
+    if (!designedPage) return;
+    shell.style.setProperty('--kc-card-h', `${Math.round(sidePanel.root.getBoundingClientRect().height)}px`);
+  }
+  if (designedPage) { cardSize.observe(sidePanel.root); offs.push(() => cardSize.disconnect()); }
   function closePanel({ restore = true } = {}) {
     if (!panelMode) return;
-    sidePanel.close(); paintPanelMode('');
+    if (!still() && !sidePanel.root.hidden) {
+      const root = sidePanel.root;
+      root.dataset.leaving = 'true';
+      cardLeave?.cancel();
+      cardLeave = root.animate([{ translate: '0 0', opacity: 1 }, { translate: '24px 0', opacity: 0 }], { duration: 200, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+      const leaving = cardLeave;
+      leaving.finished.then(() => { if (cardLeave !== leaving) return; cardLeave = null; delete root.dataset.leaving; sidePanel.close(); leaving.cancel(); }).catch(() => {});
+    } else sidePanel.close();
+    paintPanelMode('');
     panelHandle?.dispose?.(); panelHandle = null;
-    shell.classList.remove('has-kip-panel');
+    moveDock(() => shell.classList.remove('has-kip-panel'));
     if (restore) { (panelOpener?.isConnected ? panelOpener : detailsButton).focus?.(); keepPanel(''); }
   }
-  async function openPanel(mode, { focus = true, opener = null, section = '' } = {}) {
+  async function openPanel(mode, { focus = true, opener = null, section = '', card = null } = {}) {
     if (!companionPage || disposed) return;
     if (botPanelState()?.open) closeBotSettings({ restoreFocus: false });
     if (!panelMode) panelOpener = opener || (mode === 'today' ? moreButton : mode === 'settings' ? settingsButton : detailsButton);
-    shell.classList.add('has-kip-panel');
+    // The designed page draws Today itself (kipToday.js): Needs you, Reminders with the New reminder card, Your day, Important emails.
+    if (designedPage && mode === 'today' && !card) {
+      const { drawKipToday } = await import('../kipToday.js');
+      if (disposed) return;
+      mode = 'card';
+      card = { view: 'today', title: 'Today', draw: body => drawKipToday(body, { kipName: () => calledKip(), reminders: !!kipRecord()?.page?.reminders,
+        openThread: sessionId => go('botsShell', { agentId: agent.id, sessionId }) }) };
+    }
+    const arriving = sidePanel.root.hidden || !!cardLeave;
+    if (cardLeave) { cardLeave.cancel(); cardLeave = null; delete sidePanel.root.dataset.leaving; }
     sidePanel.open();
+    moveDock(() => shell.classList.add('has-kip-panel'));
+    if (arriving && !still()) sidePanel.root.animate([{ translate: '32px 0', opacity: 0, scale: .98 }, { translate: '0 0', opacity: 1, scale: 1 }],
+      { duration: 380, easing: 'cubic-bezier(.22, 1.15, .36, 1)' });
     if (!panelHandle) {
       const module = await import('../kipPanel.js');
       if (disposed || !sidePanel.isOpen()) return;
@@ -557,7 +878,7 @@ export async function render(container, tabId, options = {}) {
         onCall: () => chat?.openCall?.(), canCall: () => !callButton.disabled, navigate: go,
         onView: view => { if (view !== 'look') panelFrom = SETTINGS_VIEWS.has(view) ? 'settings' : 'details'; paintPanelMode(view); if (view !== 'look') keepPanel(view === 'details' ? 'details' : ''); } });
     }
-    panelHandle.show(mode, { focus, section });
+    panelHandle.show(mode, { focus, section, card });
   }
   // The gear and Details are two doors into one panel: each closes it when its own side is showing, and switches the panel when the other is.
   const sideOf = mode => (SETTINGS_VIEWS.has(mode) || (mode === 'look' && panelFrom === 'settings') ? 'settings' : mode === 'details' || mode === 'look' || mode === 'picker' || mode === 'custom' ? 'details' : mode);
@@ -571,36 +892,76 @@ export async function render(container, tabId, options = {}) {
     document.addEventListener('kairos:kip-open-look', openLook);
     offs.push(() => document.removeEventListener('kairos:kip-open-look', openLook));
     offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); chat?.chat?.()?.repaint?.(); }));
+    // The dock (kip_page): what Kip has going, at the page's right edge; not before setup is done, never under 700 px (kipDock.js).
+    if (designedPage) import('../kipDock.js').then(({ mountKipDock }) => {
+      if (disposed) return;
+      const dock = mountKipDock(page, { kipName: () => calledKip(), kipAgent: () => agent, openWork,
+        ready: () => { const ob = kipRecord()?.onboarding; return !ob || ob.step === 'done' || !!ob.done_at; } });
+      mounted.kipDock = dock;
+      offs.push(onCompanion(() => dock.refresh()));
+    });
     const tick = setInterval(paintKipStatus, 60000);
     offs.push(() => clearInterval(tick));
     let remembered = ''; try { remembered = localStorage.getItem(PANEL_KEY) || ''; } catch { /* Device storage is optional. */ }
     if (remembered === 'details' && !phone()) queueMicrotask(() => openPanel('details', { focus: false }));
   }
   newConvo.addEventListener('click', () => newThread());
-  callButton.addEventListener('click', () => chat?.openCall?.());
+  callButton.addEventListener('click', () => {
+    // From the Access page the chat comes first: a call that cannot start yet says why over the prompt bar.
+    if (accessPage && sectionNow === 'access') showSection('chat');
+    const on = kipCall || botCall; return on?.isCalling() ? on.restore() : chat?.openCall?.();
+  });
   // Kip's More menu is its own (2026-12-04): its other pages, Today, and what the conversation's tool row used to hold. Nothing here
   // opens the old bot settings sheet, and there is no Team, Make chief or Job: Kip is not a member of a team.
+  // On the designed page Tasks, Make, Inbox and Routines open as side cards (kipMore.js); Access stays its own page.
+  const MORE_TITLES = { tasks: 'Tasks', make: 'Make', inbox: 'Inbox', routines: 'Routines', computer: `${shownName()}'s computer` };
+  const openMore = (page, opener = moreButton) => {
+    if (!designedPage) { showSection(page); return; }
+    import('../kipMore.js').then(more => openPanel('card', { opener, card: { view: page, title: MORE_TITLES[page], draw: body => ({
+      tasks: () => more.drawTasks(body, { kipName: shownName, openWork }),
+      make: () => more.drawMake(body, { navigate: (tab, target) => go(tab, target) }),
+      inbox: () => more.drawInbox(body, { navigate: (tab, target) => go(tab, target), onPick: item => { closePanel(); document.querySelector(`[data-fd-key="${CSS.escape(item.key)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }),
+      routines: () => more.drawRoutines(body, { agentId: () => agent.id }),
+      computer: () => more.drawComputer(body, { agentId: () => agent.id, threadId: () => currentId || '', kipName: shownName }),
+    })[page]() } })).catch(problem => toast(problem?.message || 'This could not open.', 'error'));
+  };
   const kipMenu = () => {
     const talk = chat?.chat?.();
     const workbench = () => import('../botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: currentId, tab: 'computer', opener: moreButton }))
       .catch(problem => toast(problem.message || 'The workbench could not open.', 'error'));
     openMenu(moreButton, [
-      { label: tasksCount ? `Tasks (${tasksCount})` : 'Tasks', iconName: 'check', onSelect: () => showSection('tasks') },
-      { label: 'Make', iconName: 'pencil', onSelect: () => showSection('make') },
+      { label: tasksCount ? `Tasks (${tasksCount})` : 'Tasks', iconName: 'check', onSelect: () => setTimeout(() => openMore('tasks'), 0) },
+      { label: 'Make', iconName: 'pencil', onSelect: () => setTimeout(() => openMore('make'), 0) },
       { label: 'Today', iconName: 'calendar-clock', onSelect: () => setTimeout(() => togglePanel('today', moreButton), 0) },
-      { label: 'Inbox', iconName: 'messages-square', onSelect: () => showSection('inbox') },
-      { label: 'Routines', iconName: 'clock', onSelect: () => showSection('routines') },
-      { label: 'Access', iconName: 'shield', onSelect: () => showSection('access') },
+      { label: 'Inbox', iconName: 'messages-square', onSelect: () => setTimeout(() => openMore('inbox'), 0) },
+      { label: 'Routines', iconName: 'clock', onSelect: () => setTimeout(() => openMore('routines'), 0) },
+      { label: 'Access', iconName: 'shield', onSelect: () => (designedPage ? setTimeout(() => openPanel('access', { opener: moreButton }), 0) : showSection('access')) },
       { separator: true },
       { label: 'Find in conversation', iconName: 'search', disabled: !talk?.find || sectionNow !== 'chat', onSelect: () => talk.find() },
       { label: 'Compact now', iconName: 'archive', disabled: !talk?.compact, onSelect: () => talk.compact() },
       { label: 'Export as Markdown', iconName: 'download', disabled: !talk?.exportConversation, onSelect: () => talk.exportConversation('markdown').catch(problem => toast(problem.message, 'error')) },
       { separator: true },
-      { label: 'Its computer', iconName: 'monitor', onSelect: workbench },
+      { label: 'Its computer', iconName: 'monitor', onSelect: designedPage ? () => setTimeout(() => openMore('computer'), 0) : workbench },
     ], { align: 'end' });
   };
   moreButton.addEventListener('click', async () => {
     if (companionPage) { kipMenu(); return; }
+    if (drawn) {
+      try {
+        const { openBotMenu } = await import('../botsPanel.js');
+        const talk = chat;
+        await openBotMenu(moreButton, agent, { drawn: true, onChanged: () => document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'panel' } })), onClose: () => go('botsHome'),
+          lead: [
+            { label: 'Find in conversation', iconName: 'search', disabled: !talk?.find || sectionNow !== 'chat', onSelect: () => talk.find() },
+            { label: 'Compact now', iconName: 'archive', disabled: !talk?.compact, onSelect: () => talk.compact() },
+            { label: 'Export', iconName: 'download', disabled: !talk?.exportConversation, onSelect: () => talk.exportConversation('markdown').catch(problem => toast(problem.message, 'error')) },
+            { label: 'Export as JSON', iconName: 'download', disabled: !talk?.exportConversation, onSelect: () => talk.exportConversation('json').catch(problem => toast(problem.message, 'error')) },
+            { separator: true },
+            { label: 'Its computer', iconName: 'monitor', onSelect: () => import('../botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: currentId, tab: 'computer', opener: moreButton }))
+              .catch(problem => toast(problem.message || 'The workbench could not open.', 'error')) }] });
+      } catch (problem) { toast(problem?.message || 'The menu could not open.', 'error'); }
+      return;
+    }
     try {
       const { openBotMenu } = await import('../botsPanel.js');
       await openBotMenu(moreButton, agent, { onChanged: () => document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'panel' } })), onClose: () => go('botsHome'),
@@ -619,7 +980,7 @@ export async function render(container, tabId, options = {}) {
   const pickThread = wanted => {
     const known = id => id && threads.some(item => item.id === id);
     const filled = id => known(id) && Number(threads.find(item => item.id === id).message_count) > 0;
-    const newestFilled = [...threads].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).find(item => Number(item.message_count) > 0)?.id;
+    const newestFilled = [...threads].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).find(item => Number(item.message_count) > 0 && !item.thread?.archived_at)?.id;
     if (known(wanted)) return wanted;
     return [lastThread(agent.id), mainId, newestFilled].find(filled) || [mainId, threads[0]?.id].find(known) || '';
   };
@@ -647,6 +1008,7 @@ export async function render(container, tabId, options = {}) {
   else await newThread({ first: true });
   if (disposed) return undefined;
 
+  if (options.section) showSection(options.section);   // a link to a bot's Inbox, Routines or Access
   // A link that asks for Kip's panel opens Kip's own (Details, or Today); any other section name still opens the deep settings.
   if (options.panel && companionPage && (options.panel === true || ['details', 'look', 'today', 'identity'].includes(options.panel))) {
     openPanel(options.panel === 'today' ? 'today' : options.panel === 'look' || options.panel === 'identity' ? 'picker' : 'details');

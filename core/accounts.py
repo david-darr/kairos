@@ -76,6 +76,128 @@ def account_for_owner(owner: Optional[str]) -> Optional[str]:
     return account_for_user(owner)
 
 
+def same_person(owner: Optional[str], user: Optional[str]) -> bool:
+    """Whether a saved owner and this user are one person: the same name, or "local" and the account that took that
+    folder over (a chat from before sign-in was turned on, or one made signed in and opened with accounts off)."""
+    if not owner or not user:
+        return False
+    if owner == user:
+        return True
+    account = account_for_owner(owner)
+    return account is not None and account == account_for_owner(user)
+
+
+def names_of(user: Optional[str]) -> list[str]:
+    """Every name this person's things are saved under: theirs now, and the one from before sign-in was turned on or off."""
+    from core.auth import SINGLE_USER, auth_manager
+    if not user:
+        return []
+    other = SINGLE_USER if user != SINGLE_USER else auth_manager.username_for_account(local_account())
+    return [user] + ([other] if other and other != user and same_person(other, user) else [])
+
+
+# A run nobody started by hand. It uses no connected account from before sign-in (own_accounts): such an account is
+# theirs again, and nothing may be read or sent by itself only because of that.
+# Set, it is the list of what the run was told about such accounts (core/older_accounts.py).
+_alone: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar("works_by_itself", default=None)
+
+
+class Told(list):
+    """The list, which has the addresses. `others`: asked when the sentence about them is written, whether somebody but its
+    person may read it. Yes, unless a turn in its person's own chat says no (core/older_accounts.py others_read)."""
+    others = staticmethod(lambda: True)
+
+
+@contextmanager
+def by_itself(yes: bool = True) -> Iterator[list]:
+    held = _alone.get()
+    notes = held if held is not None else Told()
+    token = _alone.set(notes if yes else held)
+    try:
+        yield notes
+    finally:
+        _alone.reset(token)
+
+
+@contextmanager
+def afresh(alone_: bool) -> Iterator[list]:
+    """Set it whatever was going on around, where a job of its own begins (core/job_origin.py), and to see what the person
+    themself would find when a run of its own is told what it leaves alone (core/older_accounts.py)."""
+    notes = Told()
+    token = _alone.set(notes if alone_ else None)
+    try:
+        yield notes
+    finally:
+        _alone.reset(token)
+
+
+def alone() -> bool:
+    return _alone.get() is not None
+
+
+def alone_notes() -> list:
+    held = _alone.get()
+    return held if held is not None else Told()
+
+
+def older(item: dict, user: Optional[str]) -> bool:
+    """A connected account of this person's from before sign-in was turned on (or off), that they have not signed in to
+    again since (`again`, set by a finished sign-in)."""
+    return item.get("owner") not in (None, user) and same_person(item.get("owner"), user) and not same_person(item.get("again"), user)
+
+
+def _address(item: dict) -> tuple:
+    return str(item.get("email") or "").lower(), bool(item.get("youtube_only"))     # one added only for YouTube is an account of its own
+
+
+def own_accounts(items: list[dict], user: Optional[str], shared: bool = False) -> list[dict]:
+    """This person's connected accounts (Google, Microsoft or mailboxes), the ones connected since first; with `shared`
+    also those without an owner. One connected since stands for an older one of the same address, with its switches."""
+    mine_ = [item for item in items if same_person(item.get("owner"), user) or (shared and item.get("owner") is None)]
+    now = [item for item in mine_ if not older(item, user)]
+    held = {_address(item) for item in now if item.get("email")}
+    rest = [item for item in mine_ if older(item, user) and _address(item) not in held]
+    if alone():     # work still under the name from before may use what its person connected since
+        from core.auth import SINGLE_USER, auth_enabled
+        rest = [item for item in rest if auth_enabled() and item.get("owner") != SINGLE_USER]
+    return now + rest
+
+
+def since_first(rows: list[tuple]) -> list:
+    """Rows of several kinds of account, each (older(...), its address, the row): the ones connected since first, then the
+    older ones whose address none of those has. So a switch turned off since is not got round by an older account."""
+    since = {address.lower() for old, address, _ in rows if not old}
+    return [row for old, _, row in rows if not old] + [row for old, address, row in rows if old and address.lower() not in since]
+
+
+def usual_account(usable: list[dict], user: Optional[str], choices: Optional[dict], *others) -> Optional[str]:
+    """The id of the account used when none is named: their choice, else one of `others`. While they have an account
+    connected since, an older one is used only when they chose it."""
+    ids = [item["id"] for item in usable]
+    choices = choices or {}
+    if choices.get(user) in ids:
+        return choices[user]
+    now = [item["id"] for item in usable if not older(item, user)]
+    before = [] if now else [choices.get(name) for name in names_of(user)]
+    return next((ident for ident in (*before, *others) if ident and ident in (now or ids)), None)
+
+
+def forget(held: dict, ident: str, user: Optional[str]) -> None:
+    """Disconnect one connected account, and an older one of the same address that it stood for (own_accounts)."""
+    gone = held.pop(ident, None) or {}
+    for key in [key for key, item in held.items() if gone.get("email") and older(item, user) and _address(item) == _address(gone)]:
+        del held[key]
+
+
+def mine(owner: Optional[str]) -> bool:
+    """Whether a row this owner left in a file everybody shares is the present account's to work on. A background pass runs
+    once per account, so it takes only these. The rows of someone who is gone are nobody's; while the install has no
+    accounts at all there is one person, and every row is theirs."""
+    from core.auth import auth_manager
+    account = account_for_owner(owner)
+    return account == effective_account() if account or auth_manager.account_ids() else True
+
+
 def current_account() -> Optional[str]:
     """The account set for this request or job, or None when none is."""
     return _current.get() or None
@@ -109,6 +231,26 @@ def path(*parts: str) -> str:
     if parts and not account_migration.is_moved(parts[0]):
         return os.path.join(DATA_DIR, *parts)
     return os.path.join(account_dir(), *parts)
+
+
+_moving = threading.Lock()
+
+
+def own(name: str) -> str:
+    """The file of a store that came after the migration's steps: always in the current account's folder. path() gives the
+    shared folder for a name no step lists, where two people would read one file. Betas before 2026-12-24 kept some there:
+    the first account takes that file over, once; while it is in use it is read where it is."""
+    place = os.path.join(account_dir(), name)
+    old = os.path.join(DATA_DIR, name)
+    if os.path.exists(place) or not os.path.isfile(old) or effective_account() != local_account():
+        return place
+    with _moving:
+        try:
+            if os.path.isfile(old) and not os.path.exists(place):
+                os.replace(old, place)
+        except OSError:
+            return old
+    return place
 
 
 def set_current(account_id: Optional[str]) -> contextvars.Token:

@@ -117,7 +117,7 @@ CHIEF_TOOLS = (
     "could not start. Retry it when the last message is safe to send again (at most twice an hour). Otherwise hand the "
     "work to another teammate, or tell the person plainly what they need to fix.",
     "- propose_team_setup, propose_bot_deletion, list_team_setup: changes to the team are proposals the person approves "
-    "(they apply at once, with Undo, only at Full).",
+    "(they apply at once, with Undo, only at Full and only in a turn that read nothing from outside).",
     "- create_room and manage_room: rooms inside your teams. You stay a member.",
     "- schedule_routine and manage_routine: recurring team goals.",
     "- propose_team_memory and search_team_memory: facts the whole team should keep. A proposal waits for the person, "

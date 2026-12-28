@@ -102,8 +102,8 @@ function h(tag, className, text) {
   return node;
 }
 // Reads the app's own endpoints for the quiet and side views. A route the
-// signed-in user may not read (401, 403, 404) is not asked again; a failed
-// read keeps the last answer.
+// signed-in user may not read (403, 404) is not asked again; a failed read, or
+// one before anyone signed in (401), keeps the last answer and is tried again.
 export function createQuietData(onChange, load = defaultLoad) {
   const data = { name: '', sessions: null, notes: null, events: null, snippet: null };
   const denied = new Set();
@@ -140,7 +140,7 @@ export function createQuietData(onChange, load = defaultLoad) {
 async function defaultLoad(url) {
   try {
     const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
-    if ([401, 403, 404].includes(response.status)) return 'denied';
+    if ([403, 404].includes(response.status)) return 'denied';
     return response.ok ? await response.json() : null;
   } catch { return null; }
 }
@@ -165,20 +165,40 @@ export function quickActions(bridge, labels, onNewChat = () => bridge.openApp?.(
   });
 }
 // "Up next": the next event's time, source and, when `prep` is true, the action that opens a chat about it.
-export function upNextTile(bridge, event, { prep = true, now = Date.now() } = {}) {
+// The redesign (host feature notch_redesign, Designs/Notch board Dark-quiet): the title first, then "In 12 min ·
+// 10:30 – 11:00", and a "Prep" button.
+export function upNextTile(bridge, event, { prep = true, now = Date.now(), v2 = false } = {}) {
   const tile = h('div', 'nq-tile nq-next');
   const mark = h('span', 'nq-next-mark'); mark.innerHTML = ICONS.calendar;
   const copy = h('span', 'nq-next-copy');
+  const prepButton = label => textButton('nq-pill', `Prep with Kairos for ${event.title || 'your next event'}`,
+    () => bridge.openApp?.('chat', { draft: prepDraft(event) }), label);
+  if (v2) {
+    const until = untilCopy(event, now);
+    copy.append(h('span', 'nq-next-title', event.title || 'Untitled event'),
+      h('span', 'nq-sub', `${until.charAt(0).toUpperCase()}${until.slice(1)} · ${rangeCopy(event)}`));
+    tile.append(mark, copy);
+    if (prep) tile.append(prepButton('Prep'));
+    return tile;
+  }
   copy.append(h('span', 'nq-label', `Up next · ${untilCopy(event, now)}`), h('span', 'nq-next-title', event.title || 'Untitled event'));
   if (prep) copy.append(h('span', 'nq-sub', `${rangeCopy(event)} · ${sourceOf(event)}`));
   tile.append(mark, copy);
-  if (prep) tile.append(textButton('nq-pill', `Prep with Kairos for ${event.title || 'your next event'}`,
-    () => bridge.openApp?.('chat', { draft: prepDraft(event) }), 'Prep with Kairos'));
+  if (prep) tile.append(prepButton('Prep with Kairos'));
   return tile;
 }
-export function usageRowNode(row) {
+// A usage row: 24 dots, or in the redesign one 4 px bar (ink under half, gold from half, ember from 80%).
+export function usageRowNode(row, v2 = false) {
   const name = row.model.name, pct = Math.round(row.used * 100), filled = filledDots(row.used);
   const node = h('div', 'nq-usage-row'); node.setAttribute('aria-label', `${name} ${pct}% used`); node.title = name;
+  if (v2) {
+    const bar = h('span', 'nq-bar'), fill = h('i');
+    fill.style.width = `${pct}%`; bar.append(fill);
+    node.style.setProperty('--tone', row.used >= .8 ? 'var(--n2-danger)' : row.used >= .5 ? 'var(--n2-gold)' : 'var(--n2-ink)');
+    node.append(modelLogo(row.model, 14), bar, h('span', 'nq-pct', `${pct}%`));
+    node.dataset.p = row.model.id;   // the bar is the reading here, so its card opens on it (usage-overlay.js readingAt)
+    return node;
+  }
   const dots = h('span', 'nq-dots');
   for (let i = 0; i < DOTS; i++) dots.append(h('i'));
   [...dots.children].slice(0, filled).forEach(dot => dot.classList.add('on'));
@@ -188,7 +208,7 @@ export function usageRowNode(row) {
 }
 
 // ---- The quiet view ----------------------------------------------------------------------------------------------
-export function createQuietView({ bridge, bigKip, onNewChat }) {
+export function createQuietView({ bridge, bigKip, onNewChat, v2 = () => false }) {
   const view = h('div', 'nq-view');
   const kipSlot = h('div', 'nq-kip');
   const label = h('span', 'nq-label'), greeting = h('span', 'nq-greeting');
@@ -225,10 +245,19 @@ export function createQuietView({ bridge, bigKip, onNewChat }) {
     }
 
     const event = data.events && nextEvent(data.events, now);
-    next.replaceChildren(...(event ? [upNextTile(bridge, event, { now })] : []));
+    const redesign = v2();
+    next.replaceChildren(...(event ? [upNextTile(bridge, event, { now, v2: redesign })] : []));
 
     const recent = data.sessions && recentChat(data.sessions), blocks = [];
-    if (recent) {
+    if (recent && redesign) {
+      // The redesign drops the "Pick up where you left off" label: the title, then "5 min ago · the last words".
+      const pick = h('div', 'nq-pick'), row = h('div', 'nq-pick-row'), words = h('span', 'nq-pick-words');
+      const text = data.snippet?.id === `${recent.id}:${recent.updated_at}` ? data.snippet.text : '';
+      words.append(h('span', 'nq-pick-title', recent.title || 'Untitled conversation'),
+        h('span', 'nq-sub', text ? `${ageCopy(recent.updated_at, now)} · ${text}` : ageCopy(recent.updated_at, now)));
+      row.append(words, textButton('nq-pill nq-primary', `Continue ${recent.title || 'your last chat'}`,
+        () => bridge.openApp?.('chat', { sessionId: recent.id }), 'Continue')); pick.append(row); blocks.push(pick);
+    } else if (recent) {
       const pick = h('div', 'nq-pick');
       const top = h('div', 'nq-pick-top'); top.append(h('span', 'nq-label', 'Pick up where you left off'), h('span', 'nq-sub', ageCopy(recent.updated_at, now)));
       const row = h('div', 'nq-pick-row'), words = h('span', 'nq-pick-words');
@@ -238,7 +267,7 @@ export function createQuietView({ bridge, bigKip, onNewChat }) {
       row.append(words, textButton('nq-pill nq-primary', `Continue ${recent.title || 'your last chat'}`,
         () => bridge.openApp?.('chat', { sessionId: recent.id }), 'Continue')); pick.append(top, row); blocks.push(pick);
     }
-    if (rows.length) { const box = h('div', 'nq-usage'); box.append(...rows.map(usageRowNode)); blocks.push(box); }
+    if (rows.length) { const box = h('div', 'nq-usage'); box.append(...rows.map(row => usageRowNode(row, redesign))); blocks.push(box); }
     lower.replaceChildren(...blocks);
     lower.hidden = !blocks.length;
     mid.hidden = !event && !blocks.length;

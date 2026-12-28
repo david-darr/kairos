@@ -1,13 +1,15 @@
 // "Let {name} look, not touch" (Kip K7, 2026-12-06): the one sheet where the person lets Kip read their Google and Microsoft accounts.
 // A card per provider with four boxes (Mail, Calendar, Files, Contacts; Contacts unticked), Connect, then "Add another account". Skip is
-// always there. Kip's per-account switches live in Kip's panel (kipPanel.js). Nothing is requested until the person presses Connect, only
+// always there. At the top, the owner's "Full access" switch (on by default; POST /api/front-desk/companion {full_access}; Kip cannot
+// change it). Kip's per-account switches live in Kip's panel (kipPanel.js). Nothing is requested until the person presses Connect, only
 // the ticked read permissions are asked for, and no token ever reaches this page. The sheet is the shared dialog (api.js
 // openPanelDialog), so it is a full-screen sheet on a phone. Styles: ../css/kip-access.css.
 import { el, openPanelDialog } from './api.js';
+import { panelRow, panelSwitch } from './sidePanel.js';
 import { openOutside } from './browserPane.js';
 import { loadBotsCss } from './botsUi.js';
 import { desktopOnlyHere, hostName } from './hostCheck.js';
-import { READS, DEFAULT_READS, providerCards, connectLabel, startBody, connectedCount } from './kipAccessModel.js';
+import { READS, DEFAULT_READS, providerCards, connectLabel, startBody, connectedCount, FULL_ACCESS, fullAccessOn } from './kipAccessModel.js';
 
 const cleanError = error => String(error?.message || '').replace(/^\d+:\s*/, '') || 'Could not finish. Try again.';
 
@@ -27,6 +29,8 @@ async function openSignIn(provider, url) {
 export function openKipAccess({ name = 'Kip', request, navigate, onChange, onClose, opener } = {}) {
   loadBotsCss('/static/css/kip-access.css');
   let status = null, disposed = false, waiting = '', problem = '', dialog = null;
+  // Full access: the owner's switch at the top (null until the companion is read; saving disables it until the answer comes back).
+  let full = null, savingFull = false;
   const picks = { google: new Set(DEFAULT_READS), microsoft: new Set(DEFAULT_READS) };
   const body = el('div', { class: 'ka-body' });
   const notice = el('p', { class: 'ka-problem', role: 'alert', hidden: true });
@@ -38,6 +42,21 @@ export function openKipAccess({ name = 'Kip', request, navigate, onChange, onClo
     try { const next = await request('/api/front-desk/access'); if (disposed) return; const before = status ? connectedCount(status) : null; status = next; if (before !== null && connectedCount(next) !== before) { waiting = ''; onChange?.(next); } }
     catch (error) { if (!disposed) problem = cleanError(error); }
     if (!disposed) draw();
+  }
+  async function loadFull() {
+    try { const kip = await request('/api/front-desk/companion'); if (!disposed) full = fullAccessOn(kip); }
+    catch (error) { if (!disposed) problem = cleanError(error); }
+    if (!disposed) draw();
+  }
+  async function saveFull(on) {
+    savingFull = true; problem = ''; draw();
+    try { const kip = await request('/api/front-desk/companion', { method: 'POST', body: JSON.stringify({ full_access: on }) }); full = fullAccessOn(kip); }
+    catch (error) { problem = cleanError(error); }
+    savingFull = false; if (!disposed) draw();
+  }
+  function fullRow() {
+    const control = panelSwitch({ label: FULL_ACCESS.title, on: !!full, disabled: full === null || savingFull, onToggle: saveFull });
+    return el('div', { class: 'sp-rows ka-full', 'data-on': String(!!full) }, [panelRow({ title: FULL_ACCESS.title, detail: FULL_ACCESS.detail(name), tail: control, wrap: true })]);
   }
   async function connect(provider) {
     const sent = startBody([...picks[provider]]);
@@ -61,7 +80,7 @@ export function openKipAccess({ name = 'Kip', request, navigate, onChange, onClo
     done.textContent = count ? 'Done' : 'Skip for now';
     done.classList.toggle('primary', true);
     notice.textContent = problem; notice.hidden = !problem;
-    body.replaceChildren(intro, notice, ...(status ? cards.map(card) : [el('p', { class: 'ka-note', text: 'Loading' })]),
+    body.replaceChildren(fullRow(), intro, notice, ...(status ? cards.map(card) : [el('p', { class: 'ka-note', text: 'Loading' })]),
       ...(status?.local_accounts?.length ? [el('p', { class: 'ka-note', text: 'Your mailboxes and the Kairos calendar are switched in Details.' })] : []));
   };
   function card(item) {
@@ -89,6 +108,6 @@ export function openKipAccess({ name = 'Kip', request, navigate, onChange, onClo
   dialog = openPanelDialog({ title: `Let ${name} look, not touch`, body, footer, className: 'kip-access-dialog', group: 'kip-access', opener,
     onClose: () => { disposed = true; window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); onClose?.(!!status && connectedCount(status) > 0); } });
   done.addEventListener('click', () => dialog.close());
-  draw(); load();
+  draw(); load(); loadFull();
   return { close: () => dialog.close(), refresh: load };
 }

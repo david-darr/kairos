@@ -84,8 +84,15 @@ class IRC(Connector):
         writer.write((text.replace("\r", " ").replace("\n", " ") + "\r\n").encode("utf-8"))
         await writer.drain()
 
+    async def _said(self, line: str) -> None:
+        try:
+            await self._line(line)
+        except OSError as problem:      # IRC never answers a message, so one lost with the line may have been read
+            from core.email_send import Unconfirmed
+            raise Unconfirmed("The line to IRC dropped while the message went out, so it may have arrived.") from problem
+
     async def send(self, conversation: str, text: str) -> None:
         for line in text.splitlines():
             while line:
-                await self._line(f"PRIVMSG {conversation} :{line[:LINE_LIMIT]}")
+                await self._said(f"PRIVMSG {conversation} :{line[:LINE_LIMIT]}")
                 line = line[LINE_LIMIT:]

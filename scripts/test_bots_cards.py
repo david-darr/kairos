@@ -77,6 +77,16 @@ class CardCase(unittest.IsolatedAsyncioTestCase):
 
 
 class ApprovalCards(CardCase):
+    async def test_what_the_card_shortens_can_be_opened_while_it_waits(self):
+        task, payload = await self.ask_permission()
+        text = "Every word of it. " * 60
+        card = self.card_for({**payload, "description": text, "whole": [{"label": "2. pat@example.com", "value": text}]})
+        self.assertLessEqual(len(card["details"]["summary"]), bot_cards.MAX_SUMMARY)
+        self.assertEqual([entry["value"] for entry in card["details"]["whole"]], [text.strip()] * 2)
+        settled = self.store.settle_for_request(payload["id"], "expired")
+        self.assertNotIn("whole", settled["details"])
+        task.cancel()
+
     async def test_allow_once_settles_the_card_and_the_request(self):
         task, payload = await self.ask_permission()
         card = self.card_for(payload)
@@ -199,6 +209,15 @@ class ApprovalCards(CardCase):
         self.assertEqual(closed[0]["status"], "cancelled")
         self.assertEqual((await asyncio.wait_for(task, 2)).behavior, "deny")
         self.assertEqual(self.store.get(card["id"], "david")["status"], "cancelled")
+
+    async def test_the_end_of_a_turn_leaves_a_card_that_is_not_the_turn_s(self):
+        """A connected app's page asks in a channel of its own (core/permissions.py OwnChannel): its card outlives the turn."""
+        task, payload = await self.ask_permission()
+        card = self.card_for(payload)
+        self.assertEqual(self.store.close_thread(self.thread, keep={payload["id"]}), [])
+        self.assertEqual((self.store.get(card["id"], "david")["status"], task.done()), ("pending", False))
+        self.assertTrue(self.store.respond(card["id"], "david", action="allow")["ok"])
+        self.assertEqual((await asyncio.wait_for(task, 2)).behavior, "allow")
 
     async def test_a_restart_settles_pending_cards_unavailable_and_never_replays(self):
         task, payload = await self.ask_permission()
@@ -419,6 +438,21 @@ class Ownership(CardCase):
             self.assertEqual((await web.post(url, json={"action": "answer", "answers": {"q1": "B"}})).status_code, 200,
                              "a typed answer is allowed when the question accepts one")
         await asyncio.wait_for(task, 2)
+
+    async def test_a_paid_call_keeps_its_price_and_only_plain_fields(self):
+        shown = {"app": {"name": "Pixel", "mark": "P", "color": "#26262B", "secret": "x"}, "makes": {"what": "3 pictures", "words": "A ridge"},
+                 "price": {"amount": 6, "unit": "credits", "left": 220, "url": "javascript:alert(1)", "more": {}}, "files": ["a.png"]}
+        payload = {"id": "r1", "title": "Generate", "tool": "mcp__pixel__generate", "arguments": {"prompt": "A ridge"},
+                   "choices": [{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"}, {"id": "deny", "label": "Deny", "behavior": "deny", "scope": "once"}], **shown}
+        card = self.card_for(payload)
+        self.assertEqual(card["details"]["paid"], {"app": {"name": "Pixel", "mark": "P", "color": "#26262B"}, "makes": {"what": "3 pictures", "words": "A ridge"},
+                                                   "price": {"amount": 6, "unit": "credits", "left": 220}, "files": ["a.png"]})
+        says = self.card_for({**payload, "id": "r4", "says": [{"about": "price", "text": "Pixel says this costs 6 credits.", "more": 1}, "loose"]})
+        self.assertEqual(says["details"]["paid"]["says"], [{"about": "price", "text": "Pixel says this costs 6 credits."}])
+        unknown = self.card_for({**payload, "id": "r2", "price": {"amount": True, "left": float("nan")}})
+        self.assertEqual(unknown["details"]["paid"]["price"], {"amount": None, "unit": "", "left": None}, "an unknown price stays unknown")
+        plain = self.card_for({key: value for key, value in payload.items() if key not in shown} | {"id": "r3"})
+        self.assertNotIn("paid", plain["details"], "every other card is as it was")
 
     async def test_listeners_hear_open_and_settle(self):
         events = []

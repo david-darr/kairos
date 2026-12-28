@@ -19,7 +19,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from core import accounts
+from core import accounts, atomic_io
 from core.constants import BASE_DIR
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,11 @@ _LEGACY_SEED_HASHES = {
     # Every shipped version (git log of skill_templates/build-custom-tab), plus
     # the pre-bundling 2026-09-07 draft that early installs already had under
     # this slug, which seeding then refused to overwrite.
-    "build-custom-tab": {"9d04a12ce94b0ffe548fcb34b781fc2adf93a598239f277fda6668858716d81a",  # before the phone preview and starter
+    "build-custom-tab": {"ec771febe1422125b0af03dc9d66d6a7bd0b3791c2662fd4608390726ddf90d9",  # before studio_style_over (2026-12-25)
+                         "03c1257f57a539273364ad8446d96435750ea1aa6e41517c79d99a97ef5e9dd7",  # before the drawn shots and a film's own direction (2026-12-25)
+                         "2e459cbbd108357049d07012394179879f859b286de0844a181d4b30852dda10", "6f526b0412d6f8bc24ea4fae31d0c081590fa2cd78a250348364b4aedc2b876b",  # before current_account (2026-12-24)
+                         "9d04a12ce94b0ffe548fcb34b781fc2adf93a598239f277fda6668858716d81a",  # before the phone preview and starter
+                         "d1d13eec9c36c3d719ae3356daf1b732d8e06ad54bef89ca32ea566b947db4c1",  # before model_efforts, chat_set_effort, chat_attach_files (2.4.0)
                          "5f44bec885b403612b8ac26b33691520963a96d4a032ac8c6d7e20df65a742a4",  # before the Home card moved to build-home-card (2026-11-17)
                          "d8b2798ebd65997fa039e6c9682ba2f711cccdd529739ffc8a335672b2bc1471",  # before video_narration_peaks (2026-11-10)
                          "5c25edf522860b764fe9287895aea9508da5a2332a3097a5a3aa39b1513bd3af",  # before per-account tab data (2026-11-06)
@@ -54,11 +58,16 @@ _LEGACY_SEED_HASHES = {
                          "c12313f03035060c100ceac976653c6c1ccbe8f759285a44925b700009141cb2",
                          "ce52b531d9813c5fa122cc2b35ae511d4c2525ec4d5639d97411a072eea9946d",
                          "0cc72be9661ec969572f1798c43b4d5e2b23d0bcd8f2de90a19dea18f5f034d4",
+                         "8b1bddc0bc7b11179d6924554256729111040bdd557681cc7433ced0adeac5f1",
                          "fd9fec6a9f627cd3122677e93cadb37546ff61415c196cc8b3279a6b06af1d0a",
                          "6184fef0a857854cc41a80000b40e99d7acad2b954925c7d385c12c07e58722e",
                          "871bc7888ee8971db04e5b4531d6a37059d795f9ccf2fde58257f6aae0d0bd29",
                          "2efef0b84946f9e46ce967951471a970d398db897615e0d2947bd57016f93fc6",
-                         "fe77475737f2078cd9ec0d050caf53540d12291421e444dfc7b5ea9d29330478"},
+                         "fe77475737f2078cd9ec0d050caf53540d12291421e444dfc7b5ea9d29330478",
+                         "ba3448f160f4069ec4c931c7332fc4a5e7f578bee94dddacd51230798cb4378a",  # before the 2.4.0 feature, model task and style pin reads
+                         "6296df109093c7530eb3edc6338ba5819e60dc6e613916b0349377e408a1e79a",  # before the 2.4.0 storyboard reads
+                         "75c810ab347277b1b9a9db69f5cd20e23e42c6b4d88d182af5228b62071713f1",  # before the Studio reads (references, jobs, capability probe)
+                         "cc72726c61b91205362661f1eb92abaaf2fd3c309efc77216a43d5020792bc48"},  # before Studio's cancel, retry and starting style
 }
 
 
@@ -93,14 +102,17 @@ class SkillUnreadable(ValueError):
     """A SKILL.md that cannot be read as text."""
 
 
+class SkillRefused(SkillUnreadable):
+    """A SKILL.md that is there, but could not be opened now."""
+
+
 def _read(path: str) -> str:
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
+        return atomic_io.read_text(path)
     except UnicodeDecodeError:
         raise SkillUnreadable("its SKILL.md is not UTF-8 text")
     except OSError as e:
-        raise SkillUnreadable(f"its SKILL.md could not be opened ({e.strerror or e})")
+        raise SkillRefused(f"its SKILL.md could not be opened ({e.strerror or e})")
 
 
 def _frontmatter_value(frontmatter: str, key: str) -> str:
@@ -319,8 +331,7 @@ def create_skill(name: str, description: str, body: str) -> dict:
     if os.path.exists(path):
         raise FileExistsError(f"skill '{slug}' already exists")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(_render(description, body))
+    atomic_io.write_text_atomic(path, _render(description, body))
     from services import skill_curator
     skill_curator.record(slug, skill_curator.USER)
     return {"slug": slug, "description": description, "body": body}
@@ -331,14 +342,16 @@ def update_skill(slug: str, description: str, body: str) -> dict:
     if not os.path.exists(path):
         raise FileNotFoundError(f"no such skill: {slug}")
     # Read the existing frontmatter first so keys the app doesn't model
-    # (name, license, version, ...) survive the write. An unreadable file has
-    # none worth keeping: saving over it is how it gets fixed.
+    # (name, license, version, ...) survive the write. A file that is no text
+    # has none worth keeping: saving over it is how it gets fixed. One that
+    # is only held by another program has: the save is refused.
     try:
         existing = _parse(_read(path))
+    except SkillRefused:
+        raise
     except SkillUnreadable:
         existing = {}
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(_render(description, body, existing.get("frontmatter", "")))
+    atomic_io.write_text_atomic(path, _render(description, body, existing.get("frontmatter", "")))
     return {"slug": slug, "description": description, "body": body}
 
 

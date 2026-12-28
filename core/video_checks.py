@@ -30,6 +30,8 @@ VARIETY = ("Most beats are plain statements, so the video reads like slides of t
 
 def variety(project):
     """The 2026-11-04 benchmark videos were about 60% statements and had no pictures."""
+    if project.get("direction"):
+        return []           # its shape is its own (core/video_direction.py)
     body = [b for b in project["beats"] if b["kind"] not in ("end", "title", "logo")]
     if len(body) < 4:
         return []
@@ -211,9 +213,11 @@ def check(project, aspect="16:9", layouts=None, frames=None, loudness=None, voic
             notes.append(f"Beat {b['id']} is under {'half a second' if b['kind'] == 'story' else '1 second'}; give it more time.")
         if words / seconds > 3.5:
             notes.append(f"Beat {b['id']} reads faster than 3.5 words/s; shorten the copy or add bars.")
-    if project["beats"][-1]["kind"] == "end" and beat_seconds(project["beats"][-1], project["bpm"]) < 1.5:
+    if not project.get("direction") and project["beats"][-1]["kind"] == "end" and beat_seconds(project["beats"][-1], project["bpm"]) < 1.5:
         notes.append("The end card is held under 1.5 seconds; give the call to action longer.")
+    from core import video_smooth
     notes += variety(project)
+    notes += video_smooth.notes(project)
     notes += credit_notes(project)
     notes += narration_notes(project, voice)
     said = {b["id"]: _words(b.get("say", "")) for b in project["beats"]}
@@ -226,7 +230,8 @@ def check(project, aspect="16:9", layouts=None, frames=None, loudness=None, voic
             label = box.get("beat", "?")
             if box.get("truncated"):
                 notes.append(f"Beat {label}'s text is cut off with an ellipsis; shorten it.")
-            if (box.get("x", 0) < left or box.get("y", 0) < top or
+            # A screen shot's line stands where the engine puts it, under the app: nobody could move it inward.
+            if not box.get("screen") and (box.get("x", 0) < left or box.get("y", 0) < top or
                     box.get("x", 0) + box.get("w", 0) > right or box.get("y", 0) + box.get("h", 0) > bottom):
                 notes.append(f"Beat {label} has text outside the safe area; move it inward.")
             fg, bg = _luminance(box.get("color")), _luminance(box.get("bg"))
@@ -255,7 +260,8 @@ def check(project, aspect="16:9", layouts=None, frames=None, loudness=None, voic
         with Image.open(io.BytesIO(raw)) as image:
             if max(ImageStat.Stat(image.convert("RGB")).var) < 5:
                 notes.append(f"Sample frame {index + 1} is near-blank; check that content is visible.")
-    if loudness:
+    from core import video_audio
+    if loudness and not video_audio.silent(project):
         i, tp = loudness.get("input_i"), loudness.get("input_tp")
         target = -14 if story else -16
         if i is None or not math.isfinite(i) or abs(i - target) > 1.5:

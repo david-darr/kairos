@@ -277,6 +277,20 @@ ${shown.slice(0, 300)}`;
     await clickButton(rowOf(editA.body.change_id), 'Undo');
     await waitFor(`document.querySelector(${q(rowOf(editA.body.change_id))})?.dataset.reverted === 'true'`);
     assert.equal((await fileOf(botId, 'memory/hiring.md')).text, topic0.text, 'both Undos put the exact text back');
+    // A long file name keeps clear of the row's buttons and inside the card.
+    const long = 'memory/' + 'quarterly-hiring-criteria-and-interview-notes.md', longFile = await putFile(botId, long, { text: 'Remote.\n', expected_hash: 'absent' });
+    assert.equal(longFile.status, 200, JSON.stringify(longFile.body));
+    await mountMemory(botId, 'advanced'); await loaded();
+    const apart = () => js(`(() => { const rows = [...document.querySelectorAll(${q(`${ROOT} .bots-mem-change .bots-row`)})]; return { long: rows.some(r => r.textContent.includes(${q(long)})), bad: rows.filter(r => {
+      const t = document.createRange(); t.selectNodeContents(r.querySelector('.bots-row-title')); const card = r.getBoundingClientRect(), boxes = [...t.getClientRects()];
+      return boxes.some(a => a.right > card.right - 8 || [...r.querySelectorAll('button')].some(b => { const x = b.getBoundingClientRect(); return a.left < x.right && x.left < a.right && a.top < x.bottom && x.top < a.bottom; })); }).map(r => r.textContent) }; })()`);
+    assert.deepEqual(await apart(), { long: true, bad: [] }, 'no name under a button or over the edge');
+    assert.equal(await js(`[...document.querySelectorAll(${q(`${ROOT} .bots-mem-change .bots-row`)})].every(r => new Set([...r.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top))).size === 1)`), true, 'its two buttons stay side by side');
+    for (const [mode, name] of [['night', 'night'], ['default', 'parchment']]) {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${q(mode)} }))`); await delay(400);
+      await js(`document.querySelector(${q(`${ROOT} [data-part=journal]`)}).scrollIntoView({ block: 'start' }); true`); await delay(200);
+      await capture(`desktop-bots-memory-long-name-${name}`);
+    }
     await capture('desktop-bots-memory-history');
     await clearToasts();
 
@@ -284,12 +298,22 @@ ${shown.slice(0, 300)}`;
     const idx3 = (await overview(botId)).index;
     await call(url(botId, '/entries'), 'POST', { action: 'append', path: 'MEMORY.md', expected_hash: idx3.hash, section: 'Notes', text: 'An old contract rate', until: '2020-01-01' });
     assert.equal((await buttonState(`${ROOT} .bots-mem-tidy`, 'Tidy now')).disabled, true, 'Tidy now needs tidying switched on');
+    demoState.botsMemory.waitsForKey = 'Work key';
     await mountMemory(botId, 'advanced');
     await loaded();
+    const says = () => text(`${ROOT} [data-part=maintenance] .bots-mem-status`);
+    assert.equal(await says(), '', 'nothing waits while tidying is off');
     await click(`${ROOT} [data-part=maintenance] .bots-switch-row`);
     for (let i = 0; i < 80; i++) { if ((await call(`/api/agents/${botId}`)).body.agent.memory_upkeep === true) break; await delay(50); }
     assert.equal((await call(`/api/agents/${botId}`)).body.agent.memory_upkeep, true, 'the switch is a profile setting and is saved');
     await waitFor(`!document.querySelector(${q(`${ROOT} .bots-mem-tidy button`)}).disabled`);
+    // Work that runs by itself waits for the yes to a key: the card's status line says why, whole, and names what can be done.
+    assert.match(await says(), /only Work key, an API key.*Pick a model for this bot/);
+    const line = await js(`(() => { const n = document.querySelector(${q(`${ROOT} [data-part=maintenance] .bots-mem-status`)}); n.scrollIntoView({ block: 'center' }); const t = document.createRange(); t.selectNodeContents(n); const r = t.getBoundingClientRect(), c = n.closest('.bots-card').getBoundingClientRect(), title = n.closest('.bots-card').querySelector('.bots-row-title').getBoundingClientRect(); return n.scrollWidth <= n.clientWidth + 1 && Math.abs(r.left - title.left) <= 1 && c.right - r.right >= 10 && c.bottom - r.bottom >= 6; })()`);
+    assert.equal(line, true, 'the whole line is inside the card, in line with its rows');
+    const look = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${q(mode)} }))`); await delay(400); };
+    await look('night'); await capture('desktop-bots-memory-waits-night'); await look('default'); await capture('desktop-bots-memory-waits-parchment');
+    delete demoState.botsMemory.waitsForKey;
     await clickButton(`${ROOT} .bots-mem-tidy`, 'Tidy now');
     await waitFor(`/Tidied 1 page/.test(document.querySelector(${q(`${ROOT} [data-part=maintenance] .bots-mem-status`)}).textContent)`);
     await waitFor(`!!document.querySelector(${q(`${ROOT} [data-doc-path="memory/archive.md"]`)})`);
@@ -320,6 +344,12 @@ ${shown.slice(0, 300)}`;
     await waitFor(`!document.querySelector(${q(LOG)})`);
 
     // The folder.
+    const inset = await js(`(() => { const box = document.querySelector(${q(`${ROOT} .bots-mem-open`)}), card = box.closest('.bots-card').querySelector('.bots-card-body').getBoundingClientRect();
+      return [...box.querySelectorAll('button')].every(b => { const r = b.getBoundingClientRect(); return r.left - card.left >= 10 && card.right - r.right >= 10 && card.bottom - r.bottom >= 8; }); })()`);
+    assert.equal(inset, true, 'the two buttons stand inside their card, clear of its edge');
+    assert.equal(await js(`[...document.querySelectorAll(${q(`${ROOT} [data-part=location] .bots-mem-status`)})].every(s => s.textContent || s.getBoundingClientRect().height === 0)`), true,
+      'nothing to say yet: no empty strip under the buttons');
+    assert.match(await text(`${ROOT} [data-part=maintenance]`), /Learn from rooms\s*Saved, but nothing uses it yet/);
     await clickButton(`${ROOT} .bots-mem-open`, 'Open folder');
     await waitFor(`/Opened the folder/.test(document.querySelector(${q(`${ROOT} [data-part=location] .bots-mem-status`)}).textContent)`);
     demoState.botsMemory.remote = true;

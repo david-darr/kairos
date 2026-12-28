@@ -35,7 +35,19 @@ from core.turn_taint import TurnTaint
 
 logger = logging.getLogger(__name__)
 
+
+def _standing_rules(session_id, helper) -> str:
+    """The chat owner's standing rules and corrections (services/standing_rules.py, host feature standing_rules)."""
+    if helper or not session_id:
+        return ""
+    from services import standing_rules
+    return standing_rules.for_session(session_id)
+
 class ExternalBrain:
+    _asking: mcp_client.Discovery | None = None     # while connectors are still being asked for their tools
+    _unanswered: list[str] | tuple = ()     # connectors of this chat that did not answer
+    _searched: tuple = ()     # what this turn has searched for, each as its words
+
     def __init__(self, base_url: str, model: str, api_key: str | None, history: list[dict] | None = None,
                  session_id: str | None = None, num_ctx: int | None = None, is_admin: bool = False,
                  project_id: str | None = None, endpoint_id: str | None = None,
@@ -56,7 +68,7 @@ class ExternalBrain:
         self.is_admin = is_admin
         self.allow_user_tab_source = allow_user_tab_source
         self.supports_images = supports_images
-        self.turn_taint = TurnTaint()
+        self.turn_taint = TurnTaint(session_id=session_id)
         self.pending_reference_taint = False
         # A known small window (local models, small API ones) gets the core
         # tools and the bridge; the rest are searched for (2026-10-06,
@@ -82,6 +94,18 @@ class ExternalBrain:
             self.tools = self.tools + direct
             for tool in direct:
                 self._deferred.pop(tool["function"]["name"], None)
+        if not helper:
+            from core import host_features
+            if host_features.enabled("defer_optional_tools"):
+                # Optional tools leave the always-sent list (same order for the rest) and are found by search, whether the
+                # window is small, deferring is on, or neither.
+                held = {t["function"]["name"]: t for t in self.tools if t["function"]["name"] in tool_registry.OPTIONAL_TOOLS}
+                if held:
+                    self.tools = [t for t in self.tools if t["function"]["name"] not in held]
+                    for name, tool in held.items():
+                        fn = tool["function"]
+                        self._deferred[name] = {"server": "kairos", "name": name, "description": fn["description"],
+                                                "schema": fn["parameters"]}
         if self._deferred:
             self.tools = self.tools + tool_search.bridge_schemas()
         if is_admin:
@@ -93,6 +117,7 @@ class ExternalBrain:
         self.integration_ids = integration_ids
         self._mcp_tools: dict[str, dict] = {}
         self._rea_client: mcp_client.PersistentClient | None = None
+        self._unanswered = []
         # The "landing zone" (David's ask 2026-09-01, after live-testing
         # found chats couldn't answer real vault/memory questions) — a
         # real system message, not just tool descriptions, so a model
@@ -102,6 +127,9 @@ class ExternalBrain:
         # an existing conversation already carries its own system message
         # from when it was first created.
         seeded = self._seed(history or [], endpoint_id, supports_images)
+        if not helper:      # this list, not the one before it, is what the model holds now
+            from core import result_reuse
+            result_reuse.forget(session_id)
         if helper:
             seeded.insert(0, {"role": "system", "content": system_prompt.HELPER_PROMPT})
         elif seeded and seeded[0].get("role") == "system":
@@ -115,7 +143,8 @@ class ExternalBrain:
                              + (system_prompt.DEFERRED_TOOLS_ADDENDUM if self._deferred else "")
                              + projects.project_addendum(project_id)
                              + (f"\n\n{agent_prompt}" if agent_prompt else "")
-                             + system_prompt.reply_guidance(self.reply_style)})
+                             + system_prompt.reply_guidance(self.reply_style)
+                             + _standing_rules(session_id, helper)})
         self._messages: list[dict] = seeded
         self._computer_prompt = system_prompt._computer_addendum(is_admin, bool(session_id or agent_id) and not helper)
         # Set on every completed turn that reported usage (David's ask
@@ -170,6 +199,12 @@ class ExternalBrain:
         tool search and describe steps are lookups, not tools, so they pass."""
         args = args if isinstance(args, dict) else {}
         name = tool_search.LEGACY.get(name, name)
+        if name in (tool_search.SEARCH, tool_search.DESCRIBE, tool_search.CALL) and self.session_id:
+            from core import host_features
+            if host_features.enabled("stable_prefix_watch"):
+                from core import prefix_watch
+                prefix_watch.discovery(self.session_id, {tool_search.SEARCH: "search", tool_search.DESCRIBE: "describe",
+                                                         tool_search.CALL: "call"}[name])
         if name in (tool_search.SEARCH, tool_search.DESCRIBE):
             return await self._run_tool(name, args)
         from services.hook_service import hook_service
@@ -195,12 +230,22 @@ class ExternalBrain:
         return {**self._mcp_tools, **self._deferred}
 
     async def _run_tool(self, name: str, args: dict) -> str:
+        self._absorb()
         if name == tool_search.SEARCH:
             result = tool_search.search(self._catalog(), args.get("query", ""), args.get("limit", 5))
+            asked = tool_search.named(args.get("query"), self._asking.waiting) if self._asking else []
+            # What it looks for may be in one still connecting: it names that one, or finds nothing, or looks for the same again.
+            words = tool_search.words(args.get("query"))
+            again = any(2 * len(words & before) > min(len(words), len(before)) for before in self._searched)
+            self._searched = (*self._searched, words)
+            if self._asking and (asked or again or not result.startswith("[")):
+                await self._asking.wait(mcp_client.SEARCH_WAIT_SECONDS, asked or None)
+                self._absorb()
+                result = tool_search.search(self._catalog(), args.get("query", ""), args.get("limit", 5))
             # Third-party descriptions are untrusted text; Kairos's own are not.
             if result.startswith("[") and tool_search.search(self._mcp_tools, args.get("query", ""), 10).startswith("["):
                 self.turn_taint.mark("MCP tool catalog")
-            return result
+            return result + tool_search.absent(self._asking.waiting if self._asking else (), self._unanswered)
         if name == tool_search.DESCRIBE:
             selected = args.get("name", "")
             result = tool_search.describe(self._catalog(), selected)
@@ -263,8 +308,20 @@ class ExternalBrain:
         connection, so the tool list - part of the cached prompt - is stable."""
         if self.read_only or (not self.session_id and not self.agent_id):
             return
-        self._mcp_tools, rea_config = await mcp_bridge.discover(
-            self.integration_ids, self._context() if self.agent_id else None)
+        from core import host_features
+        if host_features.enabled("connector_first_wait") and self._watched():
+            # A person waits for this reply: only shortly for the connectors together. The others go on connecting and
+            # join when they answer (_absorb); the model is told which (_connecting_note).
+            self._asking, rea_config = mcp_bridge.begin(self.integration_ids)
+            try:
+                await self._asking.wait(mcp_client.FIRST_WAIT_SECONDS)
+            except BaseException:
+                await self._asking.close()
+                raise
+            self._absorb()
+        else:
+            self._mcp_tools, rea_config = await mcp_bridge.discover(
+                self.integration_ids, self._context() if self.agent_id else None, self._unanswered)
         if rea_config:
             self._rea_client = mcp_client.PersistentClient(rea_config)
             try:
@@ -285,8 +342,71 @@ class ExternalBrain:
                 integrations.record_check(name="REA", error=f"{type(exc).__name__}: {exc}")
                 await self._rea_client.close()
                 self._rea_client = None
-        if self._mcp_tools and not self._deferred:
+        if (self._mcp_tools or self._asking) and not self._deferred:
             self.tools = self.tools + tool_search.bridge_schemas()
+
+    def _absorb(self) -> None:
+        """The tools of connectors that answered since. Only the search's catalog grows, never the tool list, so the cached
+        prompt stays. A bot gets what its grants allow now; every call is judged again on its own (mcp_bridge.call_tool)."""
+        if self._asking is None:
+            return
+        self._asking.take()
+        found = {name: spec for name, spec in self._asking.found.items() if name not in self._mcp_tools}
+        if found and self.agent_id:
+            from services import bot_grants
+            found = bot_grants.filter_mcp_catalog(self._context(), found)
+        self._mcp_tools.update(found)
+        self._unanswered = list(self._asking.failed)
+        if not self._asking.waiting:
+            self._asking = None
+
+    async def _take_message(self, user_text: str | list[dict]) -> None:
+        """Put the person's message into the conversation. It stands there while a chosen app is waited for, so a Stop then
+        leaves what a Stop during the reply leaves."""
+        message = {"role": "user", "content": user_text}
+        self._messages.append(message)
+        self._searched = ()
+        await self._wait_for_chosen()
+        message["content"] = self._with_note(user_text)
+
+    async def _wait_for_chosen(self) -> None:
+        """The app the person chose for this message (core/turn_apps.py) is waited for alone, as long as a connector may take:
+        the message is about it, and a model that does not search would answer without it. One the person only calls by its
+        name is waited for as long as a search for it would be."""
+        if self._asking is None:
+            return
+        from core import turn_apps
+        chosen = turn_apps.servers(self.session_id) & set(self._asking.waiting)
+        if chosen:
+            await self._asking.wait(None, chosen)
+            self._absorb()
+        called = turn_apps.called(self.session_id, self._asking.waiting) if self._asking else set()
+        if called:
+            await self._asking.wait(mcp_client.SEARCH_WAIT_SECONDS, called)
+            self._absorb()
+
+    def _connecting_note(self) -> str:
+        """A line for the model with this message, while connectors of the chat are still connecting, or when one the message is
+        about did not answer; else ""."""
+        from core import turn_apps
+        self._absorb()
+        note = ""
+        if self._asking is not None:
+            note = (f"\n\n[Kairos: still connecting to {tool_search._names(self._asking.waiting)}. They are set up in this chat, only "
+                    f"their tools are not listed yet. When the person asks for something one of them may do, call {tool_search.SEARCH} "
+                    "with its name: that waits for it. Never say that Kairos has no such app or cannot do it before that search.]")
+        gone = [name for name in self._unanswered
+                if name in turn_apps.servers(self.session_id) | turn_apps.called(self.session_id, self._unanswered)]
+        if gone:
+            note += (f"\n\n[Kairos: {tool_search._names(gone)} is set up in this chat but did not answer when the chat connected, so its "
+                     "tools are missing. Say so, not that Kairos has no such app. The person can check it in Settings > Connectors.]")
+        return note
+
+    def _with_note(self, user_text: str | list[dict]) -> str | list[dict]:
+        note = self._connecting_note()
+        if not note:
+            return user_text
+        return user_text + note if isinstance(user_text, str) else [*user_text, {"type": "text", "text": note.strip()}]
 
     async def run_turn(self, user_text: str | list[dict]) -> str:
         self.turn_taint.reset()
@@ -299,14 +419,15 @@ class ExternalBrain:
             self.turn_taint.mark(self.pending_reference_taint if isinstance(self.pending_reference_taint, str)
                                  else "selected reference")
             self.pending_reference_taint = False
-        self._messages.append({"role": "user", "content": user_text})
+        await self._take_message(user_text)
+        self._watch_prefix()
         self.last_usage = None
         self.last_tool_rounds = []
         reply = await openai_compatible.run_turn(
             self.base_url, self.model, self.api_key, self._messages,
             tools=self.tools, tool_executor=self._execute_tool, supports_images=self.supports_images,
             on_usage=lambda u: setattr(self, "last_usage", u), num_ctx=self.num_ctx,
-            rounds=self.last_tool_rounds,
+            rounds=self.last_tool_rounds, watched=self._watched(),
         )
         self._messages.extend(self.last_tool_rounds)
         self._messages.append({"role": "assistant", "content": reply})
@@ -333,7 +454,8 @@ class ExternalBrain:
             self.turn_taint.mark(self.pending_reference_taint if isinstance(self.pending_reference_taint, str)
                                  else "selected reference")
             self.pending_reference_taint = False
-        self._messages.append({"role": "user", "content": user_text})
+        await self._take_message(user_text)
+        self._watch_prefix()
         self.last_tool_rounds = []
         self.interrupted_tool = None
         parts: list[str] = []
@@ -341,7 +463,7 @@ class ExternalBrain:
             self.base_url, self.model, self.api_key, self._messages,
             tools=self.tools, tool_executor=self._execute_tool, supports_images=self.supports_images,
             on_usage=lambda u: setattr(self, "last_usage", u), num_ctx=self.num_ctx,
-            rounds=self.last_tool_rounds, stream=stream, tool_stream=self._streamed_rounds(stream),
+            rounds=self.last_tool_rounds, stream=stream, tool_stream=self._streamed_rounds(stream), watched=self._watched(),
         )) as items:
             async for item in items:
                 if item.kind is runs.EventKind.TEXT:
@@ -352,6 +474,27 @@ class ExternalBrain:
                     self._messages.extend(self.last_tool_rounds)
                     self._messages.append({"role": "assistant", "content": "".join(parts)})
                 yield item
+
+    def _watched(self) -> bool:
+        """A person reads the reply: their own chat, or a room (openai_compatible.turn_events, a server that refuses tools)."""
+        from core import task_scope
+        from core.session_manager import session_manager
+        from services import chat_settings
+        thread = (session_manager.get_session(self.session_id) or {}).get("thread") if self.session_id else None
+        if (thread or {}).get("opened_by") == "room":     # each bot's seat is its own; what it says stands in the room
+            return not self.helper and not (task_scope._current.get() or {}).get("active")
+        return chat_settings.reads_along(self._context())
+
+    def _watch_prefix(self) -> None:
+        """Token §3: measure (never change) the stable start of this request (core/prefix_watch.py)."""
+        from core import host_features
+        if not self.session_id or not host_features.enabled("stable_prefix_watch"):
+            return
+        from core import prefix_watch
+        first = self._messages[0] if self._messages and self._messages[0].get("role") == "system" else None
+        prefix_watch.observe(self.session_id, first.get("content") if first else None, self.tools)
+        if self._deferred or self._mcp_tools:
+            prefix_watch.deferred(self.session_id, self._catalog(), tool_search.bridge_schemas())
 
     def _streamed_rounds(self, stream: bool) -> dict | None:
         """Use streamed tool rounds on the live chat feed, which carries text and drafts."""
@@ -366,6 +509,9 @@ class ExternalBrain:
         return runs.StopResult(True, "the request was closed; the provider may still bill a call it had started")
 
     async def disconnect(self) -> None:
+        if self._asking is not None:
+            asking, self._asking = self._asking, None
+            await asking.close()
         if self._rea_client is not None:
             await self._rea_client.close()
             self._rea_client = None

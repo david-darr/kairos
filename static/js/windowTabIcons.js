@@ -18,17 +18,27 @@ const ICONS = {
   design: svg('<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/>'),
   bot: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8M9 13h.01M15 13h.01"/>'),
   botsHome: svg('<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8M9 13h.01M15 13h.01"/>'),
+  archived: svg('<rect x="3.5" y="4.5" width="17" height="4.5" rx="1"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>'),
+  inbox: svg('<path d="M3.5 13.5h5l1.5 2.5h4l1.5-2.5h5"/><path d="M5.5 5.5h13l2 8v4.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-4.5z"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
   kip: svg('<rect x="4.5" y="6" width="15" height="13" rx="5"/><path d="M9.5 12v1.5M14.5 12v1.5"/>'),
   forge: svg('<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>'),
   'tool-store': svg('<path d="M5 8h14l-1 11.5H6z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>'),
   cookbook: svg('<path d="M6 4.5h11a1 1 0 0 1 1 1V20H7a1.5 1.5 0 0 1-1.5-1.5v-13a1 1 0 0 1 .5-1z"/><path d="M5.5 17.5A1.5 1.5 0 0 1 7 16h11"/>'),
   browse: svg('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.5 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.5-3.5-8.5s1-5.9 3.5-8.5z"/>'),
+  sparkles: svg('<path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>'),
+  clock: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  users: svg('<circle cx="9" cy="8" r="3.5"/><path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5c1.8.7 3 2.4 3 5"/>'),
+  sliders: svg('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>'),
   settings: svg('<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>'),
   tab: svg('<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17"/>'),
 };
-const ALIASES = { botsAutomations: 'tasks', botsShell: 'bot', botsRoom: 'bot', botsTeamMap: 'bot', agents: 'bot', forgeHome: 'forge', forgeShell: 'forge', forgeSession: 'forge', swarm: 'bot' };
+const ALIASES = { botsAutomations: 'tasks', botsMake: 'plus', botsMakeDefaults: 'plus', botsArchived: 'archived', botsTemplates: 'sparkles', botsInbox: 'inbox', botsSettings: 'sliders', botsNewRoom: 'users', botsShell: 'bot', botsRoom: 'bot', botsTeamMap: 'bot', agents: 'bot', forgeHome: 'forge', forgeShell: 'forge', forgeSession: 'forge', swarm: 'bot' };
 
-export const tabIcon = kind => ICONS[kind] || ICONS[ALIASES[kind]] || ICONS.tab;
+// 2.4.0 Bots pages as drawn (bots_redesign): Automations wears a clock.
+const DRAWN = { botsAutomations: 'clock' };
+const drawn = () => typeof document !== 'undefined' && document.documentElement?.classList?.contains('bots-v24');
+export const tabIcon = kind => ICONS[kind] || (drawn() && ICONS[DRAWN[kind]]) || ICONS[ALIASES[kind]] || ICONS.tab;
 
 export const ICON_CLOSE = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 export const ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';

@@ -13,14 +13,16 @@
 // forgePreview.js.
 const { BrowserWindow, session } = require('electron');
 const makesGuard = require('./makesFrameGuard');
+const screenRecorder = require('./screenRecorder');
 
 const PARTITION = 'persist:design-render';
 // Render tokens name the account they were made for (core/design_render.sign): expiry.mac.account.mac.
 const JOB_PATH = /^\/api\/designs\/([a-f0-9]{12})\/boards\/([a-z0-9][a-z0-9-]{0,47})\/render\?rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}(?:&v=\d{1,6})?$/;
 // `&layer=overlay` is the Blender renderer's overlay pass (core/video_blender.py): the same player with its 3D stage
 // shots left transparent, captured as PNG with alpha and the 3D pose of every frame. `&ss=1` is a workprint
-// (core/video_render.py): the 3D shots draw without the render's 2x supersampling.
-const VIDEO_PATH = /^\/api\/videos\/([a-f0-9]{12})\/player\?aspect=(16%3A9|9%3A16|1%3A1)&rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}&v=[1-9][0-9]*(&layer=overlay)?(&ss=1)?$/;
+// (core/video_render.py): the 3D shots draw without the render's 2x supersampling. `&d=` names an unsaved change lent to
+// the player for one before and after picture (core/video_compare.py).
+const VIDEO_PATH = /^\/api\/videos\/([a-f0-9]{12})\/player\?aspect=(16%3A9|9%3A16|1%3A1)&rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}&v=[1-9][0-9]*(?:&d=[A-Za-z0-9_-]{22})?(&layer=overlay)?(&ss=1)?$/;
 // Pack B's 3D stage (static/motion/stage3d.js) loads three.js and only these example files from static/vendor/three
 // (each listed with its hash in static/vendor/three/VENDORED.txt).
 // The Story Short's caption face, served by the design-font route from the bundled Brutalist look (core/video_routes.py).
@@ -109,7 +111,9 @@ function allowedRequest(raw, origin, designId, videoId = '', playerPath = '', lo
         (url.pathname.startsWith(`/api/videos/${videoId}/assets/`) && /^\/api\/videos\/[a-f0-9]{12}\/assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(url.pathname)) ||
         // A video clip's decoded frames (core/video_media.py), by number.
         (url.pathname.startsWith(`/api/videos/${videoId}/assets/media/`) && /^\/api\/videos\/[a-f0-9]{12}\/assets\/media\/[a-f0-9]{64}\/\d{1,6}\.jpg$/.test(url.pathname)) ||
-        /^\/static\/motion\/(engine|kit|layout|rig|flatpeople|rolefigures|scene|illustrated|stage|stage3d|overlay|voxel|voxel3d|blocks|classic|classic3d|story|film|film3d|filmworlds|world|world3d)\.js$/.test(url.pathname) || THREE_PATH.test(url.pathname) ||
+        /^\/static\/motion\/(engine|kit|layout|rig|flatpeople|rolefigures|scene|illustrated|stage|stage3d|overlay|voxel|voxel3d|blocks|classic|classic3d|story|film|film3d|filmworlds|world|world3d|bookends|screenshot|screen)\.js$/.test(url.pathname) || THREE_PATH.test(url.pathname) ||
+        // A recorded shot's pictures (core/video_recordings.py), by number.
+        (url.pathname.startsWith(`/api/videos/${videoId}/assets/recording/`) && /^\/api\/videos\/[a-f0-9]{12}\/assets\/recording\/rec-[a-f0-9]{12}\/\d{1,6}\.jpg$/.test(url.pathname)) ||
         // The Story Short's caption font (Pack C classic): Archivo Black, bundled under the OFL, whatever the video's look.
         url.pathname === STORY_FONT ||
         (url.pathname.startsWith(`/api/design-fonts/${look}/`) && /^\/api\/design-fonts\/[a-z0-9_-]+\/[A-Za-z0-9_.-]+\.(woff2?|ttf|otf)$/.test(url.pathname));
@@ -297,6 +301,7 @@ async function renderWeb(job, proxy = defaultWebProxy()) {
 async function renderJob(origin, job, backendUrl, token) {
   if (job.make === true) return renderMake(origin, job);
   if (job.kind === 'web') return renderWeb(job);
+  if (job.kind === 'record') return recordScreen(origin, job, backendUrl, token);
   const video = job.kind === 'video';
   const sheet = job.kind === 'png' && SHEET_PATH.test(String(job.path || ''));
   const match = (video ? VIDEO_PATH : sheet ? SHEET_PATH : JOB_PATH).exec(String(job.path || ''));
@@ -364,6 +369,14 @@ async function renderJob(origin, job, backendUrl, token) {
       const json = await win.webContents.executeJavaScript(LAYOUT, true);
       return { type: 'application/json', body: Buffer.from(String(json), 'utf8') };
     }
+    // The layout asked for with the picture (core/design_render_bridge.py look()): answered first, under its own id, from
+    // the page as it stands, before anything below changes it. If it fails the backend asks for it on its own.
+    if (job.kind === 'png' && /^[0-9a-f]{16}$/.test(String(job.layout_id || ''))) {
+      try {
+        const json = await win.webContents.executeJavaScript(LAYOUT, true);
+        await post(backendUrl, token, { id: job.layout_id, kind: 'layout' }, { type: 'application/json', body: Buffer.from(String(json), 'utf8') });
+      } catch { /* The picture still goes. */ }
+    }
     const hide = Array.isArray(job.hide)
       ? job.hide.filter(item => item && KD_ID.test(String(item.id)) && HIDE_RULES[item.mode]).slice(0, 2000) : [];
     if (hide.length) {
@@ -395,7 +408,21 @@ async function renderJob(origin, job, backendUrl, token) {
   }
 }
 
-// Backpressure comes from awaiting each acknowledged part before capturing more.
+// Backpressure comes from awaiting each acknowledged part before sending the next.
+// A closed page recorded for a film (electron/screenRecorder.js). Each part goes to the backend, which answers it: pictures are
+// written, and a field is looked at before anything is typed into it.
+async function recordScreen(origin, job, backendUrl, token) {
+  let part = 0, win = null;
+  const send = async packet => {
+    const response = await post(backendUrl, token, job, { type: 'application/json', body: JSON.stringify(packet) }, null, part++);
+    const said = response.ok ? await response.json() : {};
+    if (said.ok !== true) throw new Error('the recording was stopped');
+    return said;
+  };
+  try { return await screenRecorder.record(origin, job, { send, opened: opened => { win = activeWindow = opened; activeJob = job.id; } }); }
+  finally { if (win && activeWindow === win) { activeWindow = null; activeJob = ''; } }
+}
+
 async function captureVideo(win, job, backendUrl, token) {
   // A cancel destroys the window, and a script call in flight then never settles (found 2026-11-10: a stopped long
   // render left the worker waiting, so the resume never started). Every call also ends when the window goes.
@@ -423,7 +450,9 @@ async function captureVideo(win, job, backendUrl, token) {
   // The overlay pass: PNG with alpha, the 3D pose of each frame, and the stage models once (Blender builds them).
   const alpha = job.alpha === true, size = alpha ? 5 : 15, mime = alpha ? 'image/png' : 'image/jpeg';
   const stage = alpha ? await evaluate('JSON.stringify(window.kdStageModels ? window.kdStageModels() : {})') : null;
-  let frames = [], poses = [], part = 0;
+  // One part is on its way while the next frames are drawn (2026-12-22: drawing stood still for each one before). The
+  // backend still gets the parts one at a time and in order, and at most two are held here.
+  let frames = [], poses = [], part = 0, sending = null;
   for (let i = 0; i < times.length; i++) {
     if (stopped || win.isDestroyed()) throw new Error('video cancelled');
     const grab = alpha
@@ -439,10 +468,13 @@ async function captureVideo(win, job, backendUrl, token) {
     if (frames.length === size || i === times.length - 1) {
       const packet = { frames, layouts: part === 0 ? layouts : [] };
       if (alpha) { packet.poses = poses; if (part === 0) packet.stage = stage; }
-      await post(backendUrl, token, job, { type: 'application/json', body: JSON.stringify(packet) }, null, part++);
+      await sending;   // refused or cancelled: stop here
+      sending = post(backendUrl, token, job, { type: 'application/json', body: JSON.stringify(packet) }, null, part++);
+      sending.catch(() => {});
       frames = []; poses = [];
     }
   }
+  await sending;
   return { type: 'application/json', body: JSON.stringify({ frames: times.length }) };
 }
 
@@ -455,6 +487,7 @@ async function post(backendUrl, token, job, result, error, part = null) {
     body: result ? result.body : Buffer.alloc(0),
   });
   if (job.kind === 'video' && (!response.ok || !(await response.json()).ok)) throw new Error('video job cancelled or result refused');
+  return response;
 }
 
 // One job at a time, in arrival order: a board render is quick, and one
@@ -526,4 +559,4 @@ function start({ backendUrl, token }) {
 
 function stop() { stopped = true; controller?.abort(); if (activeWindow && !activeWindow.isDestroyed()) activeWindow.destroy(); }
 
-module.exports = { start, stop, allowedRequest, renderMake, renderWeb, publicAddress, webTarget, createWebProxy, WEB_PARTITION, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, MAKE_DEADLINE_MS, KD_ID, HIDE_RULES };
+module.exports = { start, stop, captureVideo, allowedRequest, renderMake, renderWeb, publicAddress, webTarget, createWebProxy, WEB_PARTITION, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, MAKE_DEADLINE_MS, KD_ID, HIDE_RULES };

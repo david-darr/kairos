@@ -9,7 +9,7 @@ connection code a real call uses (services/discord_voice_transport.RealTransport
 or sent anywhere. Uses the bot's saved token from the profile (never printed). Run it yourself, while no Discord voice
 call with that bot is live (a bot has one voice connection per server):
 
-    set JARVIS_DATA_DIR=C:\\Users\\David\\AppData\\Roaming\\JARVIS-dev\\data
+    set JARVIS_DATA_DIR=%APPDATA%\\JARVIS-dev\\data
     .venv\\Scripts\\python.exe -X utf8 scripts\\discord_voice_probe.py [--bot NAME_OR_ID] [--seconds 30]
 
 Then join the channel and talk for a few seconds. Exit code 0: your audio decoded. 1: it did not. 2: not set up.

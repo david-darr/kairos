@@ -64,7 +64,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   const launchButtons = await js(`[...document.querySelectorAll('.ms-shell .ms-header-row button')].filter(n => n.getClientRects().length).map(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, radius: getComputedStyle(n).borderRadius }; })`);
   assert.equal(launchButtons.length, 2, 'The launch header has New chat and Chat actions');
   assert.ok(launchButtons.every(b => Math.round(b.width) === 46 && Math.round(b.height) === 46), 'Both launch header actions are 46px');
-  for (const b of launchButtons) assert.ok(b.width >= 44 && b.height >= 44 && b.left >= 0 && b.right <= 390 && b.top >= 0 && b.bottom <= 844 && parseFloat(b.radius) >= b.height / 2, 'Header actions are round, touch sized and on screen: ' + JSON.stringify(b));
+  for (const b of launchButtons) assert.ok(b.width >= 44 && b.height >= 44 && b.left >= 0 && b.right <= 390 && b.top >= 0 && b.bottom <= 844 && parseFloat(b.radius) === 12, 'Header actions have the one 12 px corner (2.4.0 visual pass), are touch sized and on screen: ' + JSON.stringify(b));
   assert.ok(await js("document.querySelector('.ms-background')?.getClientRects().length > 0"), 'The backdrop runs full bleed behind the launch surface');
   assert.equal(await js("!document.getElementById('mobile-menu-btn') && !document.querySelector('.ms-avatar')"), true, 'No avatar and no hamburger: the sliding sidebar navigates');
   await waitFor("!document.querySelector('.ms-menu-btn').hidden");
@@ -135,7 +135,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   await js("(() => { const s = document.querySelector('.ms-history-search input'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
   await waitFor("document.querySelectorAll('.ms-history-row').length === " + ids.length);
   assert.ok(await js("document.querySelectorAll('.ms-history-search').length === 1 && !document.querySelector('.ms-dock, .ms-history-dock') && getComputedStyle(document.querySelector('.ms-history-search')).position !== 'fixed'"), 'Chats has one in-page search and no bottom dock');
-  assert.ok(await js("(() => { const p = document.querySelector('.ms-history-search'), i = getComputedStyle(p.querySelector('input')), r = p.getBoundingClientRect(); return p === p.parentElement.firstElementChild && r.height >= 52 && parseFloat(getComputedStyle(p).borderRadius) >= 26 && !!p.querySelector('svg') && i.backgroundColor === 'rgba(0, 0, 0, 0)' && i.borderTopWidth === '0px'; })()"), 'Chats search is the first page row, a single-surface pill with magnifier');
+  assert.ok(await js("(() => { const p = document.querySelector('.ms-history-search'), i = getComputedStyle(p.querySelector('input')), r = p.getBoundingClientRect(); return p === p.parentElement.firstElementChild && r.height >= 52 && parseFloat(getComputedStyle(p).borderRadius) === 12 && !!p.querySelector('svg') && i.backgroundColor === 'rgba(0, 0, 0, 0)' && i.borderTopWidth === '0px'; })()"), 'Chats search is the first page row, a single-surface field (the 12 px corner) with magnifier');
   // Filter popup
   await js("document.querySelector('.ms-history-search > button').click()"); await delay(250);
   assert.equal(await js("!document.querySelector('.ms-history-filters').hidden && document.querySelector('.ms-history-search > button').getAttribute('aria-expanded')"), 'true');

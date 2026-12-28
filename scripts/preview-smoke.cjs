@@ -102,8 +102,9 @@ app.whenReady().then(async () => {
     const chatPorts = '/api/sessions/own-session/workspace/app/allowed-ports';
     assert.ok((await preview.open('own-session', url, undefined, chatPorts)).ok);
     await wait(() => preview.state().url === url && !preview.state().loading);
-    assert.deepEqual(await preview.openExternal(), { ok: false });
-    assert.deepEqual(openedExternally, [url], 'only Forge may open the cookie-sharing browser');
+    // A chat's site opens in the system browser too (workspace_open_browser); safeUrl still vets the address first.
+    assert.deepEqual(await preview.openExternal(), { ok: true });
+    assert.deepEqual(openedExternally, [url, url], 'Forge and a chat preview open their own vetted address, nothing else');
   } finally {
     shell.openExternal = openExternal;
   }

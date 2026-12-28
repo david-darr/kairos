@@ -27,6 +27,11 @@ export function dailyModels(daily) {
     cost: String(daily?.cost_line || '') };
 }
 
+// What writes the note until one is picked; an API key costs money each time, so then it is named.
+export function dailyAuto(daily) {
+  return daily?.model?.kind === 'api' ? `${daily.model.name || 'Your API key'} (automatic, API key: costs money each time)` : 'Fast model (automatic)';
+}
+
 // "Files and screen: no access" for this computer; "Paired · seen 3 hours ago" for a phone.
 export function deviceLine(device, now = Date.now(), ago = () => '') {
   if (device?.kind === 'phone') return device.last_seen_at ? `Paired · seen ${ago(device.last_seen_at, now)}` : 'Paired';
@@ -57,6 +62,7 @@ export function activityLabel(at, now = new Date()) {
 // their own, so they follow the timed rows. Newest first; `limit` rows show until the person asks for all of them.
 export function groupActivity(activity, routines = [], limit = 5) {
   const groups = new Map();
+  const changes = [];
   const add = (text, at) => {
     const key = String(text || '').replace(/\s+/g, ' ').trim();
     if (!key) return;
@@ -65,9 +71,13 @@ export function groupActivity(activity, routines = [], limit = 5) {
     if (found) { found.count += 1; found.at = Math.max(found.at, when); }
     else groups.set(key, { text: key, at: when, count: 1 });
   };
-  for (const item of Array.isArray(activity) ? activity : []) add(item?.text, item?.at);
+  for (const item of Array.isArray(activity) ? activity : []) {
+    // A change that can be undone, or was, keeps its own line (host feature kip_activity_undo): two of the same words are two changes.
+    if (item?.undo && item.undo_state) changes.push({ text: String(item.text || '').replace(/\s+/g, ' ').trim(), at: Number(item.at) || 0, count: 1, undo: String(item.undo), undoState: item.undo_state });
+    else add(item?.text, item?.at);
+  }
   for (const run of Array.isArray(routines) ? routines : []) add([run?.text, run?.note].filter(Boolean).join(': '), 0);
-  const rows = [...groups.values()].sort((a, b) => (b.at || 0) - (a.at || 0));
+  const rows = [...groups.values(), ...changes].sort((a, b) => (b.at || 0) - (a.at || 0));
   return { rows, shown: rows.slice(0, limit), more: Math.max(0, rows.length - limit) };
 }
 
@@ -78,4 +88,12 @@ export function lookWords(look, names = {}) {
   const parts = [names.shapes?.[look.shape] || '', colour, look.eyes ? `${String(names.eyes?.[look.eyes] || look.eyes).toLowerCase()} eyes` : ''].filter(Boolean);
   const line = parts.join(', ');
   return line ? line[0].toUpperCase() + line.slice(1) : '';
+}
+
+// Is the morning note on: true, false, or null when nothing says so. The daily record is the setting; the watch record carries the
+// same value, so a failed daily read still shows what is saved instead of an On that is not true.
+export function morningNoteOn(daily, watch) {
+  if (daily) return daily.morning_on !== false;
+  const saved = watch?.morning?.on;
+  return typeof saved === 'boolean' ? saved : null;
 }

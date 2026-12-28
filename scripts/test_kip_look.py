@@ -20,15 +20,32 @@ from core import bot_maker_tools as maker  # noqa: E402
 from services import agent_service as svc  # noqa: E402
 
 GOOD = {"version": 4, "character": "ajar", "shape": "dome", "color": "#B5C7A5", "eyes": "wide", "glasses": "visor",
-        "extra": "wings", "texture": "grain"}
+        "extra": "wings", "texture": "paper"}
 
 
 class Vocabulary(unittest.TestCase):
+    def test_retired_styles_preserve_parts(self):
+        for texture in ("grain", "engraved", "halftone"):
+            old = {**GOOD, "texture": texture}
+            self.assertEqual(svc.validate_avatar(old), {**GOOD, "texture": "flat"})
+            self.assertEqual(svc.avatar_as_v4(old), {**GOOD, "texture": "flat"})
+
+    def test_materials_round_trip(self):
+        for kind in ("soft3d", "fluffy", "clay", "plush", "glass"):
+            look = {**GOOD, "texture": kind, "eyeFinish": "clay", "pointFinish": "glass", "trimFinish": "plush"}
+            self.assertEqual(svc.validate_avatar(look), look)
+            self.assertEqual(svc.avatar_as_v4(look), look)
+            self.assertEqual(svc.validate_avatar({**look, "color": "ink"}, kip=True)["pointFinish"], "glass")
+        for bad in ({**GOOD, "eyeFinish": "clay"}, {**look, "pointFinish": "hidden"}, {**look, "trimFinish": []}):
+            with self.assertRaises(ValueError):
+                svc.validate_avatar(bad)
+
+
     def test_the_parts_and_their_order(self):
-        self.assertEqual(svc.AJAR_EYES, ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small"))
-        self.assertEqual(svc.AJAR_GLASSES, ("none", "round", "half", "frames", "visor"))
-        self.assertEqual(svc.AJAR_EXTRAS, ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig"))
-        self.assertEqual(svc.AJAR_TEXTURES, ("flat", "halftone", "pixel", "engraved", "grain"))
+        self.assertEqual(svc.AJAR_EYES, ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small", "determined", "curious", "robotic"))
+        self.assertEqual(svc.AJAR_GLASSES, ("none", "round", "half", "frames", "visor", "shades", "monocle", "square"))
+        self.assertEqual(svc.AJAR_EXTRAS, ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig", "beanie", "crown", "headphones", "wizard", "halo", "bowtie", "cape", "backpack"))
+        self.assertEqual(svc.AJAR_TEXTURES, ("flat", "pixel", "soft3d", "fluffy", "clay", "glass", "sketch", "plush", "neon", "paper", "retro", "mono"))
         self.assertEqual(svc.KIP_COLORS[:6], svc.AJAR_COLORS, "the six pastels stay first")
         self.assertEqual(svc.KIP_EXTRA_COLORS, ("#A9C9C2", "#C9A08A", "#A7A3C9"))
         self.assertEqual((maker.EYES, maker.GLASSES, maker.EXTRAS, maker.TEXTURES),
@@ -45,7 +62,7 @@ class Validator(unittest.TestCase):
         self.assertEqual(minimal["acc"], "none", "a bare v4 look is the plain v3 look")
 
     def test_unknown_parts_and_extra_fields_are_refused(self):
-        for bad in ({**GOOD, "eyes": "x"}, {**GOOD, "glasses": "monocle"}, {**GOOD, "extra": "bow"},
+        for bad in ({**GOOD, "eyes": "x"}, {**GOOD, "glasses": "invalid"}, {**GOOD, "extra": "bow"},
                     {**GOOD, "texture": "plaid"}, {**GOOD, "eyes": ["pill"]}, {**GOOD, "character": "robot"},
                     {**GOOD, "shape": "blob"}, {"version": 4, "character": "ajar", "shape": "round"}):
             with self.assertRaises(ValueError, msg=str(bad)):
@@ -75,12 +92,12 @@ class Storage(unittest.TestCase):
         plain = {**GOOD, "eyes": "pill", "glasses": "none", "extra": "scarf", "texture": "flat"}
         self.assertEqual(svc.validate_avatar(plain), {"version": 3, "character": "ajar", "shape": "dome", "color": "#B5C7A5",
                                                       "acc": "scarf", "finish": "flat"})
-        specs = {**plain, "extra": "none", "glasses": "round", "texture": "halftone"}
+        specs = {**plain, "extra": "none", "glasses": "round", "texture": "flat"}
         self.assertEqual(svc.validate_avatar(specs)["acc"], "spectacles")
 
     def test_a_look_that_needs_v4_is_stored_as_v4(self):
         for change in ({"eyes": "round"}, {"glasses": "half"}, {"glasses": "round", "extra": "laurel"}, {"extra": "wings"},
-                       {"texture": "pixel"}, {"texture": "engraved"}):
+                       {"texture": "pixel"}, {"texture": "retro"}):
             base = {**GOOD, "eyes": "pill", "glasses": "none", "extra": "none", "texture": "flat"}
             self.assertEqual(svc.validate_avatar({**base, **change})["version"], 4, str(change))
         self.assertEqual(svc.validate_avatar({**GOOD, "color": "ink"}, kip=True)["version"], 4)
@@ -88,7 +105,7 @@ class Storage(unittest.TestCase):
     def test_v3_reads_as_v4(self):
         v3 = {"version": 3, "character": "ajar", "shape": "tall", "color": "#D99A92", "acc": "spectacles", "finish": "halftone"}
         self.assertEqual(svc.avatar_as_v4(v3), {"version": 4, "character": "ajar", "shape": "tall", "color": "#D99A92",
-                                                "eyes": "pill", "glasses": "round", "extra": "none", "texture": "halftone"})
+                                                "eyes": "pill", "glasses": "round", "extra": "none", "texture": "flat"})
         v3["acc"] = "quill"
         self.assertEqual(svc.avatar_as_v4(v3)["extra"], "quill")
         self.assertEqual(svc.avatar_as_v4(GOOD), GOOD)
@@ -108,8 +125,8 @@ class Storage(unittest.TestCase):
 
 class BotMaker(unittest.TestCase):
     def test_parts_by_name(self):
-        look = maker._look({"shape": "hex", "eyes": "bright", "glasses": "frames", "extra": "sprig", "texture": "engraved"}, "Nova")
-        self.assertEqual((look["version"], look["eyes"], look["glasses"], look["extra"], look["texture"]), (4, "bright", "frames", "sprig", "engraved"))
+        look = maker._look({"shape": "hex", "eyes": "bright", "glasses": "frames", "extra": "sprig", "texture": "retro"}, "Nova")
+        self.assertEqual((look["version"], look["eyes"], look["glasses"], look["extra"], look["texture"]), (4, "bright", "frames", "sprig", "retro"))
 
     def test_the_older_accessory_name_still_works(self):
         self.assertEqual(maker._look({"accessory": "spectacles"}, "Nova")["acc"], "spectacles")
@@ -122,7 +139,7 @@ class BotMaker(unittest.TestCase):
         current = svc.validate_avatar(GOOD)
         self.assertIsNone(maker._look({}, "Nova", current))
         changed = maker._look({"eyes": "small"}, "Nova", current)
-        self.assertEqual((changed["eyes"], changed["glasses"], changed["extra"], changed["texture"]), ("small", "visor", "wings", "grain"))
+        self.assertEqual((changed["eyes"], changed["glasses"], changed["extra"], changed["texture"]), ("small", "visor", "wings", "paper"))
         again = maker._look({"color": "rose"}, "Nova", svc.validate_avatar({"version": 3, "character": "ajar", "shape": "tall", "color": "#D9B260", "acc": "scarf", "finish": "flat"}))
         self.assertEqual((again["acc"], again["color"]), ("scarf", "#D99A92"))
 

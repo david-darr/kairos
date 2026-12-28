@@ -46,6 +46,8 @@ class QuotaUsageTests(unittest.TestCase):
         windows = quota_usage.parse_codex_limits(data)
         self.assertEqual([w["name"] for w in windows], ["5-hour", "Weekly"])
         self.assertEqual(windows[1]["resets_at"], 1_900_000_000)
+        only_weekly = {"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 1_900_000_000}, "secondary": None}}
+        self.assertEqual([w["name"] for w in quota_usage.parse_codex_limits(only_weekly)], ["Weekly"], "a weekly limit listed first is weekly")
         self.assertEqual(quota_usage.parse_codex_limits({"rateLimitsByLimitId": {
             "spark": {"primary": {"usedPercent": 99, "resetsAt": 1_800_000_000}}
         }}), [])

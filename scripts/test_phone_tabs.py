@@ -502,7 +502,10 @@ class WhatAPhoneTokenOpens(unittest.TestCase):
         for path in ("/api/phone/pair/start", "/api/phone/push/relay", "/api/auth/users", "/api/remote", "/api/system/backup",
                      "/api/system/wipe", "/api/browse/passwords", "/api/forge/sessions/s1/terminals"):
             self.assertFalse(phone_devices.route_allowed(path), path)
-        self.assertEqual(len(phone_devices.DESKTOP_ONLY), 15)   # 15th: bot backups (security review H2); 12th: letting a bot use a Mac source (Mac plan D1); 13th: a device signing in another desktop (remote accounts); 14th: a make's edits and restore (Library phase 4b)
+        self.assertEqual(len(phone_devices.DESKTOP_ONLY), 17)   # 17th: what Kip prepared privately, whole; 16th: Apply for a setting only this computer changes, asked for in a chat; 15th: bot backups (security review H2); 12th: letting a bot use a Mac source (Mac plan D1); 13th: a device signing in another desktop (remote accounts); 14th: a make's edits and restore (Library phase 4b)
+        for path in ("/api/front-desk/prepared/p1", "/api/front-desk/prepared/p1/done", "/api/front-desk/opportunities/o1/details",
+                     "/api/chat-settings/here/apply"):
+            self.assertFalse(phone_devices.route_allowed(path), path)
         self.assertFalse(phone_devices.route_allowed("/api/makes/abcdef012345/edits"))
         self.assertFalse(phone_devices.route_allowed("/api/phone/desktop/sign-in"))
         self.assertFalse(phone_devices.route_allowed("/api/devices/sources/messages/bots/b1"))

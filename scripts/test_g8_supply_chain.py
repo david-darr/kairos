@@ -4,7 +4,9 @@ Installs nothing and touches no network.
     .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_g8_supply_chain.py
 """
 import json
+import os
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -50,6 +52,20 @@ class PythonPinningTests(unittest.TestCase):
         self.assertIn("--require-hashes", source)
         self.assertIn("--no-deps", source)
         self.assertIn("check_pinning_policy()", source)
+
+
+class OutputTests(unittest.TestCase):
+    def test_speech_symbols_print_when_the_build_writes_to_a_file(self):
+        # 2026-12-23: on Windows the installer build stopped at the voice check, because its log file used the old code page.
+        code = ("import argparse, runpy, sys\n"
+                "def parse(self):\n    raise RuntimeError('\\u0283\\u02c8\\u028a\\u0279')\n"
+                "argparse.ArgumentParser.parse_args = parse\n"
+                "runpy.run_path(sys.argv[1], run_name='__main__')\n")
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        done = subprocess.run([sys.executable, "-c", code, str(ROOT / "scripts" / "build_runtime.py")],
+                              capture_output=True, env=env, timeout=60)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("FAILED: \u0283\u02c8\u028a\u0279", done.stdout.decode("utf-8"))
 
 
 class ActionsPinningTests(unittest.TestCase):

@@ -6,7 +6,7 @@
 /* -- window --------------------------------------------------------------- */
 .settings-window {
   width: 1100px; max-width: 94vw; height: 820px; max-height: 86vh;
-  border-radius: 14px; border: 1px solid var(--border-strong);
+  border-radius: var(--k-r); border: 1px solid var(--border-strong);
   background: var(--bg-panel-solid); box-shadow: 0 24px 80px rgba(var(--shade-rgb), .45);
 }
 .settings-titlebar { padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--border); }
@@ -17,7 +17,7 @@
 /* -- nav ------------------------------------------------------------------ */
 .settings-nav { width: 236px; padding: 14px 10px; background: rgba(var(--shade-rgb), .14); }
 .settings-search {
-  width: 100%; margin-bottom: 8px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px;
+  width: 100%; margin-bottom: 8px; font-size: 12.5px; padding: 7px 10px; border-radius: var(--k-r);
 }
 .settings-nav-group {
   font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--text-faint); padding: 14px 10px 4px; font-weight: 500;
@@ -52,7 +52,7 @@
 .set-section-description { margin: 3px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-faint); }
 .set-section-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .set-group {
-  border: 1px solid var(--border); border-radius: 12px; background: rgba(var(--ink-rgb), .015); overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--k-r); background: rgba(var(--ink-rgb), .015); overflow: hidden;
 }
 .set-group:empty { display: none; }
 
@@ -109,10 +109,10 @@
 .set-note { margin: 10px 2px 0; font-size: 12px; line-height: 1.55; color: var(--text-faint); }
 .set-empty { padding: 18px 16px; font-size: 12.5px; color: var(--text-faint); text-align: center; }
 .set-badge {
-  width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex-shrink: 0;
+  width: 28px; height: 28px; border-radius: var(--k-r); display: grid; place-items: center; flex-shrink: 0;
   font-size: 12px; font-weight: 600; color: hsl(var(--badge-hue) 60% 82%); background: hsl(var(--badge-hue) 25% 22%);
 }
-.set-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(var(--ink-rgb), .05); color: var(--text-dim); }
+.set-icon { width: 28px; height: 28px; border-radius: var(--k-r); display: grid; place-items: center; background: rgba(var(--ink-rgb), .05); color: var(--text-dim); }
 .set-icon svg { width: 15px; height: 15px; }
 .set-kbd {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--text);
@@ -160,7 +160,7 @@
 /* -- Channels: platform picker ------------------------------------------------ */
 .set-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .set-tile {
-  display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; text-align: left; cursor: pointer;
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: var(--k-r); text-align: left; cursor: pointer;
   border: 1px solid var(--border); background: rgba(var(--ink-rgb), .015); color: var(--text); font: inherit; min-width: 0;
 }
 .set-tile:hover { border-color: var(--border-strong); background: rgba(var(--ink-rgb), .035); }
@@ -178,7 +178,7 @@
 /* -- panels that keep their own pieces ---------------------------------------- */
 .set-page .appearance-panel { max-width: none; margin: 0; }
 .set-page .sandbox-change, .set-page .file-checkpoint {
-  border: 1px solid var(--border); border-radius: 12px; background: rgba(var(--ink-rgb), .015); padding: 14px 16px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: var(--k-r); background: rgba(var(--ink-rgb), .015); padding: 14px 16px; margin-bottom: 10px;
 }
 .set-page .logs-controls { margin-bottom: 10px; }
 
@@ -216,7 +216,7 @@
 .settings-mobile-page .settings-nav-list { display: block; overflow: visible; white-space: normal; }
 .settings-mobile-page .settings-nav-group { display: block; padding: 20px 4px 7px; font-size: 12.5px; }
 .settings-mobile-page .settings-nav-group[hidden], .settings-mobile-page .settings-nav-block[hidden] { display: none; }
-.settings-mobile-page .settings-nav-block { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: rgba(var(--ink-rgb), .02); }
+.settings-mobile-page .settings-nav-block { border: 1px solid var(--border); border-radius: var(--k-r); overflow: hidden; background: rgba(var(--ink-rgb), .02); }
 .settings-mobile-page .settings-nav-item {
   width: 100%; min-height: 52px; padding: 12px 14px; gap: 12px; font-size: 15px; border-radius: 0; flex: none; color: var(--text);
 }
@@ -225,7 +225,7 @@
 .settings-mobile-page .settings-nav-item::after { content: "›"; margin-left: auto; color: var(--text-faint); font-size: 20px; line-height: 1; }
 .settings-mobile-page .settings-nav-item.active { background: transparent; }
 .settings-mobile-page .settings-nav-item:active { background: rgba(var(--ink-rgb), .05); }
-.settings-mobile-page .settings-search { font-size: 15px; padding: 11px 14px; border-radius: 10px; margin: 0 0 4px; }
+.settings-mobile-page .settings-search { font-size: 15px; padding: 11px 14px; border-radius: var(--k-r); margin: 0 0 4px; }
 .settings-mobile-page .settings-content { height: 100%; overflow-y: auto; padding: 0; }
 .settings-mobile-page .set-back { display: none; }
 .settings-mobile-page .set-page { padding: 16px 16px 56px; }
@@ -262,8 +262,8 @@
 /* -- Settings > Layout (views/layoutPanel.js) ----------------------------- */
 .layout-lists { display: grid; gap: 14px; padding: 14px 16px 16px; }
 .layout-group h4 { margin: 0 0 6px; font-size: 11px; font-weight: 500; color: var(--text-faint); }
-.layout-list { list-style: none; margin: 0; padding: 4px; min-height: 40px; display: grid; gap: 2px; border: 1px dashed var(--border); border-radius: 10px; }
-.layout-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: var(--bg-panel); cursor: grab; }
+.layout-list { list-style: none; margin: 0; padding: 4px; min-height: 40px; display: grid; gap: 2px; border: 1px dashed var(--border); border-radius: var(--k-r); }
+.layout-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--k-r); background: var(--bg-panel); cursor: grab; }
 .layout-item:hover { background: var(--surface-2); }
 .layout-item.is-dragging { opacity: .5; }
 .layout-item.is-hidden .layout-label { color: var(--text-faint); text-decoration: line-through; text-decoration-color: var(--border-strong); }
@@ -277,6 +277,9 @@
 /* Settings > General > Safety (settingsSafety.js): the add row wraps on a phone, and every control there is 44 px tall. */
 .safety-panel .safety-add-row .set-row-control { display: flex; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .safety-blocked-input { min-width: 0; flex: 1 1 220px; }
+/* A queued text is approved as it reads: its line breaks show, and nothing of it is cut. */
+.safety-queued-text[data-status="queued"] .set-row-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.safety-queue-edit { display: block; width: calc(100% - 10px); margin: 5px; box-sizing: border-box; resize: vertical; }   /* room for the focus ring, which the dialog's body would cut */
 @media (max-width: 768px) {
   .safety-panel .safety-blocked-input, .safety-panel .safety-add, .safety-panel .safety-remove { min-height: 44px; }
   .safety-panel .safety-remove, .safety-panel .safety-add { min-width: 44px; }
@@ -303,4 +306,4 @@
 .kairos-create-panel .kairos-create { display: grid; gap: 12px; }
 .kairos-create .kairos-create-status { min-height: 1.5em; }
 .kairos-create .kairos-check-frame { position: absolute; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
-.kairos-create .kairos-check-frame.revealed { position: static; width: 100%; height: 150px; opacity: 1; pointer-events: auto; border-radius: 10px; }
+.kairos-create .kairos-check-frame.revealed { position: static; width: 100%; height: 150px; opacity: 1; pointer-events: auto; border-radius: var(--k-r); }

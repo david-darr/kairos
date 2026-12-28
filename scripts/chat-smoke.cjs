@@ -74,8 +74,8 @@ const liveRuns = {};
 const liveClients = new Set();
 const liveSnapshot = () => ({ type: 'snapshot', runs: structuredClone(liveRuns) });
 const liveBroadcast = packet => { for (const client of liveClients) client.write(`data: ${JSON.stringify(packet)}\n\n`); };
-function liveStream(sid, text) {
-  const run = liveRuns[sid] = { turnId: 'turn-' + Date.now(), sessionTitle: chats[sid].title, prompt: text,
+function liveStream(sid, text, references) {
+  const run = liveRuns[sid] = { turnId: 'turn-' + Date.now(), sessionTitle: chats[sid].title, prompt: text, ...(references ? { references } : {}),
     text: '', startedAt: Date.now() / 1000, status: 'processing', stopping: false, permission: null,
     toolEvents: [], toolSteps: [], handoffs: null, runId: null, error: null, revision: 1 };
   liveBroadcast({ type: 'started', sessionId: sid, run: structuredClone(run) });
@@ -108,7 +108,7 @@ const server = http.createServer(async (req, res) => {
     // whole point of reproducing it here is that a CSP difference between
     // fixture and product hides exactly this class of bug.
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-src 'self' https:");  // img-src as core/middleware.py
-    res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/chat.css"><link rel="stylesheet" href="/static/css/mascot.css"><link rel="stylesheet" href="/static/css/redesign-chat.css"><link rel="stylesheet" href="/static/css/redesign-sidebar.css"><link rel="stylesheet" href="/static/css/media-viewer.css"></head><body><div id="view-content" class="view active" style="height:100vh"></div></body></html>'); return;
+    res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/chat.css"><link rel="stylesheet" href="/static/css/mascot.css"><link rel="stylesheet" href="/static/css/redesign-chat.css"><link rel="stylesheet" href="/static/css/prompt-bar.css"><link rel="stylesheet" href="/static/css/redesign-sidebar.css"><link rel="stylesheet" href="/static/css/media-viewer.css"></head><body><div id="view-content" class="view active" style="height:100vh"></div></body></html>'); return;
   }
   if (url.pathname.startsWith('/api/')) {
     let body = ''; for await (const chunk of req) body += chunk;
@@ -324,7 +324,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.chat-prose table').length"), 1);
     assert.equal(await js("document.querySelectorAll('.chat-code-header button').length"), 1);
     assert.ok(await js("!!document.querySelector('code .hljs-keyword')"));
-    assert.equal(await js("document.querySelectorAll('.artifact-card').length"), 8);
+    assert.equal(await js("document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)').length"), 8);
     // Chat files share the preview pane, and Library groups the same files
     // under their source chat even when document search has no results.
     await js("document.querySelector('.chat-files-toggle').click()");
@@ -387,7 +387,7 @@ app.whenReady().then(async () => {
     assert.equal(chats.s1.model_override, 'exact-test-model');
     assert.equal(models[0].model, 'configured-model');
     await win.loadURL(base); await mount();
-    assert.equal(await js("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))"), 'exact-test-model');
+    await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='exact-test-model'");
     await js("{ const m=document.querySelector('#model-picker-menu'); if (m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); } [...document.querySelectorAll('#model-picker-menu button')].find(b=>b.textContent.startsWith('Local')).click()");
     await waitFor("!document.querySelector('#model-picker-label').textContent.includes(' · ')");
     await js("{ const m=document.querySelector('#model-picker-menu'); if (m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); } [...document.querySelectorAll('#model-picker-menu button')].find(b=>b.textContent.startsWith('Codex')).click()");
@@ -404,23 +404,46 @@ app.whenReady().then(async () => {
     assert.equal(chats.s1.model_override, 'catalog-astra');
     // Picking a model must not carry an effort over with it.
     assert.equal(chats.s1.model_effort, null);
-    // Astra advertises four levels; the row adds a "Default" option.
-    await js("{ const m=document.querySelector('#model-picker-menu'); if (m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); }");
-    await waitFor("document.querySelectorAll('.model-effort-btn').length===5");
-    assert.deepEqual(await js("[...document.querySelectorAll('.model-effort-btn')].map(b=>b.textContent)"), ['Default', 'low', 'medium', 'high', 'ultra']);
+    // Astra advertises four levels. 2.4.0 prompt bar: on desktop the effort is the model button's popup under the bar
+    // (modelEffortPopup.js), a slider with one stop per published level, not a row inside the model menu.
+    await waitFor("document.querySelector('#chat-model-btn .mep-btn-name').textContent==='Catalog Astra' && !document.querySelector('#chat-model-btn .mep-btn-eff').hidden");
+    assert.equal(await js("document.querySelectorAll('#model-picker-menu .model-effort-btn').length"), 0, 'No second effort control in the desktop menu');
+    await js("{ const m=document.querySelector('#model-picker-menu'); if (!m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); } document.querySelector('#chat-model-btn').click()");
+    await waitFor("!!document.querySelector('.mep-pop:not([hidden]) .mep-slider')");
+    assert.equal(await js("document.querySelector('.mep-slider').getAttribute('aria-valuemax')"), '3', 'One stop per published level');
+    assert.equal(await js("document.querySelectorAll('.mep-slider .mep-dot').length"), 4);
+    assert.equal(await js("document.querySelector('.mep-reset').disabled"), true, 'Reset is off while the model\'s default is in use');
+    const effortBox = await js("(() => { const m = document.querySelector('.mep-pop').getBoundingClientRect(), b = document.querySelector('.chat-input-bar').getBoundingClientRect(), k = document.querySelector('#chat-model-btn').getBoundingClientRect(); return { clears: m.bottom <= b.top, right: Math.abs(m.right - k.right) <= 1, inside: m.top >= 0 && m.right <= innerWidth && m.left >= 0, m: [m.top, m.bottom, m.left, m.right], b: [b.top, b.bottom], w: innerWidth, h: innerHeight }; })()");
+    assert.ok(effortBox.clears && effortBox.right && effortBox.inside, 'The effort popup opens upward, clear of the bar, its right edge on the button ' + JSON.stringify(effortBox));
     await capture('desktop-model-catalog');
-    await js("[...document.querySelectorAll('.model-effort-btn')].find(b=>b.textContent==='ultra').click()");
+    await js("{ const s=document.querySelector('.mep-slider'); s.focus(); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); }");
     await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='Catalog Astra · ultra'");
     assert.equal(chats.s1.model_effort, 'ultra');
+    await waitFor("document.querySelector('#chat-model-btn .mep-btn-eff').textContent==='Ultra'");
+    assert.equal(await js("document.querySelector('.mep-lvl')?.textContent"), 'Ultra', 'The popup stays open on the level just picked');
     assert.equal(requests.filter(r => r.path === '/api/sessions/s1/model' && r.data.effort === 'ultra').length, 1);
-    // The smaller model genuinely advertises fewer levels — proving the row
+    // Reset puts the model's default back (no effort sent).
+    await js("document.querySelector('.mep-reset').click()");
+    await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='Catalog Astra'");
+    assert.equal(chats.s1.model_effort, null);
+    // The name turns the same popup into the model card: newest of each family, the model in use checked, All models last.
+    await js("document.querySelector('.mep-model').click()");
+    await waitFor("document.querySelector('.mep-pop').dataset.face==='models' && document.querySelectorAll('.mep-opt').length > 1");
+    assert.ok(await js("document.querySelector('.mep-opt.cur .mep-opt-name').textContent==='Catalog Astra'"), 'The model in use is checked');
+    assert.equal(await js("[...document.querySelectorAll('.mep-opt')].at(-1).textContent"), 'All models');
+    await js("document.querySelector('.mep-pop').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await waitFor("document.querySelector('.mep-pop').hidden");
+    // The smaller model genuinely advertises fewer levels — proving the slider
     // is driven per-model, not by one shared provider-wide list.
     await js("{ const m=document.querySelector('#model-picker-menu'); if (m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); }");
     await waitFor("[...document.querySelectorAll('.model-catalog-item')].some(b=>b.textContent.includes('Catalog Lite'))");
     await js("[...document.querySelectorAll('.model-catalog-item')].find(b=>b.textContent.includes('Catalog Lite')).click()");
     await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='Catalog Lite'");
-    await js("{ const m=document.querySelector('#model-picker-menu'); if (m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); }");
-    await waitFor("document.querySelectorAll('.model-effort-btn').length===3");
+    await waitFor("document.querySelector('#chat-model-btn .mep-btn-name').textContent==='Catalog Lite'");
+    await js("document.querySelector('#chat-model-btn').click()");
+    await waitFor("!!document.querySelector('.mep-pop:not([hidden]) .mep-slider')");
+    assert.equal(await js("document.querySelector('.mep-slider').getAttribute('aria-valuemax')"), '1');
+    await js("document.querySelector('#chat-model-btn').click()");
 
     // API connections share the version picker and persist a chat-local ID.
     await js("{ const m=document.querySelector('#model-picker-menu'); if (m.classList.contains('hidden')) document.querySelector('#model-picker-btn').click(); } [...document.querySelectorAll('#model-picker-menu button')].find(b=>b.textContent.startsWith('OpenAI')).click()");
@@ -609,7 +632,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.browser-frame').getAttribute('src')"), 'https://example.test/docs', 'a refused address must not navigate the frame');
     // One right-hand pane at a time: in the desktop app the browser's page is
     // a native layer that would paint straight over a file preview.
-    await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("(async () => { const card = document.querySelector(':is(.artifact-card, .mr-doc-preview)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-panel:not(.browser-panel)')");
     assert.equal(await js("document.querySelectorAll('.browser-panel').length"), 0, 'opening a file preview closes the browser');
     await js("document.querySelector('[aria-label=\"Close Makes\"]').click()");
@@ -624,13 +647,13 @@ app.whenReady().then(async () => {
     await waitFor("(document.querySelector('#model-picker-label').textContent.split(' · ').slice(1).join(' · '))==='CLI default'");
     await waitFor("fetch('/api/sessions/s1').then(r=>r.json()).then(s=>s.model_override==='')");
     assert.equal(chats.s1.model_override, '');
-    await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("(async () => { const card = document.querySelector(':is(.artifact-card, .mr-doc-preview)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-document h1')");
     await capture('desktop-artifact');
     await js("document.querySelector('.artifact-tab-panel:not([hidden]) [aria-label=\"Code\"]').click()");
     // Source view is line-numbered now; read the code text without the numbers.
     assert.ok(await js("[...document.querySelectorAll('.artifact-tab-panel:not([hidden]) .artifact-source .artifact-line')].map(l => l.lastChild.textContent).join('\\n').startsWith('# Project brief')"));
-    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[1]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)')[1]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-frame')");
     // Same-origin so Select mode can read the static DOM; never scripts.
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-frame').getAttribute('sandbox')"), 'allow-same-origin');
@@ -640,13 +663,13 @@ app.whenReady().then(async () => {
     // Card 7 is the macro-enabled .docm — deliberately never previewed, so
     // the download-only fallback still has a real subject now that .docx is
     // a structured preview.
-    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[7]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)')[7]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-fallback')");
     assert.ok(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .makes-download').href.includes('download=true')"));
 
     // -- Office previews (David's ask 2026-09-15). Every string below comes
     // from the document, so these also confirm content is inserted as text.
-    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[2]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)')[2]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-doc')");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-doc h1').textContent"), 'Project brief');
     // Reading order: the table sits between the two paragraphs, not after
@@ -655,7 +678,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid th').textContent"), 'Area');
     await capture('desktop-office-docx');
 
-    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[4]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)')[4]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("document.querySelectorAll('.artifact-tab-panel:not([hidden]) .office-tab').length===2");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-tab.active').textContent"), 'Budget');
     // Sheets carry column letters and row numbers; read cell A1 itself.
@@ -667,7 +690,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-tab.active').textContent"), 'Notes');
     await capture('desktop-office-xlsx');
 
-    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[5]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)')[5]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide')");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide [data-pick=\"pptx:slide=1;shape=2\"]').textContent"), 'Quarterly review');
     assert.equal(await js("document.querySelectorAll('.artifact-tab-panel:not([hidden]) .office-slide [data-pick]').length"), 3);
@@ -679,7 +702,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide .office-grid')"), 'slide tables render');
     await capture('desktop-office-pptx');
 
-    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[6]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll(':is(.artifact-card, .mr-doc-preview)')[6]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     // Wait for the CSV's own cell: the deck's slide table is also an .office-grid until its tab gives way.
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid td[data-pick$=\"cell=A2\"]')");
     // Parsed server-side precisely so a quoted separator survives (row 1 is the header row, so A2).
@@ -1134,7 +1157,7 @@ app.whenReady().then(async () => {
       delete chats.s1.usage;
       await js("document.querySelector('#chat-messages').scrollTop=0");
       await capture('mobile-chat-' + width);
-      await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+      await js("(async () => { const card = document.querySelector(':is(.artifact-card, .mr-doc-preview)'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
       await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-document')");
       await delay(250); // let the deliberate slide-in animation settle
       assert.ok(await js("document.querySelector('.artifact-panel').getBoundingClientRect().right <= innerWidth+1"));
@@ -1274,13 +1297,23 @@ app.whenReady().then(async () => {
     await enter('Waits after a stop');
     const sentAtStop = streams().length;
     await js("document.querySelector('#chat-send').click()");
-    await waitFor("!!document.querySelector('.chat-queue-resume')");
+    await waitFor("document.querySelector('.chat-queue-label')?.textContent.startsWith('Queue paused')");
     await delay(200);
     assert.equal(streams().length, sentAtStop, 'A stopped reply pauses the queue');
     pending.res.end(); pending = null;
     await js("document.querySelector('.chat-queue-resume').click()");
     for (let i = 0; i < 100 && streams().length === sentAtStop; i++) await delay(40);
     assert.equal(streams().at(-1).data.message, 'Waits after a stop', 'Resume sends it');
+    while (!pending) await delay(20);
+    // Chats spec 2026-12-16: Send next now is there while the reply runs; it stops the reply and sends the next at once.
+    await enter('Jumps the line');
+    assert.equal(await js("[...document.querySelectorAll('.chat-queue-item .chat-queue-icon')].map(b => b.getAttribute('aria-label')).join()"), 'Edit,Remove from queue', 'Edit and Remove are icons');
+    assert.equal(await js("!!document.querySelector('.chat-queue-head .chat-queue-resume')"), true, 'Send next now while the reply runs');
+    const sentAtJump = streams().length;
+    await js("document.querySelector('.chat-queue-resume').click()");
+    pending.res.end(); pending = null;
+    for (let i = 0; i < 100 && streams().length === sentAtJump; i++) await delay(40);
+    assert.equal(streams().at(-1).data.message, 'Jumps the line', 'Send next now stops the reply and sends the next');
     while (!pending) await delay(20);
     pending.res.end('data: {"done":true}\n\n'); pending = null;
     await waitFor("document.querySelector('#chat-send').dataset.mode!=='stop'");
@@ -1338,8 +1371,17 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 100 && streams().length === beforeReference; i++) await delay(40);
     assert.deepEqual(streams().at(-1).data.references.map(ref => [ref.kind, ref.id]), [['note', 'Active Priorities.md']]);
     assert.ok(streams().at(-1).data.message.includes('@note: Active Priorities'));
+    // The model reads that line; the person sees the chip in its place.
+    assert.deepEqual(await js("(() => { const m = [...document.querySelectorAll('.msg.user')].at(-1); return [m.querySelector('.msg-body').textContent.trim(), m.querySelector('.chat-reference-chip').textContent]; })()"), ['Summarize', 'Vault note · Active Priorities']);
     while (!pending) await delay(20);
     pending.res.end('data: {"done":true}\n\n'); pending = null;
+    await waitFor("document.querySelector('#chat-send').dataset.mode!=='stop'");
+    // A turn begun on another device, for the chat open here: its chip, not its raw line.
+    const openId = await js("document.querySelector('#chat-messages').dataset.sessionId"), before = await js("document.querySelectorAll('.msg.user').length");
+    const elsewhere = liveStream(openId, 'From the phone\n\n@note: Active Priorities', [{ kind: 'note', id: 'Active Priorities.md', session_id: null, label: 'Active Priorities' }]);
+    await waitFor(`document.querySelectorAll('.msg.user').length === ${before + 1}`);
+    assert.deepEqual(await js("(() => { const m = [...document.querySelectorAll('.msg.user')].at(-1); return [m.querySelector('.msg-body').textContent.trim(), m.querySelector('.chat-reference-chip').textContent.includes('Active Priorities')]; })()"), ['From the phone', true]);
+    elsewhere.end('data: {"done":true}\n\n');
     await waitFor("document.querySelector('#chat-send').dataset.mode!=='stop'");
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['Mode dropdown opens and selects Auto with real mouse events', 'centered landing and same-composer transition', 'first-message attachments and model-selection draft retention', 'reduced motion', 'rich Markdown and highlighting', 'model dispatch controls and reload persistence', 'artifact previews and Office fallback', 'isolated HTML and XSS filtering', 'session reattachment without duplicates', 'scroll position preservation', 'explicit stream completion', '320/390px mobile layouts'], requests, errors }, null, 2));

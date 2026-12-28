@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 import unittest
 from unittest.mock import patch, AsyncMock
@@ -24,10 +25,11 @@ import httpx
 fixture = tempfile.TemporaryDirectory(prefix="jarvis-chat-test-")
 os.environ["JARVIS_DATA_DIR"] = fixture.name
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import scripts.no_real_models  # noqa: E402,F401  (a real model's program is refused)
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from core import attachments, chat_artifacts, chat_files, image_gen, middleware, runs
+from core import attachments, chat_artifacts, chat_files, host_features, image_gen, middleware, runs
 from core.session_manager import session_manager, SessionManager
 from core import session_manager_store as session_store
 from core import memory_tools
@@ -285,8 +287,14 @@ class ChatTests(unittest.TestCase):
         async def run_one_shots():
             with patch("shutil.which", return_value="codex"), \
                  patch("asyncio.create_subprocess_exec", side_effect=capture):
-                await chat_summary._codex_summary("summary", None)
-                await architect._ask_codex({}, "draft a team")
+                try:
+                    await chat_summary._model_summary({"id": "x", "kind": "codex_cli"}, None, "summary")
+                except RuntimeError:        # the stand-in says nothing; only how it was started counts here
+                    pass
+                try:
+                    await architect._ask_agent({"id": "x", "kind": "codex_cli"}, "draft a team")
+                except RuntimeError:
+                    pass
 
         asyncio.run(run_one_shots())
         self.assertEqual(len(launches), 8)
@@ -296,6 +304,10 @@ class ChatTests(unittest.TestCase):
             for feature in DISABLED_CODEX_FEATURES:
                 with self.subTest(launch=name, feature=feature):
                     self.assertEqual(overrides.count(f"{feature}=false"), 1)
+            if name in ("chat summary", "swarm draft"):     # text only: a conversation holds other people's words
+                for off in ("features.shell_tool=false", "features.unified_exec=false", "features.view_image=false", 'web_search="disabled"'):
+                    self.assertIn(off, overrides)
+                self.assertIn("--ephemeral", args)
             if name in ("chat", "chat resume", "auto", "auto resume"):
                 self.assertNotIn("features.view_image=false", overrides)
 
@@ -341,8 +353,18 @@ class ChatTests(unittest.TestCase):
                     await chat_service._get_brain(self.sid, ENDPOINTS[kind])
                     self.assertEqual(factory.call_args.kwargs["model"], "exact-model-2")
                     await chat_service.close_session_brain(self.sid)
+            # Another model on the same connection starts its own thread (host feature studio_switch); the same model at
+            # another effort keeps it. Switched off, the thread is resumed with the new model, as before.
             session_manager.set_codex_thread_id(self.sid, "thread-1")
+            session_manager.set_model_endpoint(self.sid, "codex", "exact-model-2", "high")
+            self.assertEqual(session_manager.get_session(self.sid)["codex_thread_id"], "thread-1")
             session_manager.set_model_endpoint(self.sid, "codex", "exact-model-3")
+            self.assertIsNone(session_manager.get_session(self.sid)["codex_thread_id"])
+            self.assertNotIn("resume", CodexBrain(session_id=self.sid, model="exact-model-3")._build_args("codex"))
+            session_manager.set_model_endpoint(self.sid, "codex", "exact-model-2")
+            session_manager.set_codex_thread_id(self.sid, "thread-1")
+            with patch.object(host_features, "_overrides", return_value={"studio_switch": False}):
+                session_manager.set_model_endpoint(self.sid, "codex", "exact-model-3")
             brain = CodexBrain(session_id=self.sid, model="exact-model-3")
             args = brain._build_args("codex")
             self.assertIn("resume", args)
@@ -933,6 +955,67 @@ class ChatTests(unittest.TestCase):
                          "the fallback offer knows which model failed")
         self.assertFalse(chat_service.is_busy(self.sid))
 
+    def test_a_usage_limit_is_named_with_its_reset_whatever_the_provider_calls_it(self):
+        from services import bot_limit_resets
+        reset = time.time() + 3 * 3600
+        said = {
+            "Claude Code reported an unsuccessful turn (usage limit reached)": True,
+            "Codex reached its usage limit": True,
+            "You've hit your weekly limit": True,
+            "You have exhausted your capacity on this model. Your quota will reset after 2h": True,
+            "Client error 429: insufficient_quota": True,
+            "Client error '429 Too Many Requests' for url": False,
+            "Codex rate limited this turn": False,
+        }
+        self.select()
+        for words, usage in said.items():
+            class LimitedBrain:
+                async def events(self, text, stream=True):
+                    raise RuntimeError(words)
+                    yield
+            for known in (reset, None):
+                with self.subTest(words=words, known=bool(known)), \
+                        patch.object(chat_service, '_get_brain', AsyncMock(return_value=(LimitedBrain(), False))), \
+                        patch.object(chat_service, 'close_session_brain', AsyncMock()), \
+                        patch.object(bot_limit_resets, 'blocked_until', lambda endpoint_id, now=None: known):
+                    res = client.post('/api/chat/stream', json={"session_id": self.sid, "message": "Hi"})
+                    last = session_manager.get_session(self.sid)["messages"][-1]
+                    self.assertEqual(last["failure_kind"], "rate_limited", "the kind the phone app and Continue go by")
+                    self.assertEqual(last.get("failure_limit"), {"resets_at": known} if usage else None)
+                    self.assertEqual("usage limit" in res.text, usage, res.text)
+                    self.assertEqual("resets" in res.text, bool(usage and known), res.text)
+                    self.assertNotIn(words, res.text, "never the provider's own words")
+
+    def test_what_is_no_limit_is_not_called_one(self):
+        for words in ("maximum context length limit reached", "disk quota exceeded", "request req_4291 failed", "bad model"):
+            with self.subTest(words=words):
+                self.assertEqual(chat_service.failure_kind(RuntimeError(words)), "model_error")
+
+    def test_a_limit_behind_every_backup_is_still_named(self):
+        from services.bot_fallback import NotStarted
+        self.assertIn("usage limit", chat_service.failure_words(NotStarted(RuntimeError("Codex reached its usage limit"))))
+
+    def test_codex_at_its_limit_keeps_its_thread_and_is_not_run_twice(self):
+        async def run(message, code):
+            starts = []
+            brain = CodexBrain(vault_dir=str(self.root))
+            brain.thread_id = "kept"
+            script = ('import json, sys\nsys.stdin.read()\n'
+                      f'print(json.dumps({{"type": "turn.failed", "error": {{"message": {message!r}}}}}))\nsys.exit({code})\n')
+
+            def args(*a, **k):
+                starts.append(1)
+                return [sys.executable, "-c", script]
+            with patch.object(CodexBrain, "_codex_path", return_value=sys.executable), \
+                    patch.object(CodexBrain, "_build_args", side_effect=args), self.assertRaises(RuntimeError) as caught:
+                _ = [chunk async for chunk in brain.run_turn_stream("do the thing")]
+            return str(caught.exception), brain.thread_id, len(starts)
+        for message, words in (("You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM.", "Codex reached its usage limit"),
+                               ("stream error: 429 Too Many Requests", "Codex rate limited this turn")):
+            for code in (0, 1):
+                with self.subTest(message=message, code=code):
+                    self.assertEqual(asyncio.run(run(message, code)), (words, "kept", 1))
+
     def publish(self, name, content=b"hello"):
         path = self.root / name
         path.write_bytes(content)
@@ -1472,7 +1555,7 @@ class OpenMicTests(unittest.TestCase):
         async def run():
             brain = AsyncMock()
             brain.run_turn = AsyncMock(return_value="They discussed the deployment and agreed to ship Friday.")
-            with patch.object(chat_service, "_build_brain", return_value=brain):
+            with patch.object(chat_service, "_words_only", return_value=brain):
                 return await chat_service.summarise_open_mic(self.sid)
         result = asyncio.run(run())
         self.assertTrue(result["summarised"])
@@ -1492,17 +1575,17 @@ class OpenMicTests(unittest.TestCase):
         async def run():
             brain = AsyncMock()
             brain.run_turn = AsyncMock(return_value="notes")
-            def build(endpoint, session_id, is_admin=False):
-                captured["session_id"] = session_id
+            def build(*given, **more):
+                captured["given"] = (given, more)
                 return brain
-            with patch.object(chat_service, "_build_brain", side_effect=build):
+            with patch.object(chat_service, "_words_only", side_effect=build):
                 await chat_service.summarise_open_mic(self.sid)
             return brain.run_turn.await_args[0][0]
         prompt = asyncio.run(run())
         # Detached from the session on purpose: a live brain already holds this
         # conversation, so asking it to summarise would pollute its history and
         # bias it toward memory rather than the transcript.
-        self.assertIsNone(captured["session_id"])
+        self.assertNotIn(self.sid, str(captured["given"]))
         self.assertIn("spoken question 0", prompt)
         self.assertIn("spoken answer 1", prompt)
 
@@ -1512,7 +1595,7 @@ class OpenMicTests(unittest.TestCase):
         async def run():
             brain = AsyncMock()
             brain.run_turn = AsyncMock(side_effect=RuntimeError("model exploded"))
-            with patch.object(chat_service, "_build_brain", return_value=brain):
+            with patch.object(chat_service, "_words_only", return_value=brain):
                 return await chat_service.summarise_open_mic(self.sid)
         result = asyncio.run(run())
         # Losing the conversation would be far worse than leaving it verbose,
@@ -1970,14 +2053,15 @@ class RepoIntegrityTests(unittest.TestCase):
 
 class _FakeClaudeClient:
     """Stands in for ClaudeSDKClient: records what each connection asked to
-    resume and what was sent, and reports a CLI session id like the real one."""
+    resume, what was sent and in which form ("typed": plain text, whose @file mentions and commands Claude Code acts on;
+    "as written": core/brain.py `_as_written`, where it does not), and reports a CLI session id like the real one."""
     instances: list = []
     refuse_resume = False
     next_session_id = "cli-session-1"
 
     def __init__(self, options):
         self.options = options
-        self.prompts = []
+        self.prompts, self.forms = [], []
         _FakeClaudeClient.instances.append(self)
 
     async def connect(self):
@@ -1985,7 +2069,13 @@ class _FakeClaudeClient:
             raise RuntimeError(f"No conversation found with session ID: {self.options.resume}")
 
     async def query(self, text):
+        form = "typed"
+        if not isinstance(text, str):
+            parts = [part async for part in text]
+            text = "".join(part["message"]["content"] for part in parts)
+            form = "as written" if all(part["client_composed"] is True for part in parts) else "unmarked"
         self.prompts.append(text)
+        self.forms.append(form)
 
     async def receive_response(self):
         yield AssistantMessage(content=[], model="test", message_id="msg-1",
@@ -2030,6 +2120,8 @@ class ClaudeResumeTests(unittest.TestCase):
         self.send("what was the word?")
         self.assertEqual(self.last_client().options.resume, "cli-session-1")
         self.assertEqual(self.last_client().prompts, ["what was the word?"])
+        self.assertEqual(self.last_client().forms, ["typed"], "a typed message keeps its @file mentions, also after a reconnect")
+        self.assertEqual(_FakeClaudeClient.instances[0].forms, ["typed"])
         stored = session_manager.get_session(self.sid)
         self.assertEqual(stored["claude_synced_through"], len(stored["messages"]))
 
@@ -2042,6 +2134,7 @@ class ClaudeResumeTests(unittest.TestCase):
         self.assertIn("exam moved to Friday", prompt)
         self.assertNotIn("first question", prompt, "only what the CLI has not seen is handed over")
         self.assertTrue(prompt.endswith("when is the exam?"))
+        self.assertEqual(self.last_client().forms, ["as written"], "earlier messages open no file and run no command")
 
     def test_a_refused_resume_falls_back_to_replaying_the_transcript(self):
         session_manager.bind_execution_admin(self.sid, False)  # as after this chat's first turn
@@ -2053,6 +2146,7 @@ class ClaudeResumeTests(unittest.TestCase):
         self.send("what colour?")
         self.assertEqual([c.options.resume for c in _FakeClaudeClient.instances], ["pruned-session", None])
         self.assertIn("my colour is teal", self.last_client().prompts[0])
+        self.assertEqual(self.last_client().forms, ["as written"], "earlier messages open no file and run no command")
         self.assertEqual(session_manager.get_session(self.sid)["claude_session_id"], "cli-session-2")
 
     def test_a_thread_with_no_recorded_principal_is_replayed_not_resumed(self):
@@ -2065,6 +2159,7 @@ class ClaudeResumeTests(unittest.TestCase):
         self.send("what colour?")
         self.assertEqual([c.options.resume for c in _FakeClaudeClient.instances], [None])
         self.assertIn("my colour is teal", self.last_client().prompts[0])
+        self.assertEqual(self.last_client().forms, ["as written"], "earlier messages open no file and run no command")
         self.assertFalse(session_manager.get_session(self.sid)["execution_admin"])
 
     def test_a_stopped_turn_keeps_the_session_but_a_failed_resume_forgets_it(self):
@@ -2841,7 +2936,8 @@ class TaskModelTests(unittest.TestCase):
     def test_the_model_a_task_names_is_the_one_it_runs_on(self):
         from core import task_scheduler
         from services import chat_service as cs
-        self.assertIsInstance(task_scheduler._task_brain({"endpoint_id": None}), Brain)
+        with patch("core.default_model.claude_here", return_value=True):    # not whether this computer is signed in
+            self.assertIsInstance(task_scheduler._task_brain({"endpoint_id": None}), Brain)
         built = []
         with patch("core.model_endpoints.get_endpoint", side_effect=lambda eid: ENDPOINTS.get(eid)), \
              patch.object(cs, "_build_brain", side_effect=lambda endpoint, session_id, is_admin, agent_id=None, *, task=False: built.append(
@@ -2930,7 +3026,8 @@ class McpClientTests(unittest.TestCase):
     def test_the_catalog_lists_hermes_servers_and_local_rea_and_marks_those_added(self):
         from core import integrations
         catalog = integrations.mcp_catalog()   # AllTrails and Indeed are hidden, context7 now asks to sign in (2026-12-03)
-        self.assertEqual(len(catalog), 64)
+        self.assertEqual(len(catalog), 65)   # with Higgsfield, a connector since 2026-12-27
+        self.assertEqual(sum(1 for s in catalog if s["name"] == "Higgsfield"), 1)
         self.assertEqual(sum(1 for s in catalog if s["auth"] == "none"), 9)
         self.assertTrue(all(s["name"] and s["description"] and (s.get("url") or s.get("package")
                             or s["transport"] == "builtin") for s in catalog))
@@ -3065,6 +3162,7 @@ class McpOAuthTests(unittest.TestCase):
         self.assertTrue(str(back).startswith(redirect), "the provider sends the browser back to JARVIS")
         ok, message = await mcp_oauth.finish_sign_in(back.params.get("state"), back.params.get("code"),
                                                      back.params.get("iss"), None)
+        await asyncio.gather(*mcp_oauth._checks, return_exceptions=True)
         return ok, message, started["url"]
 
     def runtime(self):
@@ -3077,6 +3175,7 @@ class McpOAuthTests(unittest.TestCase):
         ok, message, _ = asyncio.run(self._sign_in())
         self.assertTrue(ok, message)
         self.assertTrue(mcp_oauth.status(self.item["id"])["signed_in"])
+        self.assertEqual(integrations.get_integration(self.item["id"])["status"]["state"], "working", "its tools were asked for right after the sign-in")
         config = self.runtime()["Fixture"]
         self.assertTrue(config["headers"]["Authorization"].startswith("Bearer "))
         tools = asyncio.run(mcp_client.list_tools(config))
@@ -3118,6 +3217,98 @@ class McpOAuthTests(unittest.TestCase):
         self.assertFalse(status["signed_in"])
         self.assertIn("sign in again", status["error"])
         self.assertEqual(self.runtime(), {})
+
+    def test_a_renewal_that_comes_back_after_the_sign_in_changed_touches_nothing(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from core import integrations, mcp_oauth, net_guard
+        from core.secret_storage import decrypt, encrypt
+        ident = self.item["id"]
+
+        def store(oauth):
+            data = integrations._load()
+            data[ident]["oauth"] = oauth
+            write_json_atomic(integrations.integrations_file(), data)
+
+        def signed_in(name, seconds):
+            return {"tokens": encrypt(json.dumps({"access_token": f"{name}-access", "refresh_token": f"{name}-refresh"})),
+                    "expires_at": time.time() + seconds, "token_endpoint": "https://sign-in.example/token"}
+
+        def stored():
+            tokens = (integrations.get_integration(ident).get("oauth") or {}).get("tokens")
+            return json.loads(decrypt(tokens))["access_token"] if tokens else None
+
+        def provider(status, meanwhile):
+            """The provider answers the renewal with `status`; `meanwhile` happens while it is on its way."""
+            class Client:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *_):
+                    return False
+
+                async def post(self, _url, data, headers):
+                    sent.append(data["refresh_token"])
+                    meanwhile()
+                    return SimpleNamespace(status_code=status, is_success=status < 400, raise_for_status=lambda: None,
+                                           json=lambda: {"access_token": "first-renewed", "refresh_token": "first-next", "expires_in": 3600})
+            return patch.object(net_guard, "client", lambda **_: Client())
+
+        again = lambda: store(signed_in("second", 3600))
+        for status, meanwhile, expected in ((200, again, "second-access"), (400, again, "second-access"),
+                                            (200, lambda: mcp_oauth.sign_out(ident), None), (400, lambda: mcp_oauth.sign_out(ident), None),
+                                            (200, lambda: None, "first-renewed"), (400, lambda: None, None)):
+            with self.subTest(status=status, expected=expected):
+                sent = []
+                store(signed_in("first", 10))
+                with provider(status, meanwhile):
+                    asyncio.run(mcp_oauth.refresh_due([ident]))
+                self.assertEqual((sent, stored()), (["first-refresh"], expected))
+                kept = integrations.get_integration(ident).get("oauth") or {}
+                self.assertEqual(bool(kept.get("needs_sign_in")), status == 400 and expected is None and "token_endpoint" in kept)
+
+        store({**signed_in("first", 3600), "needs_sign_in": True, "refused": "the tokens of before"})
+        from mcp.shared.auth import OAuthToken
+        asyncio.run(mcp_oauth.ItemTokenStorage(ident, "http://127.0.0.1/callback").set_tokens(OAuthToken(access_token="new", token_type="Bearer")))
+        kept = integrations.get_integration(ident)["oauth"]
+        self.assertEqual((stored(), "refused" in kept, "needs_sign_in" in kept), ("new", False, False), "a new sign-in leaves no note of the refused one")
+
+        # Another Kairos on the same data asked with the same tokens and was refused, because this one had renewed them: its refusal
+        # comes first and drops them. The good answer is the only living one, so it is kept; but only when it is surely about them.
+        def refused(name):
+            def meanwhile():
+                store(signed_in(name, 10))
+                with provider(400, lambda: None):
+                    asyncio.run_coroutine_threadsafe(mcp_oauth._refresh(ident, stored_oauth()), other_loop).result(10)
+            return meanwhile
+        stored_oauth = lambda: dict(integrations.get_integration(ident)["oauth"])
+        other_loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=other_loop.run_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (other_loop.call_soon_threadsafe(other_loop.stop), thread.join(5), other_loop.close()))
+        out_after = lambda: (refused("first")(), mcp_oauth.sign_out(ident))
+        for meanwhile, expected in ((refused("first"), "first-renewed"), (refused("second"), None), (out_after, None)):
+            sent = []
+            store(signed_in("first", 10))
+            with provider(200, meanwhile):
+                asyncio.run(mcp_oauth.refresh_due([ident]))
+            self.assertEqual((sent[0], stored()), ("first-refresh", expected))
+            self.assertEqual(bool((integrations.get_integration(ident).get("oauth") or {}).get("needs_sign_in")), meanwhile is not out_after and expected is None)
+
+        # Two servers are due: the second one's sign-in changes while the first is renewed. Its old token is not sent any more.
+        other = integrations.create_mcp_server("Second fixture", "http", url="https://second.example/mcp", auth="oauth")
+        self.addCleanup(integrations.delete_integration, other["id"])
+        data, sent = integrations._load(), []
+        data[ident]["oauth"], data[other["id"]]["oauth"] = signed_in("first", 10), signed_in("other", 10)
+        write_json_atomic(integrations.integrations_file(), data)
+
+        def changed():
+            data = integrations._load()
+            data[other["id"]]["oauth"] = signed_in("new", 3600)
+            write_json_atomic(integrations.integrations_file(), data)
+        with provider(200, changed):
+            asyncio.run(mcp_oauth.refresh_due([ident, other["id"]]))
+        self.assertEqual(sent, ["first-refresh"])
 
     def test_an_open_claude_chat_reconnects_after_its_token_is_refreshed(self):
         from core import integrations, mcp_oauth
@@ -3261,7 +3452,7 @@ class ToolRegistryTests(unittest.TestCase):
         # The Google tools are open to members and runs since 2026-12-02, on the person's own account (test_google_runs).
         self.assertTrue({"google_drive", "google_sheets", "google_forms", "google_calendar"} <= plain)
         self.assertEqual(admin - plain, {"run_shell",
-                                         "write_repo_file", "hand_to_agent", "save_skill", "add_mcp_server",
+                                         "write_repo_file", "hand_to_agent", "save_skill", "add_mcp_server", "request_connector_grant",
                                          "design_system_save"})  # forge_app_logs: Forge sessions only (test_forge_apps); design_system_save: admins save design systems
         self.assertIn("Unknown tool", asyncio.run(reg.call("run_shell", {"command": "echo hi"}, reg.ToolContext(), reg.OPENAI)))
         self.assertIn("Unknown tool", asyncio.run(reg.call("save_generated_file", {}, reg.ToolContext(), reg.OPENAI)))
@@ -3344,7 +3535,7 @@ class CompactionRegionTests(unittest.TestCase):
         self.sid = session_manager.create_session("region")["id"]
         chat_service._busy.clear()
         patches = [patch.object(chat_service, "_resolve_endpoint", return_value=ENDPOINTS["local"]),
-                   patch.object(chat_service, "_build_brain", side_effect=lambda *a, **k: RecordingBrain())]
+                   patch.object(chat_service, "_words_only", side_effect=lambda *a, **k: RecordingBrain())]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -3855,13 +4046,13 @@ class OpenRouterCacheMarkerTests(unittest.TestCase):
     ]
     TOOLS = [{"type": "function", "function": {"name": "search_vault", "parameters": {"type": "object", "properties": {}}}}]
 
-    def run_turn(self, replies, base_url=OPENROUTER, model=CLAUDE, messages=None, tools=None):
+    def run_turn(self, replies, base_url=OPENROUTER, model=CLAUDE, messages=None, tools=None, watched=False):
         from core.providers import openai_compatible
         fake = _ScriptedEndpoint(replies)
         history = copy.deepcopy(messages if messages is not None else self.HISTORY)
         before = copy.deepcopy(history)
         with patch.object(openai_compatible, "_post_chat", new=fake):
-            asyncio.run(openai_compatible.run_turn(base_url, model, None, history, tools=tools,
+            asyncio.run(openai_compatible.run_turn(base_url, model, None, history, tools=tools, watched=watched,
                                                    tool_executor=AsyncMock(return_value="RESULT") if tools else None))
         self.assertEqual(history, before, "markers are request-local; the caller's history never carries them")
         return fake.bodies
@@ -3900,8 +4091,9 @@ class OpenRouterCacheMarkerTests(unittest.TestCase):
                 self.assertEqual(self.run_turn([_text("six")], base_url=base_url, model=model)[0]["messages"], self.HISTORY)
 
     def test_the_no_tools_fallback_is_marked_too(self):
-        bodies = self.run_turn([_tool_call(), _http_400(), _text("plain")], tools=self.TOOLS)
-        envelope, parts = self.markers(bodies[2]["messages"])
+        bodies = self.run_turn([_http_400(), _text("plain")], tools=self.TOOLS, watched=True)
+        self.assertNotIn("tools", bodies[1])
+        envelope, parts = self.markers(bodies[1]["messages"])
         self.assertEqual((envelope, len(parts)), ([], 4))
 
     def test_a_streamed_reply_without_tools_is_marked_too(self):
@@ -4001,9 +4193,10 @@ class ToolRoundTests(unittest.TestCase):
         self.assertIn({"role": "assistant", "content": "found it"}, fake.bodies[2]["messages"])
 
     def test_the_no_tools_fallback_sends_text_only_history(self):
+        from core.providers import openai_compatible
         fake = self.script(_tool_call(), _text("found it"), _http_400(), _text("plain answer"))
         self.send("find the falcon note")
-        self.assertEqual(self.send("again?"), "plain answer")
+        self.assertEqual(self.send("again?"), openai_compatible.NO_TOOLS_LINE + "plain answer")
         retry = fake.bodies[3]
         self.assertNotIn("tools", retry)
         self.assertEqual(self.tool_messages(retry), [])
@@ -4187,11 +4380,22 @@ class ToolSettingsTests(unittest.TestCase):
         self.assertIn("WebFetch", latest.options.disallowed_tools)
         self.assertEqual(latest.options.resume, "cli-session-1", "the conversation is resumed, not restarted")
         self.assertEqual(latest.prompts, ["fetch something"])
+        self.assertEqual(latest.forms, ["typed"], "a typed message keeps its @file mentions, also after a reconnect")
 
     def test_an_extra_allowed_tool_reaches_an_open_chat_on_its_next_turn(self):
+        from core import permissions
         self.send("hello")
-        self.settings.update_settings(extra_allowed_tools=["mcp__claude_ai_Canva__resize-design"])
+        self.settings.update_settings(extra_allowed_tools=["mcp__claude_ai_Canva__resize-design", "WebSearch(kairos)"])
         self.send("resize it")
+        allowed = _FakeClaudeClient.instances[-1].options.allowed_tools
+        self.assertEqual(len(_FakeClaudeClient.instances), 2, "the open chat must reconnect before the turn")
+        self.assertIn("WebSearch(kairos)", allowed)
+        # A tool of claude.ai's own connectors keeps the standing yes, which the gate reads, but is not waved through before it: what is
+        # paid for asks each time (connector_paid_calls, specs/connector-results.md).
+        self.assertIn("mcp__claude_ai_Canva__resize-design", permissions.standing_grants())
+        self.assertNotIn("mcp__claude_ai_Canva__resize-design", allowed)
+        with patch.dict(host_features.FEATURES, {"connector_paid_calls": False}):
+            self.send("and without that question")
         self.assertIn("mcp__claude_ai_Canva__resize-design", _FakeClaudeClient.instances[-1].options.allowed_tools)
 
     def test_unchanged_settings_keep_the_connection(self):
@@ -4247,11 +4451,21 @@ class BuiltinRevocationTests(unittest.TestCase):
     def test_adding_a_revoked_tool_back_to_the_extra_list_grants_it_again(self):
         from routes import settings_routes
         extra = "mcp__claude_ai_Canva__resize-design"
+        waved = lambda: extra in _FakeClaudeClient.instances[-1].options.allowed_tools
+        # What is paid for asks each time (connector_paid_calls, specs/connector-results.md), so with it on no tool of claude.ai's own
+        # connectors is waved through in advance, and the standing yes is what the gate reads. Without it, as before.
+        off = patch.dict(host_features.FEATURES, {"connector_paid_calls": False})
+        off.start()
+        self.addCleanup(off.stop)
         asyncio.run(settings_routes.set_extra_allowed_tools(
             settings_routes.SetExtraAllowedToolsRequest(extra_allowed_tools=[extra]), user="admin"))
         self.send("hello")
         self.assertIn(extra, _FakeClaudeClient.instances[-1].options.allowed_tools)
+        with patch.dict(host_features.FEATURES, {"connector_paid_calls": True}):
+            self.send("with the question")
+            self.assertEqual((extra in self.permissions.standing_grants(), waved()), (True, False))
         self.revoke(extra)
+        self.assertNotIn(extra, self.permissions.standing_grants())
         asyncio.run(settings_routes.set_extra_allowed_tools(
             settings_routes.SetExtraAllowedToolsRequest(extra_allowed_tools=[extra]), user="admin"))
         self.send("still revoked?")
@@ -4263,6 +4477,7 @@ class BuiltinRevocationTests(unittest.TestCase):
             settings_routes.SetExtraAllowedToolsRequest(extra_allowed_tools=[extra]), user="admin"))
         self.send("added back")
         self.assertIn(extra, _FakeClaudeClient.instances[-1].options.allowed_tools)
+        self.assertIn(extra, self.permissions.standing_grants())
 
 
 class SentTextTests(unittest.TestCase):
@@ -4332,6 +4547,7 @@ class SentTextTests(unittest.TestCase):
         self.endpoint = ENDPOINTS["claude"]
         self.send("what was the file called?")
         self.assertIn(self.NOTE_PATH, _FakeClaudeClient.instances[-1].prompts[0])
+        self.assertEqual(_FakeClaudeClient.instances[-1].forms, ["as written"], "earlier messages open no file and run no command")
 
     def test_a_fresh_codex_thread_keeps_the_attachment_path(self):
         self.send("read this", ["att-1"])
