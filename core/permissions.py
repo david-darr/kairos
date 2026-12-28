@@ -75,7 +75,7 @@ class Request:
                     "choices": [], "arguments": {}, "expires_at": self.expires_at}
         return {"kind": self.kind, "id": self.id, "tool": self.tool, "target": self.target,
                 "title": self.title, "description": self.description,
-                "arguments": _clip(self.arguments, 100000 if self.tool == "creative_tools" else 4000), "choices": self.choices,
+                "arguments": _clip(self.arguments, 250_000), "choices": self.choices,
                 "expires_at": self.expires_at}
 
 

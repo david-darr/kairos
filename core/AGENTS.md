@@ -13,7 +13,7 @@ The engine handles turns, model tools, permissions and state. Routes and service
   `tool_access.py` issues Codex's per-turn tool tokens; `hive_mind_server.py`
   serves the tools to Claude; `memory_tools.py` holds the shared-memory tools; `work_steps.py`: a reply's saved work strip (kinds, answer_from); `chat_family_tools.py`: start_chat, message_chat
   (`chat_watch.py`: which nested chats a window has open, so their turns ask there instead of the Inbox).
-- **Safety:** `permissions.py` (the one approval gate), `turn_taint.py` and
+- **Safety:** `permissions.py` (the one approval gate), `own_files.py` (what in the data folder a model's own file tool may write: work folders only, a skill with `save_skill`'s question, a new store never; `scripts/test_own_files.py`), `turn_taint.py` and
   `untrusted.py` (outside content), `middleware.py` and `auth.py` (accounts; `app_pages.py`: which paths are app pages, served the shell),
   `phone_devices.py` (iPhone and Mac pairing, device tokens; a Mac's tools: `mac_channel.py`, `mac_tools.py`) and
   `try_limits.py` (limits on wrong sign-in and pairing tries), `remote_tunnel.py` (the public address's listener

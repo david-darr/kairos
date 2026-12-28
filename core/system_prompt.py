@@ -42,6 +42,7 @@ import shlex
 import sys
 
 from core import image_gen
+from core.constants import DATA_DIR
 from core.custom_tabs import USER_TABS_DIR
 
 UI_DESIGN_DISCIPLINE = (
@@ -263,7 +264,9 @@ def codex_file_access(*, is_admin: bool, full_access: bool, agent: bool,
     if read_only:
         return "Kairos file access: Forge Plan mode is read-only."
     if full_access:
-        return "Kairos file access: admin Auto disables Codex approval prompts and its workspace sandbox."
+        return ("Kairos file access: admin Auto disables Codex approval prompts and its workspace sandbox. Kairos's own data "
+                f"folder ({DATA_DIR}) holds its permissions, sign-ins, chats and skills: outside generated files, user-built tabs and the "
+                "vault, change nothing there with file tools or commands. Use the Kairos tools, and save_skill for a skill.")
     if agent_roots is not None or (agent and not is_admin):
         extra = f" and {', '.join(agent_roots)}" if agent_roots else ""
         return (f"Kairos file access: the workspace sandbox allows writes only in your working folder{extra}. "
