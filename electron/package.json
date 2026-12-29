@@ -225,6 +225,7 @@
         }
       },
       "fpm": [
+        "--directories=/opt/Kairos",
         "../cli/kairos-package=/usr/bin/kairos"
       ]
     },

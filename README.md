@@ -66,7 +66,7 @@ Tabs use `core.tab_api` as their stable interface to Kairos: confined JSON stora
 
 Download it, run it, open Kairos. **No separate Python install is needed.** The app includes its runtime and dependencies. Computer use is optional and requires Docker.
 
-The macOS build is signed and notarized by Apple. The Windows installer is not code-signed yet, so Windows SmartScreen will warn on first run (**More info → Run anyway**). Intel Macs aren't supported yet: the macOS build is Apple Silicon only. Linux has a first beta for ordinary 64-bit PCs (x86-64), beside the 2.4.0 betas under [Releases](https://github.com/david-darr/kairos/releases): `.deb` for Ubuntu, Debian and Mint, and an AppImage for other systems. It has not been tried on every desktop yet, so please report what doesn't work.
+The macOS build is signed and notarized by Apple. The Windows installer is not code-signed yet, so Windows SmartScreen will warn on first run (**More info → Run anyway**). Intel Macs aren't supported yet: the macOS build is Apple Silicon only. Linux has a first beta for ordinary 64-bit PCs (x86-64), beside the 2.4.0 betas under [Releases](https://github.com/david-darr/kairos/releases): `.deb` for Ubuntu, Debian and Mint, `.rpm` for Fedora and openSUSE, and an AppImage for other systems. It has not been tried on every desktop yet, so please report what doesn't work.
 
 First launch offers a model setup guide, then vault and optional connection setup. Claude Code is bundled. The guide can install Codex after you approve the command or download. You can also test an API key or download a local model through Cookbook. Setup can be skipped and reopened later. New chats have no default model; choose one above the chat box.
 

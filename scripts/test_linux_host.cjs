@@ -158,8 +158,9 @@ const APPIMAGE = { APPIMAGE: '/home/d/Kairos.AppImage', APPDIR: MOUNT, ARGV0: '.
   assert.equal(build.linux.executableName, 'kairos-desktop');
   assert.equal(pkg.desktopName, `${build.linux.executableName}.desktop`, 'the window belongs to its menu entry');
   assert.ok(!('executableName' in build) && !('artifactName' in build), 'nothing for every platform');
+  // An .rpm removes only folders it lists as its own; without this, 1412 empty ones stayed in /opt after uninstalling.
   for (const kind of ['deb', 'rpm']) {
-    assert.deepEqual(build[kind].fpm, ['../cli/kairos-package=/usr/bin/kairos']);
+    assert.deepEqual(build[kind].fpm, [...(kind === 'rpm' ? ['--directories=/opt/Kairos'] : []), '../cli/kairos-package=/usr/bin/kairos']);
     assert.equal(build[kind].desktop.desktopActions.Quit.Exec, '/opt/Kairos/kairos-desktop --quit');
     assert.equal(build[kind].desktop.entry.Actions, 'Quit;');
   }
