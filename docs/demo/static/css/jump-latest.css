@@ -45,10 +45,11 @@
 .jump-latest.has-new .jump-latest-arrow { color: var(--jl-gold-ink); }
 .jump-latest-dots { display: none; flex: none; align-items: center; gap: 3px; }
 .jump-latest.has-dots .jump-latest-dots { display: inline-flex; }
-.jump-latest-dots i { display: block; width: 4px; height: 4px; border-radius: 50%; background: var(--text-faint); opacity: .45;
-  animation: jump-latest-wave 1.2s ease-in-out infinite; }
-.jump-latest-dots i:nth-child(2) { animation-delay: .2s; }
-.jump-latest-dots i:nth-child(3) { animation-delay: .4s; }
+.jump-latest-dots i { display: block; width: 4px; height: 4px; border-radius: 50%; background: var(--text-faint); opacity: .45; }
+/* Only while the control shows: out of sight they moved on for as long as a reply came, and the window drew every frame for them. */
+.jump-latest.is-shown .jump-latest-dots i { animation: jump-latest-wave 1.2s ease-in-out infinite; }
+.jump-latest.is-shown .jump-latest-dots i:nth-child(2) { animation-delay: .2s; }
+.jump-latest.is-shown .jump-latest-dots i:nth-child(3) { animation-delay: .4s; }
 .jump-latest.is-streaming .jump-latest-dots i { background: var(--jl-gold); }
 @keyframes jump-latest-wave { 0%, 60%, 100% { opacity: .45; } 30% { opacity: 1; } }
 .jump-latest-count { display: none; flex: none; }
@@ -92,7 +93,7 @@
 @media (prefers-reduced-motion: reduce) {
   .jump-latest, .jump-latest.is-shown { transform: translate(-50%, 0); }
   .jump-latest-face { transition: none; }
-  .jump-latest-dots i { animation: none; }
+  .jump-latest.is-shown .jump-latest-dots i { animation: none; }
   .jump-latest-dots i:nth-child(2) { opacity: .75; }
   .jump-latest-dots i:nth-child(3) { opacity: 1; }
 }

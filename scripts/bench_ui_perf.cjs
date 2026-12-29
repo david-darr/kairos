@@ -23,6 +23,7 @@ if (!process.versions.electron) {
 }
 
 const { app, BrowserWindow, contentTracing } = require('electron');
+require('./electron-out-of-sight.cjs');
 const os = require('node:os');
 const net = require('node:net');
 const crypto = require('node:crypto');
@@ -197,7 +198,7 @@ app.whenReady().then(async () => {
     }
     console.log(`seeded ${TURNS} turns in ${Math.round((Date.now() - seedStart) / 1000)} s`);
 
-    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, skipTaskbar: true,
+    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, opacity: 0, skipTaskbar: true,
       webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
     await win.loadURL(base + '/');
     cdp = win.webContents.debugger; cdp.attach('1.3');

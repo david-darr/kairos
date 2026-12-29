@@ -6,22 +6,22 @@ import { voiceSettings, neuralSpeaker } from './callVoice.js';
 import { transcribeBlob, transcribePartial, refreshSpeechStatus, encodeWav, setInputDevice } from './voiceInput.js';
 import { createPartialTranscriber } from './partialTranscript.js';
 import { createCallRecorder, isCallRecordingSupported } from './callRecorder.js';
-import { createTurnEndpoint, postTurn } from './turnEndpoint.js';
+import { createTurnEndpoint, postTurn, leavesOpen, OPEN_WAIT_MS } from './turnEndpoint.js';
 import { createSpeaker, isSpeechOutputSupported, whenVoicesReady, resolveVoice } from './voiceOutput.js';
 import { createMascot } from './mascot.js';
 import { createVoiceTrace } from './voiceTrace.js';
 import { takePendingRing } from './ringHost.js';
 import { registerTyped } from './callTyped.js';
 import { isBackchannel, endsInQuestion } from './backchannel.js';
-import { bargeVerdict } from './bargeConfirm.js';
-import { BARGE_CONFIRMED_VOICE_MS } from './speechSegments.js';
+import { bargeVerdict, unheardPart } from './bargeConfirm.js';
+import { BARGE_CALL } from './speechSegments.js';
 import { callIcon } from './callIcons.js';
 import { callFeature } from './callFeatures.js';
 import { stopWords } from './callVoiceStatus.js';
 import { createScreenShare, supported as screenSupported } from './callScreenShare.js';
 import { duplexAssessment, interruptKey, supportsEchoCancellation } from './callDuplex.js';
 import { outputSupported, listOutputs, chooseOutput, chosenOutput, routeContext, callVolume, volumeNode, watchRoute, routeKind } from './callOutput.js';
-import { pickConversation, pickSpeechModel, pickCallMode, pickVoice, voiceLost, consentKey, conversationLabel, isCliKind } from './callDefaults.js';
+import { pickConversation, pickSpeechModel, pickCallMode, pickVoice, voiceLost, voiceOffer, consentKey, conversationLabel, isCliKind } from './callDefaults.js';
 import { callModelLine } from './callSummaryDetails.js';
 
 // In a call the bot's Kip replaces the orb (Kairos Mascot build spec,
@@ -42,6 +42,8 @@ let ongoingCall = null;
 export function callInProgress() { return !!ongoingCall?.isActive(); }
 // Who the live call is with (the hero Call says "Return to call with <name>").
 export const ongoingCallName = () => (ongoingCall?.isActive() ? ongoingCall.botName || '' : '');
+// The chat the live call belongs to: what the call asks of the app is done in this window (appReach.js).
+export const ongoingCallSession = () => (ongoingCall?.isActive() ? ongoingCall.sessionId?.() || '' : '');
 export function endOngoingCall() { ongoingCall?.hangup?.(); }
 
 export function agentCall(agent, controller) {
@@ -50,12 +52,14 @@ export function agentCall(agent, controller) {
     const button = el('span', { class: 'agent-call-slot' });
     button.append(el('button', { type: 'button', class: 'agent-call-open btn quiet', text: 'Return to call', onclick: () => current.restore() }));
     let replacement = null, dead = false, summaryTimer = null;
+    let linesShown = '';
     const refreshSummary = async (id, attempt = 0) => {
       if (dead || attempt > 90) return;
       try {
         const record = await api(`/api/agent-calls/${id}`, { toast: false });
         if (dead) return;
         if (record.summary_state === 'saved') { await controller.summarySaved?.(record); return; }
+        if (record.lines_saved && linesShown !== id) { linesShown = id; await controller.summarySaved?.(record); }
         if (record.summary_state === 'failed') return;
       } catch { /* a later check can recover a pending summary */ }
       summaryTimer = setTimeout(() => refreshSummary(id, attempt + 1), 2000);
@@ -97,10 +101,11 @@ export function agentCall(agent, controller) {
     if (dialog.open) dialog.close();
     dialog.showModal(); dialog.focus({ preventScroll: true });
   }
-  const working = record => !!record?.jobs?.some(job => ['ready', 'running'].includes(job.status));
+  const runningJob = record => record?.jobs?.findLast?.(job => ['ready', 'running'].includes(job.status)) || null;
+  const working = record => !!runningJob(record);
   // Read only once the call's parts exist (the first paint runs before the transport is made).
   const snapshot = () => { const record = transport.record; return { active, starting, state, micMuted: microphoneMuted, voiceMuted: assistantMuted, routeLost: routePaused, hearing,
-    working: active && working(record), busy: voiceBusy || state === 'speaking', callId: record?.id || null, startedAt, modelLine: callModelLine(record), sharing: screenShare?.isOn() || false, unread, voiceState: record?.voice?.state || '', engines: record?.voice?.engines || null, youSpeaking: !!speechActive && !microphoneMuted, dropped: !active && dropped,
+    working: active && working(record), workTitle: active ? String(runningJob(record)?.title || '') : '', busy: voiceBusy || state === 'speaking', callId: record?.id || null, startedAt, modelLine: callModelLine(record), sharing: screenShare?.isOn() || false, unread, voiceState: record?.voice?.state || '', engines: record?.voice?.engines || null, youSpeaking: !!speechActive && !microphoneMuted, dropped: !active && dropped,
     error: error.textContent || '', revealed, setup: need ? { ...need } : null,
     // A group call: the member answering now ({ id, name }), for the stage's gold ring (kipCall.js group stage).
     speaker: speaking ? { ...speaking } : null }; };
@@ -170,8 +175,8 @@ export function agentCall(agent, controller) {
   let pending = null, startedAt = 0, timer = null, downloadTimer = null;
   const turnEndpoint = createTurnEndpoint({ post: postTurn, encode: pcm => encodeWav(pcm, 16000) });
   let voices = [], speech = null, wordTimer = null, speechFlushTimer = null;
-  let speechActive = false, audioQueue = [], texts = [], transcribing = false, dispatching = false, revision = 0;
-  let response = null, deferredReply = null, recognitionTiming = {};
+  let speechActive = false, audioQueue = [], texts = [], transcribing = false, reading = null, dispatching = false, revision = 0;
+  let response = null, deferredReply = null, recognitionTiming = {}, replyTurn = 0;
   let holding = false, holdPointer = null, voiceBusy = false, utteranceEnded = 0;
   let workUpdates=[], announcedWork=new Set();
   // Latency of each spoken turn, kept in memory for this call (see voiceTrace.js).
@@ -182,7 +187,7 @@ export function agentCall(agent, controller) {
     onText:text=>{if(active&&!microphoneMuted&&text){heard.textContent=`Hearing: ${text}`;if(surface){hearing=text;tellSurface();}}}});
   let bargeIns=0, backchannels=0, utterance={during:false,asked:false};
   // A barge-in waiting for its words: Kairos's voice is paused, nothing is cancelled yet (bargeConfirm.js decides).
-  let bargePending=null, falseBarges=0;
+  let bargePending=null, falseBarges=0, spokenAt=0, openTimer=null, overVoice=false;
   // A call that answers a ring (ringHost.js): the bot opens with the reason it rang. Taken by the first call screen that opens.
   let ring = null, ringOpening = null;
   const announceWork=id=>{if(active&&callMode.value==='local'&&!announcedWork.has(id)){announcedWork.add(id);workUpdates.push(id);scheduleFlush();}};
@@ -220,6 +225,8 @@ export function agentCall(agent, controller) {
     tellSurface();
   }, event => {
     if (event.type === 'work' && event.task_id) { announceWork(event.task_id); transport.refresh(); }
+    // The call took a step itself (services/call_reach.py): what it left in the chat shows at once.
+    else if (event.type === 'step' && event.state === 'done') document.dispatchEvent(new CustomEvent('kairos:call-step', { detail: { sessionId: controller.sessionId() } }));
     // Text typed in this conversation during the call (callTyped.js): answered aloud as the next turn.
     else if (event.type === 'typed' && typeof event.text === 'string' && active && callMode.value === 'local') { texts.push(event.text.slice(0, 2000)); heard.textContent = `You typed: ${event.text.replace(/^\(typed\) /, '')}`; scheduleFlush(); }
     // The bot asked to end the call (an ask_me_by_call answered; the server already refused it after a question).
@@ -323,7 +330,7 @@ export function agentCall(agent, controller) {
     if (routePaused && assistantMuted) { routePaused = ''; transport.route('resume'); }
     assistantMuted = !assistantMuted; paintKeys();
     if(isCloud())live.muteAssistant(assistantMuted);
-    if (assistantMuted && state === 'speaking') { stopPlayback(); listen(); }
+    if (assistantMuted) hushVoice();
   });
   const microphone = key('mute', 'Mute', () => setMicrophoneMuted(!microphoneMuted));
   const hangupKey = key('hangup', 'End call', () => hangup(), 'is-end');
@@ -586,13 +593,41 @@ export function agentCall(agent, controller) {
       // setup card, say so and offer the built-in voice for this call; without it, the built-in voice as before.
       const lost = cards && !builtInOnce && voiceLost(neural.saved(), neural.catalog());
       if (lost) { setState('setup', 'Not connected yet'); ask('voice', { ...lost, gpuLink: !!speech?.acceleration?.supported && !speech?.acceleration?.configured }, () => { builtInOnce = true; autoStart(); }); return; }
-      if (builtInOnce) neural.use({ provider: 'device' });
+      // The built-in voice is Kairos's own when it is on this computer; the device voice only when nothing else can speak.
+      if (builtInOnce && !await neural.builtIn()) neural.use({ provider: 'device' });
+      if (stale()) return;
+      const offer = cards && !ringOpening && voiceOffer(neural.catalog(), voiceOfferSeen());
+      if (offer) { voiceOfferDone(); setState('setup', 'Not connected yet'); ask('voice-offer', offer, () => downloadVoices(offer)); return; }
       if (!neural.ready()) neural.use({ provider: 'device' });
       if (neural.selection().provider === 'device' && (!isSpeechOutputSupported() || !voices.length)) {
         block('This device has no voice to speak with. Add one in your system speech settings, then call again.', 'Call settings', () => showSettings(true), 'no-voice'); return;
       }
     }
     await beginCall();
+  }
+  const OFFER_KEY = 'kairos:voice-offer:v1';
+  const voiceOfferSeen = () => { try { return !!localStorage.getItem(OFFER_KEY); } catch { return true; } };
+  // Offered once, whatever the answer: afterwards the voices wait in Settings.
+  const voiceOfferDone = () => { try { localStorage.setItem(OFFER_KEY, '1'); } catch {} };
+  // The person pressed Download: the voices come with their progress, then the call starts with them. "Call now" starts it at
+  // once with the voice that is here, and the download goes on.
+  async function downloadVoices(offer) {
+    const token = epoch, wanted = () => !disposed && token === epoch && dialog.open && need?.kind === 'voice-download';
+    ask('voice-download', { ...offer, completed: 0, total: 0 }, () => autoStart()); setState('setup', 'Not connected yet');
+    try {
+      await api(`/api/speech/optional/${offer.name}/download`, { method: 'POST', toast: false });
+      while (wanted()) {
+        const progress = await api(`/api/speech/optional/${offer.name}/progress`, { toast: false });
+        if (progress.error) throw new Error(progress.error);
+        if (progress.done) break;
+        if (wanted()) ask('voice-download', { ...offer, completed: Number(progress.completed) || 0, total: Number(progress.total) || 0 }, () => autoStart());
+        await new Promise(resolve => setTimeout(resolve, 700));
+      }
+      if (!wanted()) return;
+      await neural.load(); const fresh = neural.catalog();
+      if (!fresh?.error && fresh?.voices?.length) { if (neural.saved().provider === 'device') { neural.use({ provider: 'neural', model: fresh.models[0], voice: fresh.voices[0].id }); neural.keep(); } else neural.use(pickVoice(agent, neural.saved(), fresh)); }
+      autoStart();
+    } catch { if (wanted()) ask('voice-download-failed', {}, () => autoStart()); }
   }
   // No speech model on this device yet: download the call's default once, saying so in one line, then carry on.
   async function getVoiceReady() {
@@ -655,7 +690,7 @@ export function agentCall(agent, controller) {
       let report = sinceStart != null ? { since_start_ms: sinceStart } : null;
       if (response && response.first_audio_ms == null) { response.first_audio_ms=Math.round(performance.now()-response.submitted); response.end_to_audio_ms=utteranceEnded?Math.round(performance.now()-utteranceEnded):null; drawTiming();if(response.end_to_audio_ms!=null)report={...(report||{}),end_to_audio_ms:response.end_to_audio_ms,first_audio_ms:response.first_audio_ms,trace:{...voiceTrace.offsets(currentTrace),...voiceTrace.clientMarks(currentTrace)},...(transport.lastRequestId?{request_id:transport.lastRequestId}:{}),device:callDevice(),route:outputRoute}; }
       if(transport.record&&report)api(`/api/agent-calls/${transport.record.id}/timing`,{method:'POST',toast:false,body:JSON.stringify(report)}).then(reply=>drawLatency(reply?.latency)).catch(()=>{}); } },
-    onEnd: () => { voiceTrace.report(currentTrace); if (readingTyped) { readingTyped = false; if (isCloud()) live.muteMicrophone(microphoneMuted); } if (active && state === 'speaking') { if(voiceBusy)setState('thinking',`${who()} is finishing the reply...`);else listen(); scheduleFlush(); } if (endWhenQuiet && active && !voiceBusy) setTimeout(() => { if (endWhenQuiet && active && state !== 'speaking' && !voiceBusy) hangup(); }, 400); },
+    onEnd: () => { voiceTrace.report(currentTrace); if (readingTyped) { readingTyped = false; if (isCloud()) live.muteMicrophone(microphoneMuted); } if (active && state === 'speaking') { if(voiceBusy)setState('thinking',`${who()} is finishing the reply...`);else listen(); scheduleFlush(); } else if (active && state === 'thinking' && !voiceBusy) { listen(); scheduleFlush(); } if (endWhenQuiet && active && !voiceBusy) setTimeout(() => { if (endWhenQuiet && active && state !== 'speaking' && !voiceBusy) hangup(); }, 400); },
     onBoundary: () => {
       // OS speech exposes word timing, not its PCM amplitude. This pulse
       // follows real word events; microphone energy is measured separately.
@@ -670,7 +705,7 @@ export function agentCall(agent, controller) {
   // voice_natural: the server cuts the reply for a neural voice and sends the pieces; the OS voice keeps reading the text.
   const plans=()=>selectedSpeaker()===localSpeaker;
   const speaker={say:(text,extra)=>selectedSpeaker().say?.(text,extra),reset:()=>{clearTimeout(speechFlushTimer);selectedSpeaker().reset();},feed:text=>{selectedSpeaker().feed(text);clearTimeout(speechFlushTimer);speechFlushTimer=setTimeout(()=>selectedSpeaker().flushSentence(),100);},finish:()=>{clearTimeout(speechFlushTimer);selectedSpeaker().finish();},cancel:()=>{clearTimeout(speechFlushTimer);deviceSpeaker.cancel();localSpeaker.cancel();},
-    pause:()=>selectedSpeaker().pause?.(),resume:()=>selectedSpeaker().resume?.(),heard:()=>selectedSpeaker().heard?.()||[]};
+    pause:()=>selectedSpeaker().pause?.(),resume:()=>selectedSpeaker().resume?.(),waiting:()=>!!selectedSpeaker().waiting?.(),heard:()=>selectedSpeaker().heard?.()||[]};
   // No thinking filler ("Mm, let me think.", removed 2026-11-11): the call stays quiet until the answer's first sentence.
   const preview=el('button',{type:'button',class:'btn quiet',text:'Preview voice',onclick:async()=>{try{await localSpeaker.prepare();speaker.reset();speaker.feed(`Hi, I'm ${agent.name}. How can I help today?`);speaker.finish();}catch(problem){error.textContent=problem.message;}}});
   setup.insertBefore(preview,modelBox);
@@ -839,6 +874,12 @@ export function agentCall(agent, controller) {
     if (drained) requestAnimationFrame(() => drained());   // the next frame: the audio output has been told to stop
     if (readingTyped) { readingTyped = false; if (isCloud()) live.muteMicrophone(microphoneMuted); }
   }
+  // The voice was switched off: also what is ready and has not begun to sound yet.
+  function hushVoice() {
+    const wasSpeaking = state === 'speaking';
+    if (!wasSpeaking && !speaker.waiting?.()) return;
+    stopPlayback(); if (wasSpeaking || !voiceBusy) listen();
+  }
   // The device being heard went away mid-call: stop the voice now, before anything comes out of another speaker.
   function routeWentAway(kind = 'speaker') {
     if (!active || routePaused) return;
@@ -846,7 +887,7 @@ export function agentCall(agent, controller) {
     if (!assistantMuted) {
       assistantMuted = true;
       if (isCloud()) live.muteAssistant(true);
-      if (state === 'speaking') { stopPlayback(); listen(); }
+      hushVoice();
     }
     paintKeys(); transport.route('lost');
     status.textContent = `Your ${routePaused} ${routePaused === 'headphones' ? 'were' : 'was'} disconnected. Turn the voice on to hear ${agent.name} here.`;
@@ -863,7 +904,10 @@ export function agentCall(agent, controller) {
     emitState();
     if(isCloud()){live.muteMicrophone(value);paintKeys();return;}
     paintKeys();
-    if (value) { cancelHold(); partials.cancel(); recorder?.close(); recorder = null; speechActive = false; voiceLevel('--level', '0'); if (state === 'listening') status.textContent = 'Microphone muted'; scheduleFlush(); }
+    if (value) { cancelHold(); partials.cancel(); recorder?.close(); recorder = null; speechActive = false; voiceLevel('--level', '0');
+      // The voice may be holding for a sound this microphone just heard: nobody else would let it go on.
+      if (bargePending) bargeCleared('muted'); else if (active) speaker.resume();
+      if (state === 'listening') status.textContent = 'Microphone muted'; scheduleFlush(); }
     else if (active) {
       try { await openMicrophone(); if (state === 'listening') status.textContent = 'Listening...'; }
       catch (problem) { microphoneMuted = true; transport.capture('muted'); paintKeys(); error.textContent = problem.message; emitState(); }
@@ -873,7 +917,7 @@ export function agentCall(agent, controller) {
     if (recorder || !active || microphoneMuted) return;
     const token = epoch;
     const next = createCallRecorder({
-      mode: inputMode.value, bargeVoiceMs: BARGE_CONFIRMED_VOICE_MS,
+      mode: inputMode.value, bargeTune: BARGE_CALL,
       onLevel: level => { if (active && !microphoneMuted && state !== 'speaking') voiceLevel('--level', String(level)); },
       onChunk: pcm => { if (active && !microphoneMuted && epoch === token) partials.push(pcm); },
       // Smart Turn: at a short pause, ask whether the sentence is finished. No answer (not set up, slow) = today's silence wait.
@@ -882,6 +926,12 @@ export function agentCall(agent, controller) {
       // A pause that can be taken back: the user's voice just started over Kairos. A nod ("mm-hm") ends before it counts.
       onBargeDuck: () => { if (epoch === token && active && state === 'speaking') speaker.pause(); },
       onBargeClear: () => { if (epoch === token && !bargePending) speaker.resume(); },
+      // Too short to hold the voice back for ("mm-hm", but also "no" and "stop"): the voice has already gone on, its words decide.
+      onBargeShort: (blob, pcm) => {
+        if (!active || microphoneMuted || epoch !== token || state !== 'speaking' || callMode.value !== 'local' || bargePending || audioQueue.length >= 3) return;
+        const said = speaker.heard(), trace = voiceTrace.begin(performance.now());
+        audioQueue.push({ blob, measured: {}, ended: performance.now(), revision, trace, pcm, session: null, during: true, asked: endsInQuestion(said), barge: { began: performance.now(), heard: said, short: true } }); processAudio();
+      },
       onSpeechStart: () => { if (active && !microphoneMuted) { if (!utterance.during) utterance = { during: state === 'speaking' || state === 'thinking' || voiceBusy, asked: false }; partials.begin(); speechActive = true; tellSurface(); status.textContent = inputMode.value === 'hold' ? 'Recording your full sentence...' : voiceBusy ? 'Listening to your next sentence...' : 'Listening...'; } },
       onSegment: (blob, measured, pcm) => {
         speechActive = false; tellSurface();
@@ -921,6 +971,7 @@ export function agentCall(agent, controller) {
   // Real words: stop the speech now. The speaker's cancel aborts every queued and prefetched sentence and the server
   // marks the reply as cut off where the person stopped hearing it.
   function bargeIn(barge) {
+    if (barge.short && !bargePending && state === 'speaking') { bargePending = barge; barge.heard = speaker.heard(); }   // it spoke on meanwhile
     if (!active || bargePending !== barge) return false;
     bargePending = null; delete dialog.dataset.bargePending;
     bargeIns++; dialog.dataset.bargeIns = String(bargeIns);
@@ -932,9 +983,11 @@ export function agentCall(agent, controller) {
   }
   // Not words (noise, a nod, Kairos's own voice): the voice carries on where it paused and the watch starts again.
   function bargeCleared(why, barge = bargePending) {
+    if (why === 'echo' || why === 'noise') recorder?.bargeHarder(why === 'echo');
+    if (barge?.short) { dialog.dataset.lastBarge = why; return; }   // nothing was held back for it
     if (!barge || bargePending !== barge) return;
     bargePending = null; delete dialog.dataset.bargePending;
-    falseBarges++; dialog.dataset.falseBarges = String(falseBarges); dialog.dataset.lastBarge = why;
+    if (why !== 'nod' && why !== 'muted') falseBarges++; dialog.dataset.falseBarges = String(falseBarges); dialog.dataset.lastBarge = why;
     checkDuplex();
     if (active && state === 'speaking') { speaker.resume(); applyMicrophone(state, true); }
   }
@@ -972,7 +1025,7 @@ export function agentCall(agent, controller) {
     const options = { pcm: true, model: model.value, backend: acceleration.value, signal, onTiming };
     if (item.session && item.pcm) {
       try {
-        const rolled = await item.session.finalize(item.pcm, wav => transcribeBlob(wav, options));
+        const rolled = await item.session.finalize(item.pcm, wav => transcribeBlob(wav, options), item.measured?.voice_end);
         if (rolled) { item.rolled = rolled.mode; return rolled.text; }
       } catch (problem) { if (problem.name === 'AbortError') throw problem; }
     }
@@ -986,7 +1039,7 @@ export function agentCall(agent, controller) {
         const item = audioQueue.shift(), mine = item.revision;
         if (mine !== revision) continue;
         if (!voiceBusy && !item.barge) setState('transcribing', 'Transcribing. You can keep speaking...');
-        const started = performance.now(); pending = new AbortController();
+        const started = performance.now(); pending = new AbortController(); reading = item;
         try {
           voiceTrace.mark(item.trace, 'upload_sent');
           const text = await recognize(item, pending.signal, value => { recognitionTiming = { ...value }; });
@@ -996,20 +1049,20 @@ export function agentCall(agent, controller) {
           drawTiming();
           // Said over Kairos's voice while it waits paused: words interrupt, anything else lets it carry on.
           if (item.barge) {
-            const verdict = bargeVerdict(text, { asked: item.asked, spoken: item.barge.heard, names: [agent.name, 'Kairos'] });
+            const verdict = bargeVerdict(text, { asked: item.asked, spoken: item.barge.heard, names: [agent.name, 'Kairos'], short: !!item.barge.short });
             if (verdict !== 'turn') { if (verdict === 'nod') { backchannels++; dialog.dataset.backchannels = String(backchannels); } if (text.trim()) heard.textContent = `Heard (not a turn): ${text.trim()}`; bargeCleared(verdict, item.barge); continue; }
             bargeIn(item.barge);   // (already stopped some other way, the words are still the person's turn)
           }
           // A nod over Kairos's voice ("mm-hm", "yeah") is not a turn: nothing is sent, nothing interrupts.
           else if (text.trim() && item.during && isBackchannel(text.trim(), item.asked)) { backchannels++; dialog.dataset.backchannels = String(backchannels); heard.textContent = `Heard (not a turn): ${text.trim()}`; continue; }
           if (text.trim()) {
-            texts.push(text.trim()); turnTrace = item.trace; heard.textContent = `Heard: ${text.trim()}`;
+            texts.push(text.trim()); spokenAt = item.ended; overVoice = !!item.barge; turnTrace = item.trace; heard.textContent = `Heard: ${text.trim()}`;
             if (state === 'speaking') { stopPlayback(); listen(); }
           }
         } catch (problem) { if (item.barge) bargeCleared('failed', item.barge); if (active && epoch === callToken && mine === revision && problem.name !== 'AbortError') error.textContent = problem.message; }
       }
     } finally {
-      transcribing = false;
+      transcribing = false; reading = null;
       if (active && epoch === callToken) { if (!voiceBusy && !speechActive && state !== 'speaking') listen(); scheduleFlush(); }
       else if (active && audioQueue.length) processAudio();
     }
@@ -1018,10 +1071,18 @@ export function agentCall(agent, controller) {
     if (!active || disposed) return;
     if (!texts.length && !workUpdates.length && !deferredReply && !transcribing && !audioQueue.length) return;
     if (speechActive || transcribing || audioQueue.length || dispatching || voiceBusy || state==='speaking') return;
+    // The last answer is ready but has not begun to sound: finished work waits for it, or nobody would hear the answer.
+    if (!texts.length && speaker.waiting?.()) return;
     if (!texts.length && !workUpdates.length) {
       if (deferredReply) { const text = deferredReply; deferredReply = null; say(text); }
       return;
     }
+    // Stopped in the middle of a sentence: the person is thinking. What they say next joins it; if nothing comes, it goes as it is.
+    // Over the voice a sound counts as finished sooner than a turn does (OVER_VOICE_SILENCE_MS): the rest of that wait is kept here.
+    const pause = !texts.length || typedTurn || inputMode.value !== 'automatic' ? 0 : leavesOpen(texts.at(-1)) ? OPEN_WAIT_MS : overVoice ? 700 : 0;
+    const thinking = pause && spokenAt + pause - performance.now();
+    clearTimeout(openTimer);
+    if (thinking > 0) { openTimer = setTimeout(scheduleFlush, thinking); return; }
     const text = texts.join(' '), workId=text?null:workUpdates.shift(); texts = []; deferredReply = null;
     currentTrace = (text && turnTrace) || voiceTrace.begin(); turnTrace = null; voiceTrace.mark(currentTrace, 'turn_started');
     const token = epoch, mine = revision; dispatching = true;
@@ -1030,29 +1091,42 @@ export function agentCall(agent, controller) {
       setState('thinking', `${room ? 'The room' : agent.name} is thinking. You can keep speaking...`);
       response = { submitted: performance.now(), trace: currentTrace };
       voiceBusy=true; speaker.reset();
-      let output='', deferred=false;
+      let output='', deferred=false, told=[]; const thisTurn=++replyTurn;
+      // A sound too short to stop the voice (its words are being looked at) is not the person talking on.
+      const hold = () => {
+        const waiting = audioQueue.filter(item => !item.barge?.short), last = waiting.at(-1) || (reading && !reading.barge?.short ? reading : null);
+        if (bargePending || !(speechActive || texts.length || last)) return;
+        // Already sounding: it waits like for any voice over it, and goes on from there if that was only a nod.
+        if (state === 'speaking' && !texts.length && !deferred) { bargeHeld(); if (bargePending) { if (!speechActive) last.barge = bargePending; return; } }
+        if (!deferred) told = speaker.heard();
+        deferred = true; stopPlayback();
+      };
       const consume = event => {
         if(!active||epoch!==token||revision!==mine)return;
         if(event.type==='error')throw new Error(event.message);
         if(event.type==='speaker') { speaking = { id: event.id, name: event.name }; dialog.dataset.speaker = event.id; setState('thinking', `${event.name} is answering...`); return; }
         if(event.type==='text') {
-          output+=event.delta; heard.textContent=`${who()}: ${output}`; surface?.reply?.(output);
+          output+=event.delta; heard.textContent=`${who()}: ${output}`; surface?.reply?.(output,{turn:thisTurn,result:!!event.work_result});
           if(event.first_output_ms!=null)response.first_output_ms=event.first_output_ms;
           voiceTrace.mark(currentTrace, 'first_token');
           // If the caller is already continuing, retain the reply until the
           // next utterance can be considered instead of talking over them.
-          if(!bargePending&&(speechActive||transcribing||audioQueue.length||texts.length)){deferred=true;stopPlayback();}
+          hold();
           if(!assistantMuted&&!deferred&&!event.planned)speaker.feed(event.delta);
         }
-        if(event.type==='speech') { if(!assistantMuted&&!deferred)speaker.say(event.text,{offer:!!event.offer,pace:event.pace||null}); return; }
+        if(event.type==='speech') { hold(); if(!assistantMuted&&!deferred)speaker.say(event.text,{offer:!!event.offer,pace:event.pace||null}); return; }
+        if(event.type==='job') { transport.refresh(); return; }   // what was started shows at once, not at the next look at the record
         if(event.type==='notice') { error.textContent=String(event.message||''); return; }
         if(event.type==='done') { response.reply_ms=event.reply_ms; drawTiming(); }
       };
-      if (screenShare?.isOn() && !workId) await screenShare.beforeTurn();
+      if (screenShare?.isOn() && !workId) {
+        await screenShare.beforeTurn();
+        if (!active || epoch !== token || revision !== mine) return;   // hung up while the picture was taken: nothing goes into the next call
+      }
       if(workId==='ring-opening')await transport.opening(consume);else if(workId)await transport.update(workId,consume);else { const typed = typedTurn; typedTurn = false; await transport.turn(text,consume,{typed,planned:plans()}); }
       if (!active || epoch !== token || revision !== mine) return;
       voiceBusy=false;
-      if(deferred){deferredReply=output;listen();}
+      if(deferred){deferredReply=unheardPart(output,told);listen();}
       else if(!assistantMuted)speaker.finish();else listen();
 
     } catch (problem) {
@@ -1091,6 +1165,9 @@ export function agentCall(agent, controller) {
       if(disposed||epoch!==token||!dialog.open){transport.end();return;}
       voiceTrace.reset(); partials.reset(); turnTrace = currentTrace = null; bargeIns = 0; backchannels = 0; falseBarges = 0; bargePending = null; utterance = { during: false, asked: false }; delete dialog.dataset.bargeIns; delete dialog.dataset.backchannels;
       setState('preparing','Preparing the conversation model...');
+      // The model, the recognizer and the voice load side by side while it rings.
+      const hearingReady = isCloud() ? null : api('/api/speech/prepare', { method: 'POST', body: JSON.stringify({ model: model.value, backend: acceleration.value }) });
+      hearingReady?.catch(() => {});   // read below; a refused model comes first
       await api(`/api/agent-calls/${transport.record.id}/prepare`,{method:'POST',toast:false});
       if(disposed||epoch!==token||!dialog.open){transport.end();return;}
       if(isCloud()){
@@ -1100,7 +1177,7 @@ export function agentCall(agent, controller) {
         transport.refresh();
       } else {
       setState('preparing', 'Preparing the selected speech model...');
-      const ready = await api('/api/speech/prepare', { method: 'POST', body: JSON.stringify({ model: model.value, backend: acceleration.value }) });
+      const ready = await hearingReady;
       if (disposed || epoch !== token || !dialog.open) return;
       recognitionTiming = { prepare_ms: ready.prepare_ms }; drawTiming();
       showEngine(ready);
@@ -1114,7 +1191,7 @@ export function agentCall(agent, controller) {
       }
       firstAudioPending = true; callStartedAt = performance.now(); endWhenQuiet = false;
       if (!room) { typedUndo?.(); typedUndo = registerTyped(controller.sessionId(), async text => { if (!active || !transport.record) return false; const sent = await api(`/api/agent-calls/${transport.record.id}/typed`, { method: 'POST', toast: false, body: JSON.stringify({ text }) }); return sent?.ok === true; }); }
-      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; duplexFellBack = false; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); if (!isCloud() && inputMode.value === 'automatic') setTimeout(() => checkDuplex(false), 0); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup, botName: agent.name }; listen();
+      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; duplexFellBack = false; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); if (!isCloud() && inputMode.value === 'automatic') setTimeout(() => checkDuplex(false), 0); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup, botName: agent.name, sessionId: () => controller.sessionId?.() || '' }; listen();
       if (ringOpening && callMode.value === 'local') { ringOpening = null; workUpdates.push('ring-opening'); scheduleFlush(); }
       timer = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; drawRealtimeCost(seconds); if (Date.now() - lastActivity > livePrefs.idle_minutes * 60000 && !voiceBusy && !speechActive) hangup(); }, 1000);
     } catch (problem) {
@@ -1188,7 +1265,7 @@ export function agentCall(agent, controller) {
   // What the Chats call bar presses (chatCall.js): the same paths the call screen's own keys take.
   surfaceReady = true;
   const surfaceControls = {
-    start: () => button.click(), hangup: () => hangup(), isActive: () => active, snapshot,
+    start: () => button.click(), hangup: () => hangup(), isActive: () => active, sessionId: () => controller.sessionId(), snapshot,
     toggleMic: () => active && setMicrophoneMuted(!microphoneMuted),
     toggleVoice: () => { if (active) assistant.click(); emitState(); },
     stop: () => { if (active && (state === 'speaking' || voiceBusy)) { interrupt(); stopResults(); } },
@@ -1201,6 +1278,7 @@ export function agentCall(agent, controller) {
     setup: async action => {
       if (!need || active) return false;
       if (action === 'retry') { const fix = needFix; if (!fix) return false; primeAudio(true); error.textContent = ''; setState('preparing', `Calling ${agent.name}...`); fix(); return true; }
+      if (action === 'skip') { clearNeed(); primeAudio(true); setState('preparing', `Calling ${agent.name}...`); autoStart(); return true; }
       if (action === 'stopDownload') {
         const name = need.kind === 'download' ? need.model : '';
         hangup();

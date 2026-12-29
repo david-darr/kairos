@@ -239,7 +239,8 @@ Your file tools (Read/Glob/Grep/Write/Edit) are already scoped to the vault dire
 
 
 def _claude_addendum() -> str:  # built per call: it names the current account's generated-files folder
-    return _CLAUDE_ADDENDUM + _GENERATED_FILES_ADDENDUM("your file tools", "call the save_generated_file tool with that path and a short description (or save_generated_image for an image you already have a local file for)")
+    from core import vault_tools
+    return _CLAUDE_ADDENDUM + vault_tools.claude_line() + _GENERATED_FILES_ADDENDUM("your file tools", "call the save_generated_file tool with that path and a short description (or save_generated_image for an image you already have a local file for)")
 
 _EXTERNAL_ADDENDUM = """
 You have these tools available: search_vault and read_vault_file (the vault), search_sessions (other conversations), search_skills/list_skills and read_skill (saved procedures), list_notes (open todos/priorities), list_tasks and list_task_runs (scheduled jobs and what they produced), list_upcoming_events (calendar), list_documents and read_document (the Library), list_contacts (people), list_specs and read_spec (architecture docs). Connected MCP tools are searchable through kairos_tool_search; call kairos_tool_describe for a matching tool's arguments, then kairos_tool_call to use it. These bridge tools appear when this chat has a connected MCP server or a small context window. You can also write, not just read: create_note/update_note/delete_note, create_task/update_task/delete_task, create_event/update_event/delete_event — use these whenever the user wants something added, changed, or removed. You additionally have list_repo_directory/read_repo_file/write_repo_file for real read/write access to Kairos's own source code (core/, routes/, services/, static/, scripts/, specs/, mcp_servers/, electron/) for actual development work on the app itself. Use these tools when a question or request calls for it — don't guess, claim no memory exists, or say you can't make a change without checking/trying first."""
@@ -255,8 +256,15 @@ _EXTERNAL_SHELL_ADDENDUM = """
 You also have a run_shell tool — admin-only, no restriction beyond that. Use it to actually run/verify code you wrote (a compile check, a test), not just read it."""
 
 
+def _app_map() -> str:
+    """The app's areas, and how to look the rest up (services/app_map.py, host feature app_map)."""
+    from services import app_map
+    text = app_map.block()
+    return f"\n\n{text}" if text else ""
+
+
 def for_claude(is_admin: bool = False, computer_available: bool = True, reply_style: bool | None = None) -> str:
-    return (_films(_SHARED_CORE) + _claude_addendum() + DEVELOPER_LINE + (_SHELL_ADDENDUM if is_admin else "") + _computer_addendum(is_admin, computer_available)
+    return (_films(_SHARED_CORE) + _app_map() + _claude_addendum() + DEVELOPER_LINE + (_SHELL_ADDENDUM if is_admin else "") + _computer_addendum(is_admin, computer_available)
             + reply_guidance(reply_style))
 
 
@@ -286,12 +294,12 @@ ASK_USER_GUIDANCE = "When you need the person to choose or clarify before contin
 def for_external(is_admin: bool = False, allow_user_tab_source: bool = False, computer_available: bool = True,
                  reply_style: bool | None = None) -> str:
     tab_access = _EXTERNAL_CUSTOM_TABS_ADDENDUM if allow_user_tab_source else ""
-    return (_films(_SHARED_CORE) + _EXTERNAL_ADDENDUM + DEVELOPER_LINE + "\n\n" + ASK_USER_GUIDANCE + tab_access + (_EXTERNAL_SHELL_ADDENDUM if is_admin else "")
+    return (_films(_SHARED_CORE) + _app_map() + _EXTERNAL_ADDENDUM + DEVELOPER_LINE + "\n\n" + ASK_USER_GUIDANCE + tab_access + (_EXTERNAL_SHELL_ADDENDUM if is_admin else "")
             + _computer_addendum(is_admin, computer_available) + reply_guidance(reply_style))
 
 
 # Bump when the standing Codex instructions change for existing threads.
-CODEX_INSTRUCTIONS_VERSION = 1
+CODEX_INSTRUCTIONS_VERSION = 3   # 2: the app map; 3: search_vault
 OUTSIDE_SAVE_GUIDANCE = "Never save the person's work to an outside service (ChatGPT, Notion, Drive, or others) unless they ask for that service by name."
 
 
@@ -355,6 +363,7 @@ def for_codex(python_exe: str, cli_script: str, is_admin: bool = False, full_acc
         bridge += connector_accounts.prompt_note(integration_ids)
     access = codex_file_access(is_admin=is_admin, full_access=full_access, agent=agent,
                                read_only=read_only, agent_roots=agent_roots)
-    return (_codex_core(python_exe, cli_script, chat_id)
+    from core import vault_tools
+    return (vault_tools.codex_text(_codex_core(python_exe, cli_script, chat_id)) + _app_map()
             + _computer_addendum(is_admin, computer_available) + bridge + "\n\n" + access
             + reply_guidance(reply_style))

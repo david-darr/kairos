@@ -3,6 +3,7 @@
 // shipped), renders Ajar and Kip in every state, size and four appearances,
 // asserts what only a browser can show, and writes the captures there.
 const { app, BrowserWindow, session } = require('electron');
+require('./electron-out-of-sight.cjs');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');

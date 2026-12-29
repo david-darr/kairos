@@ -478,6 +478,8 @@ def _stop_held_work(scope: str, by: str) -> dict:
             if scope == "all" or task_service.get_task(task_id) is not None:
                 stopped += bool(task_scheduler.stop_run(task_id))
         stopped += _stop_bot_work(scope)
+        from services import call_reach
+        stopped += call_reach.stop_all(None if scope == "all" else by)
         denied = permissions.cancel_pending(lambda meta: scope == "all" or accounts.same_person(meta.get("owner"), by),
                                             "The kill switch was turned on, so this did not run.")
     except Exception:

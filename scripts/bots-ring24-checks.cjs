@@ -90,22 +90,22 @@ module.exports = async ({ js, waitFor, delay, navigate, demoState, capture, live
 
     // -- Leaving the bot's page keeps the call, in its small window on every page: Back to the call returns to it, End call there ends
     // it with every microphone closed (agents-call-checks.cjs holds the same for the page and the pill before 2.4.0) ----------------
-    const away = "document.querySelector('.kcl-away .kcl-pill:not([hidden])')";
+    const away = "document.querySelector('.chat-call-float')";
     const reached = selector => js(`(() => { const n = ${away}.querySelector(${q('SELECTOR')}), r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width > 0 && r.height > 0 && n.contains(hit); })()`.replace('SELECTOR', selector));
     const micOpen = () => js("window.__ringCheck.mics.some(track => track.readyState === 'live')");
     const liveCall = () => calls().filter(c => !c.ended).map(c => c.id);
     const [ongoing] = liveCall();
     await navigate('home'); await waitFor(`!!${away}`); await delay(500);
     assert.deepEqual([liveCall(), await micOpen()], [[ongoing], true], 'leaving the bot keeps the same call going');
-    for (const key of ['.kcl-pill-back', '.kcl-mic', '.kcl-end']) assert.ok(await reached(key), `away from the bot, ${key} can be pressed`);
+    for (const key of ['.chat-call-float-light', '[data-device=mic] .chat-call-mute', '.chat-call-float-end']) assert.ok(await reached(key), `away from the bot, ${key} can be pressed`);
     await capture?.('bots-ring24-away');
-    await js(`${away}.querySelector('.kcl-pill-back').click();true`);
+    await js(`${away}.querySelector('.chat-call-float-light').click();true`);
     await waitFor(`document.documentElement.dataset.view === 'botsShell' && document.documentElement.dataset.botsAgent === ${q(botId)} && !document.querySelector('.kcl-away') && ${live}`, 15000);
     assert.deepEqual(liveCall(), [ongoing], 'Back to the call opens the bot with the same call');
     // -- The bot posts in its chat while the call goes on elsewhere: the unread dot on the key that opens the chat, in words too; the
     // chat opens with the call still floating over it, and the dot is gone (2.3's call pill: bots-voice-checks.cjs) ----------------
     await navigate('home'); await waitFor(`!!${away}`); await delay(300);
-    const chatKey = root => `[...${root}.querySelectorAll('.kcl-key')].find(n => /^(Type a message|New message)/.test(n.getAttribute('aria-label')))`;
+    const chatKey = root => `[...${root}.querySelectorAll('button')].find(n => /^(Type a message|New message)/.test(n.getAttribute('aria-label')))`;
     const mark = root => js(`(() => { const n = ${chatKey('ROOT')}, r = n.getBoundingClientRect(), dot = getComputedStyle(n, '::after'), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return { label: n.getAttribute('aria-label'), dot: dot.content !== 'none' && parseFloat(dot.width) > 0, hit: n.contains(hit) }; })()`.replace('ROOT', root));
     assert.deepEqual(await mark(away), { label: 'Type a message', dot: false, hit: true }, 'no dot while nothing is new');
@@ -117,12 +117,12 @@ module.exports = async ({ js, waitFor, delay, navigate, demoState, capture, live
       await capture?.(`bots-ring24-unread-${mode}`);
     }
     await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${q(startMode)} }))`);
-    await js(`${away}.querySelector('.kcl-pill-back').click();true`);   // the call's own screen covers the chat: not seen yet
+    await js(`${away}.querySelector('.chat-call-float-light').click();true`);   // the call's own screen covers the chat: not seen yet
     await waitFor(`!document.querySelector('.kcl-away') && ${live}`, 15000); await delay(500);
     await navigate('home'); await waitFor(`!!${away}`); await delay(300);
     assert.equal((await mark(away)).dot, true, 'Back to the call does not show the chat, so the dot stays');
     await js(`${chatKey(away)}.click();true`);
-    const over = "document.querySelector('.bv-chat .kcl-pill:not([hidden])')";
+    const over = "document.querySelector('.chat-call-float')";
     await waitFor(`document.documentElement.dataset.view === 'botsShell' && !document.querySelector('.kcl-away') && !!${over} && ${stage}.hidden && !${chatKey(over)}.classList.contains('has-unread')`, 15000);
     // The dot goes out with the press; the chat's messages are read after it.
     await waitFor("document.querySelector('.bv-chat')?.textContent.includes('Your report is ready.')", 5000).catch(async error => {
@@ -155,7 +155,7 @@ module.exports = async ({ js, waitFor, delay, navigate, demoState, capture, live
     await js("document.removeEventListener('kairos:bots-typed-reply', window.__ringCheck.count); true");
     assert.deepEqual({ opened, typed }, { opened: { covered: false, floating: true }, typed: false }, 'over another conversation: Open the chat shows it, the call floating; a typed reply there lights no dot');
     await navigate('home'); await waitFor(`!!${away}`); await delay(300);
-    await js(`${away}.querySelector('.kcl-end').click();true`);
+    await js(`${away}.querySelector('.chat-call-float-end').click();true`);
     await waitFor("!document.querySelector('.kcl-away')");
     for (let i = 0; i < 60 && liveCall().length; i++) await delay(50);
     assert.deepEqual([liveCall(), await micOpen(), await js("!!document.querySelector('dialog.agent-call[data-live]')")], [[], false, false], 'End call there ends the call and closes the microphone');

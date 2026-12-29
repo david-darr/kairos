@@ -236,6 +236,10 @@ class ToolModes(unittest.TestCase):
         self.assertEqual(connector_modes.claude_mode("mcp__Notes__get_note"), "allow")
         self.assertIsNone(connector_modes.claude_mode("mcp__claude_ai_Gmail__send"))
         self.assertIsNone(connector_modes.claude_mode("mcp__Notes__get_note", ["other"]), "a chat without this connector")
+        records = integrations._load()
+        records[self.item["id"]]["held_tools"] = {"get_note": {"kind": "changed"}}
+        with patch.object(integrations, "_load", return_value=records):
+            self.assertEqual(connector_modes.claude_mode("mcp__Notes__get_note"), "off", "waits for the person's look")
         seen = []
 
         async def fake_decide(**kwargs):

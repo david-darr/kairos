@@ -522,7 +522,7 @@ class LivePipeline(phone_bridge.Pipeline):
     @staticmethod
     def _speech_model() -> Optional[str]:
         from core import speech
-        return "small.en" if os.path.isfile(speech.model_path("small.en")) else speech.installed_model()
+        return speech.call_model() if speech.installed_model() else None
 
     async def transcribe(self, pcm16: bytes) -> str:
         from core import phone_audio, speech
@@ -554,7 +554,7 @@ class LivePipeline(phone_bridge.Pipeline):
             except Exception as error:
                 timings[name] = f"failed ({type(error).__name__})"
 
-        await asyncio.gather(timed("conversation", agent_calls._conversation(self.call).prepare()),
+        await asyncio.gather(timed("conversation", agent_calls.prepare(self.call)),
                              timed("speech_recognition", asyncio.to_thread(recognition)),
                              timed("smart_turn_and_voice", asyncio.to_thread(speech_routes._warm_optional)))
         speech_routes._in_background(asyncio.to_thread(pocket_voice.check_speed))   # after the loads, not beside them

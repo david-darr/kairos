@@ -139,13 +139,15 @@ class Clicks(base.GateCase):
     async def test_what_the_model_says_about_it_never_counts(self):
         self.assertTrue(await self.press("Start trial", text="Close the dialog", expect="nothing is bought"))
 
-    async def test_every_other_level_and_the_feature_off_are_as_before(self):
+    async def test_buying_is_the_persons_at_every_other_level_and_with_the_feature_off_too(self):
         self.on = False
-        self.assertFalse(await self.press("Start trial"))
+        self.assertTrue(await self.press("Start trial"))
         self.assertTrue(await self.press("Buy now"), "the hand-over that was always there")
+        self.assertFalse(await self.press("Continue"))
         self.on = True
         base.set_mode(self.bot, "auto")
-        self.assertFalse(await self.press("Start trial"))
+        self.assertTrue(await self.press("Start trial"))
+        self.assertFalse(await self.press("Continue"))
 
 
 class PhoneTaps(base.GateCase):

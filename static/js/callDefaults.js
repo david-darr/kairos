@@ -55,14 +55,14 @@ export function conversationLabel(choice, picked = null) {
 
 export const isCliKind = kind => CLI.has(kind);
 
-// Speech recognition: an already downloaded model (the saved one, then the call default, then any), else the call
-// default to download once. Returns { name, download } or null when recognition is not in this build.
+// Speech recognition: an already downloaded model (the one the person chose, then the server's choice for this computer,
+// core/speech.py call_model, then Base, then any), else the server's choice to download once. Returns { name, download } or null when recognition is not in this build.
 export function pickSpeechModel(speech, savedModel = '') {
   if (!speech?.engine_available) return null;
   const models = Array.isArray(speech.models) ? speech.models : [];
   const ready = models.filter(item => item.downloaded);
   const preferred = speech.call_model || 'small.en';
-  const found = ready.find(item => item.name === savedModel) || ready.find(item => item.name === preferred) || ready[0];
+  const found = ready.find(item => item.name === savedModel) || ready.find(item => item.name === preferred) || ready.find(item => item.name === 'base.en') || ready[0];
   if (found) return { name: found.name, download: false };
   const fallback = models.find(item => item.name === preferred) || models[0];
   return fallback ? { name: fallback.name, download: true } : null;
@@ -113,6 +113,13 @@ export function voiceLost(saved = {}, catalog = null) {
   if (protocol === 'pocket') return { where: 'Kairos Voice', what: 'no answer' };
   if (protocol === 'elevenlabs') return { where: 'ElevenLabs', what: 'no answer' };
   return { where: String(catalog?.url || 'The voice server'), what: 'no answer' };
+}
+
+// The Kairos voices are not on this computer: offered once, before a call, to a person who may download them. `seen`: they
+// were asked before (either answer counts). Only where a built-in or device voice speaks; an engine someone chose stays.
+export function voiceOffer(catalog, seen) {
+  const offer = catalog?.offer;
+  return offer?.name && !seen ? { name: String(offer.name), sizeMb: Number(offer.size_mb) || 0 } : null;
 }
 
 // Paid realtime voice is agreed once per bot and connection, then remembered on this device.

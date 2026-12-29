@@ -314,7 +314,7 @@ const load = async (file, prefix = '') => import('data:text/javascript;base64,' 
       const { partials, sendFinal } = harness({ hold: () => new Promise(resolve => { release = resolve; }) });
       partials.begin(); partials.push(clip(1000)); await tick();
       const pcm = clip(1000 + 160);
-      const outcome = partials.take().finalize(pcm, sendFinal); await tick();
+      const outcome = partials.take().finalize(pcm, sendFinal, 1000 * rate); await tick();   // the recorder says where the voice ended
       release();
       assert.deepEqual(await outcome, { text: 'w0 w1', mode: 'reuse' }, 'the in-flight run already covers every voiced sample, so its answer is the final one');
       const second = harness({ hold: signal => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))) });
@@ -534,7 +534,7 @@ const load = async (file, prefix = '') => import('data:text/javascript;base64,' 
       assert.deepEqual(h.mic.recognition, { model: 'small.en', backend: 'auto', partials: 'on' });
       h.cap.onSpeechStart(); h.cap.onChunk(Float32Array.from({ length: 19200 }, () => .01), true); await wait(5);
       assert.equal(calls.partial.length, 1); assert.deepEqual([calls.partial[0].model, calls.partial[0].backend], ['small.en', 'auto'], 'a partial is requested while the user is still talking');
-      h.cap.onSegment({ wav: 1 }, { endpoint_ms: 900 }, Float32Array.from({ length: 19200 + 2560 }, () => .01)); await wait(5);
+      h.cap.onSegment({ wav: 1 }, { endpoint_ms: 900, voice_end: 19200 }, Float32Array.from({ length: 19200 + 2560 }, () => .01)); await wait(5);
       assert.deepEqual(h.sent, ['hello there'], 'the partial that covers the speech IS the transcript');
       assert.equal(calls.transcribe.length, 0, 'no upload and no recognition run at the end of the turn');
       h.mic.stop();

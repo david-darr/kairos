@@ -21,6 +21,25 @@ export function settingCardModel(view, device = '') {
     open: state === 'page' };
 }
 
+// Makes a change that waits for a window, without its card: a call goes on beside another page (appReach.js). The server gives it
+// to one window; a card drawn later shows what was done.
+export async function changeWhatWaits(id, { local = null, request = (...a) => fetch(...a) } = {}) {
+  const at = `/api/chat-settings/${encodeURIComponent(id)}`;
+  const send = async (path, body) => {
+    const res = await request(`${at}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kairos-Switch': '1' }, body: JSON.stringify(body) });
+    return res.ok ? res.json() : null;
+  };
+  const here = local || await import('./deviceSettings.js'), device = here.thisDevice();
+  const taken = await send('claim', { device });
+  if (!taken) return false;
+  let said;
+  try { said = { state: 'applied', before: here.changeDeviceSetting(taken.setting, taken.value) ?? null }; }
+  catch (error) { said = { state: 'failed', problem: error.message }; }
+  await send('device', { device, ...said });
+  document.dispatchEvent(new CustomEvent('kairos:setting-changed', { detail: { setting: taken.setting, changeId: id } }));
+  return said.state === 'applied';
+}
+
 export function renderSettingChangeCard(message) {
   const id = message?.setting_change?.change_id;
   if (!id) return null;
@@ -88,7 +107,7 @@ export function renderSettingChangeCard(message) {
   paint();
   read().then(async () => {
     if (view?.kind === 'device') local = await import('./deviceSettings.js');
-    if (view?.kind === 'device' && view.state === 'waiting') await changeHere().catch(async error => { if (error.status === 409) await read(); else throw error; });
+    if (view?.kind === 'device' && view.state === 'waiting') await changeHere().catch(async error => { if (error.status !== 409) throw error; await read(); if (view?.state === 'changing') { await new Promise(done => setTimeout(done, 1000)); await read(); } });
     paint();
   }).catch(() => { status.textContent = 'This could not be read. Open the chat again.'; });
   return node;

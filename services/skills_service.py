@@ -42,7 +42,9 @@ _LEGACY_SEED_HASHES = {
     # Every shipped version (git log of skill_templates/build-custom-tab), plus
     # the pre-bundling 2026-09-07 draft that early installs already had under
     # this slug, which seeding then refused to overwrite.
-    "build-custom-tab": {"ec771febe1422125b0af03dc9d66d6a7bd0b3791c2662fd4608390726ddf90d9",  # before studio_style_over (2026-12-25)
+    "build-custom-tab": {"612116a1f3ca6a1bf6760249e93ef2a161dd5daa3437b35d10bfc60139e4f7f5",  # before the hooks look, changes and change (2026-12-28)
+                         "dd57db64550b8ddee3dba0cd981361b8ae21c360ea4278170f33a28327056f08",  # before a change said its kind (2026-12-28)
+                         "ec771febe1422125b0af03dc9d66d6a7bd0b3791c2662fd4608390726ddf90d9",  # before studio_style_over (2026-12-25)
                          "03c1257f57a539273364ad8446d96435750ea1aa6e41517c79d99a97ef5e9dd7",  # before the drawn shots and a film's own direction (2026-12-25)
                          "2e459cbbd108357049d07012394179879f859b286de0844a181d4b30852dda10", "6f526b0412d6f8bc24ea4fae31d0c081590fa2cd78a250348364b4aedc2b876b",  # before current_account (2026-12-24)
                          "9d04a12ce94b0ffe548fcb34b781fc2adf93a598239f277fda6668858716d81a",  # before the phone preview and starter

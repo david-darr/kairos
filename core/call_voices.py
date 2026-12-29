@@ -187,8 +187,14 @@ async def _compatible_catalog(config):
             if ident: result.append({'id':str(ident), 'name':str(item.get('name') or ident)})
     return {**config,'voices':result or typed,'models':engines}
 
-async def catalog():
-    config = configuration()
+def built_in():
+    """The voices Kairos has on this computer, whatever voice was chosen: for a call whose chosen one does not answer."""
+    from core import kokoro_voice, pocket_voice
+    if pocket_voice.ready()[0]: return {'choice':'kairos', 'url':pocket_voice.URL, 'protocol':'pocket'}
+    return {'choice':'kairos', 'url':KOKORO_URL if kokoro_voice.ready()[0] else '', 'protocol':'kokoro'}
+
+async def catalog(own=False):
+    config = built_in() if own else configuration()
     if config.get('protocol') == 'hd':
         # The account's chosen HD voice leads, so a caller that falls back to "the first voice" gets it.
         from core import hd_voice
@@ -270,6 +276,10 @@ async def pcm(text, model, voice, pace=None):
         from core import kokoro_voice, pocket_voice
         if voice in pocket_voice.VOICE_IDS and not kokoro_voice.ready()[0] and pocket_voice.can_speak()[0]:
             config = {**config, 'url':pocket_voice.URL, 'protocol':'pocket'}
+    elif config.get('protocol') not in ('pocket', 'hd') and model:   # a call that took a built-in voice because the chosen one does not answer
+        from core import kokoro_voice, pocket_voice
+        if model == pocket_voice.NAME and pocket_voice.can_speak()[0]: config = {**config, 'url':pocket_voice.URL, 'protocol':'pocket'}
+        elif model == kokoro_voice.NAME and _kokoro_id(voice) and kokoro_voice.ready()[0]: config = {**config, 'url':KOKORO_URL, 'protocol':'kokoro'}
     if natural:
         text = voice_natural.for_engine(text, config.get('protocol'))
         pace = voice_natural.load_guide().get('pace') or pace   # the person's own pace wins over a default

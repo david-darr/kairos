@@ -545,9 +545,11 @@ class TranscriptWriteBack(Base):
                              lambda parent, ident, text, details=None: saved.append((ident, text, details))):
             await agent_calls.finalize(call)
             await agent_calls.finalize(call)            # a later update (work finished) keeps the transcript
-        self.assertEqual(len(saved), 2)
-        self.assertEqual({ident for ident, _text, _details in saved}, {call["id"]}, "both land on the call's one message")
-        for _ident, text, details in saved:
+        # The transcript comes first, with a line of ours; the summary and its later update replace that line.
+        self.assertEqual([text == agent_calls.SUMMARY_FOLLOWS for _ident, text, _details in saved], [True, False, False])
+        self.assertEqual({ident for ident, _text, _details in saved}, {call["id"]}, "all land on the call's one message")
+        self.assertEqual(saved[0][2]["transcript"], saved[1][2]["transcript"], "nothing of the transcript waits for the summary")
+        for _ident, text, details in saved[1:]:
             # One short paragraph (2026-11-11): no headings, lists or blank lines that a chat style splits into bubbles.
             self.assertEqual(text, "**Call summary.** Asked about the build. Asked to ship. Shipping is under way.")
             self.assertNotIn("\n", text)

@@ -32,10 +32,12 @@ export function createScreenShare({ request, callId, display = () => navigator.m
   let stream = null, stops = 0; const listeners = new Set();
   const changed = () => { for (const fn of [...listeners]) { try { fn(!!stream); } catch { /* one listener's trouble is its own */ } } };
   async function send() {
-    if (!stream) return false;
-    const frame = await stillFrame(stream, { draw });
-    if (!frame || !callId()) return false;
-    try { await request(`/api/agent-calls/${callId()}/screen`, { method: 'POST', toast: false, body: JSON.stringify({ frame }) }); return true; } catch { return false; }
+    const shared = stream, id = callId();
+    if (!shared || !id) return false;
+    const frame = await stillFrame(shared, { draw });
+    // The call ended, or the sharing did, while the picture was taken: it goes nowhere, least of all into the next call.
+    if (!frame || stream !== shared || callId() !== id) return false;
+    try { await request(`/api/agent-calls/${id}/screen`, { method: 'POST', toast: false, body: JSON.stringify({ frame }) }); return true; } catch { return false; }
   }
   async function stop({ tell = true } = {}) {
     const old = stream; stream = null; stops++;

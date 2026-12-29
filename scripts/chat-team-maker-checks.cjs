@@ -72,7 +72,7 @@ app.whenReady().then(async () => {
     const chat = await api('/api/sessions', {});
     await api('/api/sessions/' + chat.id + '/model', { model_endpoint_id: endpoint.id, model_override: null });
 
-    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, skipTaskbar: true,
+    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, opacity: 0, skipTaskbar: true,
       webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
     win.webContents.on('console-message', (_event, level, message) => { if (level === 3 && !/favicon.*404|Failed to load resource/i.test(message)) errors.push(message); });
     await win.loadURL(base + '/');

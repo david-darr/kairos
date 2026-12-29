@@ -61,6 +61,12 @@ CATALOG = [
      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin"},
 ]
 DEFAULT_MODEL = "base.en"
+# A call waits for the words of every turn, so it takes the best model here that keeps up: on a graphics card the most accurate
+# one, on the processor Base unless this computer was measured too slow for it (scripts/bench_call_hearing.py: Base gets fewer
+# words wrong than Tiny; Small on a processor takes seconds).
+CALL_ORDER = {"cuda": ("small.en", "base.en", "tiny.en"), "cpu": ("base.en", "tiny.en", "small.en")}
+KEEPS_UP_MS = 1500        # for a sentence of three seconds
+MEASURE_AGAIN = 7 * 86400
 
 # Bounded so a malformed or hostile upload cannot pin memory. Sixty seconds of
 # 16 kHz mono 16-bit audio is ~1.9 MB; this leaves generous headroom while
@@ -107,6 +113,50 @@ def installed_model() -> str | None:
     return None
 
 
+def _speed_file() -> str:
+    return os.path.join(DATA_DIR, "speech_speed.json")
+
+
+def _too_slow(name: str) -> bool:
+    from core.atomic_io import read_json
+    found = read_json(_speed_file(), {})
+    entry = found.get(name) if isinstance(found, dict) else None
+    return isinstance(entry, dict) and time.time() - float(entry.get("at") or 0) < MEASURE_AGAIN and float(entry.get("ms") or 0) > KEEPS_UP_MS
+
+
+def _measure(name: str) -> None:
+    """Time the loaded model once a week, best of two, for the next call's choice. Runs under ENGINE_LOCK. Never raises."""
+    import numpy as np
+    from core.atomic_io import read_json, write_json_atomic
+    if _model is None or _model_name != name:
+        return
+    try:
+        found = read_json(_speed_file(), {})
+        found = found if isinstance(found, dict) else {}
+        if time.time() - float((found.get(name) or {}).get("at") or 0) < MEASURE_AGAIN:
+            return
+        sound, took = np.random.default_rng(1).normal(0, .001, 48000).astype(np.float32), []
+        for _ in range(2):
+            began = time.perf_counter()
+            _listen(_model, sound)
+            took.append((time.perf_counter() - began) * 1000)
+        write_json_atomic(_speed_file(), {**found, name: {"ms": round(min(took)), "at": time.time()}})
+        logger.info("speech: %s takes %d ms for a sentence on this computer", name, min(took))
+    except Exception:
+        logger.exception("speech: the speed check failed")
+
+
+def call_model() -> str:
+    """The model a call uses unless the person chose one: the best that is here and keeps up, else the one to download."""
+    from core import speech_acceleration
+    order = CALL_ORDER["cuda" if speech_acceleration.status().get("configured") else "cpu"]
+    here = [name for name in order if os.path.isfile(model_path(name))]
+    if not here:
+        return order[0]
+    fast = [name for name in here if name != "base.en" or order[0] != "base.en" or not _too_slow(name)]
+    return (fast or here)[0]
+
+
 def engine_available() -> bool:
     """Whether the binding imports at all. Separate from whether a model is
     present, because the two fail for different reasons and the UI should say
@@ -132,7 +182,7 @@ def status() -> dict:
         "engine_available": engine_available(),
         "active_model": installed_model(),
         "models": list_models(),
-        "call_model": "small.en",
+        "call_model": call_model(),
         "acceleration": speech_acceleration.status(),
         # The page says when a recording starts, so the model is not given back in the middle of it (core/engine_idle.py).
         **({"idle_release": True} if host_features.enabled("speech_idle_release") else {}),
@@ -248,12 +298,34 @@ def prepare_call(name: str, backend: str = 'auto') -> dict:
         except ValueError as error:
             reason = str(error)
     prepare(name)
+    _measure(name)
     return {'model': name, 'engine': 'cpu', 'fallback': reason}
 
 
 def _clean(text: str) -> str:
     # Match Voice-line's non-speech marker filtering on either engine.
     return ' '.join(re.sub(r'\[[^\]]*\]', '', text).split())
+
+
+def _with_names(text: str, segments: list[dict], hear) -> tuple[str, list[dict]]:
+    """Names of this account that the plain transcript only nearly has (core/speech_hints.py). `hear(prompt)` listens again;
+    None from it, or any fault, leaves the plain transcript as it is."""
+    from core import speech_hints
+    try:
+        known = speech_hints.names()
+        if not speech_hints.suspects(text, known):
+            return text, segments
+        second = hear(speech_hints.prompt(known))
+        if not second:
+            return text, segments
+        second = _clean(second)
+        whole = speech_hints.settle(text, second, known)
+        if whole != text and segments:
+            segments = [{**part, 'text': speech_hints.settle_part(part['text'], text, second, known)} for part in segments]
+        return whole, segments
+    except Exception:
+        logger.exception("speech: names could not be checked")
+        return text, segments
 
 
 def _clean_segments(segments: list[dict]) -> list[dict]:
@@ -285,10 +357,13 @@ def transcribe_call(audio: bytes, name: str, backend: str = 'auto', segments: bo
             return work()
         finally:
             ENGINE_LOCK.release()
-    def finish(text, info, parts=None):
-        result = {'text': _clean(text), **info, 'queue_ms': round(waited * 1000)}
+    def finish(text, info, parts=None, again=None):
+        text, parts = _clean(text), _clean_segments(parts or []) if segments else []
+        if text and again:
+            text, parts = _with_names(text, parts, again)
+        result = {'text': text, **info, 'queue_ms': round(waited * 1000)}
         if segments:
-            result['segments'] = _clean_segments(parts or [])
+            result['segments'] = parts
         return result
     if len(_wav_to_float32(audio)) < 3200:
         info = locked(lambda: prepare_call(name, backend))
@@ -303,13 +378,15 @@ def transcribe_call(audio: bytes, name: str, backend: str = 'auto', segments: bo
     if info['engine'] == 'cuda':
         try:
             text, parts = speech_acceleration.transcribe_segments(audio, path, timed=segments)
-            return finish(text, info, parts)
+            return finish(text, info, parts, lambda prompt: speech_acceleration.transcribe_segments(audio, path, timed=False, prompt=prompt)[0])
         except ValueError as error:
             info = {'model': name, 'engine': 'cpu', 'fallback': str(error)}
     outcome = locked(lambda: transcribe_segments(audio, name))
     if outcome is None:
         return {'text': '', 'busy': True}
-    return finish(outcome[0], info, outcome[1])
+    # A rolling partial on the processor is not heard twice: it would hold up the final words.
+    again = (lambda prompt: (locked(lambda: transcribe_segments(audio, name, prompt)) or ("",))[0]) if blocking else None
+    return finish(outcome[0], info, outcome[1], again)
 
 
 def idle() -> bool:
@@ -330,7 +407,7 @@ def release_idle() -> bool:
 
 
 def _load(name: str):
-    global _model, _model_name
+    global _model, _model_name, _prompt
     USE.touch()
     if _model is not None and _model_name == name:
         return _model
@@ -339,8 +416,20 @@ def _load(name: str):
     # init output, which otherwise floods the backend log on every load.
     _model = Model(model_path(name), redirect_whispercpp_logs_to=None, print_progress=False,
                    language='en', no_context=True)
-    _model_name = name
+    _model_name, _prompt = name, ""
     return _model
+
+
+_prompt = ""
+
+
+def _listen(model, samples, prompt: str = ""):
+    """The engine keeps the last prompt it was given, so an empty one is said too after another."""
+    global _prompt
+    if prompt == _prompt:
+        return model.transcribe(samples)
+    _prompt = prompt
+    return model.transcribe(samples, initial_prompt=prompt)
 
 
 def _wav_to_float32(audio: bytes):
@@ -387,7 +476,7 @@ def _wav_to_float32(audio: bytes):
 
 
 @USE
-def transcribe_segments(audio: bytes, model_name: str | None = None) -> tuple[str, list[dict]]:
+def transcribe_segments(audio: bytes, model_name: str | None = None, prompt: str = "") -> tuple[str, list[dict]]:
     """Like transcribe(), also returning the timed segments ({text, start_ms, end_ms}) whisper cut the audio into.
     Callers serialize on ENGINE_LOCK (the cached instance is shared)."""
     if not audio:
@@ -404,7 +493,7 @@ def transcribe_segments(audio: bytes, model_name: str | None = None) -> tuple[st
     if len(samples) < 3200:
         return "", []
     try:
-        raw = _load(name).transcribe(samples)
+        raw = _listen(_load(name), samples, prompt)
     except Exception as e:
         logger.exception("speech: transcription failed")
         raise SpeechUnavailable("That recording could not be transcribed.") from e

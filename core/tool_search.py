@@ -99,6 +99,8 @@ def search(catalog: dict[str, dict], query: str, limit: int = 5) -> str:
         lead = _WORDS.findall(summary[:40])
         if lead and lead[0] in words:
             score += 2
+        if len(words) > 1 and matched == words:
+            score += 3      # it knows all that was asked, not one word that is in many names ("page")
         if query.lower() in title:
             score += 8
         ranked.append((-score, name, {"name": name, "server": spec["server"],

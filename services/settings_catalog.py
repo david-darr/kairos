@@ -465,7 +465,8 @@ def _device() -> tuple:
     dial = dict(low=0, high=100, help="Percent.")
     kips = ("flat", "pixel", "soft3d", "fluffy", "clay", "glass", "sketch", "plush", "neon", "paper", "retro", "mono", "hidden")
     return (
-        d("look.mode", "Background", "appearance", "choice", "theme dark light night parchment", ("night", "default", "color", "image", "shader", "glass", "animated")),
+        d("look.mode", "Background", "appearance", "choice", "theme wallpaper dark light mode night parchment", ("night", "default", "color", "image", "shader", "glass", "animated"),
+          help="Dark mode is night, light mode is default."),
         d("look.color", "Background colour", "appearance", "text", "color theme", help="A hex colour such as #a7aca5; also needs Background set to color."),
         d("look.chatStyle", "Chat style", "appearance", "choice", "terminal", ("standard", "terminal")),
         d("look.chatMessages", "Chat messages", "appearance", "choice", "bubbles cards plain", ("plain", "cards")),

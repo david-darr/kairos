@@ -246,15 +246,20 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   // Keep listening while speaking (build order step 3). The microphone stays open, echo-cancelled; Kairos's own voice leaking back
   // (quiet, level .1 here) is the echo and never interrupts, a short "mm-hm" never interrupts, ~250 ms of real voice does.
   assert.equal(await js("document.querySelector('.agent-call').dataset.state"),'speaking');
-  const echoPaused=await js('window.__callTest.paused'), echoStops=await js('window.__callTest.callStops.length'), echoTurns=await js('window.__callTest.callTurns.length'), echoTranscripts=await js('window.__callTest.transcripts');
+  const echoPaused=await js('window.__callTest.paused'), echoStops=await js('window.__callTest.callStops.length'), echoTurns=await js('window.__callTest.callTurns.length');
+  let echoTranscripts=await js('window.__callTest.transcripts');
   await js('window.__callTest.level=.1'); await delay(1600); await js('window.__callTest.level=0');
   assert.equal(await js("document.querySelector('.agent-call').dataset.state"),'speaking','Kairos\'s own voice leaking back does not interrupt it');
   assert.equal(await js('window.__callTest.paused'),echoPaused,'Echo never cancels the speech');
-  await js('window.__callTest.level=.5'); await delay(110); await js('window.__callTest.level=0'); await delay(500);
+  // A sound this short is heard too since 2026-12-28, so that a short "stop" counts: what it says decides.
+  await js("window.__callTest.nextText='Mm-hm.';window.__callTest.level=.5"); await delay(110); await js('window.__callTest.level=0');
+  await waitFor('window.__callTest.transcripts>'+echoTranscripts,3000); await delay(500);
   assert.equal(await js("document.querySelector('.agent-call').dataset.state"),'speaking','A short "mm-hm" does not interrupt');
   assert.equal(await js('window.__callTest.callStops.length'),echoStops,'A backchannel sends no interrupt to the server');
   assert.equal(await js("document.querySelector('.agent-call').dataset.bargeIns||'0'"),'0');
-  assert.equal(await js('window.__callTest.transcripts'),echoTranscripts,'and is not transcribed as a turn');
+  assert.equal(await js('window.__callTest.callTurns.length'),echoTurns,'and is no turn');
+  assert.equal(await js("'bargePending' in document.querySelector('.agent-call').dataset"),false,'and Kairos speaks on');
+  echoTranscripts=await js('window.__callTest.transcripts');
   // Sustained sound pauses Kairos at once, but the reply is cancelled only when its words are known (bargeConfirm.js).
   // Noise first: the recognizer makes "you" of it, so Kairos carries on where it paused and nothing reaches the server.
   await js("window.__callTest.nextText='you';window.__callTest.level=.5");

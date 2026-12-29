@@ -577,7 +577,7 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
           claimed: bool = False, turn_note: str = "", chunk_filter=None, from_phone: bool = False,
           by_hand: bool = False, unattended: bool = False, report_to: str | None = None,
           answer_by: str | None = None, model_key: str | None = None, persons_job: bool | str | None = None,
-          person_here: bool = False) -> dict:
+          person_here: bool = False, question_shown: bool = False) -> dict:
     """Begin a server-owned turn. The Bots admission door (services/bot_chat_service.py)
     passes the pieces it already settled: `turn_id` (its generation), the saved
     message's `accepted_index` (so the turn does not append it again), `claimed`
@@ -587,7 +587,8 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
     the owner's Inbox, and the kill switch stops them) and `report_to`, the parent chat that gets the answer.
     `model_key`: the model for this answer only ("Run again with…"); it goes with this turn, however the turn ends.
     `persons_job`: whether the person started the job this turn belongs to (core/job_origin.py); not said, only a message
-    sent by hand is."""
+    sent by hand is.
+    `question_shown`: what the person asked stands in the chat in their own words already (a call), so no window draws `text`."""
     # `person_here`: the person sent this message just now and is there (services/chat_settings.py watched). Only a route of
     # theirs says so, never a message that waited, a goal's step or a turn that the chat goes on with by itself.
     persons_job = bool(by_hand or from_phone) if persons_job is None else persons_job
@@ -626,6 +627,8 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
            "_unattended": unattended, "_report_to": report_to, "_from_phone": from_phone, "_by_hand": by_hand,
            "_persons_job": persons_job, "_person_here": person_here is True and not unattended, "_items": _items_on(), "_kinds": _kinds_on(),
            "_files": _file_tracker(), "_model_key": model_key}
+    if question_shown:
+        run["questionShown"] = True
     if references:   # the message's chips as they are saved with it: a window that did not send it draws them too
         run["references"] = references
     if session.get("attached_agent_id"):   # every window heads the live reply with who writes it

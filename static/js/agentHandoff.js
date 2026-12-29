@@ -100,7 +100,7 @@ export function watchAgentHandoffs(messages, getSessionId, onChange = () => {}) 
           // A bot card is saved before its turn's reply; once that reply is on screen, it goes above it.
           const replied = ['bot_created', 'bot_team_draft'].includes(message.type) && saved.slice(index + 1).some(m => m.role === 'assistant' && !m.type);
           const reply = replied ? [...messages.querySelectorAll(':scope > .msg.assistant:not(.agent-message):not(.bot-made-card):not(.bot-team-card)')].at(-1) : null;
-          messages.insertBefore(node, messages.querySelector(':scope > .msg[aria-busy="true"]') || reply);
+          messages.insertBefore(node, messages.querySelector(':scope > .msg[aria-busy="true"], :scope > .msg[data-call-reply]') || reply);
         }
         onChange();
         if (follow) messages.scrollTop = messages.scrollHeight;

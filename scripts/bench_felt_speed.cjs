@@ -24,6 +24,7 @@ if (!process.versions.electron) {
 }
 
 const { app, BrowserWindow, contentTracing } = require('electron');
+require('./electron-out-of-sight.cjs');
 const os = require('node:os');
 const net = require('node:net');
 const http = require('node:http');
@@ -197,7 +198,7 @@ app.whenReady().then(async () => {
       if (Date.now() > until) throw new Error('Backend health timeout');
       await delay(100);
     }
-    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, skipTaskbar: true, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
+    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, opacity: 0, skipTaskbar: true, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
     win.webContents.on('console-message', event => { if (event.level === 'error') fs.appendFileSync(path.join(output, 'console.txt'), event.message + '\n'); });
     await win.loadURL('about:blank');   // DevTools commands wait for a page
     cdp = win.webContents.debugger; cdp.attach('1.3');

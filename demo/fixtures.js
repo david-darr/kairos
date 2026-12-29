@@ -15,11 +15,11 @@
   // demo, sets one feature itself with state.hostFeatures = { name: true or false }. state.sendSafety and state.fieldReports
   // (beta 2) and the call screen's voice features still have switches of their own below.
   const HOST_ON = new Set((
-    "action_record add_mcp_stdio_from_chat alert_self_test attempt_rows_live bot_accepted_results bot_context_delta " +
+    "action_record add_mcp_stdio_from_chat alert_self_test app_map app_reach attempt_rows_live bot_accepted_results bot_context_delta " +
     "bot_context_insert_delta bot_context_rebuild bot_edit_impact bot_manage_from_chat bot_model_choice " +
     "bot_outward_switches bot_profile_v2 bot_room_files bot_thread_reset_on_narrow bot_voice_preview bots_archived_counts " +
     "bots_briefing bots_make_page bots_message_card bots_redesign bots_room_review bots_room_work brief_invalidation " +
-    "call_browser_float call_captions call_finish_speaking call_keep_alive call_kept_notice call_recap " +
+    "call_browser_float call_captions call_finish_speaking call_keep_alive call_kept_notice call_reach call_recap " +
     "card_heartbeat_reconcile card_input_scope card_lease_fencing card_state_flow card_typed_keep card_write_serialize " +
     "chat_app_results chat_archive chat_archive_from_chat chat_auto_handoff chat_bot chat_calls chat_card_inbox " +
     "chat_deliverable_cards chat_file_status chat_filing_from_chat chat_gap_fill chat_gap_fill_history chat_idle_close " +
@@ -49,7 +49,7 @@
     "studio_screen_recordings studio_states studio_storyboard studio_style_traits studio_switch studio_sync " +
     "tab_routes_remote task_approval_park task_connectors_unattended task_declared_tools task_run_recovery " +
     "team_cost_ceiling team_memory_rules team_token_reservations team_work_fields team_work_view text_quiet_hours " +
-    "tool_result_digest tool_result_range_merge two_step_signin typed_unavailable usage_screens video_kairos_voices " +
+    "tool_result_digest tool_result_range_merge two_step_signin typed_unavailable usage_screens vault_passages video_kairos_voices " +
     "voice_capture_state voice_duplex_fallback voice_events voice_natural voice_stop_results voice_transcript_control " +
     "voice_turn_state watch_backup_contact watch_status_tool watchdog_status workspace_desktop_app workspace_file_marks " +
     "workspace_fill_window workspace_following workspace_kairos_terminal workspace_large_repos workspace_launch_app " +

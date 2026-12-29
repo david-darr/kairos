@@ -1,0 +1,592 @@
+[
+{
+"kind": "named",
+"ask": "How much is the kiln replacement going to cost us, with delivery and everything?",
+"gold": [
+[
+"Projects/Kiln replacement.md",
+"Cost"
+]
+],
+"query": "kiln replacement total cost delivery",
+"other_words": "new kiln price quote installation budget oven sum"
+},
+{
+"kind": "named",
+"ask": "Remind me of the rules of the site at the garden plot, I want to put up a shed.",
+"gold": [
+[
+"Areas/Garden plot.md",
+"Rules of the site"
+]
+],
+"query": "garden plot site rules shed",
+"other_words": "allotment regulations hut height permission allowed committee"
+},
+{
+"kind": "named",
+"ask": "Which berth is Marigold's mooring?",
+"gold": [
+[
+"Areas/Marigold.md",
+"Mooring"
+]
+],
+"query": "Marigold mooring berth",
+"other_words": "pontoon jetty harbour marina number slip boat"
+},
+{
+"kind": "named",
+"ask": "I'm standing here with flour on my hands, can you read me the sourdough loaf, the amounts and how long it bakes?",
+"gold": [
+[
+"Reference/Sourdough.md",
+"Loaf"
+]
+],
+"query": "sourdough loaf recipe",
+"other_words": "bread flour water salt grams bake minutes oven degrees"
+},
+{
+"kind": "named",
+"ask": "What pressure should the boiler be at?",
+"gold": [
+[
+"Areas/House.md",
+"Boiler"
+]
+],
+"query": "boiler pressure",
+"other_words": "heating bar gauge top up radiator"
+},
+{
+"kind": "named",
+"ask": "find me the list of what to bring to the autumn market",
+"gold": [
+[
+"Projects/Autumn market.md",
+"What to bring"
+]
+],
+"query": "autumn market packing list bring",
+"other_words": "checklist stall table tablecloth cash box wrapping October"
+},
+{
+"kind": "named",
+"ask": "Bathroom repair, what was the order of work again?",
+"gold": [
+[
+"Projects/Bathroom repair.md",
+"Order of work"
+]
+],
+"query": "bathroom repair order of work",
+"other_words": "steps sequence plan tiles plaster plumber sealing renovation"
+},
+{
+"kind": "named",
+"ask": "What was the result of the meeting with the bank?",
+"gold": [
+[
+"Meetings/Bank.md",
+"Result"
+]
+],
+"query": "bank meeting result",
+"other_words": "loan credit interest rate agreed offer appointment"
+},
+{
+"kind": "named",
+"ask": "In the glaze library, what do the letter and the number on each tile stand for?",
+"gold": [
+[
+"Projects/Glaze library.md",
+"System"
+]
+],
+"query": "glaze library tile letter number",
+"other_words": "test tiles code label marking clay body recipe cone"
+},
+{
+"kind": "named",
+"ask": "What are my weak spots for the harbour course?",
+"gold": [
+[
+"Projects/Harbour course.md",
+"Weak spots"
+]
+],
+"query": "harbour course weak spots",
+"other_words": "weak points practise revise mistakes lights tides sailing exam"
+},
+{
+"kind": "other",
+"ask": "The optician is asking for my prescription, what is it?",
+"gold": [
+[
+"Areas/Health.md",
+"Glasses"
+]
+],
+"query": "optician prescription glasses",
+"other_words": "eye test lenses left right dioptre sphere cylinder"
+},
+{
+"kind": "other",
+"ask": "Oh no, I've locked myself out. Who can let me in?",
+"gold": [
+[
+"Areas/House.md",
+"Neighbours"
+]
+],
+"query": "spare key house",
+"other_words": "locked out neighbour keys door locksmith"
+},
+{
+"kind": "other",
+"ask": "If I bring a friend along for a trip on the water, do they have to chip in for anything?",
+"gold": [
+[
+"Meetings/Boat owners in September.md",
+"Decided"
+]
+],
+"query": "boat guests pay contribution",
+"other_words": "friend visitor crew fuel share kitty rules sailing"
+},
+{
+"kind": "other",
+"ask": "Why did we turn down the bigger oven?",
+"gold": [
+[
+"Projects/Kiln replacement.md",
+"Decision"
+]
+],
+"query": "bigger kiln decided against",
+"other_words": "larger oven rejected reason too big power litres choice"
+},
+{
+"kind": "other",
+"ask": "Has the boat ever had rot, and what was done about it?",
+"gold": [
+[
+"Reference/Pellworm Yard.md",
+"Hull"
+]
+],
+"query": "boat rot repair",
+"other_words": "rotten wood plank deck epoxy replaced soft"
+},
+{
+"kind": "other",
+"ask": "How big is our rainy day cushion supposed to be?",
+"gold": [
+[
+"Areas/Money.md",
+"Saving"
+]
+],
+"query": "emergency fund savings target",
+"other_words": "rainy day cushion reserve months expenses buffer"
+},
+{
+"kind": "other",
+"ask": "How did we end up with damp next to the tub?",
+"gold": [
+[
+"Projects/Bathroom repair.md",
+"Damage"
+]
+],
+"query": "bathroom damp cause bath",
+"other_words": "tub leak wet wall mould sealant grout pipe water"
+},
+{
+"kind": "other",
+"ask": "Somebody who signed up for a class just rang and asked what to wear, what do I say?",
+"gold": [
+[
+"Reference/Course for beginners.md",
+"Apron"
+]
+],
+"query": "class what to wear clothes",
+"other_words": "course participants apron old clothing shoes nails pottery beginners bring"
+},
+{
+"kind": "other",
+"ask": "Which charity got our spare vegetables?",
+"gold": [
+[
+"Daily/2026-08-08.md",
+"Log"
+]
+],
+"query": "charity spare vegetables",
+"other_words": "surplus harvest donated food bank gave garden produce"
+},
+{
+"kind": "other",
+"ask": "who is it that puts the damaged sacks aside so we get them cheaper",
+"gold": [
+[
+"People/Leopold Marsh.md",
+"Who"
+]
+],
+"query": "damaged sacks aside cheaper",
+"other_words": "torn bags clay discount supplier contact"
+},
+{
+"kind": "linked",
+"ask": "Who do I ask for when I ring up about more of the studio's buff stoneware?",
+"gold": [
+[
+"Areas/Studio.md",
+"Clay"
+],
+[
+"Reference/Fenwick Clay Works.md",
+"Contact"
+]
+],
+"query": "buff stoneware clay order contact",
+"other_words": "supplier phone ask for sales person"
+},
+{
+"kind": "linked",
+"ask": "Is the old front loader still covered by the studio insurance, or is it past the age limit?",
+"gold": [
+[
+"Areas/Studio.md",
+"Insurance"
+],
+[
+"Projects/Kiln replacement.md",
+"Why"
+]
+],
+"query": "studio insurance kiln age limit",
+"other_words": "front loader front-loading old covered policy years equipment"
+},
+{
+"kind": "linked",
+"ask": "Which sort of the flowers in bed six is the best one for cutting?",
+"gold": [
+[
+"Areas/Garden plot.md",
+"Beds"
+],
+[
+"Reference/Dahlias.md",
+"Sorts"
+]
+],
+"query": "bed six flowers cutting variety",
+"other_words": "bed 6 cut flower dahlia best vase sort"
+},
+{
+"kind": "linked",
+"ask": "There's only that one tap between four plots, so what are we going to set up for ourselves instead?",
+"gold": [
+[
+"Areas/Garden plot.md",
+"Water"
+],
+[
+"Projects/Plot irrigation.md",
+"Plan"
+]
+],
+"query": "garden plot water tap shared",
+"other_words": "rain barrel water butt tank irrigation allotment collect rainwater"
+},
+{
+"kind": "linked",
+"ask": "What would it cost to leave Marigold outside for the winter at the place that lifts her out?",
+"gold": [
+[
+"Areas/Marigold.md",
+"Lifting out"
+],
+[
+"Reference/Pellworm Yard.md",
+"Prices"
+]
+],
+"query": "Marigold winter storage outside cost",
+"other_words": "outdoor ashore price per metre boatyard laying up"
+},
+{
+"kind": "linked",
+"ask": "What did the neighbour who has our spare key do before she retired?",
+"gold": [
+[
+"Areas/House.md",
+"Neighbours"
+],
+[
+"People/Perpetua Lind.md",
+"Who"
+]
+],
+"query": "neighbour spare key retired",
+"other_words": "former job used to be worked as profession retirement"
+},
+{
+"kind": "linked",
+"ask": "That recipe 31 that breaks to rust at the rim, our best so far, can I put it on the inside of a mug?",
+"gold": [
+[
+"Projects/Glaze library.md",
+"Best so far"
+],
+[
+"Reference/Tidewater blue.md",
+"Safety"
+]
+],
+"query": "glaze recipe 31 rust rim food safe",
+"other_words": "inside mug liner leaching tableware breaks iron"
+},
+{
+"kind": "linked",
+"ask": "How many years was my teacher on the coastal skipper course at sea, and on what sort of ships?",
+"gold": [
+[
+"Projects/Harbour course.md",
+"Course"
+],
+[
+"People/Wendeline Oss.md",
+"Who"
+]
+],
+"query": "coastal skipper course teacher years at sea",
+"other_words": "instructor harbour sailing merchant navy ferry captain ships career"
+},
+{
+"kind": "linked",
+"ask": "The people who are pressing the sixty bathroom tiles for us, will they carry them up the stairs or do I need to get help?",
+"gold": [
+[
+"Projects/Bathroom repair.md",
+"Tiles"
+],
+[
+"Reference/Fenwick Clay Works.md",
+"Ordering"
+]
+],
+"query": "bathroom tiles sixty pressed delivery stairs",
+"other_words": "tile maker kerbside carry upstairs handmade order 60"
+},
+{
+"kind": "linked",
+"ask": "What street is the garage on where our winter tyres are stored?",
+"gold": [
+[
+"Reference/Winter tyres.md",
+"Van"
+],
+[
+"People/Dorothea Quill.md",
+"Who"
+]
+],
+"query": "winter tyres stored garage street",
+"other_words": "tires storage address workshop van wheels road"
+},
+{
+"kind": "date",
+"ask": "What did I do on 21 May?",
+"gold": [
+[
+"Daily/2026-05-21.md",
+"Log"
+]
+],
+"query": "21 May",
+"other_words": "05-21 May 21 diary journal daily note"
+},
+{
+"kind": "date",
+"ask": "What did I write down on the fifth of October?",
+"gold": [
+[
+"Daily/2026-10-05.md",
+"Log"
+]
+],
+"query": "5 October",
+"other_words": "10-05 October 5 diary journal daily note"
+},
+{
+"kind": "date",
+"ask": "When does the lease on the studio run out?",
+"gold": [
+[
+"Areas/Studio.md",
+"Rent"
+]
+],
+"query": "studio lease end",
+"other_words": "rent contract expires until landlord notice renewal tenancy"
+},
+{
+"kind": "date",
+"ask": "When is everybody meant to turn up and cut the hedge by the railway?",
+"gold": [
+[
+"Meetings/Site committee.md",
+"Decided"
+]
+],
+"query": "cut hedge railway",
+"other_words": "work day communal allotment site trimming date volunteers"
+},
+{
+"kind": "date",
+"ask": "I always forget, when is the twins' birthday, Ned and Hattie?",
+"gold": [
+[
+"People/Casimir Holt.md",
+"Family"
+]
+],
+"query": "Ned Hattie twins birthday",
+"other_words": "born children date"
+},
+{
+"kind": "date",
+"ask": "By when does Alaric want the papers for the tax return?",
+"gold": [
+[
+"Areas/Money.md",
+"Tax"
+]
+],
+"query": "Alaric tax return papers deadline",
+"other_words": "Alaric accountant documents receipts by due"
+},
+{
+"kind": "date",
+"ask": "When does the boat go back in the water?",
+"gold": [
+[
+"Areas/Marigold.md",
+"Lifting out"
+]
+],
+"query": "boat back in water launch",
+"other_words": "relaunch crane in spring April yard season"
+},
+{
+"kind": "date",
+"ask": "what day was it that I had to rip out all the tomatoes because of the blight",
+"gold": [
+[
+"Daily/2026-08-08.md",
+"Log"
+]
+],
+"query": "tomatoes blight pulled out",
+"other_words": "ripped removed plants brown rot diseased garden August"
+},
+{
+"kind": "date",
+"ask": "When was my last eye test?",
+"gold": [
+[
+"Areas/Health.md",
+"Glasses"
+]
+],
+"query": "eye test date",
+"other_words": "optician glasses prescription sight check"
+},
+{
+"kind": "date",
+"ask": "Which day did the winch handle turn up again?",
+"gold": [
+[
+"Daily/2026-04-02.md",
+"Log"
+]
+],
+"query": "winch handle found",
+"other_words": "turned up lost missing boat locker"
+},
+{
+"kind": "absent",
+"ask": "When does my passport run out?",
+"gold": [],
+"query": "passport expires",
+"other_words": "expiry valid until renew identity document"
+},
+{
+"kind": "absent",
+"ask": "What's Ottilie's address abroad? I want to post her a letter.",
+"gold": [],
+"query": "Ottilie address",
+"other_words": "Ottilie street postcode moved lives abroad post"
+},
+{
+"kind": "absent",
+"ask": "How much did we take at the spring market?",
+"gold": [],
+"query": "spring market takings",
+"other_words": "sales sold revenue income earned stall April May"
+},
+{
+"kind": "absent",
+"ask": "find me the recipe for the matte white glaze",
+"gold": [],
+"query": "matte white glaze recipe",
+"other_words": "matt satin ingredients feldspar kaolin dolomite percent"
+},
+{
+"kind": "absent",
+"ask": "What did the vet say about Admiral's weight?",
+"gold": [],
+"query": "Admiral vet weight",
+"other_words": "cat dog kilos overweight diet food"
+},
+{
+"kind": "absent",
+"ask": "Where did I put the warranty for the washing machine, I'm sure I wrote it down somewhere when we bought it",
+"gold": [],
+"query": "washing machine warranty",
+"other_words": "guarantee receipt washer appliance folder drawer bought"
+},
+{
+"kind": "absent",
+"ask": "Which book did Isolde lend me?",
+"gold": [],
+"query": "Isolde book lent",
+"other_words": "borrowed loan title author reading return"
+},
+{
+"kind": "absent",
+"ask": "What day do they collect the bins?",
+"gold": [],
+"query": "bin collection day",
+"other_words": "rubbish waste refuse recycling garbage pickup"
+},
+{
+"kind": "absent",
+"ask": "What did we pay for the outboard when we bought it?",
+"gold": [],
+"query": "outboard bought price",
+"other_words": "engine motor paid cost purchase second-hand"
+},
+{
+"kind": "absent",
+"ask": "How did the potatoes do this year?",
+"gold": [],
+"query": "potatoes harvest this year",
+"other_words": "crop yield kilos garden plot dug variety"
+}
+]

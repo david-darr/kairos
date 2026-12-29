@@ -24,6 +24,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { BrowserWindow } = require('electron');
+require('./electron-out-of-sight.cjs');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const WINDOW_MS = 1000;      // watched after each action: longer than the longest spring (640 ms)

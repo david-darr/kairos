@@ -127,6 +127,19 @@ class LineTests(Harness):
         self.assertEqual(lines[0]["sessionId"], self.chat)
         self.assertEqual(lines[0]["callId"], call["id"])
 
+    async def test_a_line_that_repeats_finished_work_says_so(self):
+        """The chat's own answer shows the work; the spoken line is saved for the model and marked, so no screen lists both."""
+        with flag():
+            call = self.start()
+            line = "That's done: Garden list. Beans go in the second bed."
+            events = [e async for e in calls.announce(call, line, "work:x", work_result=True)]
+            await self.speak(call, "Thank you", "t1")
+        self.assertTrue(events[0]["work_result"])
+        said = [m for m in session_manager.get_session(self.chat)["messages"] if m.get("call_id") == call["id"]]
+        self.assertEqual([(m["role"], bool(m.get("work_result"))) for m in said], [("assistant", True), ("user", False), ("assistant", False)])
+        sent = [p["message"] for p in self.packets if p["type"] == "call_line"]
+        self.assertEqual([bool(m.get("work_result")) for m in sent], [True, False, False])
+
     async def test_the_voice_hears_the_chat_but_not_its_own_lines_twice(self):
         with flag():
             call = self.start()
@@ -206,6 +219,7 @@ class WorkTests(Harness):
         spoken = next(i for i, m in enumerate(session_manager.get_session(self.chat)["messages"])
                       if m.get("call_id") == call["id"] and m["role"] == "user")
         self.assertEqual(started["accepted_index"], spoken)
+        self.assertIs(started["question_shown"], True, "their own words stand in the chat, so no window draws the request")
         self.assertIn("voice call", started["turn_note"])
         self.assertEqual(jobs[0]["job"]["kind"], "chat_turn")
 

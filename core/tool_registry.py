@@ -39,6 +39,7 @@ must not end the turn. dispatch() adds the person's lifecycle hooks.
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from dataclasses import dataclass
@@ -189,6 +190,11 @@ def _watch_tool_refused(name: str, ctx: "ToolContext") -> bool:
     return name in watchdog.TOOL_NAMES and not watchdog.may_read_status(ctx.agent_id)
 
 
+def _vault_tool_refused(name: str, ctx: "ToolContext", surface: str) -> bool:
+    from core import vault_tools
+    return name == vault_tools.NAME and vault_tools.hidden(surface, ctx.agent_id, ctx.session_id, ctx.is_admin)
+
+
 def task_only_refused(name: str, ctx: "ToolContext") -> bool:
     return name in TASK_ONLY_TOOLS and not (ctx.task_id and not ctx.agent_id and not ctx.session_id)
 
@@ -269,7 +275,8 @@ def machine_tool(name: str) -> bool:
 
 
 def specs(surface: str, is_admin: bool = False, agent: bool = False, helper: bool = False,
-          read_only: bool = False, session_id: str | None = None, bot_id: str | None = None) -> list[ToolSpec]:
+          read_only: bool = False, session_id: str | None = None, bot_id: str | None = None,
+          also: frozenset | set = frozenset()) -> list[ToolSpec]:
     """The tools one surface offers, in registration order (stable, so the
     tool list - part of the cached prompt prefix - never reorders). Agent-only
     tools appear only for an agent's runs and chats; a helper gets only
@@ -320,16 +327,25 @@ def specs(surface: str, is_admin: bool = False, agent: bool = False, helper: boo
     from services import connector_grants  # request_connector_grant: listed only while its host feature is on
     if not connector_grants.enabled():
         hidden = hidden | {"request_connector_grant"}
+    from core import vault_tools  # search_vault: for Claude and Codex only while its host feature is on
+    if vault_tools.hidden(surface, bot_id, session_id, is_admin):
+        hidden = hidden | {vault_tools.NAME}
     if "file_chats" in _REGISTRY:
         from core import chat_filing_tools  # file_chats: plain chats only, and only while its host feature is on
-        if agent or helper or not chat_filing_tools.enabled():
+        if helper or not chat_filing_tools.enabled() or (agent and not chat_filing_tools.kips(bot_id)):
             hidden = hidden | {"file_chats"}
+    if "open_page" in _REGISTRY:
+        from services import app_reach  # the rest of what a person does in the app: their own chats and Kip, while its host feature is on
+        hidden = hidden | (app_reach.NAMES if helper else app_reach.hidden_names(session_id, bot_id if agent else None))
     from services import bot_manage  # manage_bots: listed only while its host feature is on
     if not bot_manage.enabled():
         hidden = hidden | {"manage_bots"}
     from services import chat_settings  # find_settings, change_setting: listed only while their host feature is on
     if not chat_settings.enabled():
         hidden = hidden | chat_settings.TOOL_NAMES
+    from services import app_map  # app_map, what the app has and where: listed only while its host feature is on
+    if not app_map.enabled():
+        hidden = hidden | {app_map.TOOL}
     from core import app_uploads  # send_file_to_app: listed only while its host feature is on
     if not app_uploads.enabled():
         hidden = hidden | {"send_file_to_app"}
@@ -339,7 +355,8 @@ def specs(surface: str, is_admin: bool = False, agent: bool = False, helper: boo
     if agent or helper or not task_scope.current_task():
         hidden = hidden | TASK_ONLY_TOOLS
     from core import video_tools
-    return [video_tools.told(s) for s in _REGISTRY.values() if addons.tool_available(s.name) and surface in s.surfaces and (is_admin or not s.admin_only)
+    hidden = hidden - also      # a bot's own tools, for a list that is made without knowing the bot (names_of_bot)
+    return [vault_tools.told(video_tools.told(s)) for s in _REGISTRY.values() if addons.tool_available(s.name) and surface in s.surfaces and (is_admin or not s.admin_only)
             and s.name not in hidden
             and (agent or not s.agent_only) and (not helper or helper_tool(s))
             and (not read_only or s.effect == READ)
@@ -405,7 +422,7 @@ async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | T
     if (spec is None or surface not in spec.surfaces or (spec.admin_only and not ctx.is_admin)
             or (name == 'forge_app_logs' and not forge_session(ctx.session_id))
             or (spec.agent_only and not ctx.agent_id) or (ctx.helper and not helper_tool(spec))
-            or task_only_refused(name, ctx) or _watch_tool_refused(name, ctx)):
+            or task_only_refused(name, ctx) or _watch_tool_refused(name, ctx) or _vault_tool_refused(name, ctx, surface)):
         return f"Unknown tool: {name}"
     ctx = dataclasses.replace(ctx, surface=surface)
     refusal = _grant_refusal(ctx, name, args)
@@ -653,6 +670,15 @@ def deferred_tools(is_admin: bool = False, agent: bool = False, helper: bool = F
             for s in specs(OPENAI, is_admin, agent, helper, read_only, session_id, bot_id) if not _shown(s, True, session_id)}
 
 
+def names_of_bot(surface: str, is_admin: bool, session_id: str | None, bot_id: str | None) -> str:
+    """The tools that are listed only because it is this bot (Kip's own), for a command line that lists the tools itself and
+    cannot tell whose turn it is (mcp_servers/hive_mind_cli.py). Listing only: the backend decides each call by its token."""
+    if not bot_id:
+        return ""
+    plain = {s.name for s in specs(surface, is_admin, True, session_id=session_id)}
+    return ",".join(s.name for s in specs(surface, is_admin, True, session_id=session_id, bot_id=bot_id) if s.name not in plain)
+
+
 def _fields(args: dict, key: str) -> tuple[str, dict]:
     ident = args.pop(key)
     return ident, {k: v for k, v in args.items() if v is not None}
@@ -704,7 +730,7 @@ def session_manager_get(session_id):
 
 @register(
     "search_sessions",
-    "Search across every other chat session's message history for a keyword or phrase. "
+    "Search across every other chat session's message history, and the chats' names, for a keyword or phrase. "
     "Use this to recall something discussed in a different conversation. Returns short "
     "snippets, each with its chat, date and message number to cite when you use it, not full "
     "histories — call again with a more specific query to narrow results. "
@@ -728,7 +754,13 @@ async def _search_sessions(args, ctx):
                                            owner_user=_search_owner_scope(ctx))
     if here_only:
         results = [hit for hit in results if not chat_bot.other_project(ctx.session_id, hit["session_id"])][:5]
+    # A chat is also found by its name: "the chat about the boat trip" in which nobody said "boat".
+    named = [c for c in memory_tools.store.chats_named(args["query"], exclude_session_id=ctx.session_id, max_results=50 if here_only else 5, owner_user=_search_owner_scope(ctx))
+             if c["session_id"] not in {hit["session_id"] for hit in results} and not (here_only and chat_bot.other_project(ctx.session_id, c["session_id"]))][:3]
     result = memory_tools.format_session_hits(results)
+    if named:
+        result = memory_tools.format_named(named) + ("\n\n" + result if results else "")
+        results = results or named
     # The compacted part of this very chat is answered first even when the model forgot this_chat: another chat's
     # version of a fact must never pass for this one's (live test, 2026-12-21).
     here = memory_tools.search_this_chat_archive(ctx.session_id, args["query"], max_results=3) if ctx.session_id else []
@@ -1219,13 +1251,20 @@ def _register_artifact(ctx: ToolContext, url: str) -> None:
 
 @register(
     "search_vault",
+    # As it is while host feature vault_passages is off; on, every model has it in other words (core/vault_tools.py told).
     "Search Kairos's memory (the Obsidian vault) for notes matching a keyword or phrase. Returns short snippets, not full files.",
     _object({"query": _str("Keyword or phrase to search for")}, ("query",)),
-    surfaces=frozenset({OPENAI}),
+    surfaces=ALL,
     core=True,
 )
 
 async def _search_vault(args, ctx):
+    from core import vault_tools
+    if vault_tools.enabled():
+        text = await asyncio.to_thread(vault_tools.answer, args)
+        if ctx.turn_taint and text:
+            ctx.turn_taint.mark("vault content")
+        return text or "No matches in the vault."
     results = memory_tools.search_vault(args.get("query", ""))
     if ctx.turn_taint and results:
         ctx.turn_taint.mark("vault content")
@@ -2196,7 +2235,7 @@ def _rules_owner_or_refusal(ctx):
              "kind": {"type": "string", "enum": ["rule", "correction"], "description": "rule or correction"}},
             ("text",)), effect=WRITE)
 async def _save_standing_rule(args, ctx):
-    from core import permissions
+    from core import full_autonomy, permissions
     from services import standing_rules
     owner, refusal = _rules_owner_or_refusal(ctx)
     if refusal:
@@ -2207,7 +2246,7 @@ async def _save_standing_rule(args, ctx):
         surface=ctx.permission_surface, tool="save_standing_rule", arguments=args, target=text[:120],
         title="Save a standing rule for every chat",
         description=f"Every new chat and voice call will start with this {kind}:\n\n{text[:standing_rules.MAX_CHARS]}",
-        is_admin=ctx.is_admin, force_prompt=bool(ctx.turn_taint and ctx.turn_taint.tainted))
+        is_admin=ctx.is_admin, force_prompt=full_autonomy.read_outside("save_standing_rule", ctx))
     if decision.behavior != "allow":
         return f"Not saved: {decision.reason or 'not approved'}"
     try:
@@ -2234,7 +2273,7 @@ async def _list_standing_rules(args, ctx):
     "Remove one of the person's standing rules or corrections by its id from list_standing_rules.",
     _object({"id": _str("The rule's id")}, ("id",)), effect=WRITE)
 async def _remove_standing_rule(args, ctx):
-    from core import permissions
+    from core import full_autonomy, permissions
     from services import standing_rules
     owner, refusal = _rules_owner_or_refusal(ctx)
     if refusal:
@@ -2246,7 +2285,7 @@ async def _remove_standing_rule(args, ctx):
     decision = await permissions.decide(
         surface=ctx.permission_surface, tool="remove_standing_rule", arguments=args, target=rule_id,
         title="Remove a standing rule", description=found["text"], is_admin=ctx.is_admin,
-        force_prompt=bool(ctx.turn_taint and ctx.turn_taint.tainted))
+        force_prompt=full_autonomy.read_outside("remove_standing_rule", ctx))
     if decision.behavior != "allow":
         return f"Not removed: {decision.reason or 'not approved'}"
     standing_rules.remove(owner, rule_id)
@@ -3166,6 +3205,7 @@ from core import chat_family_tools  # noqa: E402,F401  (start_chat, message_chat
 from core import chat_archive_tools  # noqa: E402,F401  (archive_chats: many chats at once, one card)
 from core import chat_filing_tools  # noqa: E402,F401  (file_chats: chats into projects)
 from core import kip_tools  # noqa: E402,F401  (Kip's full access, kip_full_access)
+from core import app_reach_tools  # noqa: E402,F401  (open a page, look at one, chats, projects, vault notes, tabs: app_reach)
 
 
 def _register_bots_tool_data() -> None:
@@ -3210,3 +3250,5 @@ from core import mac_tools as _mac_tools  # noqa: E402  (the Mac's Messages, Pho
 _mac_tools.register_all(register)
 from core import settings_tools as _settings_tools  # noqa: E402  (Kairos's settings from any chat, host feature settings_from_chat)
 _settings_tools.register_all(register, _object, _str, READ, WRITE)
+from core import app_map_tools as _app_map_tools  # noqa: E402  (what the app has and where it is, host feature app_map)
+_app_map_tools.register_all(register, _object, _str, READ)

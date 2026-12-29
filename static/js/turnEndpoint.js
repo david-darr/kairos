@@ -29,6 +29,20 @@ export function createTurnEndpoint({ post, encode, timeoutMs = ASK_TIMEOUT_MS } 
   };
 }
 
+// Did the words stop in the middle of a sentence ("... a table for", "send it to my")? Then the person is thinking, whatever the
+// pause or Smart Turn said, and the turn waits until they have been quiet for OPEN_WAIT_MS. A question mark ends it: "what is this for?".
+export const OPEN_WAIT_MS = 2200;
+const OPEN_ENDS = new Set(['and', 'or', 'but', 'because', 'the', 'a', 'an', 'to', 'of', 'for', 'with', 'from', 'my', 'your', 'our', 'his', 'their', 'if',
+  'than', 'about', 'into', 'by', 'at', 'um', 'uh', 'er', 'erm', 'like', 'then', "i'm", 'i']);
+const SHORT_WHOLE = 2;   // "And?", "By then": too short to tell
+export function leavesOpen(text) {
+  const plain = String(text || '').trim().toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  if (!plain || /[?!]["')\]]*$/.test(plain)) return false;
+  if (/(,|\.\.\.|\u2026|[-\u2013\u2014])$/.test(plain)) return true;
+  const list = plain.replace(/[^a-z' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  return list.length > SHORT_WHOLE && OPEN_ENDS.has(list.at(-1));
+}
+
 export async function postTurn(wav, signal) {
   const form = new FormData();
   form.append('audio', wav, 'turn.wav');

@@ -37,7 +37,7 @@ FILE_TOOLS = frozenset({"Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "G
 WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
 GROUPS = (SHELL,)
 # Tools every conversation needs; a narrowed native list never switches these off.
-BASELINE = frozenset({"AskUserQuestion", "ask_user", "TodoWrite"})
+BASELINE = frozenset({"AskUserQuestion", "ask_user", "TodoWrite", "app_map"})
 CLAUDE_EXTRA = {"MultiEdit": "Edit several parts of a file.", "LS": "List a folder.",
                 "AskUserQuestion": "Ask the person a question."}
 # What each provider brings on its own, outside Kairos's registry. An adapter can enforce a

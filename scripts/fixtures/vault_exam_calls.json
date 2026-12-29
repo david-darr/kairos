@@ -1,0 +1,302 @@
+[
+{
+"ask": "What is the recipe for Tidewater blue?",
+"query": "Tidewater blue recipe",
+"other_words": "glaze ingredients cobalt silica feldspar percent grams"
+},
+{
+"ask": "Which stall do we have at the autumn market?",
+"query": "autumn market stall",
+"other_words": "pitch number stand table booth fair October"
+},
+{
+"ask": "What does error E4 on the kiln mean?",
+"query": "kiln error E4",
+"other_words": "fault code controller display thermocouple oven"
+},
+{
+"ask": "What are the opening hours of the studio?",
+"query": "studio opening hours",
+"other_words": "open closed times days workshop weekdays Saturday"
+},
+{
+"ask": "How do I feed the sourdough starter?",
+"query": "feed sourdough starter",
+"other_words": "flour water ratio grams rye levain bread refresh"
+},
+{
+"ask": "What size are the winter tyres for the van?",
+"query": "van winter tyres size",
+"other_words": "tires wheels rim dimension snow vehicle"
+},
+{
+"ask": "What does Pellworm Yard charge for lifting out?",
+"query": "Pellworm Yard lifting out charge",
+"other_words": "price cost fee crane haul out boatyard boat"
+},
+{
+"ask": "What was decided at the site committee?",
+"query": "site committee decided",
+"other_words": "meeting minutes decision agreed vote allotment garden"
+},
+{
+"ask": "What fuel mix does the engine of Marigold need?",
+"query": "Marigold engine fuel mix",
+"other_words": "petrol oil ratio two-stroke outboard motor boat"
+},
+{
+"ask": "What is our customer number at Fenwick Clay Works?",
+"query": "Fenwick Clay Works customer number",
+"other_words": "account no. supplier client reference"
+},
+{
+"ask": "Which medicine must a doctor never give me?",
+"query": "medicine allergy doctor never",
+"other_words": "allergic penicillin antibiotic drug reaction medication intolerance"
+},
+{
+"ask": "How long may I knead before I have to rest?",
+"query": "knead minutes rest",
+"other_words": "wedging clay wrist break pause physio limit hand pain"
+},
+{
+"ask": "Which colour did we use in the corridor?",
+"query": "corridor colour paint",
+"other_words": "hallway hall wall painted shade color tin"
+},
+{
+"ask": "What should I do if the electricity fails during a burn?",
+"query": "power cut during firing",
+"other_words": "electricity fails outage kiln burn blackout restart lid closed"
+},
+{
+"ask": "How much would it cost to learn throwing with us as a novice?",
+"query": "beginners throwing course price",
+"other_words": "novice wheel class lesson workshop fee cost per person"
+},
+{
+"ask": "How do I keep my flower bulbs alive through winter?",
+"query": "flower bulbs winter storage",
+"other_words": "dahlia tubers overwinter lift frost dry store cellar"
+},
+{
+"ask": "How much change should we carry for customers?",
+"query": "change cash float customers",
+"other_words": "coins notes cash box till market small money"
+},
+{
+"ask": "Did we borrow anything for the oven?",
+"query": "borrowed kiln oven",
+"other_words": "loan lent on loan shelves props bank financing return"
+},
+{
+"ask": "How do I get a nice shot of a vase?",
+"query": "photograph vase",
+"other_words": "photo pictures pottery light background camera lens product shots"
+},
+{
+"ask": "What must I score to become a certified sailor?",
+"query": "sailing exam pass mark",
+"other_words": "score points licence certificate theory test questions correct skipper"
+},
+{
+"ask": "How do I reach the electrician who connects the new kiln?",
+"query": "electrician new kiln phone",
+"other_words": "contact number email connection wiring three-phase install"
+},
+{
+"ask": "How is our best glaze so far fired?",
+"query": "best glaze firing",
+"other_words": "favourite cone temperature schedule hold cooling reduction oxidation"
+},
+{
+"ask": "When must we book the yard that lifts out Marigold?",
+"query": "book yard lift out Marigold",
+"other_words": "boatyard crane reserve deadline haul out winter by"
+},
+{
+"ask": "When is the landlord of the studio away?",
+"query": "studio landlord away",
+"other_words": "owner holiday absent travelling lease rent dates"
+},
+{
+"ask": "When is the birthday of the one who keeps the boat's kitty?",
+"query": "boat kitty treasurer birthday",
+"other_words": "shared money cash fund keeps co-owner born"
+},
+{
+"ask": "What does the person who shares our market stall pay?",
+"query": "shares market stall pays",
+"other_words": "stall share half fee cost split contribution partner"
+},
+{
+"ask": "By when must the website photos be finished?",
+"query": "website photos deadline",
+"other_words": "pictures images due finished site launch product shots"
+},
+{
+"ask": "When does the clay supplier for the studio have to get the order?",
+"query": "clay supplier order deadline",
+"other_words": "order by delivery day cut-off"
+},
+{
+"ask": "How does the man who does our tax return want the receipts?",
+"query": "tax accountant receipts",
+"other_words": "tax return adviser bookkeeper invoices scanned PDF sorted folder month"
+},
+{
+"ask": "What advice does the teacher of the harbour course give for fog?",
+"query": "harbour course teacher fog",
+"other_words": "instructor sailing advice mist visibility sound signal horn anchor"
+},
+{
+"ask": "What happened in the studio on 14 March?",
+"query": "studio 14 March",
+"other_words": "03-14 March 14 diary journal pottery kiln"
+},
+{
+"ask": "What did I write on the 2nd of April?",
+"query": "2 April",
+"other_words": "04-02 April 2 diary journal daily note"
+},
+{
+"ask": "When does the kiln arrive?",
+"query": "kiln arrive delivery date",
+"other_words": "delivered new oven shipping comes pallet"
+},
+{
+"ask": "What was wrong with the kiln on June 30?",
+"query": "kiln problem 30 June",
+"other_words": "06-30 June 30 fault broken error element relay"
+},
+{
+"ask": "How did the test firing go in July?",
+"query": "test firing July",
+"other_words": "07 trial kiln result first firing glaze tiles cone"
+},
+{
+"ask": "What did I harvest on August 8?",
+"query": "harvest 8 August",
+"other_words": "08-08 August 8 picked garden plot tomatoes beans courgettes"
+},
+{
+"ask": "How much did we take on market day in September?",
+"query": "market day September takings",
+"other_words": "09 sales sold revenue income cash earned stall"
+},
+{
+"ask": "When is the practical exam, the night entry?",
+"query": "practical exam night entry",
+"other_words": "harbour sailing test date after dark boat"
+},
+{
+"ask": "What did I find on 3 February?",
+"query": "found 3 February",
+"other_words": "02-03 February 3 find discovered diary journal"
+},
+{
+"ask": "What froze at the end of November?",
+"query": "froze end of November",
+"other_words": "11 frozen frost ice pipe tap water burst cold"
+},
+{
+"ask": "What can Casimir not eat?",
+"query": "Casimir cannot eat",
+"other_words": "allergy allergic intolerant food nuts gluten lactose diet"
+},
+{
+"ask": "What are the names of Casimir's children?",
+"query": "Casimir children names",
+"other_words": "kids son daughter family"
+},
+{
+"ask": "What does Ottilie Brandt collect?",
+"query": "Ottilie Brandt collects",
+"other_words": "collection collector hobby"
+},
+{
+"ask": "What does Tavish still have of ours?",
+"query": "Tavish still has ours",
+"other_words": "borrowed lent loan give back return"
+},
+{
+"ask": "What medicine does Perpetua's cat get?",
+"query": "Perpetua cat medicine",
+"other_words": "tablet pill dose vet medication drops"
+},
+{
+"ask": "How much does Alaric Penn charge?",
+"query": "Alaric Penn charge",
+"other_words": "hourly rate price fee cost per hour invoice"
+},
+{
+"ask": "When is Leopold on holiday?",
+"query": "Leopold holiday",
+"other_words": "vacation away leave absent dates back"
+},
+{
+"ask": "What did Dorothea say about the van?",
+"query": "Dorothea van",
+"other_words": "vehicle repair garage said brakes rust MOT inspection"
+},
+{
+"ask": "What is Junia's job?",
+"query": "Junia job",
+"other_words": "works as profession occupation employer career"
+},
+{
+"ask": "Where does Casimir work?",
+"query": "Casimir work",
+"other_words": "job employer company office profession works at"
+},
+{
+"ask": "What is the wifi password of the studio?",
+"query": "studio wifi password",
+"other_words": "wi-fi wlan network key router internet"
+},
+{
+"ask": "When did we buy the potter's wheel?",
+"query": "bought potter's wheel",
+"other_words": "purchase date throwing wheel second-hand invoice warranty"
+},
+{
+"ask": "What is Junia's phone number?",
+"query": "Junia phone number",
+"other_words": "telephone mobile contact call"
+},
+{
+"ask": "Which wine did we drink at the wedding?",
+"query": "wedding wine",
+"other_words": "red white bottle sparkling marriage vineyard drank"
+},
+{
+"ask": "What did the dentist say?",
+"query": "dentist",
+"other_words": "teeth tooth filling crown check-up dental appointment"
+},
+{
+"ask": "How many bee hives are on the garden plot?",
+"query": "bee hives garden plot",
+"other_words": "beehive bees colonies beekeeper honey allotment"
+},
+{
+"ask": "What is the plan for the trip to Norway?",
+"query": "Norway trip plan",
+"other_words": "travel itinerary route ferry fjord Oslo Bergen holiday"
+},
+{
+"ask": "What does Casimir's sister do?",
+"query": "Casimir sister",
+"other_words": "sibling job works as profession family"
+},
+{
+"ask": "How much was the sail repair in 2024?",
+"query": "sail repair 2024 cost",
+"other_words": "sailmaker mainsail jib mended price invoice paid"
+},
+{
+"ask": "Which piano pieces am I learning?",
+"query": "piano pieces learning",
+"other_words": "practise music sonata prelude Bach Chopin lesson"
+}
+]

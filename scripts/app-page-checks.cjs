@@ -2,6 +2,7 @@
 // reaches nothing it did not declare. Made-up app and chat (scripts/app_page_try.py); hidden window.
 // Run: node scripts/run-electron-test.cjs app-page-checks
 const { app, BrowserWindow } = require('electron');
+require('./electron-out-of-sight.cjs');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');

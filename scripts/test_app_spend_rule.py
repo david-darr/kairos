@@ -247,6 +247,9 @@ class Table(Kit):
         if hook.get("permissionDecision") != "ask":
             return RUN      # a rule of Claude Code's own settings may allow it: Kairos is not asked again
         said = await self.outcome(brain._permission(called, {}, NS(tool_use_id=uuid.uuid4().hex, suggestions=[])), called)
+        if self.asked is None and "PermissionResultDeny" in said and called in {
+                integrations.claude_tool_name("Made up", name) for name in self.record().get("held_tools") or {}}:
+            return HELD
         return RUN if said.startswith("no (") and "PermissionResultAllow" in said else said
 
     async def test_claude_code(self):
@@ -258,7 +261,8 @@ class Table(Kit):
                 self.level(**level)
                 settings.update_settings(extra_allowed_tools=list(names.values()))
                 brain = self.brain()
-                self.right(column, {name: await self.claude(brain, called) for name, called in names.items()})
+                self.right(column, {name: await self.claude(brain, called) for name, called in names.items()},
+                           {**EXPECTED, **dict.fromkeys(LATER, HELD)})      # what waits for the person's look is refused, not asked about
 
     async def test_the_check_before_each_message_reads_the_connectors_no_oftener(self):
         """However many tools are allowed beforehand (it was one reading of the whole file for each)."""

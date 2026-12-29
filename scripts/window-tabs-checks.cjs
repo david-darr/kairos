@@ -595,6 +595,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, base, demoState = {
   // the pointer (WM_NCHITTEST: 1 the page, 2 a drag handle) and brings the click. The window stands off the screen and takes no focus.
   const clickInAppWindow = async () => {
     const { BrowserWindow } = require('electron'), { execFile } = require('node:child_process');
+    require('./electron-out-of-sight.cjs');
     const app = new BrowserWindow({ x: -4000, y: 0, width: 1440, height: 900, show: false, focusable: false, skipTaskbar: true, titleBarStyle: 'hidden', titleBarOverlay: { height: 40 },
       webPreferences: { contextIsolation: true, nodeIntegration: false, partition: 'window-tabs-app', backgroundThrottling: false } });
     const run = code => app.webContents.executeJavaScript(code);

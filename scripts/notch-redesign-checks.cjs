@@ -183,7 +183,7 @@ async function main() {
   await app.whenReady();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   fs.rmSync(output, { recursive: true, force: true }); fs.mkdirSync(output, { recursive: true });
-  const win = new BrowserWindow({ x: -5000, y: -5000, width: 860, height: 420, show: true, skipTaskbar: true, focusable: false, backgroundColor: '#3E4652',
+  const win = new BrowserWindow({ x: -5000, y: -5000, width: 860, height: 420, show: true, opacity: 0, skipTaskbar: true, focusable: false, backgroundColor: '#3E4652',
     webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, preload: path.join(root, 'electron/usage-overlay-preload.js') } });
   const js = code => win.webContents.executeJavaScript(code);
   const waitFor = async (cond, what = cond) => { for (let i = 0; i < 100; i++) { if (await js(cond)) return; await delay(50); } throw new Error('Timed out: ' + what); };

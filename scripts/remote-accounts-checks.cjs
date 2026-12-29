@@ -74,7 +74,7 @@ function newProfile(label) {
 }
 
 function launch({ profile, port, debugPort, env = {} }) {
-  const args = [path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, ...(SHOTS ? [] : ['--background']), `--remote-debugging-port=${debugPort}`];
+  const args = ['-r', path.join(ROOT, 'scripts', 'electron-no-boxes.cjs'), path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, ...(SHOTS ? [] : ['--background']), `--remote-debugging-port=${debugPort}`];
   const childEnv = { ...process.env, JARVIS_PORT: String(port), ...env };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'JARVIS_INSTANCE', 'JARVIS_DATA_DIR', 'JARVIS_UI_SECRET', 'JARVIS_BACKEND_URL']) delete childEnv[key];
   if (!('KAIROS_FIRST_CHOICE' in env)) delete childEnv.KAIROS_FIRST_CHOICE;

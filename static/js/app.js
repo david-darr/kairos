@@ -1222,6 +1222,7 @@ async function startApp(identity = null) {
   // A bot phoning someone else for you: the live transcript, its questions and Hang up (outboundCallHost.js).
   if (!chatWindow) import('./outboundCallHost.js').then(module => module.mountOutboundCallHost()).catch(() => {});
   import('./callBrowserFloat.js').then(async module => { if (await import('./callFeatures.js').then(m => m.callFeature('call_browser_float')).catch(() => false)) module.startTabTitle(); }).catch(() => {});   // "● Call · 2:14" in the tab title (call_browser_float)
+  import('./appReach.js').then(module => module.mountAppReach({ open: route => openRoute(route), single: !!chatWindow })).catch(() => {});   // "show me my calendar" in a chat or a call
   import('./callKeepAlive.js').then(module => module.mountCallKeepAlive()).catch(() => {});   // closing the page asks first while a call is on (call_keep_alive)
   document.addEventListener("jarvis:navigate", async (event) => {
     const { tab, ...options } = event.detail;

@@ -20,10 +20,15 @@ class KairosCallProcessor extends AudioWorkletProcessor {
     this.bargeIn = new BargeIn({ rate: sampleRate,
       onDuck: () => this.port.postMessage({ type: 'barge_duck' }),
       onClear: () => this.port.postMessage({ type: 'barge_clear' }),
+      onShort: parts => {
+        const pcm = new Float32Array(parts.reduce((n, part) => n + part.length, 0)); let at = 0;
+        for (const part of parts) { pcm.set(part, at); at += part.length; }
+        this.port.postMessage({ type: 'barge_short', pcm }, [pcm.buffer]);
+      },
       onBarge: ({ parts, voiced }) => {
         this.barge = false;
         this.port.postMessage({ type: 'barge_in' });
-        this.segmenter.begin(parts, voiced);
+        this.segmenter.begin(parts, voiced, { quick: this.bargeIn.over > 0 });
       } });
     this.port.onmessage = ({ data }) => {
       if (data.type === 'enabled' && data.value !== this.enabled) {
@@ -37,6 +42,8 @@ class KairosCallProcessor extends AudioWorkletProcessor {
         if (this.barge && !data.resume) this.bargeIn.reset(this.segmenter.noise);
       }
       if (data.type === 'barge_voice' && data.value > 0) this.bargeIn.voice = Math.round(sampleRate * data.value / 1000);
+      if (data.type === 'barge_tune') this.bargeIn.tune(data.value);
+      if (data.type === 'barge_harder') this.bargeIn.harder(data.sure !== false);
       if (data.type === 'smart_turn') this.segmenter.smartTurn(data.value);
       if (data.type === 'verdict') this.segmenter.answer(data.id, data.complete);
       // A caller that wants a longer end-of-speech wait than the call's 700 ms (Open Mic keeps its 900 ms).

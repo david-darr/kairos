@@ -698,7 +698,13 @@ EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | _kip_full.WRITE_TOOLS
 EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | {"change_setting"}
 # A bot's own instructions, name and model (row outside-bot): the same, in a turn that read outside text.
 from core import full_autonomy as _full_autonomy  # noqa: E402  (pure data at import: no cycle)
-EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | _full_autonomy.BOT_CHANGES
+EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | _full_autonomy.BOT_CHANGES | _full_autonomy.LASTING_WORDS
+# What nothing brings back: the same, in a plain chat and in Auto too.
+EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | _full_autonomy.NO_WAY_BACK | _full_autonomy.STANDING
+# Steps that ask in their own code after outside content because their effect outlasts the turn: which project's instructions a
+# chat follows, whom nothing is sent to, what every design is offered, the source of an added tab. Without a place here a chat on
+# Full access would answer them itself (scripts/test_asks_in_full_access.py reads the code for a new one).
+EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | {"file_chats", "defer_contact", "design_system_save", "write_custom_tab_source"}
 
 
 def _bot_log(outcome, decision: str, source: str, actor: str, scope: str | None = None,
@@ -863,6 +869,10 @@ async def _judged(*, surface: str, tool: str, arguments: dict, **kwargs) -> Deci
 
 
 NOT_ASKED = "Not run: this needs the person's yes, and nothing they pressed asks for it."
+IN_A_CALL = "this needs the person's approval on a card, and a call does not stop for one."
+# A quick step of a call (services/call_reach.py): where a card would be waited for, the answer is no, and the work is handed on to
+# a turn that shows it. It only ever turns a question into a no, and only until the step is over: what it started goes on as usual.
+SPOKEN_STEP: contextvars.ContextVar = contextvars.ContextVar("spoken_step", default=None)
 
 
 async def _decide(*, surface: str, tool: str, arguments: dict, title: str = "", description: str = "",
@@ -946,6 +956,12 @@ async def _decide(*, surface: str, tool: str, arguments: dict, title: str = "", 
     # A step a check holds (the same email or invitation may already be out) is the person's to answer in Auto too.
     explicit_review = force_prompt and (tool in EXPLICIT_REVIEW_TOOLS or bool(hold))
     bot_id = agent_id or _surface_bot(surface)
+    if not bot_id and surface.startswith("chat:") and not explicit_review and _full_autonomy.spends(tool, arguments):
+        # Money that has left cannot be called back: a plain chat asks each time, in Auto and past a saved yes too.
+        force_prompt = explicit_review = True
+        description = "\n".join(filter(None, (_full_autonomy.ROWS["money"].question, description)))
+        choices = choices or [{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"},
+                              {"id": "reject", "label": "Deny", "behavior": "deny", "scope": "once"}]
     outcome = None
     if bot_id:
         # A bot's own approval level answers here. Bot chats no longer ride the chat's legacy Auto
@@ -1015,6 +1031,8 @@ async def _decide(*, surface: str, tool: str, arguments: dict, title: str = "", 
         return saved
     if not may_ask:
         return Decision("deny", NOT_ASKED)
+    if (SPOKEN_STEP.get() or {}).get("on"):
+        return Decision("deny", IN_A_CALL)
     if outcome is not None and (outcome.run or outcome.route):
         from services.content_studio import team as studio_team
         if studio_team.without_prompts(outcome.bot_id, True):
@@ -1040,6 +1058,10 @@ async def _decide(*, surface: str, tool: str, arguments: dict, title: str = "", 
             _bot_log(outcome, "deny", "nobody-to-ask", "policy", target=target)
             return Decision("deny", _cannot_ask(outcome, tool))
         background = background_owner(surface)
+        if background is None and explicit_review and surface.startswith("chat:"):
+            # A chat on Discord or another messaging app: no saved permission answers this question, only the person's own yes.
+            return Decision("deny", f"{tool} did not run: this surface cannot ask. Tell the person: This needs your yes. "
+                                    "Open this chat in Kairos and ask again there.")
         if background is None:
             return Decision("deny", f"{tool} needs permission and this surface cannot ask. "
                                     "Grant it in Settings > Permissions, then try again.")
@@ -1378,13 +1400,31 @@ def _routine_wait(task_id: str, waiting: bool, reason: str = "") -> None:
         pass
 
 
+_DELETES_FOR_GOOD = {"delete_note": "Delete this note for good?", "delete_task": "Delete this task for good?",
+                     "delete_event": "Delete this event for good?"}
+
+
+async def _delete_after_outside(ctx, name: str, args: dict | None) -> Decision | None:
+    """A plain chat or task that read outside content asks before a delete that nothing brings back; None: nothing to ask.
+    `remove_standing_rule` is on the same list and asks in its handler, with the rule's own words."""
+    if name not in _DELETES_FOR_GOOD or not _full_autonomy.read_outside(name, ctx):
+        return None
+    return await decide(surface=ctx.permission_surface, tool=name, arguments=args, title=_DELETES_FOR_GOOD[name],
+                        description="This conversation read outside content, such as an email or a page. Nothing brings this back: "
+                                    "check that you asked for it.",
+                        choices=[{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"},
+                                 {"id": "reject", "label": "Deny", "behavior": "deny", "scope": "once"}],
+                        is_admin=ctx.is_admin, force_prompt=True)
+
+
 async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None = None) -> Decision:
     """The pre-execution gate for a bot's registry call (core/tool_registry.py), before its handler runs.
-    Reads and ordinary chats pass, except onto an API key nobody chose (services/key_asks.py). Everything else gets the
+    Reads and ordinary chats pass, except onto an API key nobody chose (services/key_asks.py) and, after outside content, a
+    delete that nothing brings back (full_autonomy.NO_WAY_BACK). Everything else gets the
     approval level's answer through decide(), so there is one gate. A handler's own check inside the call is covered by this approval."""
     from services import key_asks
     if not getattr(ctx, "agent_id", None):
-        return await key_asks.gate(ctx, name, args) or Decision("allow", "")
+        return await key_asks.gate(ctx, name, args) or await _delete_after_outside(ctx, name, args) or Decision("allow", "")
     from core import bot_policy
     arguments = args if isinstance(args, dict) else {}
     if name in ("send_email", "draft_email"):
@@ -1434,6 +1474,9 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
     if name == "change_setting":
         from core import settings_tools
         title, description = settings_tools.card_title(arguments)
+    if name == "change_project":
+        from services import app_reach
+        title, description, whole = app_reach.project_card(arguments)
     if name in ("send_email", "draft_email"):
         # The card says who it goes to and names every attachment with its size (field-report list item 4, 2026-12-02;
         # a draft's card too, review S4).
@@ -1441,6 +1484,9 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
         title, description = await email_attachments.describe_send(ctx, arguments, draft=name == "draft_email")
         whole = email_attachments.whole_text(arguments.get("body"))
     outside = full_autonomy.read_outside(name, ctx)
+    if outside and name == "change_setting":
+        from services import chat_settings
+        outside = chat_settings._asks_after_outside(ctx, arguments.get("setting"), arguments.get("value"))
     return await decide(surface=ctx.permission_surface, tool=name, arguments=arguments, whole=whole,
                         title=title, description=description, is_admin=ctx.is_admin, agent_id=ctx.agent_id,
                         force_prompt=bool(per_call) or outside,

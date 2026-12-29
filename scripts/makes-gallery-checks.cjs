@@ -666,6 +666,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
       // this check opens a window of its own, an ordinary one that is never shown, and sends the mouse through ITS DevTools
       // input, which routes by what is drawn at the point as a real mouse does. It runs the real app page, scaled canvas and all.
       const { BrowserWindow } = require('electron');
+      require('./electron-out-of-sight.cjs');
       const live = new BrowserWindow({ width: 1100, height: 760, show: false, useContentSize: true, focusable: false, skipTaskbar: true, opacity: 0,
         webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true, backgroundThrottling: false } });
       live.showInactive();

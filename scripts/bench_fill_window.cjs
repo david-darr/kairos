@@ -14,6 +14,7 @@
 // The numbers are for THIS computer's GPU and display and are not a pass mark on another; the ones recorded for the audit are in
 // the notes (results-gaps-chats.md). The real app in a full chat is a separate run (ui-smoke --desktop-states-only).
 const { app, BrowserWindow } = require('electron');
+require('./electron-out-of-sight.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const slots = require('./electron-slots.cjs');
@@ -58,7 +59,7 @@ app.whenReady().then(async () => {
   slots.takeSlots({ suite: 'bench_fill_window' });
   const results = [];
   try {
-    const win = new BrowserWindow({ width: 1440, height: 900, show: true, x: 40, y: 40, focusable: false, webPreferences: { backgroundThrottling: false } });
+    const win = new BrowserWindow({ width: 1440, height: 900, show: true, opacity: 0, x: 40, y: 40, focusable: false, webPreferences: { backgroundThrottling: false } });
     await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
     for (const zoom of [1, 2]) {
       win.webContents.setZoomFactor(zoom); await new Promise(r => setTimeout(r, 400));

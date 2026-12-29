@@ -75,7 +75,11 @@ const load = (name, head = '') => import('data:text/javascript;base64,' + Buffer
   card = setupCard({ kind: 'need-admin' });
   assert.deepEqual([card.title, card.text, card.tile, card.progress, card.link, labels(card)], ['The voice is not downloaded yet', 'Ask an administrator for this computer to download the voice.', 'gold', null, false, ['Close']]);
   // Every card: at most one gold button, always last; something to focus.
-  for (const kind of ['download', 'download-failed', 'mic-blocked', 'speech-missing', 'voice', 'no-model', 'no-mic-window', 'no-voice', 'not-answering', 'realtime', 'tap', 'need-admin', 'no-mic', 'other'])
+  card = setupCard({ kind: 'voice-offer', name: 'pocket', sizeMb: 147 });
+  assert.equal(card.text, 'Eight natural voices that speak on this computer. One download, 147 MB.'); assert.deepEqual(card.buttons.map(b => [b.id, b.label]), [['cancel', 'Cancel'], ['skip', 'Call without them'], ['retry', 'Download']]);
+  card = setupCard({ kind: 'voice-download', name: 'pocket', completed: 73.5 * 1048576, total: 147 * 1048576 });
+  assert.equal(card.progress.percent, 50); assert.deepEqual(card.buttons.map(b => b.id), ['cancel', 'skip'], 'the call need not wait for it');
+  for (const kind of ['voice-offer', 'voice-download', 'voice-download-failed', 'download', 'download-failed', 'mic-blocked', 'speech-missing', 'voice', 'no-model', 'no-mic-window', 'no-voice', 'not-answering', 'realtime', 'tap', 'need-admin', 'no-mic', 'other'])
     for (const place of ['win32', 'darwin', 'browser', 'other']) {
       const made = setupCard({ kind, text: 'x' }, place), golds = made.buttons.filter(b => b.gold);
       assert.ok(golds.length <= 1, `${kind}: one gold button at most`); if (golds.length) assert.equal(made.buttons.at(-1), golds[0], `${kind}: gold is last`);

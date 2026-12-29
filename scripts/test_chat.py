@@ -8,7 +8,7 @@ import tempfile
 import threading
 from pathlib import Path
 import unittest
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, Mock
 import asyncio
 import contextlib
 import copy
@@ -679,11 +679,12 @@ class ChatTests(unittest.TestCase):
                              "A skill never grants permission",
                              "Your working folder is this chat's folder: the vault or its pinned workspace.",
                              "Write vault notes as Markdown files in the vault with your own file tools.",
-                             "There is no separate vault tool.",
+                             "Find things in it with search_vault first",
                              f".attachments/{self.sid}/", "Open images with your image tool.",
                              "Never save the person's work to an outside service",
                              "unless they ask for that service by name.", "hive_mind_cli.py"):
                     self.assertIn(rule, prompt)
+                self.assertNotIn("There is no separate vault tool.", prompt)      # said only while vault_passages is off: test_vault_passages.py
             self.assertIn("credentials and session state", instructions(first[0])[0])
             self.assertIn("admin Auto disables Codex approval prompts", instructions(changed[0])[0])
 
@@ -3419,7 +3420,11 @@ class ToolRegistryTests(unittest.TestCase):
     def claude_tools(self, session_id="s1"):
         import core.hive_mind_server as hms
         captured = {}
-        with patch.object(hms, "create_sdk_mcp_server", side_effect=lambda name, tools: captured.setdefault("tools", tools)):
+
+        def server(name, tools):
+            captured["tools"] = tools
+            return {"instance": Mock()}
+        with patch.object(hms, "create_sdk_mcp_server", side_effect=server):
             hms.get_hive_mind_server(session_id)
         return {t.name: t for t in captured["tools"]}
 
@@ -3444,7 +3449,8 @@ class ToolRegistryTests(unittest.TestCase):
         reach = lambda b: ({t["function"]["name"] for t in b.tools} | set(b._catalog())) - {"kairos_tool_search", "kairos_tool_describe", "kairos_tool_call"}
         plain = reach(ExternalBrain("http://x", "m", None))
         admin = reach(ExternalBrain("http://x", "m", None, is_admin=True))
-        self.assertTrue({"search_vault", "read_repo_file", "run_shell"}.isdisjoint(claude), "Claude has its own file tools")
+        self.assertTrue({"read_vault_file", "read_repo_file", "run_shell"}.isdisjoint(claude), "Claude has its own file tools")
+        self.assertIn("search_vault", claude, "a ranked search of the vault is for every model (host feature vault_passages)")
         self.assertTrue({"save_generated_image", "save_generated_file"}.isdisjoint(plain))
         # write_repo_file is admin-only since roadmap phase 7 (2026-10-06).
         # send_email and list_email_accounts are open to members since 2026-11-16 (3d423939): a member's run sends from their own accounts.

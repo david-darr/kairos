@@ -52,7 +52,7 @@ import tempfile
 import time
 import tomllib
 
-from core import image_gen, tool_access, codex_questions
+from core import image_gen, tool_access, tool_registry, codex_questions
 from core.constants import BASE_DIR, repo_code_grants
 from core.codex_features import disabled_feature_args
 from core.custom_tabs import USER_TABS_DIR, ensure_user_tab_dirs
@@ -790,7 +790,9 @@ class CodexBrain:
         taint = tool_access.resolve(tool_token).turn_taint
         take_input_mark(self, taint)
         env = cli_env.env_for(self.cli_account, {**os.environ, "JARVIS_TOOL_TOKEN": tool_token,
-                                                 "JARVIS_API_BASE": local_api_base()})
+                                                 "JARVIS_API_BASE": local_api_base(),
+                                                 "JARVIS_TOOLS_OF_BOT": tool_registry.names_of_bot(
+                                                     tool_registry.CODEX, self.is_admin, self.session_id, self.agent_id)})
 
         try:
             # The turn's folder comes from -C (see _build_args); starting the

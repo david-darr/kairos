@@ -235,6 +235,8 @@ _ACCOUNT = r"""
 # A setting changed by asking in a chat: the person's own card (/here, this computer only, is above).
 GET /api/chat-settings/[^/]+
 POST /api/chat-settings/[^/]+/(undo|cancel|claim|device)
+# A window of the person's takes a page a chat of theirs asked to open (services/app_reach.py).
+POST /api/app-reach/[^/]+/take
 GET /api/system/custom-tabs
 GET /api/business/(brand|asset/[^/]+)
 GET /api/auth/users

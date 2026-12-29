@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { BrowserWindow } = require('electron');
+require('./electron-out-of-sight.cjs');
 const shell = require('./shell-support.cjs');
 
 // Browse in its own window, whose preload is the stand-in desktop bridge (fixtures/browse-bridge-stub.cjs), as

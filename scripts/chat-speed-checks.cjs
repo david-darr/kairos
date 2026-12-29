@@ -83,7 +83,7 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 70; i++) await turn(chat.id, i % 7 === 3 ? `file note-${i}.md A note body for turn ${i}` : `lines ${[30, 12, 45, 8, 25][i % 5]}`);
     checks.push('seeded a 140-message chat');
 
-    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, skipTaskbar: true,
+    win = new BrowserWindow({ width: 1440, height: 900, x: -3000, y: 0, show: true, opacity: 0, skipTaskbar: true,
       webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
     win.webContents.on('console-message', (_event, level, message) => { if (level === 3 && !/favicon.*404/i.test(message)) errors.push(message); });
     await win.loadURL(base + '/');

@@ -120,6 +120,9 @@ const fieldReports = require('./field-reports-checks.cjs');
 // The 2.4.0 send-safety screens in Settings > Safety (send-safety-checks.cjs): their routes answer only while demoState.sendSafety names them.
 const sendSafety = require('./send-safety-checks.cjs');
 const chatCallBackend = chatCall.backend({ state: demoState });
+// What one sees and moves in a call (call-screen-checks.cjs): its long chat answers only while demoState.callScreen is set.
+const callScreen = require('./call-screen-checks.cjs');
+const callScreenBackend = callScreen.backend({ state: demoState });
 // Switching, opening and closing window tabs, frame by frame (tab-motion-checks.cjs).
 const tabMotion = require('./tab-motion-checks.cjs');
 const tabMotionBackend = tabMotion.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
@@ -194,6 +197,7 @@ const server = http.createServer(async (req, res) => {
     if (jumpLatestBackend.serve(url, req, res)) return;  // The long chats of jump-latest-checks.cjs, only while it runs.
     if (workingFilesBackend.serve(url, req, res)) return;  // The chat and workspace of working-files-checks.cjs, only while it runs.
     if (gate05Backend.serve(url, req, res)) return;  // Combined check 05's chat (gate-05-checks.cjs), only while it runs.
+    if (callScreenBackend.serve(url, req, res)) return;  // The long chat of call-screen-checks.cjs, only while it runs.
     if (chatCallBackend.serve(url, req, res)) return;  // A call's chat (chat-call-checks.cjs), only while it runs.
     if (chatRailBackend.serve(url, req, res)) return;  // The Session Rail's background tasks (chat-rail-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
@@ -1305,6 +1309,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat call'], errors }, null, 2));
       console.log('PASS: a call in a chat (call bar, states, glow, typing, Call ended card, transcript side card; Night and Parchment, 1440 and 600 px).');
       console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--call-screen-only')) {  // Captions, lines and the floating call as one sees and moves them (call-screen-checks.cjs).
+      const faults = await callScreen({ js, win, waitFor, delay, navigate, demoState, liveBroadcast, root });
+      if (!faults.length) assert.deepEqual(errors, [], 'No call screen renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: !faults.length, checks: ['call screen'], faults, errors }, null, 2));
+      console.log(faults.length ? 'FAULTS: ' + faults.length : 'PASS: what one sees and moves in a call.');
       return;
     }
     if (process.argv.includes('--chat-workspace-only')) {  // The chat workspace pane: tree, tabs, read-only code viewer (chat-workspace-checks.cjs).

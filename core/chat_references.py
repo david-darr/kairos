@@ -137,7 +137,7 @@ def _available_tools(session_id, is_admin, user) -> list[dict]:
     disabled = set(settings.get_setting("disabled_tools") or [])
     tools = [{"id": "builtin:" + spec.name, "name": spec.name, "description": spec.description}
              for spec in tool_registry.specs(surface, is_admin, agent=bool(session.get("agent_id")),
-                                              read_only=read_only, session_id=session_id or "")
+                                              read_only=read_only, session_id=session_id or "", bot_id=session.get("agent_id"))
              if spec.name not in disabled and "mcp__hive_mind__" + spec.name not in disabled]
     if surface == tool_registry.CLAUDE:
         for name, description in tool_registry.CLAUDE_NATIVE_TOOLS.items():

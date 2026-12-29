@@ -1203,10 +1203,8 @@
 :root.bots-v24 .bv-tools.is-calling > :not(.kcl-head-key) { display: none; }
 :root.bots-v24 .bv-tools > .kcl-head-key[aria-pressed="true"] { color: var(--rd-gold-ink, var(--bv-gold-hi)); }
 :root.bots-v24 :is(.bv-chat, .bv-room-host).is-calling :is(.bv-top .bv-left, .bv-top .bv-who-wrap, .bv-switch-row) { visibility: hidden; }
-/* Minimised, the call floats 12 px over the prompt bar, which sits higher on a bot's page than on Kip's (the model line under it). */
-:root.bots-v24 .kcl-host .kcl-pill:not([data-corner="top"]) { bottom: 128px; }
 /* A room's group call has the page as a bot's call does: the room steps back behind the stage, its head keeps the call's keys. */
-:root.bots-v24 .bv-room-host.is-calling .bots-room > :not(.kcl, .kcl-pill, .bv-top),
+:root.bots-v24 .bv-room-host.is-calling .bots-room > :not(.kcl, .bv-top),
 :root.bots-v24 .bv-room-host.is-calling > .bv-card:not([data-view="captions"]) { visibility: hidden; opacity: 0; pointer-events: none; }
 :root.bots-v24 .bv-room-host .bots-room { position: relative; }
 /* The Live captions card sits over the call's stage (kip-call.css .kcl, z-index 30), which fills the page: under it the card showed

@@ -32,7 +32,7 @@ app.whenReady().then(async () => {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = 'http://127.0.0.1:' + server.address().port;
-    win = new BrowserWindow({ width: 1200, height: 800, x: -3000, y: 0, show: true, skipTaskbar: true,
+    win = new BrowserWindow({ width: 1200, height: 800, x: -3000, y: 0, show: true, opacity: 0, skipTaskbar: true,
       webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
     const errors = [];
     win.webContents.on('console-message', (_event, level, message) => { if (level === 3 && !/favicon.*404/i.test(message)) errors.push(message); });

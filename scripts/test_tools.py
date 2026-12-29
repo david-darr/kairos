@@ -56,9 +56,15 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     'query_tool_result highlevel_search_contacts highlevel_get_contact highlevel_get_contact_notes highlevel_list_contact_tasks highlevel_list_calendars highlevel_get_free_slots '
     'highlevel_get_contact_appointments highlevel_list_pipelines highlevel_search_opportunities highlevel_get_opportunity x_search_recent x_count_recent x_user '
     'x_user_posts x_post trigger_info '
+    # The app map (services/app_map.py): where things are in the app, and names of the person's things, each kind only for a
+    # bot that has the read tool for it, fenced as data. It changes nothing.
+    'app_map '
     # Token usage, reviewed 2026-12-02: another excerpt or crop of this chat's own saved tool result (chat-scoped through
     # chat_files.resolve_local, wrapped as data and tainting the turn), like query_tool_result.
     'read_tool_result '
+    # Every model has it since host feature vault_passages: passages of the person's own notes, marking the turn as before. It
+    # only reads, and is not offered to a bot on Claude that could not read those files itself (scripts/test_vault_passages.py).
+    'search_vault '
     # Content Studio team, 2026-11-06: the pipeline read, role-gated to the team's bots and fenced as data.
     'content_studio_pipeline '
     # Content Studio, reviewed 2026-11-10: a post's appeal evidence, YouTube's most-popular list (Researcher only) and the
@@ -103,6 +109,8 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # reads of the roster, Forge project names, the person's conversation titles and the bot's own analysis database.
     'fd_list_bots fd_forge_projects fd_find_chat data_describe data_show '
 ).split()}
+# 2.4.0: what the app has (app_map, any bot), and a look at the person's pages and tabs (Kip only; every other bot is refused).
+CLAUDE_APPROVED_BEFORE = set(CLAUDE_APPROVED_BEFORE) | {f"mcp__hive_mind__{name}" for name in ("app_map", "open_page", "look_in_app", "tab_look")}
 
 
 def load_cli():
@@ -357,9 +365,9 @@ class SmallWindowTests(unittest.IsolatedAsyncioTestCase):
     """A small window shows only the core tools; the rest are found through
     the bridge and run exactly as before (2026-10-06, vault note "Local
     Model Fit (Build Spec)")."""
-    CORE = {"ask_user", "search_sessions", "search_vault", "read_vault_file", "list_notes", "create_note", "update_note",
+    CORE = {"app_map", "ask_user", "search_sessions", "search_vault", "read_vault_file", "list_notes", "create_note", "update_note",
             "list_tasks", "list_tab_tasks", "read_tab_task", "complete_tab_task", "list_upcoming_events", "search_skills", "read_skill", "ui_design",
-            "creative_direction"}
+            "creative_direction", "app_map"}
     BRIDGE = {"kairos_tool_search", "kairos_tool_describe", "kairos_tool_call"}
 
     def brain(self, window, **kw):

@@ -65,6 +65,19 @@ export function setupCard(need, place = 'browser') {
         text: 'Kairos cannot reach the voice server it speaks with. Start it, or call with the built-in voice.',
         inset: [need.where, need.what].filter(Boolean).join(' · '), link: !!need.gpuLink,
         buttons: [CANCEL, { id: 'voiceSettings', label: 'Voice settings' }, gold('retry', 'Use the built-in voice')] });
+    // The Kairos voices are not on this computer yet: asked once, before a call, and only on the person's press.
+    case 'voice-offer':
+      return card({ tone: 'plain', tile: 'gold', icon: 'voice', title: 'Kairos has better voices',
+        text: `Eight natural voices that speak on this computer. One download, ${need.sizeMb} MB.`,
+        buttons: [CANCEL, { id: 'skip', label: 'Call without them' }, gold('retry', 'Download')] });
+    case 'voice-download': {
+      const total = Number(need.total) || 0, completed = Math.min(Number(need.completed) || 0, total || Infinity), percent = total ? Math.min(100, Math.floor(completed / total * 100)) : 0;
+      return card({ tone: 'plain', tile: 'gold', icon: 'download', title: 'Getting the Kairos voices', text: 'The call starts when they are here.',
+        progress: { percent, known: !!total, left: total ? `${MB(completed)} of ${MB(total)} MB` : 'Starting…', right: total ? `${percent}%` : '' },
+        buttons: [CANCEL, { id: 'skip', label: 'Call now' }], focus: 'cancel' });
+    }
+    case 'voice-download-failed':
+      return card({ title: 'The voice download stopped', text: 'Check your internet connection. You can get the voices later in Settings › Speech and voice.', buttons: [CANCEL, gold('retry', 'Call without them')] });
     // The other blocks in today's code: the same card, words only (the spec's second table).
     case 'no-model':
       return card({ tile: 'gold', icon: 'info', title: 'Calls need a model', text: 'Add one, then call again.', buttons: [CANCEL, gold('retry', 'Add a model')] });
@@ -144,7 +157,7 @@ export function mountCallSetup({ bar, button, actions, shell = typeof window !==
   async function press(id) {
     if (busy) return;
     if (id === 'cancel') { actions.cancel(); return; }
-    if (id === 'retry' || id === 'stopDownload') { busy = true; try { await actions.setup(id); } finally { busy = false; } return; }
+    if (id === 'retry' || id === 'stopDownload' || id === 'skip') { busy = true; try { await actions.setup(id); } finally { busy = false; } return; }
     // The system's microphone page; the card stays open and checks again when the window has focus back.
     if (id === 'micSettings') { shell?.callSetup?.openMicSettings?.(); return; }
     if (id === 'update') {

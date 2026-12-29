@@ -169,30 +169,22 @@ def _render(text: str, voice: str, speed: float = 1.0):
 
 
 def voices() -> list[dict]:
-    ok, _ = ready()
-    if not ok:
-        return []
-    try:
-        names = sorted(str(v) for v in _get_engine().get_voices())
-    except Exception:
-        logger.exception("kokoro: could not list voices")
-        return []
+    """The voices on this computer. Read from the voice file, never by loading the model: a call asks for them while it rings, and
+    a model that could not load just then gave the whole call to the device voice."""
+    names = voice_names()
     # 2026-11-10: callers that fall back to "the first voice" (a bot with no valid saved voice) got af_alloy, a weak
     # voice, because the list is alphabetical. The best voice leads the list, so every fallback lands on it.
-    if DEFAULT_VOICE in names:
-        names.remove(DEFAULT_VOICE)
-        names.insert(0, DEFAULT_VOICE)
-    return [{"id": v, "name": v} for v in names]
+    return [{"id": v, "name": v} for v in sorted(names, key=lambda v: (v != DEFAULT_VOICE, v))]
 
 
 def voice_names() -> list[str]:
     """The voice ids in the downloaded file, best first, without loading the model."""
     if not ready()[0]:
         return []
-    if ENGINE_FACTORY is not None:
-        return [v["id"] for v in voices()]
     import numpy as np
     try:
+        if ENGINE_FACTORY is not None:
+            return sorted((str(v) for v in _get_engine().get_voices()), key=lambda v: (v != DEFAULT_VOICE, v))
         with np.load(speech_optional.path_of(NAME, 1), allow_pickle=False) as packed:
             return sorted(packed.files, key=lambda v: (v != DEFAULT_VOICE, v))
     except Exception:

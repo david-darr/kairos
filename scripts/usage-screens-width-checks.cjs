@@ -91,7 +91,7 @@ app.whenReady().then(async () => {
     fs.mkdirSync(shots, { recursive: true });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     console.log('server up');
-    const win = new BrowserWindow({ width: 900, height: 900, show: true, x: 40, y: 40, focusable: false, webPreferences: { offscreen: false, backgroundThrottling: false } });
+    const win = new BrowserWindow({ width: 900, height: 900, show: true, opacity: 0, x: 40, y: 40, focusable: false, webPreferences: { offscreen: false, backgroundThrottling: false } });
     win.webContents.debugger.attach('1.3');
     const view = (width, zoom) => win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: Math.round(width / zoom), height: Math.round(900 / zoom), deviceScaleFactor: zoom, mobile: false });
     console.log('loading');

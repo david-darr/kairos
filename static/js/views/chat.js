@@ -1383,7 +1383,7 @@ export async function render(container, tabId, options = {}) {
     const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
     // A message that waited for a busy bot is in the chat already (chatBot.js).
     const waited = messages.querySelector('.msg.user[data-cb-waiting]');
-    if (waited) waited.removeAttribute('data-cb-waiting'); else messages.appendChild(liveMessageCard(entry));
+    if (waited) waited.removeAttribute('data-cb-waiting'); else if (!entry.questionShown) messages.appendChild(liveMessageCard(entry));
     const replyCard = messageCard('assistant', '', undefined, 'complete', [], { answered_by: activeChatBot?.next(entry) });
     replyCard.dataset.liveTurn = 'true';
     messages.appendChild(replyCard);
@@ -1837,36 +1837,69 @@ export async function render(container, tabId, options = {}) {
   const callTranscript = mountCallTranscript(sidePanel);
   const endedCard = message => callEndedCard(message, { onOpen: found => callTranscript.open(found) });
   openCallCard = endedCard;
-  let callReplyCard = null;
-  const dropCallReply = () => { callReplyCard?.remove(); callReplyCard = null; };
+  let callReplyCard = null, callReplyText = null, callSpoken = null;   // callSpoken: where the chat shows what the call says now
+  let callReplyAt = 0;   // which turn's card it is (chatCallLines.js); the ones before it still wait for their saved line:
+  const callUnsaved = new Map();
+  const dropCallReply = () => { callReplyCard?.remove(); callReplyCard = callReplyText = null; };
   // A call follows the chat's own rule (Jump to latest, 2026-12-17): it keeps a reader at the end there, and leaves one
   // who scrolled up where they are, with the reply counted on the control.
   const atEnd = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+  const keepEnd = change => { const follow = atEnd(); change(); if (follow) messages.scrollTop = messages.scrollHeight; };
+  // Whether the end of what the call says now is in view here: then the caption would only say it a second time.
+  const callReplyShown = () => {
+    if (!callSpoken?.isConnected || !messages.contains(callSpoken)) return false;
+    const box = messages.getBoundingClientRect(), end = callSpoken.getBoundingClientRect().bottom;
+    return end > box.top + 24 && end <= box.bottom + 24;
+  };
   // What is said, written into the chat as it is said: your words when the sentence ends, the reply while it is spoken.
+  // Once each (chatCallLines.js, kept with the call): `spoken` is that rule's word on this line; without it (a call of
+  // another window) only finished work, whose answer the chat shows itself, is left out.
   const callLineSaid = event => {
     if (event.detail.sessionId !== activeSessionId) return;
-    const msg = event.detail.message || {};
-    const follow = atEnd();
-    if (msg.role === 'assistant') { dropCallReply(); activeJump?.setStreaming(false); }
-    const said = entering(messageCard(msg.role, msg.content, msg.ts, 'complete', [], msg));
-    said.dataset.callLine = String(msg.call_id || event.detail.callId || '');   // it leaves the chat when the call ends
-    messages.appendChild(said);
-    if (follow || msg.role === 'user') messages.scrollTop = messages.scrollHeight;
-    if (msg.role === 'assistant') activeJump?.addNew(said);
+    const msg = event.detail.message || {}, reply = msg.role === 'assistant';
+    const { draw, replaces, card: at } = event.detail.spoken || { draw: !msg.work_result, replaces: true };
+    const before = at && !replaces ? callUnsaved.get(at) : null; callUnsaved.delete(at);
+    if (reply && (replaces || !callReplyCard)) activeJump?.setStreaming(false);
+    if (!draw) { if (replaces) dropCallReply(); before?.remove(); callSpoken = lastAnswer(); activeJump?.refresh(); return; }
+    keepEnd(() => {
+      const said = messageCard(msg.role, msg.content, msg.ts, 'complete', [], msg), card = reply && callReplyCard?.isConnected ? callReplyCard : null;
+      said.dataset.callLine = String(msg.call_id || event.detail.callId || '');   // it leaves the chat when the call ends
+      // It stands where its words were being drawn; a line that came late goes before the reply being said now.
+      if (before?.isConnected) before.replaceWith(said);
+      else if (card && replaces) { card.replaceWith(said); callReplyCard = callReplyText = null; }
+      else if (card) card.before(entering(said));
+      else messages.appendChild(entering(said));
+      if (reply && (replaces || !card)) callSpoken = said;
+      if (reply) activeJump?.addNew(said);
+    });
+    if (msg.role === 'user') messages.scrollTop = messages.scrollHeight;
     activeJump?.refresh();
   };
+  // A step of the call may have put a card here (a changed setting with its Undo): it shows at once, above the answer.
+  const callStepDone = event => { if (event.detail.sessionId === activeSessionId) handoffs.refresh(); };
+  const lastAnswer = () => [...messages.querySelectorAll(':scope > .msg.assistant:not([data-call-line], [data-call-reply])')].at(-1) || null;
   const callReplySaid = event => {
-    if (event.detail.sessionId !== activeSessionId || !event.detail.text) return;
-    const follow = atEnd();
-    if (!callReplyCard?.isConnected) { callReplyCard = entering(messageCard('assistant', '')); callReplyCard.dataset.callReply = 'true'; messages.appendChild(callReplyCard); }
-    const body = callReplyCard.querySelector('.msg-body');
-    if (body) body.textContent = event.detail.text;
-    if (follow) messages.scrollTop = messages.scrollHeight;
-    activeJump?.setStreaming(true); activeJump?.refresh();
+    const { sessionId, text, draw = true, result = false, card: at = 0 } = event.detail;
+    if (sessionId !== activeSessionId || !text) return;
+    if (callReplyCard && callReplyAt !== at) { callUnsaved.set(callReplyAt, callReplyCard); callReplyCard = callReplyText = null; }
+    callReplyAt = at;
+    if (!draw) { if (result) { dropCallReply(); callSpoken = lastAnswer(); } return; }
+    keepEnd(() => {
+      if (!callReplyCard?.isConnected) {
+        callReplyCard = entering(messageCard('assistant', '')); callReplyCard.dataset.callReply = 'true';
+        callReplyText = document.createTextNode(''); callReplyCard.querySelector('.msg-body')?.replaceChildren(callReplyText);
+        messages.appendChild(callReplyCard); activeJump?.setStreaming(true);
+      }
+      callSpoken = callReplyCard; callReplyText.data = text;
+    });
+    activeJump?.refresh();
   };
+  // Scrolled during a call: the caption comes when the words being said leave the view, and goes when they are back.
+  let callScroll = 0;
+  messages.addEventListener('scroll', () => { if (!callScroll && callSpoken) callScroll = requestAnimationFrame(() => { callScroll = 0; chatCall?.replyMoved(); }); }, { passive: true });
   const callSummarySaved = async event => {
     if (event.detail.sessionId !== activeSessionId) return;
-    dropCallReply();
+    dropCallReply(); for (const card of callUnsaved.values()) card.remove(); callUnsaved.clear();
     const id = event.detail.record?.id;
     try {
       const saved = await api(`/api/sessions/${activeSessionId}`, { toast: false });
@@ -1884,6 +1917,7 @@ export async function render(container, tabId, options = {}) {
     } catch { /* the card is there the next time the chat opens */ }
   };
   document.addEventListener('kairos:call-line', callLineSaid);
+  document.addEventListener('kairos:call-step', callStepDone);
   // The chat on screen continued in a new one: go there, and say so with a way back.
   const chatHandedOff = event => {
     const { sessionId, newSessionId } = event.detail || {};
@@ -1925,7 +1959,7 @@ export async function render(container, tabId, options = {}) {
   syncComposerHint();
   desktopChat.addEventListener('change', syncComposerHint);
   const permissionNotice = el('div', { id: 'chat-permission-notice', class: 'chat-permission-notice', hidden: true,
-    text: 'Auto approves chat permission requests, including after reading outside content. Codex and Antigravity Auto also remove their workspace sandbox.' });
+    text: 'Auto approves most permission requests, including after reading outside content. Money and a few lasting steps still ask. Codex and Antigravity on Auto run their own commands without asking and without their workspace sandbox.' });
   composerOptions.append(permissionNotice);
   const inputHelp = el('details', { class: 'composer-input-help' }, [el('summary', { text: 'Input help' }), composerHint]);
   // Files and references show inside the bar, in one row across its top: the bar grows upward (David, 2026-12-16). The
@@ -2182,6 +2216,7 @@ export async function render(container, tabId, options = {}) {
     sessionId: () => activeSessionId,
     // Another tab pressed meanwhile: no call, so no microphone opens for a chat that is not on the screen.
     ensureSession: async () => { if (!activeSessionId && (await createSession({ preserveAttachments: true })).id !== activeSessionId) return null; return activeSessionId; },
+    showsReply: callReplyShown, room: keepEnd,
   } });
   chatCallsOn();   // read once now, so pressing Voice chat starts inside the tap
   main.append(messages, dock);
@@ -2231,7 +2266,7 @@ export async function render(container, tabId, options = {}) {
   // question card, the queue, else the prompt bar, which holds the call bar in a call), so it never covers any of them;
   // centred on the prompt bar; the last stop before the dock in the Tab order. A keyboard jump hands focus to the
   // prompt, except in a call, where it stays put.
-  const dockTop = () => [bgHost, questionHost, queueHost].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
+  const dockTop = () => [bgHost, questionHost, queueHost, ownCall.captions].find(node => node.parentElement === dock && !node.hidden && node.offsetHeight > 0) || composer;
   const jump = activeJump = mountJumpLatest({ scroller: messages, host: main, before: dock, bar: dockTop, column: () => composer,
     keyScope: main, ownsPage: () => main.isConnected, focusTarget: () => (dock.classList.contains('is-in-call') ? null : input),
     topInset: () => parseFloat(main.style.getPropertyValue('--chat-head-h')) || 0 });
@@ -2540,6 +2575,7 @@ export async function render(container, tabId, options = {}) {
     // This view's own bar and card only: a chat view drawn before this one was put away keeps its own.
     ownCall.dispose(); if (chatCall === ownCall) chatCall = null; if (openCallCard === endedCard) openCallCard = null; callTranscript.remove();
     document.removeEventListener('kairos:call-line', callLineSaid);
+    document.removeEventListener('kairos:call-step', callStepDone);
     document.removeEventListener('kairos:chat-handoff', chatHandedOff);
     document.removeEventListener('kairos:chat-call-reply', callReplySaid);
     document.removeEventListener('kairos:chat-call-summary', callSummarySaved);
@@ -4331,7 +4367,7 @@ async function openSession(sessionId, sessionsList, messages, { eager = EAGER_ME
   // A finished call shows as its one card: its spoken lines are saved (the model reads them) but not listed.
   const endedCalls = new Set(openCallCard ? session.messages.filter(msg => msg.call_summary_id).map(msg => String(msg.call_summary_id)) : []);
   session.messages.forEach((msg, index) => {
-    if (msg.call_line && endedCalls.has(String(msg.call_id))) return;
+    if (msg.call_line && (msg.work_result || endedCalls.has(String(msg.call_id)))) return;   // finished work shows as its own answer
     if (msg.kind === 'text_control' && msg.role === 'assistant') {
       const card = el('div', { class: 'msg assistant' });
       card.dataset.ts = String(msg.ts || Date.now() / 1000);
@@ -4368,7 +4404,7 @@ async function openSession(sessionId, sessionsList, messages, { eager = EAGER_ME
   // know about.
   if (chatStream.getInFlight(sessionId)?.status === 'processing') {
     const current = chatStream.getInFlight(sessionId);
-    if (current.prompt && !session.messages.some(message => message.role === 'user' &&
+    if (current.prompt && !current.questionShown && !session.messages.some(message => message.role === 'user' &&
         message.content === current.prompt && message.ts >= current.startedAt - 1)) {
       messages.appendChild(liveMessageCard(current));
     }

@@ -2,7 +2,7 @@
 // kc-captions, kc-menu, kc-min, kc-min-tab): the call takes Kip's page in its own tab, "Call with Kip", with Kip's face
 // in its orbits, a status line with the clock, a line of bars that follows the voice, the words being said, and under
 // them the call's keys (microphone and speaker with their menus, captions, minimise, End call) and "Type instead…".
-// Minimised, the conversation comes back and the call floats at its bottom right (it can be moved to the top right).
+// Minimised, and on every other page, the call floats: the one floating call of Chats (chatCallFloat.js), moved anywhere.
 // The call itself is the bot call engine (agentCall.js) with this as its surface, as Chats does (chatCall.js); the
 // device menus are Chats' own (chatCallDevices.js). Live captions open in Kip's side card. Styles: ../css/kip-call.css.
 import { callFeature } from './callFeatures.js';
@@ -12,7 +12,9 @@ import { CALL_ICONS } from './chatCallIcons.js';
 import { deviceMenus, localDevices } from './chatCallDevices.js';
 import { callSetting, setCallSetting, onCallSetting } from './callSettings.js';
 import { mountCallSetup } from './chatCallSetup.js';
-import { callLine, floatTop } from './chatCall.js';
+import { callLine, floatTop, floatOutside } from './chatCall.js';
+import { mountCallFloat, paintMute } from './chatCallFloat.js';
+import { workingWords } from './callWork.js';
 import { topCall, topButton, TOP_FAILED } from './callBrowserFloat.js';
 
 const svg = (body, size = 16, width = 1.8) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -24,8 +26,6 @@ const ICONS = {
   minimise: svg('<path d="M4 5h16v14H4z"></path><path d="M12 12h6v5h-6z"></path>'),
   chat: svg('<path d="M4 5h16v11H9l-5 4z"></path>', 15),
   panel: svg('<rect x="4" y="5" width="16" height="14" rx="2"></rect><path d="M10 5v14"></path>', 15),
-  wave: svg('<path d="M3 8a5 5 0 0 1 0 8"></path><path d="M7 5a9 9 0 0 1 0 14"></path>', 14),
-  keyboard: svg('<path d="M3 7h18v10H3z"></path><path d="M7 11h.01"></path><path d="M11 11h.01"></path><path d="M15 11h.01"></path><path d="M8 14h8"></path>'),
   send: svg('<path d="M12 19V5M6 11l6-6 6 6"></path>'),
 };
 // The bars' resting shape (kc-speak): a voice's outline, scaled by how loud it is.
@@ -44,7 +44,7 @@ export function stageLine(snap, { name = 'Kip', speakingNow = false, reply = '' 
   if (snap.micMuted) return { state: 'muted', status: 'You are muted', words: '' };
   if (snap.state === 'speaking') return { state: 'speaking', status: `${name} is speaking`, words: reply };
   if (snap.hearing && ['listening', 'transcribing'].includes(snap.state)) return { state: 'you', status: 'Listening', words: snap.hearing };
-  if (['thinking', 'transcribing', 'preparing'].includes(snap.state) || snap.working) return { state: 'working', status: 'Working', words: '' };
+  if (['thinking', 'transcribing', 'preparing'].includes(snap.state) || snap.working) return { state: 'working', status: workingWords(snap).replace(/…$/, ''), words: '' };
   return { state: speakingNow ? 'you' : 'listening', status: 'Listening', words: '' };
 }
 // The last sentence of what Kip is saying, as the stage quotes it.
@@ -57,13 +57,43 @@ export const lastSentence = text => {
 // The call outlives its page: another tab can take the view mid-call, and the engine (agentCall.js) must not be disposed
 // with the page, or it falls back to its old call screen. The engine's surface is this forwarder; the bot's page on screen
 // takes it (`target`), and while there is none the call floats as its pill over whatever page is showing (`away`).
+const VOICE_MS = 90;
+// The sky's stars, each coming and going in its own 3 to 7 seconds. One picture drawn twelve times a second: as 42 parts of
+// the page, each moving by itself, they were more than half of what the call's screen cost.
+const STARS = Array.from({ length: 42 }, (_, i) => ({ x: (i * 73.13) % 100 / 100, y: (i * 41.7 + (i % 7) * 9.3) % 100 / 100, late: (i % 9) * .7, time: 3 + (i % 5), r: (i % 6 === 0 ? 3 : i % 3 === 0 ? 2 : 1.5) / 2 }));
+function twinkle(canvas) {
+  const pen = canvas?.getContext?.('2d'); if (!pen) return { run() {}, rest() {}, ink() {} };
+  const began = performance.now(); let timer = 0, colour = '', strong = .4, inkFor = '', inkAt = 0;
+  function draw() {
+    const dots = Math.max(1, Math.min(2, devicePixelRatio || 1)), wide = innerWidth, high = innerHeight, w = Math.round(wide * dots), h = Math.round(high * dots), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    pen.setTransform(dots, 0, 0, dots, 0, 0); pen.clearRect(0, 0, wide, high); pen.fillStyle = colour || 'transparent';
+    for (const s of STARS) {
+      const at = (performance.now() - began) / 1000 - s.late, part = at < 0 ? 0 : 1 - Math.abs(at % s.time / s.time * 2 - 1), light = part * part * (3 - 2 * part);
+      pen.globalAlpha = still ? .25 : light * strong; if (!pen.globalAlpha) continue;
+      pen.beginPath(); pen.arc(s.x * wide + s.r, s.y * high + s.r, s.r * (still ? 1 : .6 + .4 * light), 0, Math.PI * 2); pen.fill();
+    }
+    pen.globalAlpha = 1; return still;
+  }
+  const step = () => { timer = draw() ? setTimeout(step, 1000) : setTimeout(step, document.hidden ? 1000 : 83); };
+  return { run() { if (!timer) step(); }, rest() { clearTimeout(timer); timer = 0; },
+    // The look's colour and the moment's strength, read as the bars' colour is.
+    ink(state) { if (inkFor === state && Date.now() - inkAt < 1000) return; inkFor = state; inkAt = Date.now(); const css = getComputedStyle(canvas); colour = css.color; strong = .15 + (parseFloat(css.getPropertyValue('--kcl-sky')) || .55) * .45; } };
+}
+// Points round an ellipse from its left end, over the top, each as far from the last as the next, so the light keeps one speed.
+function orbitSteps(rx, ry, count = 72) {
+  const fine = Array.from({ length: 721 }, (_, i) => { const a = Math.PI + i * Math.PI / 360; return [rx * Math.cos(a), ry * Math.sin(a)]; });
+  const far = [0]; for (let i = 1; i < fine.length; i += 1) far.push(far[i - 1] + Math.hypot(fine[i][0] - fine[i - 1][0], fine[i][1] - fine[i - 1][1]));
+  return Array.from({ length: count + 1 }, (_, n) => fine[Math.max(0, far.findIndex(d => d >= far.at(-1) * n / count - 1e-6))]);
+}
+
 // Kip and every bot's chat page (botsChatPage.js, David 2026-12-18) draw their call with this; each bot has its own slot,
 // so a bot's page opening never takes or ends another bot's call. The slot '' is the default (and the UI checks').
 const slots = new Map();
 function slotFor(id = '') {
   let slot = slots.get(id);
   if (slot) return slot;
-  const live = { call: null, agentId: '', ctl: null, target: null, last: null, lines: [], linesFor: 0, away: null, opts: null, corner: null, shown: null, toChat: false };
+  const live = { call: null, agentId: '', ctl: null, target: null, last: null, lines: [], linesFor: 0, away: null, opts: null, shown: null, toChat: false };
   const proxy = {
     setupCard: true,   // what stops the call (no model, a download, a blocked microphone) is Chats' call setup card, never the old call screen
     update(next) {
@@ -166,12 +196,11 @@ export function kipCallEngine(agent, controller) {
   return { button: call.button, controls: call.controls, update() {},
     dispose() { if (live.call !== call || ongoing(live)) return; live.call = null; call.dispose(); } };
 }
-// Away from the bot's page: the call's pill, alone, at the window's bottom right, or at the top right under the header while a chat
-// is open (F87 row 14), until the person moves it; Back to the call opens the page.
+// Away from the bot's page: the floating call, alone; Back to the call opens the page. The host only holds the stage, never shown here.
 function showAway(slot) {
   const { live } = slot;
   if (live.away || !live.opts || !ongoing(live)) return;
-  const host = el('div', { class: 'is-designed kcl-away' });
+  const host = el('div', { class: 'is-designed kcl-away', hidden: true });
   document.body.append(host);
   const away = mountKipCall({ ...live.opts, agentId: slot.id, page: host, away: true });
   const dispose = away.dispose;
@@ -205,11 +234,15 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   // ---- The stage -------------------------------------------------------------------------------------------------
   // The orbits (the boards' five ellipses), each swaying on its own, with a light travelling round it (kip-call.css).
   const orbits = el('span', { class: 'kcl-orbits', 'aria-hidden': 'true' });
-  orbits.innerHTML = `<svg viewBox="-200 -125 400 250" overflow="visible">${ORBITS.map(([w, hgt, turn], i) => {
-    const rx = w / 2, ry = hgt / 2, path = `M ${-rx} 0 A ${rx} ${ry} 0 1 1 ${rx} 0 A ${rx} ${ry} 0 1 1 ${-rx} 0`;
-    return `<g class="kcl-orbit" style="--turn:${turn}deg;--sway:${9 + i * 2.5}s;--i:${i}"><ellipse rx="${rx}" ry="${ry}"></ellipse>`
-      + `<circle class="kcl-comet" r="${i % 2 ? 2.2 : 3}"><animateMotion dur="${11 + i * 3.5}s" repeatCount="indefinite" begin="-${i * 2.3}s" path="${path}"${i % 2 ? ' keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : ''}></animateMotion></circle></g>`;
-  }).join('')}</svg>`;
+  // Each is a layer of its own that is only turned, and its light one that is only moved: both run without the page. Turned
+  // inside one drawing, the page laid it out and drew it again at every frame for as long as a call was on.
+  orbits.innerHTML = ORBITS.map(([w, hgt, turn], i) => `<span class="kcl-orbit" style="--turn:${turn}deg;--sway:${9 + i * 2.5}s;--i:${i}">`
+    + `<svg viewBox="-200 -125 400 250"><ellipse rx="${w / 2}" ry="${hgt / 2}"></ellipse></svg><span class="kcl-comet" style="--r:${i % 2 ? 2.2 : 3}px"></span></span>`).join('');
+  const comets = [...(orbits.querySelectorAll?.('.kcl-comet') || [])].map((comet, i) => {
+    const [w, hgt] = ORBITS[i], way = orbitSteps(w / 2, hgt / 2).map(([x, y]) => ({ transform: `translate(${(x / 4).toFixed(3)}cqw, ${(y / 4).toFixed(3)}cqw)` }));
+    const run = comet.animate?.(i % 2 ? way.reverse() : way, { duration: (11 + i * 3.5) * 1000, iterations: Infinity, delay: i * -2300 }); run?.pause();
+    return run;
+  }).filter(Boolean);
   const faceBox = el('span', { class: 'kcl-face', 'aria-hidden': 'true' });
   const halo = el('span', { class: 'kcl-halo', 'aria-hidden': 'true' });
   const ripples = el('span', { class: 'kcl-ripples', 'aria-hidden': 'true' });
@@ -219,19 +252,15 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   // window's, not the page's (David, 2026-12-18): drawn behind the sidebar and the top bar, so the call blends into both.
   const sky = el('div', { class: 'kcl-sky is-window', 'aria-hidden': 'true', hidden: true }, [
     el('span', { class: 'kcl-bloom is-gold' }), el('span', { class: 'kcl-bloom is-blue' }), el('span', { class: 'kcl-bloom is-rose' }),
-    el('span', { class: 'kcl-stars' }, Array.from({ length: 42 }, (_, i) => {
-      const star = el('i');
-      const x = (i * 73.13) % 100, y = (i * 41.7 + (i % 7) * 9.3) % 100;
-      star.style.cssText = `left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--d:${(i % 9) * .7}s;--t:${3 + (i % 5)}s;--s:${i % 6 === 0 ? 3 : i % 3 === 0 ? 2 : 1.5}px`;
-      return star;
-    })),
+    el('canvas', { class: 'kcl-stars' }),
     el('span', { class: 'kcl-vignette' }),
   ]);
+  const blooms = [...sky.children].slice(0, 3), stars = twinkle(sky.children[3]);
   const floor = el('span', { class: 'kcl-floor', 'aria-hidden': 'true' });
   const status = el('span', { class: 'kcl-status', role: 'status', 'aria-live': 'polite' });
   // The model the call talks on, one small line under the status that takes no room (AR26); only while bot_model_choice is on.
   const modelLine = el('span', { class: 'kcl-model' });
-  const bars = el('span', { class: 'kcl-bars', 'aria-hidden': 'true' }, SHAPE.map(() => el('span', { class: 'kcl-bar' })));
+  const bars = el('canvas', { class: 'kcl-bars', 'aria-hidden': 'true' });
   const words = el('span', { class: 'kcl-words' });
   const stopButton = el('button', { type: 'button', class: 'kcl-chip', onclick: () => controls()?.stop?.() });
   stopButton.innerHTML = ICONS.stop; stopButton.append(el('span', { text: 'Stop' }));
@@ -289,9 +318,13 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   const typeRow = el('form', { class: 'kcl-type', onsubmit: event => { event.preventDefault(); typed(); } }, [input, send]);
   function typed() {
     const text = input.value.trim();
-    if (!text || !controls()?.send(text)) return;
-    commitLive(); lines.push({ who: 'you', text, typed: true }); paintCaptions();
+    if (!text || !sent(text)) return;
     input.value = ''; paintSend();
+  }
+  function sent(text) {
+    if (!controls()?.send(text)) return false;
+    commitLive(); lines.push({ who: 'you', text, typed: true }); paintCaptions();
+    return true;
   }
   const paintSend = () => { send.disabled = !input.value.trim(); };
   input.addEventListener('input', paintSend); paintSend();
@@ -301,8 +334,6 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   (document.getElementById('app') || document.body).prepend(sky);
 
   // ---- Minimised: the call floats in the conversation -----------------------------------------------------------
-  const pillFace = el('span', { class: 'kcl-pill-face', 'aria-hidden': 'true' });
-  const back = el('button', { type: 'button', class: 'kcl-pill-back', 'aria-label': 'Back to the call', title: 'Back to the call', onclick: () => { if (!dragged) backToCall(); } }, [pillFace]);
   // Away from Kip's page, Back to the call (and Type a message) open it; the page then takes the call full size.
   function backToCall() {
     if (!away) { minimise(false); return; }
@@ -312,52 +343,40 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   // A new message waits in the call's conversation: Type a message carries the app's unread dot and opens the conversation, where it is
   // answered, with the call still floating (2.3's call pill had a dot of its own; David's rule: 2.4.0 keeps what 2.3 had).
   function openChat() { live.toChat = true; controls()?.openChat?.(); }
-  back.insertAdjacentHTML('beforeend', `<span class="kcl-pill-wave">${ICONS.wave}</span>`);
-  const pillMic = button('kcl-key kcl-mic', 'Mute yourself', ICONS.mic, () => controls()?.toggleMic());
-  const pillVoice = button('kcl-key kcl-voice', voiceLabel(false), ICONS.voice, () => controls()?.toggleVoice());
-  const pillMicGroup = el('span', { class: 'kcl-pair' }, [pillMic]);
-  const pillVoiceGroup = el('span', { class: 'kcl-pair' }, [pillVoice]);
-  const pillType = button('kcl-key', 'Type a message', ICONS.keyboard, () => { if (snap?.unread) { openChat(); return; } if (away) { backToCall(); return; } minimise(false); input.focus(); });
-  const pillTop = topButton({ cls: 'kcl-key' });
-  const pillEnd = button('kcl-end is-small', 'End call', ICONS.end, () => controls()?.hangup());
-  const pill = el('div', { class: 'kcl-pill', role: 'group', 'aria-label': `Call with ${name()}`, hidden: true },
-    [back, el('span', { class: 'kcl-group is-pill' }, [pillMicGroup, pillVoiceGroup, pillType, pillTop.button]), pillEnd]);
-  page.append(pill);
-  const pillMenus = deviceMenus({ groups: { mic: pillMicGroup, voice: pillVoiceGroup }, source: localDevices(controls), down: () => pill.dataset.corner === 'top' });
-  // Its place: where the person let it go (`live.corner`, kept on every page); until then over a chat its top right, 8 px under the
-  // header and 16 px in, as a call in Chats floats; else the bottom right. At the top its menus open downward.
-  function placePill() {
-    const top = away && !live.corner ? floatTop({ own: '' }) : null, corner = live.corner || (top === null ? 'bottom' : 'top'), was = pill.dataset.corner;
-    pill.dataset.corner = corner; pill.classList.toggle('is-over-chat', top !== null);
-    if (top === null) pill.style.removeProperty('--kcl-first-top'); else pill.style.setProperty('--kcl-first-top', `${top}px`);
-    if (was !== corner) { pillMenus.close(); pillMenus.paint(); }
+  // The one floating call of Chats (chatCallFloat.js) with this call's face in the light: the same look, moved the same way, at the
+  // same remembered place. Until the person moves it: over a chat its top right, under the header; over this conversation its
+  // bottom right (kc-min); else the window's bottom right.
+  let pill = null, pillTop = null, pillFaceNode = null, pillLead = '';
+  const pillListeners = new Set();
+  const pillSnap = line => ({ ...snap, line, unread: snap?.unread ? `New message from ${name()}. Open the chat` : '' });
+  let pillLine = { state: 'connecting' };
+  // Over this conversation: 64 px in from the right and 12 px over the prompt bar.
+  function overPrompt(size) {
+    const box = page.getBoundingClientRect(), bar = [...page.querySelectorAll('.bots-composer, .chat-input-bar')].find(node => node.getClientRects().length);
+    return box.width ? { x: box.right - 64 - size.width, y: (bar ? bar.getBoundingClientRect().top - 12 : box.bottom - 92) - size.height } : null;
   }
-  if (away) { document.addEventListener('kairos:call-float-place', placePill); window.addEventListener('resize', placePill); }
-
-  // Moved by its face: let go nearer the top and it sits at the top right (kc-min-tab), else at the bottom right.
-  let dragged = false, drag = null;
-  back.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    drag = { y: event.clientY, top: pill.getBoundingClientRect().top, id: event.pointerId }; dragged = false;
-  });
-  back.addEventListener('pointermove', event => {
-    if (!drag || event.pointerId !== drag.id) return;
-    const dy = event.clientY - drag.y;
-    if (!dragged && Math.abs(dy) < 6) return;
-    if (!dragged) { dragged = true; back.setPointerCapture(event.pointerId); pill.classList.add('is-dragging'); }
-    pill.style.translate = `0 ${dy}px`;
-  });
-  const drop = event => {
-    if (!drag || event.pointerId !== drag.id) return;
-    drag = null;
-    if (!dragged) return;
-    const box = page.getBoundingClientRect(), mid = pill.getBoundingClientRect().top + pill.offsetHeight / 2;
-    live.corner = mid < box.top + box.height / 2 ? 'top' : 'bottom';
-    pill.classList.remove('is-dragging'); pill.style.translate = ''; placePill();
-    setTimeout(() => { dragged = false; }, 0);
-  };
-  back.addEventListener('pointerup', drop); back.addEventListener('pointercancel', drop);
-  placePill();
+  function showPill(on, line) {
+    pillLine = line || pillLine;
+    if (!on) { if (pill) { pillTop.dispose(); pill.remove(); pill = pillTop = pillFaceNode = null; pillLead = ''; } return; }
+    if (pill) { for (const fn of pillListeners) fn(pillSnap(pillLine)); return; }
+    pill = mountCallFloat({
+      adapter: {
+        snapshot: () => pillSnap(pillLine), subscribe(fn) { pillListeners.add(fn); return () => pillListeners.delete(fn); },
+        toggleMic: () => controls()?.toggleMic(), toggleVoice: () => controls()?.toggleVoice(), hangup: () => controls()?.hangup(),
+        send: text => sent(text), back: () => backToCall(), openChat: () => openChat(), devices: localDevices(controls),
+      },
+      firstTop: () => (away ? floatTop({ own: '' }) : null),
+      firstPlace: size => (away ? null : overPrompt(size)),
+      names: { root: `Call with ${name()}`, back: 'Back to the call', mute: voiceLabel(false), unmute: voiceLabel(true) },
+    });
+    pillTop = topButton(); pill.controls.append(pillTop.button);
+    if (!pillTop.button.hidden) pill.refit();
+  }
+  // The page under it changed, or the desktop app's own floating window came or went: placed again, or not in the page at all.
+  const onPlace = () => { if (!snap) return; if (!!pill !== floatHere()) paint(); else pill?.refit(); };
+  const floatHere = () => isUp() && minimised && !topCall().isOpen() && !floatOutside();
+  const isUp = () => !!snap && (snap.active || snap.starting || snap.state === 'preparing') && !snap.revealed && !(snap.setup && !snap.active);
+  document.addEventListener('kairos:call-float-place', onPlace);
 
   // ---- Captions --------------------------------------------------------------------------------------------------
   function commitLive() {
@@ -395,15 +414,13 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   }
 
   // ---- Painting --------------------------------------------------------------------------------------------------
-  let faceNode = null, pillFaceNode = null, faceState = '';
+  let faceNode = null, faceState = '';
   function paintFace(state) {
     // Kip's own look, never the talking mouth (David, 2026-12-18): its voice shows as the halo's light instead.
     const mood = state === 'working' ? 'thinking' : state === 'you' || state === 'listening' ? 'listening' : 'idle';
-    if (mood === faceState && faceNode) return;
-    faceState = mood;
-    if (faceNode?.setState && pillFaceNode?.setState) { faceNode.setState(mood); pillFaceNode.setState(mood); return; }
-    faceNode = face(128, mood); pillFaceNode = face(36, mood);
-    faceBox.replaceChildren(faceNode); pillFace.replaceChildren(pillFaceNode);
+    const same = mood === faceState; faceState = mood;
+    if (!away && !(same && faceNode)) { if (faceNode?.setState) faceNode.setState(mood); else { faceNode = face(128, mood); faceBox.replaceChildren(faceNode); } }
+    if (pill && !(same && pillFaceNode)) { if (pillFaceNode?.setState) pillFaceNode.setState(mood); else { pillFaceNode = face(36, mood); pill.setFace(pillFaceNode); } }
   }
   // The call setup card (chatCallSetup.js, as in Chats) over Kip's prompt bar, while something stops the call starting.
   let setupCard = null;
@@ -418,32 +435,31 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   }
   function paint() {
     // The page went away without saying so (another tab took the view): the window's sky and frame go with it.
-    if (!root.isConnected) { sky.hidden = true; document.documentElement.classList.remove('kip-calling'); stopClock(); return; }
+    if (!root.isConnected) { sky.hidden = true; stars.rest(); document.documentElement.classList.remove('kip-calling'); stopClock(); return; }
     paintSetup();
-    const calling = !!snap && (snap.active || snap.starting || snap.state === 'preparing') && !snap.revealed && !(snap.setup && !snap.active);
-    root.hidden = !calling || minimised; pill.hidden = !calling || !minimised;
-    pill.style.display = topCall().isOpen() ? 'none' : '';   // the small window has the call: nothing floats in the page
+    const calling = isUp();
+    root.hidden = !calling || minimised;
     sky.hidden = root.hidden;
+    if (root.hidden) stars.rest(); else stars.run();
+    for (const comet of comets) if (root.hidden) comet.pause(); else if (comet.playState !== 'running') comet.play();
     // While the call has the page the window's frame steps back (kip-call.css :root.kip-calling), so the sky meets the bar and sidebar.
     document.documentElement.classList.toggle('kip-calling', !root.hidden);
-    if (!calling) { stopClock(); menus.close(); pillMenus.close(); return; }
+    if (!calling) { showPill(false); stopClock(); menus.close(); return; }
     const line = stageLine(snap, { name: group ? snap?.speaker?.name || name() : name(), speakingNow: Date.now() < speakingUntil, reply: lastSentence(reply) });
-    root.dataset.state = line.state; pill.dataset.state = line.state; sky.dataset.state = line.state;
+    root.dataset.state = line.state; sky.dataset.state = line.state; inkBars(line.state); stars.ink(line.state);
+    showPill(floatHere(), line);   // the browser's small window or the desktop's own has the call: nothing floats in the page
     // The gold bloom sits behind Kip, wherever the page puts it.
     if (!root.hidden) { const box = hero.getBoundingClientRect(); if (box.width) { sky.style.setProperty('--cx', `${Math.round(box.left + box.width / 2)}px`); sky.style.setProperty('--cy', `${Math.round(box.top + box.height / 2)}px`); } }
     const time = snap.active && started ? ` · ${clock((Date.now() - started) / 1000)}` : '';
     if (group) {
       const lead = paintMembers(line);
       // The pill shows the one answering (else the first member).
-      if (lead && pillFace.dataset.member !== lead.id) { pillFace.dataset.member = lead.id; pillFace.replaceChildren(lead.face(36)); }
+      if (lead && pill && pillLead !== lead.id) { pillLead = lead.id; pill.setFace(lead.face(36)); }
       status.textContent = snap.active ? `Group call in ${name()}${time}` : line.status;
     } else {
       paintFace(line.state);
       status.textContent = `${line.status}${time}`;
     }
-    const typeLabel = snap.unread ? `New message from ${name()}. Open the chat` : 'Type a message';
-    pillType.classList.toggle('has-unread', !!snap.unread);
-    if (pillType.getAttribute('aria-label') !== typeLabel) { pillType.setAttribute('aria-label', typeLabel); pillType.title = typeLabel; }
     modelLine.textContent = snap.modelLine || ''; modelLine.hidden = !snap.modelLine;
     if (topCall().failed()) status.textContent = TOP_FAILED;
     words.textContent = line.words ? `“${line.words}”` : '';
@@ -451,31 +467,55 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
     const share = controls()?.screen, sharing = !!snap.active && !!snap.sharing;
     screen.disabled = !(snap.active && share?.available?.()) && !sharing; screen.title = sharing ? 'Stop sharing your screen' : screen.disabled ? 'Sharing your screen is not available here' : 'Share your screen';
     screen.setAttribute('aria-pressed', String(sharing)); sharingPill.hidden = !sharing;
-    pill.classList.toggle('is-sharing', sharing); page.classList.toggle('is-sharing', sharing);
+    page.classList.toggle('is-sharing', sharing);
     // "Finish speaking" while you speak (sends now instead of waiting for a pause); "Stop" while the character speaks or works.
     finishButton.hidden = !(finishOn && snap.active && snap.youSpeaking && !snap.micMuted && line.state !== 'speaking');
     stopButton.hidden = !finishButton.hidden || !(snap.active && (line.state === 'speaking' || line.state === 'working') && (snap.busy || snap.state === 'thinking' || snap.state === 'speaking'));
-    for (const key of [mic, pillMic]) {
-      key.innerHTML = snap.micMuted ? ICONS.micOff : ICONS.mic; key.setAttribute('aria-pressed', String(!!snap.micMuted));
-      key.setAttribute('aria-label', snap.micMuted ? 'Unmute yourself' : 'Mute yourself'); key.title = key.getAttribute('aria-label'); key.disabled = !snap.active;
-    }
-    for (const key of [voice, pillVoice]) {
-      key.innerHTML = snap.voiceMuted ? ICONS.voiceOff : ICONS.voice; key.setAttribute('aria-pressed', String(!!snap.voiceMuted));
-      key.setAttribute('aria-label', voiceLabel(snap.voiceMuted)); key.title = key.getAttribute('aria-label'); key.disabled = !snap.active;
-    }
+    paintMute(mic, !!snap.micMuted, ICONS.micOff, ICONS.mic, 'Mute yourself', 'Unmute yourself');
+    paintMute(voice, !!snap.voiceMuted, ICONS.voiceOff, ICONS.voice, voiceLabel(false), voiceLabel(true));
+    mic.disabled = voice.disabled = !snap.active;
     input.disabled = !snap.active;
   }
   function startClock() { if (!tickTimer) tickTimer = setInterval(paint, 1000); }
   function stopClock() { clearInterval(tickTimer); tickTimer = null; }
-  function setBars(level) {
-    const loud = Math.max(0, Math.min(1, Number(level) || 0));
-    const kids = bars.children, shift = Math.floor(Date.now() / 90) % SHAPE.length;
-    for (let i = 0; i < kids.length; i += 1) {
-      const shape = SHAPE[(i + shift) % SHAPE.length];
-      kids[i].style.height = `${Math.max(3, Math.round(3 + (shape - 3) * loud))}px`;
-    }
+  // The bars are one small picture, drawn 30 times a second only while they move: as 41 parts of the page, each growing by
+  // itself, they were half of what a call cost.
+  const pen = bars.getContext?.('2d'), BARS = { wide: SHAPE.length * 6 - 3, high: 40 };
+  let tall = SHAPE.map(() => 3), from = tall, to = tall, since = 0, barTimer = 0, barInk = '', inkFor = '', inkAt = 0;
+  bars.style.width = `${BARS.wide}px`;
+  function drawBars() {
+    if (!pen) return;
+    const dots = Math.max(1, globalThis.devicePixelRatio || 1), w = Math.round(BARS.wide * dots), h = Math.round(BARS.high * dots);
+    if (bars.width !== w || bars.height !== h) { bars.width = w; bars.height = h; }
+    pen.setTransform(dots, 0, 0, dots, 0, 0); pen.clearRect(0, 0, BARS.wide, BARS.high); pen.fillStyle = barInk || getComputedStyle(bars).color;
+    pen.beginPath(); tall.forEach((high, i) => pen.roundRect(i * 6, (BARS.high - high) / 2, 3, high, 1.5)); pen.fill();
   }
-  setBars(0);
+  // The look's own colour for the moment, read when the moment changes and at most once a second besides (the look can change).
+  function inkBars(state) {
+    if (!pen || root.hidden || (inkFor === state && Date.now() - inkAt < 1000)) return;
+    inkFor = state; inkAt = Date.now(); const ink = getComputedStyle(bars).color; if (ink !== barInk) { barInk = ink; drawBars(); }
+  }
+  function setBars(level) {
+    const loud = Math.max(0, Math.min(1, Number(level) || 0)), shift = Math.floor(Date.now() / 90) % SHAPE.length;
+    from = tall; to = SHAPE.map((_, i) => Math.max(3, 3 + (SHAPE[(i + shift) % SHAPE.length] - 3) * loud)); since = performance.now();
+    if (barTimer || root.hidden) return;
+    const step = () => {
+      const share = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : Math.min(1, (performance.now() - since) / VOICE_MS);
+      tall = to.map((high, i) => from[i] + (high - from[i]) * share); drawBars(); barTimer = share < 1 ? setTimeout(step, 33) : 0;
+    };
+    step();
+  }
+  // The voice reports at every frame; the stage is told ten times a second and glides between (kip-call.css), as a chat's
+  // light does (chatCall.js), or each frame works the whole stage's styles and the bars' places out again.
+  let toldAt = 0, told = 0, wordsTimer = 0, wordsShown = '';
+  function tellVoice(value) {
+    const now = performance.now(), loud = Math.max(0, Number(value) || 0);
+    if (loud ? now - toldAt < VOICE_MS : !told) return;
+    toldAt = now; told = loud; setBars(loud * 2.2);
+    // Only where it is drawn: set on the stage itself, everything on it is worked out again.
+    const voice = Math.min(1, loud * 1.6).toFixed(2);
+    for (const node of [halo, floor, ...blooms, ...(crowd?.querySelectorAll('.is-speaking .kcl-member-ring') || [])]) node.style.setProperty('--voice', voice);
+  }
 
   // A ring leaves Kip's face on a strong sound, at most one every 420 ms (kip-call.css kcl-ripple).
   let lastRipple = 0;
@@ -488,18 +528,19 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
   }
   function minimise(on) {
     minimised = !!on;
-    menus.close(); pillMenus.close();
+    menus.close(); pill?.menus.close();
     if (minimised && captionsOpen()) toggleCaptions(false);
     paint(); report();
     if (minimised) live.call?.controls.chatShown?.();
   }
   let reported = '', hadTitle = false;
   function report() {
-    const calling = !root.hidden || !pill.hidden;
+    const calling = isUp();
     const key = `${calling}:${minimised}`;
     if (key === reported) return;
     reported = key;
     onChange?.(calling, minimised);
+    pill?.refit();   // the conversation and its prompt bar are back
     // The window title says "Call with Kip" while the call has the page, and goes back to Kip's own when it stops having
     // it. Only while this page is the one showing: never at mount with no call, and never after another tab took the view
     // (it named a new tab "Kip", 2026-12-18).
@@ -531,17 +572,23 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
         if (!before) paint();
       }
       const loud = (name_ === '--level' && line === 'you') || (name_ === '--word' && line === 'speaking');
-      if (loud) { setBars(Number(value) * 2.2); root.style.setProperty('--voice', Math.min(1, Number(value) * 1.6).toFixed(3)); sky.style.setProperty('--voice', root.style.getPropertyValue('--voice')); ripple(Number(value)); }
-      else if (line !== 'you' && line !== 'speaking') { setBars(0); root.style.setProperty('--voice', '0'); sky.style.setProperty('--voice', '0'); }
+      if (loud) { tellVoice(value); ripple(Number(value)); }
+      else if (line !== 'you' && line !== 'speaking') tellVoice(0);
     },
-    reply(text) { reply = String(text || ''); liveKip = { who: 'kip', by: snap?.speaker?.name || '', text: reply.trim() }; paint(); paintCaptions(); },
+    reply(text) { reply = String(text || ''); liveKip = { who: 'kip', by: snap?.speaker?.name || '', text: reply.trim() };
+      // The words come one by one; the stage takes them ten times a second, the first and the last at once.
+      if (wordsTimer) { if (reply) return; clearTimeout(wordsTimer); wordsTimer = 0; }
+      paint(); paintCaptions();
+      if (reply) wordsTimer = setTimeout(() => { wordsTimer = 0; if (!disposed && liveKip?.text !== wordsShown) { wordsShown = liveKip?.text; paint(); paintCaptions(); } }, 100);
+    },
   };
 
   const offTop = topCall().onChange(() => { if (snap) paint(); });
 
   const handle = {
     surface, drawCaptions, setCaptionsPressed,
-    isCalling: () => !root.hidden || !pill.hidden,
+    isCalling: () => isUp(),
+    float: () => pill,
     isMinimised: () => minimised,
     showsChat: () => minimised && [...page.querySelectorAll('.bots-composer, .chat-input-bar')].some(node => node.getClientRects().length > 0),
     minimise, restore: () => minimise(false),
@@ -554,7 +601,7 @@ export function mountKipCall({ page, agentId = '', home = { tab: 'kip' }, view =
     },
     dispose() {
       if (disposed) return;
-      disposed = true; document.removeEventListener('kairos:call-float-place', placePill); window.removeEventListener('resize', placePill); offTop(); topKey.dispose(); pillTop.dispose(); stopClock(); setupCard?.remove(); menus.dispose(); pillMenus.dispose(); captionsListeners.clear(); root.remove(); pill.remove(); sky.remove(); document.documentElement.classList.remove('kip-calling');
+      disposed = true; clearTimeout(barTimer); clearTimeout(wordsTimer); stars.rest(); for (const comet of comets) comet.cancel(); document.removeEventListener('kairos:call-float-place', onPlace); offTop(); topKey.dispose(); stopClock(); setupCard?.remove(); menus.dispose(); captionsListeners.clear(); root.remove(); showPill(false); sky.remove(); document.documentElement.classList.remove('kip-calling');
       if (live.target === handle) { live.target = null; if (ongoing(live)) showAway(slot); }
     },
   };

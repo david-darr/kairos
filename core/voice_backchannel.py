@@ -13,9 +13,9 @@ import re
 NOISES = {"mm", "mmm", "mhm", "mmhm", "mm-hm", "mm-hmm", "mmhmm", "hm", "hmm", "uh-huh", "uhhuh", "uh", "um", "ah", "aha", "oh", "ooh", "huh"}
 # Words a listener says to show they follow. An answer when Kairos just asked something.
 ACKS = {"yeah", "yep", "yup", "yes", "right", "okay", "ok", "sure", "alright", "gotcha", "cool", "nice", "interesting", "wow",
-        "exactly", "true", "absolutely", "really", "indeed", "totally", "definitely", "correct", "great", "good", "fine", "kay"}
+        "exactly", "true", "absolutely", "really", "indeed", "totally", "definitely", "correct", "great", "good", "fine", "kay", "continue"}
 # Said as a unit: "got it" is a nod, "it" on its own is not.
-PHRASES = ("uh huh", "mm hm", "mm hmm", "got it", "i see", "go on", "makes sense", "fair enough", "i get it", "sounds good")
+PHRASES = ("uh huh", "mm hm", "mm hmm", "ah ha", "got it", "i see", "go on", "makes sense", "fair enough", "i get it", "sounds good", "keep going", "carry on")
 # Anything here makes it a real interruption or a real answer, whatever else is in it.
 TAKES_THE_FLOOR = {"no", "nope", "wait", "stop", "hold", "actually", "but", "however", "sorry", "pause", "what", "why", "how",
                    "when", "where", "who", "can", "could", "would", "please", "don't", "dont", "not", "never"}
@@ -48,7 +48,7 @@ def is_backchannel(text, asked=False) -> bool:
         return False
     if any(word in TAKES_THE_FLOOR for word in words):
         return False
-    allowed = NOISES | {p.replace(" ", "-") for p in PHRASES[:3]} if asked else NOISES | ACKS | {p.replace(" ", "-") for p in PHRASES}
+    allowed = NOISES | {p.replace(" ", "-") for p in PHRASES[:4]} if asked else NOISES | ACKS | {p.replace(" ", "-") for p in PHRASES}
     if not all(word in allowed for word in words):
         return False
     # "yes yes yes" is a nod; five different words that happen to be acks ("good fine cool nice sure") are not worth the risk.

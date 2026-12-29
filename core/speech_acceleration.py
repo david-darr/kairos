@@ -209,7 +209,7 @@ def is_ready(model_path):
     return bool(_read() and not _failed and _process and _process.poll() is None and _model == str(model_path) and _gpu.is_set() and _port)
 
 
-def transcribe_segments(audio, model_path, timed=True):
+def transcribe_segments(audio, model_path, timed=True, prompt=""):
     """(text, segments) from the running server. Safe to call from several threads at once. `segments` are
     {text, start_ms, end_ms} (empty if this server build does not report them)."""
     global _failed
@@ -219,7 +219,7 @@ def transcribe_segments(audio, model_path, timed=True):
     try:
         with httpx.Client(timeout=90, trust_env=False) as client:
             url = f'http://127.0.0.1:{port}/inference'
-            result = client.post(url, files={'file': ('audio.wav', audio, 'audio/wav')}, data={'response_format': 'verbose_json' if timed else 'json'})
+            result = client.post(url, files={'file': ('audio.wav', audio, 'audio/wav')}, data={'response_format': 'verbose_json' if timed else 'json', **({'prompt': prompt} if prompt else {})})
             if timed and 400 <= result.status_code < 500:
                 # A server build that does not know the timed format still answers plain text.
                 result = client.post(url, files={'file': ('audio.wav', audio, 'audio/wav')}, data={'response_format': 'json'})

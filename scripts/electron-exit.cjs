@@ -9,6 +9,7 @@
 // app.exit(). Verified on the project's own binary with a 20KB line through
 // a pipe and a non-zero code — both survive.
 const { app } = require('electron');
+require('./electron-out-of-sight.cjs');   // every check that loads this shows nothing on the desktop
 
 function exitAfterFlush(code) {
   process.exitCode = code || 0;

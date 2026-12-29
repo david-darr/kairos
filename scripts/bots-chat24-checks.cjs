@@ -368,14 +368,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(await js("!!document.querySelector('.bv-chat .kcl:not([hidden]) .kcl-end')"), 'the stage has End call');
     await click('.bv-chat .kcl .kcl-end'); await delay(600);
     const ended = await js(`(() => { const page = document.querySelector('.bv-chat'), shell = page.closest('.is-calling, .has-kip-call');
-      return { stage: !!page.querySelector('.kcl:not([hidden])'), pill: !!page.querySelector('.kcl-pill:not([hidden])'), calling: !!shell,
+      return { stage: !!page.querySelector('.kcl:not([hidden])'), pill: !!document.querySelector('.chat-call-float'), calling: !!shell,
         captions: !!document.querySelector('.bv-card[data-view="captions"]:not([hidden])'), head: !document.querySelector('#wt-bar .bv-tools.is-calling'),
         prompt: !!document.querySelector('.bv-chat .chat-input-bar, .bv-chat .bots-composer')?.offsetParent }; })()`);
     assert.deepEqual(ended, { stage: false, pill: false, calling: false, captions: false, head: true, prompt: true }, 'End call ends the call and the bot\'s page comes back');
     // The call again, for the minimised view.
     await js(`import('/static/js/kipCall.js').then(m => { m._slot('b-pia').live.target.surface.update({ active: true, state: 'listening', startedAt: Date.now() - 134000 }); return true; })`); await delay(400);
     await click('#wt-bar .bv-tools .kcl-head-key[aria-label="Open the chat"]'); await delay(500);
-    assert.ok(await js("!document.querySelector('.bv-chat .kcl-pill').hidden && document.querySelector('.bv-chat .kcl').hidden"), 'minimised: the call floats over the chat');
+    assert.ok(await js("!!document.querySelector('.chat-call-float') && document.querySelector('.bv-chat .kcl').hidden"), 'minimised: the call floats over the chat');
     await both('call-min');
     await js("import('/static/js/kipCall.js').then(m => { m._slot('b-pia').live.target.surface.update({ active: false, state: 'idle' }); return true; })"); await delay(300);
 

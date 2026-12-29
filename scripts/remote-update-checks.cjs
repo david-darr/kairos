@@ -53,7 +53,7 @@ app.whenReady().then(async () => {
   try {
     fs.mkdirSync(shots, { recursive: true });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const win = new BrowserWindow({ width: 900, height: 700, show: true, x: 40, y: 40, focusable: false, webPreferences: { backgroundThrottling: false } });
+    const win = new BrowserWindow({ width: 900, height: 700, show: true, opacity: 0, x: 40, y: 40, focusable: false, webPreferences: { backgroundThrottling: false } });
     win.webContents.debugger.attach('1.3');
     const view = width => win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
     // A new profile's network service can restart under the first load: try again.

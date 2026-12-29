@@ -93,7 +93,7 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     await new Promise(resolve => site.listen(SITE_PORT, '127.0.0.1', resolve));
     const env = { ...process.env, JARVIS_PORT: String(port) };
     for (const key of ['ELECTRON_RUN_AS_NODE', 'JARVIS_INSTANCE', 'JARVIS_DATA_DIR', 'JARVIS_UI_SECRET']) delete env[key];
-    app = spawn(ELECTRON, [path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, '--background',
+    app = spawn(ELECTRON, ['-r', path.join(ROOT, 'scripts', 'electron-no-boxes.cjs'), path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, '--background',
       `--remote-debugging-port=${debugPort}`, `--inspect=${inspectPort}`, '--host-resolver-rules=MAP site.test 127.0.0.1'],
     { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     app.log = ''; app.stdout.on('data', d => { app.log += d; }); app.stderr.on('data', d => { app.log += d; });

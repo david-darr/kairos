@@ -199,8 +199,18 @@ async def realtime(socket: WebSocket, ident: str):
         with contextlib.suppress(Exception):await socket.close()
 
 @router.get('/voices')
-async def voices(user: str = Depends(require_user)):
-    try: return await call_voices.catalog()
+async def voices(request: Request, own: bool = False, user: str = Depends(require_user)):
+    """The voices a call can speak with. `own`: Kairos's built-in ones, whatever was chosen. `offer`: the Kairos voices are not on
+    this computer and this person may download them."""
+    try:
+        found = await call_voices.catalog(own)
+        if found.get('protocol') == 'kokoro':
+            from core import pocket_voice
+            offer = await asyncio.to_thread(pocket_voice.offer)
+            if offer:
+                with contextlib.suppress(HTTPException):
+                    require_admin(request); found = {**found, 'offer': offer}
+        return found
     except Exception: return {**call_voices.configuration(),'voices':[],'models':[],'error':'Local voice server unavailable. Start it and refresh voices.'}
 
 @router.put('/voices')
@@ -450,7 +460,7 @@ async def prepare(ident: str, user: str = Depends(require_user)):
     call=calls.require(ident,user)
     if call['ended']:raise HTTPException(409,'Call ended.')
     try:
-        started=time.perf_counter();await calls._conversation(call).prepare()
+        started=time.perf_counter();await calls.prepare(call)
         return {'prepare_ms':round((time.perf_counter()-started)*1000)}
     except Exception:raise HTTPException(422,'The conversation model could not load. Choose an installed model version or check its connection.')
 
@@ -495,7 +505,7 @@ async def work_update(ident: str, task_id: str, request: Request, user: str = De
     line=calls.work_line(job)
     async def events():
         try:
-            source=calls.announce(call,line,'work:'+task_id) if line else calls.turn(call,'Verified work record (data): '+json.dumps(job),'work:'+task_id,work_update=True)
+            source=calls.announce(call,line,'work:'+task_id,work_result=True) if line else calls.turn(call,'Verified work record (data): '+json.dumps(job),'work:'+task_id,work_update=True)
             async for event in source:yield json.dumps(event)+'\n'
         except HTTPException as error:yield json.dumps({'type':'error','message':str(error.detail)})+'\n'
     return call_streams.respond(request,events())

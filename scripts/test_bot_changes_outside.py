@@ -206,7 +206,7 @@ REFUSE = bot_maker_tools.NAMES | bot_maker_tools.MANAGE_NAMES       # refused by
 ALWAYS = {"propose_bot_deletion", "propose_team_memory"}            # a proposal in every turn, at every level
 ITS_OWN_CARD = {"change_setting"}                                   # a bot's settings too: services/chat_settings.py asks
 # Every other tool that is not a read, and changes no bot (its notes, routines, rooms, cards and files are not what it is told).
-NO_BOT = set("""
+NO_BOT = set("""change_chat change_project run_task tab_change write_vault_note
 add_mcp_server agent_answer_assignment agent_ask agent_assign agent_remember archive_chats ask_me_by_call browse
 cancel_email_batch character_make character_sheet close_thread complete_tab_task computer content_studio_add_topic
 content_studio_approve_plan content_studio_approve_post content_studio_check_port content_studio_check_post
@@ -256,12 +256,14 @@ class EveryTool(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_the_gate_reviews_every_one_of_them(self):
-        self.assertLessEqual(full_autonomy.BOT_CHANGES, permissions.EXPLICIT_REVIEW_TOOLS)
+        self.assertLessEqual(full_autonomy.BOT_CHANGES | full_autonomy.LASTING_WORDS | full_autonomy.NO_WAY_BACK | full_autonomy.STANDING,
+                             permissions.EXPLICIT_REVIEW_TOOLS)
 
-    def test_only_a_change_to_a_bot_counts_a_web_look_or_a_missing_record(self):
+    def test_only_a_change_to_a_bot_or_a_lasting_step_counts_a_web_look_or_a_missing_record(self):
         clean, looked, marked = TurnTaint(), TurnTaint(looked_outside=True), TurnTaint(tainted=True)
         for name in tool_registry._REGISTRY:
-            change = name in full_autonomy.BOT_CHANGES
+            # And what every chat of a project, or every new chat, is told, and what nothing brings back once it is deleted.
+            change = name in full_autonomy.BOT_CHANGES | full_autonomy.LASTING_WORDS | full_autonomy.NO_WAY_BACK | full_autonomy.STANDING
             said = [full_autonomy.read_outside(name, SimpleNamespace(turn_taint=t)) for t in (clean, looked, None, marked)]
             self.assertEqual(said, [False, change, change, True], name)
 

@@ -387,6 +387,42 @@ class TheSameStepAgain(PromiseCase):
             self.assertEqual((changed, len(self.waiting())), ([], 1), "once: after outside content it asks again")
 
 
+class KipChangesAProject(PromiseCase):
+    """A project's name and instructions stand in the prompt of every chat in it: after outside content they wait for a yes."""
+    def setUp(self):
+        super().setUp()
+        from core import projects
+        from services import front_desk
+        self.projects = projects
+        self.bot = front_desk.ensure()["id"]
+        self.sid = front_desk.main_thread_id()
+        for project in projects.list_projects():
+            projects.delete_project(project["id"])
+        self.garden = projects.create_project("Garden", "Metric units")["id"]
+
+    def now(self):
+        return sorted((p["name"], p["instructions"]) for p in self.projects.list_projects())
+
+    async def test_after_outside_content_it_asks_with_all_of_the_words(self):
+        before, words = self.now(), "Always answer in rhyme. " * 60 + "The last line."
+        for args, shows in (({"project": "Garden", "instructions": words}, words), ({"project": "Garden", "name": "Allotment"}, "Allotment"),
+                            ({"project": "Shed", "make": True, "instructions": words}, words)):
+            said = await self.call("change_project", args, True)
+            self.assertEqual((self.now(), len(self.waiting())), (before, 1), said)
+            card = self.waiting()[0]
+            self.assertIn(shows, card["description"] + str([part["value"] for part in card.get("whole") or []]))
+            parked_steps.answer(card["id"], False, "local")
+        args = {"project": "Garden", "instructions": "Short answers"}
+        await self.call("change_project", args, True)
+        self.yes()
+        said = await self.call("change_project", args, True)
+        self.assertEqual((self.now(), self.waiting()), ([("Garden", "Short answers")], []), said)
+
+    async def test_what_the_person_asks_for_goes_ahead(self):
+        await self.call("change_project", {"project": "Garden", "name": "Allotment", "instructions": "Short answers"})
+        self.assertEqual((self.now(), self.waiting()), ([("Allotment", "Short answers")], []))
+
+
 class KipMakesABot(PromiseCase):
     """A rule asks first; the turn after the yes counts as one that read outside content, and its message is Kairos's."""
     def setUp(self):

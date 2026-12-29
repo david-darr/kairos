@@ -26,7 +26,7 @@ os.environ.pop("JARVIS_VAULT_DIR", None)
 
 import httpx  # noqa: E402
 
-from core import attachments, discord_bots_store as bots, image_gen, model_endpoints, reach_me, tool_registry  # noqa: E402
+from core import attachments, discord_bots_store as bots, image_gen, model_endpoints, permissions, reach_me, tool_registry  # noqa: E402
 from core.channels import discord_channel as dc, guest_chat  # noqa: E402
 from core.connectors import KINDS, store  # noqa: E402
 from core.connectors.base import Inbound  # noqa: E402
@@ -471,7 +471,8 @@ class MadeBefore(GuestCase):
         await say(ME, 'USE kairos_tool_call {"name": "create_task", "arguments": {"name": "every hour", "prompt": "do it", '
                       '"schedule_kind": "interval", "interval_seconds": 3600}}')
         gone = notes_service.create_note("short lived")
-        await say(ME, 'USE kairos_tool_call ' + json.dumps({"name": "delete_note", "arguments": {"note_id": gone["id"]}}))
+        with patch.object(permissions, "_delete_after_outside", AsyncMock(return_value=None)):     # as before such a delete asked
+            await say(ME, 'USE kairos_tool_call ' + json.dumps({"name": "delete_note", "arguments": {"note_id": gone["id"]}}))
         await say(ME, "SAY Created note 0123456789ab: only words")
         items = channel_made.made_from(key)
         self.assertEqual([(i["did"], i["kind"], i["title"], i["still_there"]) for i in items],
@@ -492,6 +493,16 @@ class MadeBefore(GuestCase):
     def notices(self):
         from services import bot_attention
         return [row for row in bot_attention.inbox(bot_attention.legacy_owner())["rows"] if row["id"].startswith("notice:channels")]
+
+    async def test_a_delete_asked_for_on_a_channel_says_where_the_yes_can_be_given(self):
+        from services.notes_service import notes_service
+        _, say = self.discord(ME)
+        note = notes_service.create_note("the garden list")
+        await say(ME, 'USE kairos_tool_call ' + json.dumps({"name": "delete_note", "arguments": {"note_id": note["id"]}}))
+        self.assertIsNotNone(notes_service.get_note(note["id"]), "no card can show there, so nothing is deleted")
+        told = json.dumps(self.model.last())
+        self.assertIn("Open this chat in Kairos and ask again there", told)
+        self.assertNotIn("Grant it in Settings", told, "a saved permission does not answer this question")
 
     async def test_the_first_start_marks_the_old_chats_and_says_once_what_to_look_through(self):
         from core.channels import channel_made

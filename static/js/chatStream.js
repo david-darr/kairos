@@ -229,6 +229,8 @@ function _packet(packet) {
   if (['bg_tasks', 'bg_followup'].includes(packet.type)) { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent(packet.type === 'bg_tasks' ? 'kairos:bg-tasks' : 'kairos:bg-followup', { detail: packet })); return; }
   // A line said in a call in a chat (2.4.0 step D): written into the open chat as it is said (views/chat.js).
   if (packet.type === 'call_line') { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:call-line', { detail: packet })); return; }
+  // A chat or a call asks for a page, or for a setting kept on this device (appReach.js).
+  if (packet.type === 'open_page' || packet.type === 'device_setting') { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:app-reach', { detail: packet })); return; }
   // Chats were archived or came back (chatArchive.js): every list and the open chat read again.
   if (packet.type === 'chat_archive') { if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') document.dispatchEvent(new CustomEvent('kairos:chat-archive', { detail: packet })); return; }
   // Who answers in a chat changed, or a message waits for a busy bot (chatBot.js): the open chat reads it again.

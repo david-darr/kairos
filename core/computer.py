@@ -48,6 +48,9 @@ def profiles_dir() -> Path:
 PERSON_ACTION_WORDS = re.compile(
     r"\b(?:buy|pay|purchase|order|place\s+order|checkout|check\s+out|subscribe|donate|transfer|"
     r"send|reply|forward|post|repost|retweet|publish|share|comment|submit|confirm)\b", re.I)
+# Names with a word of buying that only show something, or whose price is nothing (a plain chat; a bot at Full stops there too).
+COSTS_NOTHING = re.compile(r"\b(?:history|notes?|guide|reports?|policy|details|faq)\W*$|\btrial\s+(?:run|balance)\b|^\W*donations\W*$|^\W*for\s+rent\W*$|"
+                           r"\brenew\s+(?:book|books|loan|loans|session)\b|^\W*0(?:[.,]0+)?\W*$", re.I)
 # Public reactions on the person's account (David, 2026-10-07): theirs too by
 # default, but an admin may let the computer press them
 # (computer_use.allow_reactions). Buying, sending and posting never relax.
@@ -1366,6 +1369,10 @@ class ComputerManager:
                     title=f"Let the computer press '{shown}' on {host}",
                     description=f"Press '{shown}' on {c.url}.{why}" if why else f"Press '{shown}' on {c.url}", choices=DELETE_CHOICES, is_admin=ctx.is_admin)
                 return None if decision.behavior == "allow" else f"Not pressed: {decision.reason} URL: {c.url}"
+        # What the lists above do not know as buying (a trial, a renewal, a price as a button, other languages), in every chat.
+        # A name with one of their own words was judged there ("Order of the Phoenix" is a film).
+        if (bought := _purchase(c, info, ctx, enter, True)) and not PERSON_ACTION_WORDS.search(bought) and not COSTS_NOTHING.search(bought):
+            return hand_over(bought, "it may spend money, which is done by the person.")
         return None
 
 
@@ -1379,10 +1386,11 @@ def _reactions_allowed() -> bool:
     return bool((settings.get_setting("computer_use") or {}).get("allow_reactions"))
 
 
-def _alone(info: dict, ctx) -> list[dict]:
-    """For a bot under full_autonomy, the control and its form's buttons with the names that count there as `labels`; else []."""
+def _alone(info: dict, ctx, anyone: bool = False) -> list[dict]:
+    """For a bot under full_autonomy, the control and its form's buttons with the names that count there as `labels`; else [].
+    `anyone`: in every chat."""
     from core import full_autonomy
-    if not full_autonomy.on_for(getattr(ctx, "agent_id", None), getattr(ctx, "session_id", None)):
+    if not anyone and not full_autonomy.on_for(getattr(ctx, "agent_id", None), getattr(ctx, "session_id", None)):
         return []
     def read(row: dict) -> list:
         # A row, a card and a picture's name count when they are, or may be, the buying itself, not for a word in a sentence.
@@ -1393,10 +1401,10 @@ def _alone(info: dict, ctx) -> list[dict]:
             for row in (info, *(info.get("form_submits") or []))]
 
 
-def _purchase(c: Computer, info: dict, ctx, enter: bool) -> str:
+def _purchase(c: Computer, info: dict, ctx, enter: bool, anyone: bool = False) -> str:
     """The control's name when a bot under full_autonomy may not press it because it buys, or may buy; else ""."""
     from core import full_autonomy
-    control, *submits = _alone(info, ctx) or [None]
+    control, *submits = _alone(info, ctx, anyone) or [None]
     return full_autonomy.buys(control, submits, enter or bool(info.get("sends_form")), c.url, c.title) if control else ""
 
 

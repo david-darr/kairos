@@ -83,8 +83,9 @@ class ExternalBrain:
         # the whole list cost every turn about 11,000 tokens before any history.
         self.defer_tools = (self.small_window or bool(settings_store.get_setting("defer_tools"))) and not helper
         self.tools = tool_registry.openai_tools(is_admin, agent=bool(agent_id), small_window=self.defer_tools,
-                                                helper=helper, read_only=read_only, session_id=session_id or '')
-        self._deferred: dict[str, dict] = tool_registry.deferred_tools(is_admin, agent=bool(agent_id), helper=helper, read_only=read_only, session_id=session_id or '') \
+                                                helper=helper, read_only=read_only, session_id=session_id or '', bot_id=agent_id)
+        self._deferred: dict[str, dict] = tool_registry.deferred_tools(is_admin, agent=bool(agent_id), helper=helper, read_only=read_only, session_id=session_id or '',
+                                                                             bot_id=agent_id) \
             if self.defer_tools else {}
         if self.defer_tools and not self.small_window:
             direct = [tool for tool in tool_registry.openai_tools(is_admin, agent=bool(agent_id), helper=helper,

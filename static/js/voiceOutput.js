@@ -259,6 +259,8 @@ export function createSpeaker({ onStart, onEnd, onBoundary, onError, getVoice, g
     get speaking() { return speaking; },
     // The sentences that began to play since the last reset(), still readable after cancel().
     heard() { return heardSentences.slice(); },
+    // Something to say is queued and none of it has begun to sound.
+    waiting() { return !cancelled && !speaking && queued > 0; },
     // A pause that can be taken back at once (the user may be about to talk): speech holds mid-word and resumes.
     pause() { if (!cancelled && speaking && !paused && isSpeechOutputSupported()) { paused = true; try { window.speechSynthesis.pause(); } catch { paused = false; } } },
     resume() { if (paused) { paused = false; try { window.speechSynthesis.resume(); } catch { /* nothing to resume */ } } },

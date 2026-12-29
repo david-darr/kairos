@@ -864,6 +864,10 @@ FEATURES: dict[str, bool] = {
     # Needs know_how. At the start of a Chat, bot, Kip or routine turn, up to two matching cards (1,200 characters at most)
     # are added to that turn's message from local search, no model call. Off: the turn is byte-identical.
     "know_how_lookup": True,
+    # search_vault (core/vault_tools.py) for every model, Claude and Codex too: it answers with the passages themselves,
+    # their note and the names of the linked notes, 3,200 characters at most, from an index of its own
+    # (core/memory/vault_passages.py). Off: API and local models get snippets of whole notes, the others search the files.
+    "vault_passages": True,
     # Needs know_how_lookup. In a voice call the same matching cards stand beside the person's words for that one spoken
     # reply (know_how_lookup.for_call, services/agent_calls.py turn); never kept in the call or the chat, never in a
     # group call. Work a call starts looks cards up by itself, with or without this.
@@ -911,6 +915,17 @@ FEATURES: dict[str, bool] = {
     # and posting ask on one card every time, at Full too, and never in a run nobody watches; keys and passwords only open
     # their page. Off: the tools are not listed, and Kip keeps his own six settings.
     "settings_from_chat": True,
+    # A call looks things up and makes everyday changes itself, at once, through the same tools and the one gate as a chat; the rest
+    # goes to the chat's or Kip's own turn with all its tools (services/call_reach.py). Off: a call only hands work on.
+    "call_reach": True,
+    # Every model knows the app it is in: a short text of its areas at the start of each conversation, and the read tool app_map,
+    # which says where a thing is, whether it is on and which tool does it, and finds the person's own chats, projects, bots and
+    # notes by name (services/app_map.py). Off: neither is there, and a prompt is as it was.
+    "app_map": True,
+    # What else a person does in the app, for their own chats and for Kip: open a page in the window in use, see what a page shows,
+    # a chat's name and star, projects, an automation now, a vault note, and any added tab through its hooks `look`, `changes` and
+    # `change` (services/app_reach.py). A setting kept on a device changes in the window that holds the call. Off: none of these.
+    "app_reach": True,
     # A step held that way also shows as a card in the bot's or Kip's own conversation, with Deny and Allow once
     # (services/parked_steps.py `cards_for`, GET and POST /api/bot-cards). Off: only its Inbox row, as before.
     "parked_step_cards": True,

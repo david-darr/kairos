@@ -282,8 +282,25 @@ def of_session(session_id: Optional[str]) -> Optional[RunContext]:
     return _BY_SESSION.get(session_id) if session_id else None
 
 
+# The spoken turns of calls whose steps run now (services/call_reach.py), by run id. A chat can be in a turn of its own while a
+# call in it goes on, so a step of the call is found by its own run's id, which Kairos made and no model names.
+_SPOKEN: dict[str, RunContext] = {}
+
+
+@contextlib.contextmanager
+def spoken_turn(context: RunContext):
+    _SPOKEN[context.run_id] = context
+    try:
+        yield context
+    finally:
+        _SPOKEN.pop(context.run_id, None)
+
+
 def _of_call(session_id: Optional[str], run_id: Optional[str]) -> Optional[RunContext]:
     """The chat's turn that a call belongs to, or None."""
+    spoken = _SPOKEN.get(run_id) if run_id else None
+    if spoken is not None:
+        return spoken if session_id and spoken.session_id == session_id else None
     run = of_session(session_id)
     return run if run is not None and run.surface == "chat" and run_id in (None, run.run_id) else None
 
@@ -305,8 +322,8 @@ def person_started_it(session_id: Optional[str], run_id: Optional[str]) -> bool:
 def is_chats_turn(session_id: Optional[str], run_id: Optional[str]) -> bool:
     """Whether this is the id of the turn the chat is in. A Codex turn and a command line's token carry the id of their run,
     whatever kind it is (core/codex_app_turn.py, core/tool_access.py), so an id alone does not mean that nobody is there."""
-    run = of_session(session_id)
-    return run is not None and run.surface == "chat" and run.run_id == run_id
+    run = _of_call(session_id, run_id)
+    return run is not None and run.run_id == run_id
 
 
 def computer_event(session_id: Optional[str], kind: str, detail: dict, ok=None) -> None:

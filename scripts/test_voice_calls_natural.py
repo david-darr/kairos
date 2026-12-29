@@ -143,6 +143,35 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError): await task
         self.assertEqual(self.call["messages"][-1]["content"], calls.interrupted_content(said[:1]))
 
+    async def test_the_next_replies_know_the_rest_and_then_forget_it(self):
+        self.call["messages"] = [{"role": "user", "content": "tell me"}, {"role": "assistant", "content": GoingOn.FULL}]
+        calls.interrupt(self.call, spoken=True, heard=["The hall is free from six."])
+        self.assertEqual(self.call["messages"][-1]["content"], "The hall is free from six. [interrupted]")
+        for turn in range(calls.CUT_TURNS + 1):
+            await self.turn(request=f"cut{turn}", planned=False)
+            notes = [m["content"] for m in SEEN[-1] if m["role"] == "system" and calls.CUT_NOTE in m["content"]]
+            self.assertEqual(notes, [calls.CUT_NOTE + GoingOn.FULL] if turn < calls.CUT_TURNS else [])
+        self.assertNotIn("unheard", self.call)
+
+
+class GoingOn(unittest.TestCase):
+    """What "continue" goes on with after a cut: the text from the sentence the voice was in."""
+    FULL = "The hall is free from six. Eleven people signed up, and three are thinking. Somebody brings the coffee. The hall is warm."
+
+    def rest(self, heard, full=None):
+        call = {"unheard": {"text": "older", "left": 1}}
+        calls._keep_unheard(call, full or self.FULL, calls.interrupted_content(heard))
+        return (call.get("unheard") or {}).get("text")
+
+    def test_it_starts_at_the_sentence_that_was_cut(self):
+        self.assertEqual(self.rest(["The hall is free from six.", "Eleven people signed up, and three are thinking."]),
+                         "Eleven people signed up, and three are thinking. Somebody brings the coffee. The hall is warm.")
+        self.assertEqual(self.rest([]), self.FULL, "nothing was heard: all of it")
+        self.assertIsNone(self.rest(["Something else entirely."]), "and what cannot be found is not guessed")
+
+    def test_the_words_are_found_however_they_were_written(self):
+        self.assertEqual(self.rest(["Bring the coffee"], "First this. **Bring** the coffee! Then sit."), "Bring** the coffee! Then sit.")
+
 
 class Pipeline(phone_bridge.Pipeline):
     def __init__(self, reply):

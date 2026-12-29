@@ -52,10 +52,17 @@ def _value(schema: dict, raw: str):
     return raw
 
 
+def offered() -> list:
+    """The tools to list: everyone's, and this turn's bot's own, which Kairos names when it starts the program
+    (core/tool_registry.py names_of_bot). A name here only lists a tool: the backend decides each call by its token."""
+    own = set(os.environ.get("JARVIS_TOOLS_OF_BOT", "").split(","))
+    return tool_registry.specs(tool_registry.CODEX, is_admin=True, agent=True, also=own)
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="hive_mind_cli.py", description="Kairos's tools.")
     sub = root.add_subparsers(dest="tool", required=True, metavar="<tool>")
-    for spec in tool_registry.specs(tool_registry.CODEX, is_admin=True, agent=True):
+    for spec in offered():
         command = sub.add_parser(spec.name, help=spec.description.split(". ")[0], description=spec.description)
         required = set(spec.schema.get("required") or [])
         for name, schema in (spec.schema.get("properties") or {}).items():
@@ -148,7 +155,7 @@ def main() -> None:
                 raise ValueError("--args_json must be a JSON object")
             args = {"name": parsed.name, "arguments": tool_args}
         else:
-            spec = next(s for s in tool_registry.specs(tool_registry.CODEX, is_admin=True, agent=True) if s.name == parsed.tool)
+            spec = next(s for s in offered() if s.name == parsed.tool)
             args = arguments(spec, parsed)
         print(call(parsed.tool, args))
     except (ValueError, RuntimeError, OSError) as e:

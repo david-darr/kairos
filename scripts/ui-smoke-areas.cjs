@@ -96,6 +96,8 @@ const AREAS = [
     files: [/^static\/js\/mascot\.js$/, /^static\/css\/mascot\.css$/, /^scripts\/mascot-checks\.cjs$/] },
   { name: 'Kip (sidebar row, page and its one panel)', runs: [['ui-smoke', '--kip-only']],
     files: [/^static\/js\/(kipRow|kipRowModel|kipCompanion|kipPanel|kipPanelModel|kipAccess|kipAccessModel|views\/kip)\.js$/, /^static\/css\/(kip-companion|kip-access)\.css$/, /^scripts\/(bots-kip-checks|kip-access-flow|kip-full-access-flow|kip-looks-flow)\.cjs$/] },
+  { name: 'What one sees and moves in a call (captions, lines, the floating call, working words)', runs: [['ui-smoke', '--call-screen-only']],
+    files: [/^static\/js\/(chatCall|chatCallCaptions|chatCallFloat|chatCallLines|callWork|kipCall)\.js$/, /^static\/css\/chat-call\.css$/, /^scripts\/call-screen-checks\.cjs$/] },
   { name: "Kip's page as designed (kip_page: notices, work, calls, side cards)", runs: [['ui-smoke', '--bots-kippage-only']],
     files: [/^static\/js\/(kipPage|kipPageModel|kipDock|kipToday|kipSettingsGroups|kipSettingsGroupsModel|kipMore|kipCall|kipDecisions)\.js$/, /^static\/css\/kip-(page|call)\.css$/, /^scripts\/bots-kippage-checks\.cjs$/] },
   { name: 'Kip, appearance and Home', runs: [['ui-smoke', '--g1-only'], ['ui-smoke', '--agents-appearance-only']],

@@ -176,6 +176,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(args[:4], ('taskkill', '/T', '/F', '/PID'))
                 command = args
             else:
+                self.assertIn('JARVIS_TOOLS_OF_BOT', kwargs['env'])     # its own tools, for the list the command line makes
                 command = (sys.executable, str(FAKE), *args[1:])
             kwargs.pop('limit', None)
             p = FixtureProcess(subprocess.Popen(command, **kwargs))

@@ -274,6 +274,7 @@ class _SessionGuard:
         _live_sessions.setdefault(session, set()).add(self.entry)
         self.watcher = None
         self.closed = False
+        self.kept = None        # a message that had arrived when its reader was stopped: the next reader's
         self.streaming = False  # set when an HTTP reply starts with a stream's content type
 
     async def _watch(self):
@@ -300,16 +301,27 @@ class _SessionGuard:
             return await self._finish()
         if self.watcher is None:
             self.watcher = asyncio.ensure_future(self._watch())
+        if self.kept is not None:
+            message, self.kept = self.kept, None
+            return message.result()
         message = asyncio.ensure_future(self._receive())
         stop = asyncio.ensure_future(self.ended.wait())
-        done, _ = await asyncio.wait({message, stop}, return_when=asyncio.FIRST_COMPLETED)
-        if message not in done and self.kind == "http" and not self.streaming:
-            await message  # not a stream: its reply goes out whole
-            done = {message}
-        if message in done:
+        # A reader can be stopped from outside at any wait here (a page that leaves in the middle of a streamed reply). Neither
+        # child may outlive it: the one would be lost while pending, the other would take the next message and lose it.
+        try:
+            done, _ = await asyncio.wait({message, stop}, return_when=asyncio.FIRST_COMPLETED)
+            if message not in done and self.kind == "http" and not self.streaming:
+                await message  # not a stream: its reply goes out whole
+                done = {message}
+        except asyncio.CancelledError:
+            if message.done() and not message.cancelled():
+                self.kept = message
+            raise
+        finally:
             stop.cancel()
+            message.cancel()    # nothing to a finished one
+        if message in done:
             return message.result()
-        message.cancel()
         return await self._finish()
 
     async def send(self, message):

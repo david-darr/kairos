@@ -62,6 +62,11 @@ def search_sessions(query: str, exclude_session_id: Optional[str] = None, max_re
                                  max_results=max_results, owner_user=owner_user)
 
 
+def format_named(chats: list[dict]) -> str:
+    return "\n\n".join(f"{cite(c['session_title'], c)} (found by its name, id {c['session_id']}) It begins: {c['first'] or '(nothing yet)'}"
+                       + (f"\nThe last answer in it: {c['last']}" if c["last"] else "") for c in chats)
+
+
 def search_this_chat_archive(session_id: Optional[str], query: str, max_results: int = 5) -> list[dict]:
     """The earlier part of this chat that a compaction summarised: its exact
     messages, for when the summary lacks a detail. Only that folded part is

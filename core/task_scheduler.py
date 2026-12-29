@@ -883,6 +883,11 @@ async def _tick() -> None:
                 await _tick_account(loop, account_id)
             except Exception:
                 logger.exception("scheduler: the pass for account %s failed", account_id)
+            try:   # the vault's passages stay current without a message waiting for it
+                from core.memory import vault_passages
+                vault_passages.tick()   # on its own thread: never waits for a disk
+            except Exception:
+                logger.exception("the vault's passage index could not be looked at")
     try:
         from services import watchdog
         watchdog.note_tick()

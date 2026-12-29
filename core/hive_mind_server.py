@@ -65,15 +65,19 @@ def get_hive_mind_server(exclude_session_id: str | None = None, is_admin: bool =
                                     owner_user=task_scope.current_owner(agent_id), task_id=task_scope.current_task_id())
     # `only`: a narrower server for one purpose (scripts/computer_bench.py
     # offers Claude the computer alone).
-    chosen = [spec for spec in tool_registry.specs(tool_registry.CLAUDE, is_admin, agent=bool(agent_id), read_only=ctx.read_only, session_id=exclude_session_id or '')
+    chosen = [spec for spec in tool_registry.specs(tool_registry.CLAUDE, is_admin, agent=bool(agent_id), read_only=ctx.read_only,
+                                                    session_id=exclude_session_id or '', bot_id=agent_id)
               if only is None or spec.name in only]
     tools = [tool(spec.name, spec.description, spec.schema)(_handler(spec.name, ctx)) for spec in chosen]
     server = create_sdk_mcp_server(name="hive_mind", tools=tools)
-    if system_prompt.computer_allowed(is_admin) and (exclude_session_id or agent_id):
+    # Told to the model from the start, past Claude Code's deferred tool search: the computer, and the look-up that every prompt
+    # names first (services/app_map.py). Every other tool waits for its search.
+    eager = {"computer"} if system_prompt.computer_allowed(is_admin) and (exclude_session_id or agent_id) else set()
+    eager |= {spec.name for spec in chosen if spec.name == "app_map"}
+    if eager:
         from mcp import types
-        # Exempt only computer from Claude Code's deferred tool search.
         definitions = [types.Tool(name=spec.name, description=spec.description, inputSchema=spec.schema,
-                       _meta={"anthropic/alwaysLoad": True} if spec.name == "computer" else None)
+                       _meta={"anthropic/alwaysLoad": True} if spec.name in eager else None)
                        for spec in chosen]
 
         async def list_tools(context, params):

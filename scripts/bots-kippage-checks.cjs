@@ -160,15 +160,16 @@ module.exports = async ({ js, waitFor, delay, win, capture: take, demoState, bas
         convo: getComputedStyle(document.querySelector('.is-designed .bots-secwrap')).opacity };
       out.fonts = (${FONTS})();
       call.minimise(true);
-      await new Promise(done => setTimeout(done, 450));  // the pill's arrival (kcl-pill-in, .36 s) has finished
-      const pill = [...document.querySelectorAll('.kcl-pill')].at(-1).getBoundingClientRect();
+      await new Promise(done => setTimeout(done, 450));  // the conversation is back
+      localStorage.removeItem('kairos:call-float:inside'); call.float()?.refit();
+      const pill = document.querySelector('.chat-call-float-row').getBoundingClientRect();
       out.pill = [Math.round(pill.height), Math.round(page.getBoundingClientRect().right - pill.right)]; out.after = shell.classList.contains('is-calling');
       call.dispose(); shell.classList.remove('is-calling');
       return out; })()`);
     stray(stage.fonts, 'the call'); assert.equal(stage.state, 'speaking'); assert.match(stage.status, /^Juniper is speaking · 0:0\d$/); assert.equal(stage.words, '“The venue changed to East Hall.”', 'the last sentence, quoted');
     assert.deepEqual(stage.ring, [150, 150], 'Kip at 128 px with room round it, no circle'); assert.deepEqual(stage.end, [104, 44]); assert.deepEqual(stage.type, [680, 48]); assert.equal(stage.group[1], 44);
     assert.ok(stage.stop, 'Stop while Kip speaks'); assert.equal(stage.heads, 2, 'Open the chat and Live captions in the header'); assert.equal(stage.convo, '0', 'the conversation steps aside');
-    assert.deepEqual(stage.pill, [44, 64], 'minimised: the call floats 64 px from the right'); assert.equal(stage.after, false, 'minimised: the conversation is back');
+    assert.deepEqual(stage.pill, [40, 64], 'minimised: the one floating call, 64 px from the right'); assert.equal(stage.after, false, 'minimised: the conversation is back');
     // Kip's face is centred with translate, so the press effect (a transform) never moves it from under the pointer.
     assert.equal(await js("getComputedStyle(document.querySelector('.kc-who')).transform"), 'none', 'kc-who: no transform of its own');
     // The call outlives the page (another tab takes the view): its pill floats over the window, and the page takes it back.
@@ -181,9 +182,9 @@ module.exports = async ({ js, waitFor, delay, win, capture: take, demoState, bas
       T.live.call = { button: document.createElement('button'), controls, dispose() {} };
       T.proxy.update({ active: true, state: 'listening', startedAt: Date.now() - 65000 });
       first.dispose();
-      const pill = document.querySelector('.kcl-away .kcl-pill'), floating = !!pill && !pill.hidden;
+      const floating = !!document.querySelector('.chat-call-float');
       const again = m.mountKipCall({ page, name: () => 'Juniper', face, controls: () => null });
-      const out = { setupCard: T.proxy.setupCard === true, floating, back: !page.querySelector('.kcl').hidden, clock: page.querySelector('.kcl-status').textContent, gone: !document.querySelector('.kcl-away') };
+      const out = { setupCard: T.proxy.setupCard === true, floating, back: !page.querySelector('.kcl').hidden, clock: page.querySelector('.kcl-status').textContent, gone: !document.querySelector('.chat-call-float') };
       controls.isActive = () => false; controls.snapshot = () => ({ active: false });
       T.proxy.update({ active: false, state: 'idle' }); out.ended = page.querySelector('.kcl').hidden;
       again.dispose(); host.remove(); T.live.call = null; T.live.last = null;
@@ -684,10 +685,10 @@ module.exports = async ({ js, waitFor, delay, win, capture: take, demoState, bas
       const face = size => Object.assign(document.createElement('span'), { style: 'display:block;width:' + size + 'px;height:' + size + 'px' });
       const first = m.mountKipCall({ page, name: () => 'Juniper', face, controls: () => null });
       const controls = { isActive: () => true, snapshot: () => ({ active: true }), toggleMic() {}, toggleVoice() {}, hangup() {} };
-      T.live.corner = null; T.live.call = { button: document.createElement('button'), controls, dispose() {} };
+      localStorage.removeItem('kairos:call-float:inside'); T.live.call = { button: document.createElement('button'), controls, dispose() {} };
       T.proxy.update({ active: true, state: 'listening', startedAt: Date.now() }); first.dispose();
-      const pill = () => document.querySelector('.kcl-away .kcl-pill'), at = () => { const r = pill().getBoundingClientRect(); return { right: Math.round(innerWidth - r.right), top: Math.round(r.top), bottom: Math.round(innerHeight - r.bottom), corner: pill().dataset.corner }; };
-      const drag = async y => { const node = pill().querySelector('.kcl-pill-back'), r = node.getBoundingClientRect(), send = (type, cy) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: r.left + 9, clientY: cy })); node.setPointerCapture = () => {}; send('pointerdown', r.top + 9); send('pointermove', y); send('pointerup', y); await wait(80); };
+      const pill = () => document.querySelector('.chat-call-float'), at = () => { const r = pill().querySelector('.chat-call-float-row').getBoundingClientRect(); return { right: Math.round(innerWidth - r.right), top: Math.round(r.top), bottom: Math.round(innerHeight - r.bottom) }; };
+      const drag = async y => { const node = pill().querySelector('.chat-call-float-light'), r = node.getBoundingClientRect(), send = (type, cy) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, screenX: r.left + 9, screenY: cy })); node.setPointerCapture = () => {}; send('pointerdown', r.top + 9); send('pointermove', y); send('pointerup', y); await wait(80); };
       await go({ tab: 'home' }); out.home = at();
       await go({ tab: 'chat', sessionId: id }); out.under = Math.round(document.querySelector('#chat-main > .chat-mobile-header').getBoundingClientRect().bottom); out.chat = at();
       // The menu comes once the devices are listed: made-up ones, and it is waited for.
@@ -702,12 +703,13 @@ module.exports = async ({ js, waitFor, delay, win, capture: take, demoState, bas
       await go({ tab: 'home' }); out.homeAgain = at(); await go({ tab: 'chat', sessionId: id });
       await drag(innerHeight - 60); out.put = at(); await go({ tab: 'home' }); out.putHome = at(); await go({ tab: 'chat', sessionId: id }); out.putChat = at();
       controls.isActive = () => false; controls.snapshot = () => ({ active: false }); T.proxy.update({ active: false, state: 'idle' });
-      T.live.call = null; T.live.last = null; T.live.corner = null; host.remove(); delete window.__pillPlaces;
+      T.live.call = null; T.live.last = null; localStorage.removeItem('kairos:call-float:inside'); host.remove(); delete window.__pillPlaces;
       return out; })()`);
-    assert.deepEqual([moved.home.right, moved.home.bottom, moved.home.corner], [64, 92, 'bottom'], 'another page: bottom right'); assert.deepEqual(moved.homeAgain, moved.home);
-    assert.deepEqual([moved.chat.right, moved.chat.top, moved.chat.corner], [16, moved.under + 8, 'top'], 'over a chat: top right, under its header');
+    assert.deepEqual([moved.home.right, moved.home.bottom], [16, 16], 'another page: bottom right, as a chat\'s call'); assert.deepEqual(moved.homeAgain, moved.home);
+    assert.deepEqual([moved.chat.right, moved.chat.top], [16, moved.under + 8], 'over a chat: top right, under its header');
     assert.deepEqual(moved.menu, { below: true, inside: true }, 'over a chat its menus open downward, on screen');
-    assert.deepEqual([moved.put, moved.putHome, moved.putChat].map(p => [p.right, p.bottom, p.corner]), Array(3).fill([64, 92, 'bottom']), 'where the person let it go wins everywhere');
+    assert.ok(moved.put.top > moved.chat.top + 300 && moved.put.right === 16, `it stays where it is let go: ${JSON.stringify(moved.put)}`);
+    assert.deepEqual([moved.putHome, moved.putChat], [moved.put, moved.put], 'where the person let it go wins everywhere');
 
     // -- Pictures for the design kit (scripts/build_design_kit.py --shots): the page as people get it, at rest. A short conversation that is
     // whole on the page, read, with nothing focused, no menu, card, toast or call over it, at the kit's two sizes in Night and Parchment.
@@ -734,7 +736,7 @@ module.exports = async ({ js, waitFor, delay, win, capture: take, demoState, bas
         const rest = await js(`(() => { const shown = n => !!n && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden' && Number(getComputedStyle(n).opacity) > .02;
           const log = document.querySelector('.is-designed .bots-log'), top = document.querySelector('.is-designed .kc-name').getBoundingClientRect().bottom, bar = document.querySelector('.is-designed .chat-input-bar').getBoundingClientRect().top;
           return { focused: document.activeElement === document.body ? '' : document.activeElement.outerHTML.slice(0, 120), hovered: [...document.querySelectorAll('button:hover')].map(n => n.className),
-            over: [...document.querySelectorAll('#kc-panel, [role=menu], .jump-latest[data-shown=true], #toast-host > *, .kcl-pill, .chat-call-float, [role=dialog]')].filter(shown).map(n => n.id || n.className),
+            over: [...document.querySelectorAll('#kc-panel, [role=menu], .jump-latest[data-shown=true], #toast-host > *, .chat-call-float, [role=dialog]')].filter(shown).map(n => n.id || n.className),
             cut: [...log.querySelectorAll('.kn-card, .kw-line, .bots-msg-bubble, .bots-change-card')].filter(shown).map(n => [n.className, n.getBoundingClientRect()]).filter(([, r]) => r.top < top - 1 || r.bottom > bar + 1).map(([c, r]) => [c, Math.round(r.top), Math.round(r.bottom), Math.round(top), Math.round(bar)]) }; })()`);
         assert.deepEqual(rest, { focused: '', hovered: [], over: [], cut: [] }, `the design kit's ${device} picture is at rest and whole`);
         await capture(`kit-${device}-${name}`);

@@ -3,8 +3,8 @@ import logging
 from dataclasses import dataclass, field
 
 
-# The two tools whose answer can be Kairos's own words only: core/hive_mind_server.py and core/brain.py let no other by.
-OWN_WORDS_TOOLS = frozenset({"find_settings", "change_setting"})
+# The tools whose answer can be the app's own words only: core/hive_mind_server.py and core/brain.py let no other by.
+OWN_WORDS_TOOLS = frozenset({"find_settings", "change_setting", "app_map"})
 
 
 class OwnText(str):

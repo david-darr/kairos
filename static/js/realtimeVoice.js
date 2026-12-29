@@ -45,7 +45,7 @@ export function realtimeVoice(onState, onCaption, onLevel, onError, onInfo, deps
   const makeContext = deps.makeContext || (options => new AudioContext(options));
   const getMedia = deps.getMedia || (constraints => navigator.mediaDevices.getUserMedia(constraints));
   let socket = null, stream = null, capture = null, playback = null, node = null, master = null, analyser = null;
-  let generation = 0, assistantMuted = false, microphoneMuted = false, frame = null, rejectStart = null;
+  let generation = 0, assistantMuted = false, microphoneMuted = false, levelTimer = null, rejectStart = null;
   const tracker = new PlaybackTracker();
   let sources = [], speaking = false, lastError = '';
 
@@ -54,7 +54,7 @@ export function realtimeVoice(onState, onCaption, onLevel, onError, onInfo, deps
     sources = [];
   };
   const cleanup = () => {
-    generation += 1; cancelAnimationFrame?.(frame); frame = null;
+    generation += 1; clearTimeout(levelTimer); levelTimer = null;
     rejectStart?.(new Error('Realtime call ended.')); rejectStart = null;
     stopSources(); tracker.reset();
     try { socket?.close(); } catch { /* already closed */ }
@@ -181,7 +181,7 @@ export function realtimeVoice(onState, onCaption, onLevel, onError, onInfo, deps
         const measure = () => {
           if (mine !== generation) return;
           if (analyser) { analyser.getFloatTimeDomainData(samples); let sum = 0; for (const n of samples) sum += n * n; onLevel(Math.min(1, Math.sqrt(sum / samples.length) * 7)); }
-          frame = requestAnimationFrame(measure);
+          levelTimer = setTimeout(measure, 100);   // by a clock, not by the screen's frames (callVoice.js LEVEL_MS)
         };
         measure();
       } catch (error) { cleanup(); throw error; }

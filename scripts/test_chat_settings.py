@@ -1139,6 +1139,13 @@ class Finding(Case):
         self.assertNotIn("cy@example.com", said + self.cards()[-1]["content"])
         self.assertEqual(self.find("chat_reply_style")["settings"][0]["now"], "direct", "the rest is read as before")
 
+    def test_everyday_words_find_their_setting_first(self):
+        for words, wanted in (("light mode", "look.mode"), ("switch the app to dark mode", "look.mode"), ("turn off captions", "call.captions"),
+                              ("shorter answers", "chat_reply_style"), ("where is my vault", "vault_dir"), ("caption size", "call.captionSize"),
+                              ("save the call transcript", "call.transcript"), ("quiet hours", "reach_quiet")):
+            self.assertEqual(self.find(words)["settings"][0]["setting"], wanted, words)
+        self.assertNotIn("design_model", [r["setting"] for r in self.find("light mode")["settings"]], "mode is not a part of model")
+
     def test_plain_words_find_it_with_its_value(self):
         for words, ident in (("make replies shorter reply length", "chat_reply_style"), ("quiet hours", "reach_quiet"), ("theme background", "look.mode"),
                              ("kill switch", "kill_switch"), ("change my password", "account"), ("tint", "look.tint"), ("spend cap", "bot_monthly_cap")):
@@ -1407,7 +1414,7 @@ class EveryModel(Case):
 
     def test_an_answer_rewritten_on_its_way_marks(self):
         from core.turn_taint import OWN_WORDS_TOOLS, OwnText
-        self.assertEqual(OWN_WORDS_TOOLS, chat_settings.TOOL_NAMES)
+        self.assertEqual(OWN_WORDS_TOOLS, chat_settings.TOOL_NAMES | {"app_map"})     # and the app map (scripts/test_app_map.py)
         own = asyncio.run(chat_settings.find_text(self.ctx(), "reply length"))
         self.assertIsInstance(own, OwnText)
         self.assertNotIsInstance(own[:100], OwnText)

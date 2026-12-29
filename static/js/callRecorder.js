@@ -4,7 +4,7 @@ import { getInputDevice, setInputDevice, encodeWav } from './voiceInput.js';
 export function isCallRecordingSupported() {
   return !!(navigator.mediaDevices?.getUserMedia && window.AudioContext && window.AudioWorkletNode);
 }
-export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk, onPause, onBargeIn, onBargeDuck, onBargeClear, onError, mode = 'automatic', silenceMs = 0, bargeVoiceMs = 0 } = {}) {
+export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk, onPause, onBargeIn, onBargeDuck, onBargeClear, onBargeShort, onError, mode = 'automatic', silenceMs = 0, bargeVoiceMs = 0, bargeTune = null } = {}) {
   let stream = null, context = null, source = null, node = null, gain = null, closed = false, enabled = false, settleReady = null, readyTimer = null;
   const close = () => {
     closed = true; enabled = false;
@@ -46,13 +46,14 @@ export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk,
           if (data.type === 'barge_in') onBargeIn?.();
           if (data.type === 'barge_duck') onBargeDuck?.();
           if (data.type === 'barge_clear') onBargeClear?.();
+          if (data.type === 'barge_short') onBargeShort?.(encodeWav(data.pcm, 16000), data.pcm);
           // The raw samples ride along (third argument) so a rolling transcript can send just the tail.
           if (data.type === 'segment') onSegment?.(data.pcm.length ? encodeWav(data.pcm, 16000) : null, data.timing, data.pcm.length ? data.pcm : null);
         };
         node.onprocessorerror = () => { close(); onError?.(new Error('Microphone processing stopped. End the call and try again.')); };
         gain = active.createGain(); gain.gain.value = 0;
         source.connect(node); node.connect(gain); gain.connect(active.destination);
-        enabled = true; node.port.postMessage({ type: 'mode', value: mode }); if (silenceMs > 0) node.port.postMessage({ type: 'silence', value: silenceMs }); if (bargeVoiceMs > 0) node.port.postMessage({ type: 'barge_voice', value: bargeVoiceMs }); node.port.postMessage({ type: 'enabled', value: true });
+        enabled = true; node.port.postMessage({ type: 'mode', value: mode }); if (silenceMs > 0) node.port.postMessage({ type: 'silence', value: silenceMs }); if (bargeTune) node.port.postMessage({ type: 'barge_tune', value: bargeTune }); if (bargeVoiceMs > 0) node.port.postMessage({ type: 'barge_voice', value: bargeVoiceMs }); node.port.postMessage({ type: 'enabled', value: true });
         // The worklet's first message is the proof the context runs. resume() is asked for but never waited on: on a
         // phone with no recent tap it can stay pending for good, and the 5 s timer above turns that into AudioLocked.
         active.resume().catch(() => {});
@@ -64,6 +65,8 @@ export function createCallRecorder({ onLevel, onSpeechStart, onSegment, onChunk,
     // End of turn by meaning: on, the processor asks onPause(id, pcm) at a short pause; answer with verdict(id, complete).
     setSmartTurn(value) { node?.port.postMessage({ type: 'smart_turn', value: !!value }); },
     verdict(id, complete) { if (!closed) node?.port.postMessage({ type: 'verdict', id, complete: !!complete }); },
+    // Kairos took its own sound (`sure`), or one without words, for a person: a little less sensitive from here on, for this call.
+    bargeHarder(sure = true) { if (!closed) node?.port.postMessage({ type: 'barge_harder', sure: !!sure }); },
     beginHold() { if (enabled && !closed) node?.port.postMessage({ type: 'hold_start' }); },
     endHold() { if (!closed) node?.port.postMessage({ type: 'hold_end' }); },
     cancelHold() { node?.port.postMessage({ type: 'hold_cancel' }); },

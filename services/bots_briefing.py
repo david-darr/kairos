@@ -81,7 +81,9 @@ def stop_all(user: str) -> dict:
             runs += bool(bot_routine_runner.cancel(task["id"], reason="user"))
         else:
             runs += bool(task_scheduler.stop_run(task["id"]))
-    return {"stopped": turns + runs, "turns": turns, "runs": runs}
+    from services import call_reach
+    steps = call_reach.stop_all(user)      # what a call does itself right now
+    return {"stopped": turns + runs + steps, "turns": turns, "runs": runs}
 
 
 # -- progress -------------------------------------------------------------------------------------------------------

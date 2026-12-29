@@ -145,6 +145,8 @@ ELECTRON_SUITES = {
     "bg-tasks-smoke": ["static/js/backgroundTasks.js", "static/css/background-tasks.css", "routes/background_task_routes.py", "scripts/bg-tasks-smoke.cjs"],
     "crm-smoke": ["tabs/crm/*", "scripts/crm-smoke.cjs"],
     "school-smoke": ["tabs/school/*", "scripts/school-smoke.cjs"],
+    "call-reach-checks": ["services/call_reach.py", "services/app_reach.py", "services/chat_settings.py", "static/js/appReach.js", "static/js/settingChangeCard.js",
+                          "static/js/deviceSettings.js", "scripts/call_reach_try.py", "scripts/call-reach-checks.cjs"],
     "swarm-smoke": ["static/js/swarm*.js", "static/js/views/swarm.js", "static/css/swarm.css", "scripts/swarm-smoke.cjs"],
     "usage-overlay-smoke": ["electron/usage-overlay*", "static/js/usage-overlay*.js", "static/js/notch*.js", "static/css/usage-overlay*", "static/css/notch-v2.css", "scripts/usage-overlay-smoke.cjs"],
     # The notch redesign (host feature notch_redesign): every state beside its board, dark and light.

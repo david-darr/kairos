@@ -6,13 +6,16 @@ import { api, el, toast } from './api.js';
 import { agentCall } from './agentCall.js';
 import { CALL_ICONS } from './chatCallIcons.js';
 import { deviceMenus, localDevices } from './chatCallDevices.js';
-import { mountCallFloat } from './chatCallFloat.js';
+import { mountCallFloat, paintMute } from './chatCallFloat.js';
 import { mountCallSetup } from './chatCallSetup.js';
 import { callSettingsCard } from './chatCallSettings.js';
 import { callSetting, callChoice, onCallSetting } from './callSettings.js';
 import { callFeature } from './callFeatures.js';
 import { topCall, topButton, TOP_FAILED } from './callBrowserFloat.js';
 import { captionLine, mountCaptions } from './chatCallCaptions.js';
+import { workingWords, workStep } from './callWork.js';
+import { spokenLines } from './chatCallLines.js';
+import { getInFlight, subscribe } from './chatStream.js';
 import { mountRecapEditor } from './callRecapEditor.js';
 import { askKept, keptChip, showKeptBeforeCall } from './callKeptNotice.js';
 import { callModelText } from './callSummaryDetails.js';
@@ -37,7 +40,7 @@ export function callLine(snap, { speakingNow = false } = {}) {
   if (snap.micMuted) return { state: 'muted', text: 'You are muted. Type, or unmute.', own: false };
   if (snap.state === 'speaking') return { state: 'speaking', text: 'Kairos is speaking…', own: false };
   if (snap.hearing && ['listening', 'transcribing'].includes(snap.state)) return { state: 'you', text: snap.hearing, own: true };
-  if (['thinking', 'transcribing', 'preparing'].includes(snap.state) || snap.working) return { state: 'working', text: 'Working…', own: false };
+  if (['thinking', 'transcribing', 'preparing'].includes(snap.state) || snap.working) return { state: 'working', text: workingWords(snap), own: false };
   return { state: speakingNow ? 'you' : 'listening', text: 'Listening…', own: false };
 }
 
@@ -145,9 +148,12 @@ export function mountCallTranscript(side) {
   };
 }
 
+const LIGHT_MS = 100;
+
 // The call bar on a chat's prompt bar. `bar` is the prompt bar (chatComposerBar.js), `plus` its + button, `dock` the
 // composer dock the light sits in. `hooks`: ensureSession() -> the chat's id, sessionId(), reply(text | null) the
-// reply as it is being said, summarySaved(record), goChat(), changed(active).
+// reply as it is being said, summarySaved(record), goChat(), changed(active), showsReply() whether the chat shows the words
+// being said in view, room(change) runs a change of the dock's height so the chat keeps its place.
 // "Save the transcript" off (design chat, 2026-12-18): the server deletes the call record's own transcript when the call
 // ends, after its summary (host feature voice_transcript_control; the chat's spoken lines stay). The choice is told
 // to the server when a call starts with it off, and whenever it changes during a call. A server without it answers
@@ -203,7 +209,15 @@ export function mountChatCall({ bar, plus, dock, hooks, button = null }) {
   keepTranscriptChoice();
   // Private captions (host feature call_captions; the "Private captions" switch and Text size in the call settings).
   let captionsFeature = false, saying = null;
-  const captions = mountCaptions({ dock, on: () => captionsFeature && callSetting('captions'), size: () => callChoice('captionSize') });
+  const captions = mountCaptions({ before: bar, on: () => captionsFeature && callSetting('captions'), size: () => callChoice('captionSize'), room: hooks.room,
+    seen: said => ({ inChat: !!hooks.showsReply?.(), inBar: said.who === 'you' && !line.value && fitsBar(said.text) }) });
+  // Whether the call bar's line holds all of what is heard (its words are a placeholder, which has no width to ask for).
+  let pen = null;
+  function fitsBar(text) {
+    const style = getComputedStyle(line); pen ||= document.createElement('canvas').getContext('2d');
+    pen.font = `italic ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return pen.measureText(text).width <= line.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  }
   callFeature('call_captions').then(on => { captionsFeature = on; captions.refresh(); }).catch(() => {});
   const offCaptions = onCallSetting(name => { if (name === 'captions' || name === 'captionSize') captions.refresh(); });
   const paintCaptions = () => captions.say(captionLine(snap || {}, saying));
@@ -233,10 +247,7 @@ export function mountChatCall({ bar, plus, dock, hooks, button = null }) {
     callBar.classList.toggle('is-typing', typing);
     send.hidden = !typing;
     stop.hidden = !(snap.active && (snap.busy || snap.state === 'thinking'));
-    mic.setAttribute('aria-pressed', String(!!snap.micMuted)); mic.innerHTML = snap.micMuted ? CALL_ICONS.micOff : CALL_ICONS.mic;
-    mic.setAttribute('aria-label', snap.micMuted ? 'Unmute yourself' : 'Mute yourself'); mic.title = mic.getAttribute('aria-label');
-    voice.setAttribute('aria-pressed', String(!!snap.voiceMuted)); voice.innerHTML = snap.voiceMuted ? CALL_ICONS.voiceOff : CALL_ICONS.voice;
-    voice.setAttribute('aria-label', snap.voiceMuted ? 'Unmute the voice' : 'Mute the voice'); voice.title = voice.getAttribute('aria-label');
+    paintMute(mic, !!snap.micMuted, CALL_ICONS.micOff, CALL_ICONS.mic, 'Mute yourself', 'Unmute yourself'); paintMute(voice, !!snap.voiceMuted, CALL_ICONS.voiceOff, CALL_ICONS.voice, 'Mute the voice', 'Unmute the voice');
     mic.disabled = voice.disabled = !snap.active;
     paintCaptions();
     const screen = call?.controls.screen, shared = !!snap.active && !!snap.sharing;
@@ -245,6 +256,14 @@ export function mountChatCall({ bar, plus, dock, hooks, button = null }) {
     sharing.hidden = !shared; callBar.classList.toggle('is-sharing', shared);
   }
 
+  const levels = {};
+  function light(name, value) {
+    const at = levels[name] ||= { shown: 0, next: 0, timer: 0, when: 0 }; at.next = value;
+    if (at.timer) return;
+    const set = () => { at.timer = 0; if (Math.abs(at.next - at.shown) < .04 && at.next) return; at.when = performance.now(); if (at.next !== at.shown) { at.shown = at.next; glow.style.setProperty(name, at.next.toFixed(2)); } };
+    const wait = LIGHT_MS - (performance.now() - at.when);
+    if (wait <= 0) set(); else at.timer = setTimeout(set, wait);
+  }
   const offTop = topCall().onChange(() => { if (snap) paint(); });
   const surface = {
     update(next) {
@@ -252,16 +271,17 @@ export function mountChatCall({ bar, plus, dock, hooks, button = null }) {
       snap = next; paint(); setup.update(next);
       if (was !== !!next.active) hooks.changed?.(!!next.active, next);
     },
-    // The light follows the voice: --level is your microphone, --word the reply being said.
+    // The light follows the voice: --level is your microphone, --word the reply being said. The voice reports at every frame;
+    // the light is told ten times a second and glides between (chat-call.css), or each frame works the page's styles out again.
     level(name, value) {
-      glow.style.setProperty(name, value);
+      light(name, Number(value) || 0);
       if (name === '--level' && Number(value) > .12 && snap?.active && !snap.micMuted && snap.state === 'listening') {
         const before = Date.now() < speakingUntil; speakingUntil = Date.now() + 700;
         if (!before) paint();
         clearTimeout(repaintTimer); repaintTimer = setTimeout(paint, 720);
       }
     },
-    reply(text) { saying = text || null; paintCaptions(); hooks.reply?.(text); },
+    reply(text) { saying = text || null; hooks.reply?.(text); paintCaptions(); },
     summarySaved(record) { return hooks.summarySaved?.(record); },
   };
   // The call setup card (chatCallSetup.js), right above the prompt bar. `button` is the Voice chat button.
@@ -289,7 +309,10 @@ export function mountChatCall({ bar, plus, dock, hooks, button = null }) {
   attach();
 
   const handle = {
-    surface, attach, letGo, menus, setup, settings, sessionId: () => hooks.sessionId?.() || '',
+    surface, attach, letGo, menus, setup, settings, captions: captions.root,
+    /** What the chat shows of the words being said has changed (it was scrolled, or they were drawn). */
+    replyMoved() { if (snap?.active) captions.refresh(); },
+    sessionId: () => hooks.sessionId?.() || '',
     get bar() { return callBar; }, get glow() { return glow; }, groups: { mic: micGroup, voice: voiceGroup },
     isActive: () => !!call?.controls?.isActive(),
     controls: () => call?.controls || null,
@@ -320,7 +343,7 @@ export function mountChatCall({ bar, plus, dock, hooks, button = null }) {
     hangup() { call?.controls?.hangup(); },
     // Leaving the chat keeps a live call going: the floating call holds it until the person is back on this chat.
     dispose() {
-      disposed = true; clearTimeout(repaintTimer); offTop(); offCaptions(); topKey.dispose(); menus.dispose(); settings.dispose(); setup.remove(); captions.remove();
+      disposed = true; clearTimeout(repaintTimer); for (const at of Object.values(levels)) clearTimeout(at.timer); offTop(); offCaptions(); topKey.dispose(); menus.dispose(); settings.dispose(); setup.remove(); captions.remove();
       if (live?.target === surface) { live.target = null; if (!live.call.controls.isActive() && !live.call.controls.snapshot().starting) endLive(); }
       if (mounted === handle) mounted = null;
       syncFloat();
@@ -364,6 +387,7 @@ export function liveCallAdapter() {
 // In the desktop app the floating window outside the app (electron/call-float.js) says when it is showing: then it is
 // the one floating call, and none is drawn in here.
 let outsideShown = false;
+export const floatOutside = () => outsideShown;   // for Kip's and a bot's call as well (kipCall.js)
 // Its first place: with another chat on screen, 8 px under that chat's header; null (bottom right) on every other page. For a call
 // with Kip or a bot, which has no chat of its own here (`own` ''), every chat is another one.
 export function floatTop({ shown = mounted?.sessionId?.() || '', own = live?.sessionId || '', header = document.querySelector('#chat-main > .chat-mobile-header') } = {}) {
@@ -454,25 +478,58 @@ function topSource(sessionId) {
   return { name: () => 'Kairos', face: null, sessionId: () => sessionId, line: snap => callLine(snap), goTo: () => goToCall(sessionId),
     toggleMic: () => controls()?.toggleMic(), toggleVoice: () => controls()?.toggleVoice(), send: text => !!controls()?.send(text), hangup: () => controls()?.hangup(), devices: localDevices(controls) };
 }
+// Which of the call's words its chat draws, each once (chatCallLines.js). Kept with the call, since the chat may be left and
+// come back: heard here before any chat view (this listener is the older one), which reads `spoken` on the event.
+const WORDS_MS = 100;
+let spoken = spokenLines();
+globalThis.document?.addEventListener?.('kairos:call-line', event => {
+  const { sessionId, message = {} } = event.detail || {};
+  if (live?.sessionId !== sessionId) return;
+  if (message.role !== 'assistant') { spoken.you(); event.detail.spoken = { draw: true, replaces: false }; return; }
+  event.detail.spoken = spoken.line(message.content, { result: !!message.work_result, interrupted: !!message.interrupted });
+});
 let topWatched = false;
 function liveController(sessionId) {
   const tell = (name, ...args) => live?.target?.[name]?.(...args), top = topCall(), source = topSource(sessionId);
   if (!topWatched) { topWatched = true; let open = false; top.onChange(() => { if (open !== top.isOpen()) { open = top.isOpen(); syncFloat(); } }); }
-  return {
+  let step = '', offSteps = null;
+  const said = { turn: null, when: 0, timer: 0, next: null };
+  spoken = spokenLines();
+  const controller = {
     localOnly: true,
     surface: {
       setupCard: true,   // what stops the call shows as the call setup card, never the old call screen
-      update(next) {
+      update(engine) {
+        // What the chat's own turn is doing now, in words, beside what the engine knows; a new step says it at once.
+        const next = { ...engine, workStep: engine.active ? workStep(getInFlight(sessionId)) : '' };
+        step = next.workStep;
+        if (engine.active && !offSteps) offSteps = subscribe(sessionId, () => { if (live?.sessionId === sessionId && live.call.controls.isActive() && workStep(getInFlight(sessionId)) !== step) controller.surface.update(live.call.controls.snapshot()); });
+        else if (!engine.active && !engine.starting) { offSteps?.(); offSteps = null; }
         tell('update', next); top.update(source, next);
         document.dispatchEvent(new CustomEvent('kairos:chat-call-state', { detail: { sessionId, ...next, line: callLine(next) } }));
         syncFloat();
       },
       level(name, value) { tell('level', name, value); document.dispatchEvent(new CustomEvent('kairos:chat-call-level', { detail: { name, value } })); },
       said: heard => top.said(source, heard),
-      reply(text) { tell('reply', text); top.reply(source, text); document.dispatchEvent(new CustomEvent('kairos:chat-call-reply', { detail: { sessionId, text } })); },
+      // The chat first, so the caption knows whether these words are in view there.
+      reply(text, { turn = null, result = false } = {}) {
+        const now = () => {
+          said.when = performance.now(); said.next = null;
+          const { draw = false, card = 0 } = text ? spoken.reply(text, { turn, result }) : {};
+          document.dispatchEvent(new CustomEvent('kairos:chat-call-reply', { detail: { sessionId, text, turn, result, draw, card } })); tell('reply', text); top.reply(source, text);
+        };
+        clearTimeout(said.timer);
+        if (text && said.turn !== turn) said.next?.();   // the last words of the turn before
+        if (!text) { said.next?.(); said.turn = null; now(); return; }
+        // The words come one by one; what is on the screen takes them ten times a second, the first of a turn at once.
+        const wait = said.turn === turn && turn !== null ? WORDS_MS - (performance.now() - said.when) : 0;
+        said.turn = turn;
+        if (wait <= 0) now(); else { said.next = now; said.timer = setTimeout(now, wait); }
+      },
     },
     ensureSession: async () => sessionId, sessionId: () => sessionId, agentId: () => '',
     summarySaved: record => { document.dispatchEvent(new CustomEvent('kairos:chat-call-summary', { detail: { sessionId, record } })); return tell('summarySaved', record); },
     goChat: () => goToCall(sessionId),
   };
+  return controller;
 }

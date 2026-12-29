@@ -22,15 +22,14 @@ export const PARTIAL_MAX_RTF = .6;            // recognition time / audio time; 
 export const COMMIT_EDGE_MS = 500;            // a segment ending this close to the window's end may still change: not committed
 export const PARTIAL_MAX_FAILURES = 3;        // consecutive failures before rolling transcription turns itself off for the call
 const SAMPLES_PER_MS = 16;
-const TRAILING_KEEP_MS = 160;                 // speechSegments.js keeps this much after the last voiced sample
 const MIN_FINAL_SAMPLES = 3200;               // the server treats less than 0.2 s as "no speech"
 
-const normalize = text => String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normalize = text => String(text || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 const join = (...texts) => texts.map(text => String(text || '').trim()).filter(Boolean).join(' ');
 
 export function createPartialTranscriber({ send, encode = encodeWav, onText = () => {}, now = () => performance.now(), maxRtf = PARTIAL_MAX_RTF } = {}) {
   const state = { disabled: '', failures: 0, rtf: null, runs: 0 };
-  let current = null;
+  let current = null, newest = null;
 
   function audioWindow(session, from, to) {
     const out = new Float32Array(to - from); let at = 0, offset = 0;
@@ -78,7 +77,8 @@ export function createPartialTranscriber({ send, encode = encodeWav, onText = ()
         session.tailText = segments.length ? rest.map(item => item.text).join(' ') : result.text.trim();
         session.coveredTo = to;
         session.caption = join(session.committedText, session.tailText);
-        onText(session.caption, { committed: session.committedText });
+        // An answer about an earlier utterance never replaces the words of the one being said now.
+        if (session === newest) onText(session.caption, { committed: session.committedText });
       } catch (problem) {
         if (job.cancelled || problem?.name === 'AbortError') return;
         session.failed = true; state.failures++;
@@ -96,10 +96,10 @@ export function createPartialTranscriber({ send, encode = encodeWav, onText = ()
       inflight: null, dirty: false, closed: false, failed: false, runs: 0, mode: '' };
     session.cancel = () => { session.closed = true; session.inflight?.cancel(); };
     // End of the turn. `pcm` is the finished segment (what the whole-clip path would upload); `sendFinal(wav)` is the
-    // ordinary /transcribe call. Resolves {text, mode}, or null when the caller should send the whole clip itself.
-    session.finalize = async (pcm, sendFinal) => {
+    // ordinary /transcribe call; `voiceEnd` is the last sample with voice in it (all of the segment when not known). Resolves {text, mode}, or null when the caller should send the whole clip itself.
+    session.finalize = async (pcm, sendFinal, voiceEnd = pcm.length) => {
       session.closed = true;
-      const need = pcm.length - TRAILING_KEEP_MS * SAMPLES_PER_MS;
+      const need = Math.min(pcm.length, voiceEnd);
       const inflight = session.inflight;
       if (inflight) {
         // A run that already covers all the voiced audio is the best final there is: let it land. Anything older is dropped.
@@ -114,7 +114,7 @@ export function createPartialTranscriber({ send, encode = encodeWav, onText = ()
       }
       return null;
     };
-    return session;
+    return newest = session;
   }
 
   return {

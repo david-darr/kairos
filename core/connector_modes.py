@@ -176,7 +176,8 @@ def mode_for(server: str, tool: str, only_ids=None, tainted: bool = False, argum
 
 def claude_mode(tool_name: str, only_ids=None, tainted: bool = False, arguments=None, handed=None) -> Optional[str]:
     """The mode behind a Claude tool name (mcp__<server>__<tool>), for this account's connectors; None otherwise. Every tool of a
-    connector that is switched off is off: a session that is running still holds its tools. `handed`: the servers Kairos gave that
+    connector that is switched off is off, and so is a tool that waits for the person's look (`held_tools`): a session that is
+    running still holds them, or its server joined late. `handed`: the servers Kairos gave that
     session; one it did not give is the person's own of the same name, which a connector that is off here says nothing about."""
     if not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
         return None
@@ -184,10 +185,11 @@ def claude_mode(tool_name: str, only_ids=None, tainted: bool = False, arguments=
     for item in integrations._load().values():
         if item.get("kind") != "mcp_server" or (only_ids is not None and item["id"] not in only_ids):
             continue
-        for tool in set(item.get("discovered_tools") or {}) | set(item.get("tool_modes") or {}):
+        held = item.get("held_tools") or {}
+        for tool in set(item.get("discovered_tools") or {}) | set(item.get("tool_modes") or {}) | set(held):
             if integrations.claude_tool_name(item["name"], tool) == tool_name:
                 if item.get("enabled", True):
-                    return effective_for(item, tool, tainted, arguments)
+                    return OFF if tool in held else effective_for(item, tool, tainted, arguments)
                 if handed is None or item["name"] in handed:
                     off = OFF
     return off

@@ -41,7 +41,7 @@ from core.constants import DATA_DIR, REPO_CODE_DIRS, repo_code_grants
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
 from core.turn_taint import OWN_WORDS_TOOLS, TurnTaint
-from core import app_spend, app_views, bot_tool_catalog, claude_app_results, connector_accounts, connector_modes, make_drafts, own_files, tool_access
+from core import app_spend, app_views, bot_tool_catalog, claude_app_results, connector_accounts, connector_modes, full_autonomy, make_drafts, own_files, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -762,7 +762,8 @@ class Brain:
             logger.exception("hooks: before-tool check failed; the tool goes ahead")
             reason = None       # what may be paid for is still asked about
         if not reason:
-            if place.kind == own_files.SKILL or tool_use_id not in self._connector_approved and (named or app_spend.enabled() and await self._app_may_spend(input_data.get("tool_name", ""), input_data.get("tool_input"))):
+            pays = not self.agent_id and full_autonomy.spends(input_data.get("tool_name", ""), input_data.get("tool_input"))
+            if pays or place.kind == own_files.SKILL or tool_use_id not in self._connector_approved and (named or app_spend.enabled() and await self._app_may_spend(input_data.get("tool_name", ""), input_data.get("tool_input"))):
                 # A rule in Claude Code's own settings must not stand in for this question: it goes to _permission.
                 return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask"}}
             return {}

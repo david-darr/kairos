@@ -200,7 +200,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         const path = String(url);
         if (path === '/api/agent-calls/choices') return json([{ id: 'fast', name: 'Fast conversation', kind: 'local', model: 'llama3.2' }]);
         if (path === '/api/agent-calls/voices') return json(t.s.voices === 'server' ? { url: 'http://127.0.0.1:17493', protocol: 'voicebox', voices: [], models: [], error: 'Local voice server unavailable. Start it and refresh voices.' }
-          : { url: '', protocol: 'kokoro', voices: [], models: [], error: 'Local voice server unavailable. Start it and refresh voices.' });
+          : { url: '', protocol: 'kokoro', voices: [], models: [], ...(t.s.voices === 'offer' ? { offer: { name: 'pocket', size_mb: 147 } } : {}), error: 'Local voice server unavailable. Start it and refresh voices.' });
+        if (path.startsWith('/api/speech/optional/')) { t.optional = (t.optional || 0) + 1; return json({ ok: true }); }
         if (path === '/api/speech/status') return json({ engine_available: t.s.engine, active_model: null, call_model: 'small.en', acceleration: { supported: true, configured: false },
           models: [{ name: 'base.en', label: 'Base', size_mb: 142, downloaded: false }, { name: 'small.en', label: 'Small', size_mb: 466, downloaded: t.s.downloaded }] });
         if (path === '/api/speech/models/small.en/download' && !t.s.admin) { t.refused = (t.refused || 0) + 1; return new Response(JSON.stringify({ detail: 'Admin access required' }), { status: 403, headers: { 'Content-Type': 'application/json' } }); }
@@ -351,6 +352,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await delay(1300);
       await voiceChat(); await listening(); assert.equal((await read()).open, false);
       await endCall();
+      // Kairos's own voices are not here yet: offered once, and nothing is downloaded without the press, not even after Cancel.
+      await js(`(localStorage.removeItem('kairos:voice-offer:v1'), ${T}.s.voices = 'offer', true)`); await delay(1300);
+      await voiceChat(); await kind('voice-offer');
+      at = await read(); assert.deepEqual([at.title, at.buttons], ['Kairos has better voices', ['Cancel', 'Call without them', 'Download *']]);
+      await shot('setup-live-voice-offer-night');
+      await press('Cancel'); await closed();
+      await voiceChat(); await listening(); assert.equal((await read()).open, false, 'live: the voices are offered only once');
+      assert.equal(await js(`${T}.optional || 0`), 0, 'live: no voice was downloaded without the press');
+      await endCall(); await js("localStorage.removeItem('kairos:voice-offer:v1'), true");
       await waitFor(`${T}.closed === ${T}.opened`, 10000);
     } finally {
       await js(String.raw`(() => { const t = window.__setupTest; if (!t) return true;

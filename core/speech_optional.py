@@ -82,6 +82,7 @@ RUNTIME_NAMES = {"vc_runtime": "the Microsoft Visual C++ runtime", "onnxruntime"
                  "en_core_web_sm": "spaCy's English model", "num2words": "num2words"}
 
 _progress: dict[str, dict] = {}
+_downloads: set = set()
 
 
 def entry(name: str) -> dict | None:
@@ -178,7 +179,8 @@ def start_download(name: str) -> None:
     if _progress.get(name, {}).get("status") == "downloading":
         return
     _progress[name] = {"status": "downloading", "completed": 0, "total": sum(f["size_mb"] for f in item["files"]) * 1024 * 1024, "done": False, "error": None}
-    asyncio.create_task(_run_download(name))
+    task = asyncio.create_task(_run_download(name))
+    _downloads.add(task); task.add_done_callback(_downloads.discard)   # held: an unheld task can be collected mid-download
 
 
 async def _run_download(name: str) -> None:

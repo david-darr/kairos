@@ -71,7 +71,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   // ---- end of turn by meaning (Smart Turn): pause -> complete / incomplete -> cap, and the fallbacks ----
   {
     const srcTurn=fs.readFileSync(path.join(__dirname,'../static/js/turnEndpoint.js'),'utf8');
-    const {createTurnEndpoint}=await import('data:text/javascript;base64,'+Buffer.from(srcTurn).toString('base64'));
+    const {createTurnEndpoint,leavesOpen}=await import('data:text/javascript;base64,'+Buffer.from(srcTurn).toString('base64'));
+    for(const [text,open] of [['I would like to book a table for',true],['Send it to my.',true],['Well, um,',true],['Then we could...',true],['Remind me to',true],['What is this for?',false],['Yes, that sounds right.',false],
+      ['And?',false],['By then.',false],['Turn it off.',false],['',false]])assert.equal(leavesOpen(text),open,`"${text}" ${open?'is not finished':'is finished'}`);
     const {endOfTurn,SMART_CAP_MS}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
     // The pure decision.
     assert.equal(endOfTurn({quietMs:300,verdict:null}),false,'No verdict: the ordinary 700 ms silence wait');
@@ -193,10 +195,37 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
     assert.ok(finished[0].pcm.length>rate*1.5,'It holds the whole sentence, from the onset, not just what came after the interrupt');
     assert.ok(finished[0].timing.endpoint_ms>=700,'and ends on the usual silence endpoint');
   }
+  // ---- the ear of a call: learns how loud Kairos comes back, and hands over sounds too short to interrupt ----
+  {
+    const {BARGE_CALL}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+    const block=(ms,level)=>{const out=new Float32Array(rate*ms/1000);for(let i=0;i<out.length;i++)out[i]=level*Math.SQRT2*Math.sin(i*.35);return out;};
+    const hear=parts=>{const log=[];const ear=new BargeIn({onDuck:()=>log.push('duck'),onClear:()=>log.push('clear'),onBarge:()=>log.push('barge'),onShort:p=>log.push('short '+(p.length>0))});ear.tune(BARGE_CALL);ear.reset(.001);
+      for(const part of parts)for(let at=0;at<part.length;at+=128)ear.push(part.subarray(at,at+128));return [log,ear];};
+    assert.deepEqual(hear([block(2000,.002),block(100,.02),block(600,.001)])[0],['duck','clear','short true'],'A 100 ms word pauses the voice, and is handed over to be read');
+    assert.deepEqual(hear([block(2000,.002),block(260,.012)])[0],['duck','barge'],'A quiet voice interrupts when nothing comes back');
+    assert.deepEqual(hear([block(2000,.012),block(400,.014)])[0],[],'As loud as Kairos comes back is not a person');
+    const ear=hear([block(2000,.002),block(100,.02),block(600,.001)])[1],before=ear.threshold;ear.harder();
+    assert.ok(ear.threshold>before&&ear.threshold>.02,'What turned out to be Kairos itself is not taken for a person again');
+    // A voice that swells instead of starting at once must not teach the ear that it is Kairos itself, block by block.
+    for(const own of [.003,.012,.02])for(const rise of [40,80,120,160,240]){
+      const log=[],ear=new BargeIn({onBarge:()=>log.push('barge')});ear.tune(BARGE_CALL);ear.reset(.001);
+      const feed=(ms,at)=>{for(let done=0;done<ms;done+=8)ear.push(block(8,at(done+8)));};
+      feed(3000,()=>own);feed(rise+300,ms=>own+(.05-own)*Math.min(1,ms/rise));
+      assert.equal(log[0],'barge',`A voice that takes ${rise} ms to its full level is heard over Kairos at ${own}`);
+    }
+    // A cough, a door or a word nobody could make out says little about Kairos's own voice: a person just as loud is heard right after it.
+    for(const own of [.002,.012]){
+      const log=[],after=new BargeIn({onDuck:()=>log.push('duck'),onBarge:()=>log.push('barge')});after.tune(BARGE_CALL);after.reset(.001);
+      const feed=(ms,level)=>{const part=block(ms,level);for(let at=0;at<part.length;at+=128)after.push(part.subarray(at,at+128));};
+      feed(2000,own);feed(100,.05);feed(600,own);after.harder(false);log.length=0;feed(500,own);feed(260,.05);
+      assert.deepEqual(log,['duck','barge'],'After an unclear sound a voice as loud as it still interrupts (own voice '+own+')');
+      assert.ok(after.threshold>own*1.35,'and the ear is a little more careful than before');
+    }
+  }
   // ---- is it words? (bargeConfirm.js: the reply is cancelled only for a real interruption) ----
   {
     const src=fs.readFileSync(path.join(__dirname,'../static/js/bargeConfirm.js'),'utf8').replace("from './backchannel.js'","from 'data:text/javascript;base64,"+Buffer.from(fs.readFileSync(path.join(__dirname,'../static/js/backchannel.js'))).toString('base64')+"'");
-    const {bargeVerdict}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
+    const {bargeVerdict,unheardPart}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
     const spoken=['First useful sentence.','The page waits for every review before it shows.'];
     for(const [text,want,why,extra] of [
       ['','noise','no words'],['  ','noise','blank'],['[coughing]','noise','a sound tag'],['(door closes)','noise','a sound tag'],[' you','noise','what the recognizer makes of noise'],['Thank you.','noise','the other common one'],
@@ -208,6 +237,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
       assert.equal(bargeVerdict(text,{spoken,...(extra||{})}),want,`${JSON.stringify(text)}: ${why}`);
     }
     assert.equal(bargeVerdict('yeah',{asked:true,spoken}),'turn','After a question, "yeah" is the answer: it is a turn');
+    assert.equal(unheardPart('One is here. **Two** follows, then. Three ends.',['One is here.','Two follows, then.']),'Two** follows, then. Three ends.','A reply held back goes on with the sentence it was cut in');
+    assert.equal(unheardPart('One is here.',[]),'One is here.','Nothing was heard: all of it');
+    // Kairos's own voice heard back, also with "no" in it, also written down wrong; and a sound too short for a sentence.
+    const own=['No, wait, what I would not do is stop the tour.','The garden club meets on Tuesday.'];
+    for(const [text,want,short] of [['what I would not do','echo'],['No, wait.','echo'],['The garbage club.','echo'],['The car.','noise',true],['The garden.','echo',true],['Stop.','echo',true],
+      ['Please hold.','turn',true],['Never.','turn',true],['Yeah.','nod',true],['Can you say that again?','turn',true],['No, not that one.','turn'],['What about Thursday?','turn']])
+      assert.equal(bargeVerdict(text,{spoken:own,short:!!short}),want,`${text} ${short?'(short)':''}`);
+    assert.equal(bargeVerdict('Stop.',{spoken:['Eleven people came.'],short:true}),'turn','A short "stop" stops it');
     assert.equal(bargeVerdict('the page waits',{spoken:[]}),'turn','With nothing spoken there is no echo to match');
   }
   const file=path.join(__dirname,'../data/ui-review/native-call-audio/native-call-test.wav');

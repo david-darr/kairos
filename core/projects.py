@@ -81,24 +81,33 @@ def set_folder(project_id: str, path: str | None) -> str | None:
     return folder
 
 
-def create_project(name: str, instructions: str = "") -> dict:
+def create_project(name: str, instructions: str = "", *, outside: bool = False) -> dict:
+    """outside: a model named it in a turn that had read outside content (core/turn_taint.py), so its name can be somebody
+    else's words: whoever tells it to a model marks that turn too (services/app_map.py)."""
     project_id = uuid.uuid4().hex[:12]
     now = time.time()
     project = {
         "id": project_id, "name": name, "instructions": instructions,
         "document_ids": [], "created_at": now, "updated_at": now,
     }
+    if outside:
+        project["name_from_outside"] = True
     data = _load()
     data[project_id] = project
     _save(data)
     return project
 
 
-def update_project(project_id: str, name: Optional[str] = None, instructions: Optional[str] = None) -> dict:
+def update_project(project_id: str, name: Optional[str] = None, instructions: Optional[str] = None, *, outside: bool = False) -> dict:
+    """outside: as in create_project. A new name typed by the person takes the note away; the same name again does not."""
     data = _load()
     if project_id not in data:
         raise KeyError(f"no such project: {project_id}")
     if name is not None:
+        if name != data[project_id]["name"]:
+            data[project_id].pop("name_from_outside", None)
+            if outside:
+                data[project_id]["name_from_outside"] = True
         data[project_id]["name"] = name
     if instructions is not None:
         data[project_id]["instructions"] = instructions

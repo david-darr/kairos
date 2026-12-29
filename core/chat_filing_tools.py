@@ -24,6 +24,12 @@ def enabled() -> bool:
     return host_features.enabled(FEATURE)
 
 
+def kips(agent_id) -> bool:
+    """Kip files the owner's chats too, in his own conversation, while he has full access (host feature `app_reach`)."""
+    from services import app_reach, kip_full_access
+    return bool(agent_id) and app_reach.enabled() and kip_full_access.enabled() and kip_full_access.is_kip(agent_id)
+
+
 async def _move(session_id: str, project_id) -> None:
     from core.session_manager import session_manager
     from services import chat_service
@@ -69,8 +75,16 @@ async def _file_chats(args, ctx):
     if not enabled():
         return "Unknown tool."
     here = session_manager.get_session(ctx.session_id) if ctx.session_id else None
-    if here is None or ctx.agent_id or here.get("agent_id") or ctx.helper or ctx.task_id:
+    kip = kips(ctx.agent_id)
+    if here is None or ((ctx.agent_id or here.get("agent_id")) and not kip) or ctx.helper or ctx.task_id:
         return "Not moved: chats are filed from one of the person's own chats."
+    owner = here.get("owner_user")
+    if kip:
+        from services import app_reach
+        try:
+            owner, here = app_reach.person(ctx), None
+        except ValueError as problem:
+            return str(problem)
     refs, wanted = args.get("chats"), args.get("project")
     if not isinstance(refs, list) or not 1 <= len(refs) <= MAX_CHATS or not all(isinstance(r, str) and r.strip() for r in refs):
         return f"Not moved: chats is a list of 1 to {MAX_CHATS} titles or ids."
@@ -82,12 +96,14 @@ async def _file_chats(args, ctx):
         found = _find(known, wanted, "name")
         if len(found) != 1:
             names = ", ".join(p["name"] for p in known) or "none yet"
+            if ctx.turn_taint and any(p.get("name_from_outside") for p in known):   # as look_in_app does
+                ctx.turn_taint.mark("project names")
             return f"Not moved: {'more than one project is' if found else 'no project is'} called {wanted!r}. Projects: {names}."
         target = found[0]
     names = {p["id"]: p["name"] for p in known}
     place = f"in {target['name']}" if target else "in no project"
-    chats = session_manager.list_sessions(owner_user=here.get("owner_user"))
-    if ctx.turn_taint and ctx.turn_taint.tainted:
+    chats = [c for c in session_manager.list_sessions(owner_user=owner) if not c.get("agent_id")]
+    if not kip and ctx.turn_taint and ctx.turn_taint.tainted:   # Kip's call was asked about at the gate
         # The turn read outside content, so the person says yes to these very chats first.
         from core import permissions
         found = {ref: [here] if ref.strip().casefold() == "this" else _find(chats, ref, "title") for ref in refs}
@@ -101,7 +117,7 @@ async def _file_chats(args, ctx):
             return f"Not moved: {decision.reason or 'not approved'}"
     lines, done = [], set()
     for ref in refs:
-        found = [here] if ref.strip().casefold() == "this" else _find(chats, ref, "title")
+        found = [here] if here and ref.strip().casefold() == "this" else _find(chats, ref, "title")
         if len(found) != 1:
             lines.append(f"- {ref}: not moved, {'several chats have that title; use an id: ' + ', '.join(c['id'] for c in found[:5]) if found else 'no chat has that title'}")
             continue

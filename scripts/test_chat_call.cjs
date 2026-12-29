@@ -5,8 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 (async () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'static', 'js', 'chatCall.js'), 'utf8')
-    .replace(/^import .*$/gm, '').replace(/^/, 'const api = globalThis.__api, el = () => ({}), toast = () => {}, agentCall = () => ({}), callSettingsCard = () => ({}), callSetting = name => globalThis.__setting?.[name] ?? true, callChoice = name => globalThis.__choice?.[name] ?? "", onCallSetting = fn => { (globalThis.__settingFns ||= []).push(fn); };\n');
+  const read = name => fs.readFileSync(path.join(__dirname, '..', 'static', 'js', name), 'utf8');
+  // The words for the work (callWork.js), with the chat's own steps (chatWorkModel.js) put in front of it.
+  const inline = text => text.replace(/^import .*$/gm, '').replace(/^export /gm, '');
+  const words = `const { workStep, workingWords } = (() => { ${inline(read('chatWorkModel.js'))}\n${inline(read('callWork.js'))}\nreturn { workStep, workingWords }; })();\n`;
+  const { workStep, workingWords } = await import('data:text/javascript;base64,' + Buffer.from(words + 'export { workStep, workingWords };').toString('base64'));
+  const source = words + read('chatCall.js')
+    .replace(/^import .*$/gm, '').replace(/^/, 'const spokenLines = () => ({}), paintMute = () => {}, api = globalThis.__api, el = () => ({}), toast = () => {}, agentCall = () => ({}), callSettingsCard = () => ({}), callSetting = name => globalThis.__setting?.[name] ?? true, callChoice = name => globalThis.__choice?.[name] ?? "", onCallSetting = fn => { (globalThis.__settingFns ||= []).push(fn); };\n');
   let asked = 0, answer = { chat_calls: true };
   globalThis.__api = async () => { asked++; if (answer instanceof Error) throw answer; return answer; };
   const mod = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
@@ -19,7 +24,14 @@ const path = require('node:path');
   assert.equal(line({}, { speakingNow: true }).state, 'you', 'the light widens as soon as you are heard');
   assert.deepEqual(line({ hearing: 'The product page' }), { state: 'you', text: 'The product page', own: true });
   assert.equal(line({ state: 'speaking', hearing: 'left over' }).text, 'Kairos is speaking…');
-  assert.equal(line({ state: 'thinking' }).text, 'Working…');
+  assert.equal(line({ state: 'thinking' }).text, 'Thinking…', 'an answer on its way is not work');
+  assert.equal(line({ working: true }).text, 'Working…');
+  // What is being done, in plain words: the step running now, else the work by its name.
+  assert.equal(line({ working: true, workTitle: 'Make the  garden list.' }).text, 'Working · Make the garden list');
+  assert.equal(line({ state: 'thinking', working: true, workTitle: 'Make the garden list', workStep: 'Reading beds.md' }).text, 'Working · Reading beds.md');
+  assert.equal(workingWords({ working: true, workTitle: 'Plan the beds and '.repeat(9) }).length <= 72, true, 'a long name is cut at a word'); assert.match(workingWords({ working: true, workTitle: 'Plan the beds and '.repeat(9) }), /[a-z]…$/);
+  assert.equal(line({ state: 'speaking', working: true, workTitle: 'Make the garden list' }).text, 'Kairos is speaking…', 'the voice does not wait for the work, nor does its line');
+  assert.equal(workStep(null), ''); assert.equal(workStep({ status: 'done', toolSteps: [] }), ''); assert.equal(workStep({ status: 'processing', toolSteps: [] }), '');
   assert.equal(line({ working: true }).state, 'working');
   // The speaker went away (Voice §4): the voice is off until turned on, and the line says so first, even over Muted.
   assert.deepEqual(line({ routeLost: 'headphones', voiceMuted: true, micMuted: true }), { state: 'muted', text: 'Your headphones were disconnected. Turn the voice on to hear Kairos here.', own: false });

@@ -92,6 +92,65 @@ class ChatTaskAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.task["id"], await self.call("list_tab_tasks"))
         self.assertIn("Status: done", await self.call("read_tab_task", {"tab": "crm", "task_id": self.task["id"]}))
 
+    async def test_a_chat_looks_in_the_tab_and_adds_and_changes_a_follow_up_through_the_contract(self):
+        from services import app_reach
+        self.assertIn("crm", [t["id"] for t in app_reach._tabs()])
+        found = await tab_hooks.look("local", "crm", "soccer")
+        self.assertEqual((found["open"], [t["id"] for t in found["follow_ups"]]), (1, [self.task["id"]]))
+        self.assertEqual({c["name"] for c in await tab_hooks.changes("local", "crm")}, {"add_follow_up", "change_follow_up"})
+        said = await tab_hooks.change("local", "crm", "add_follow_up", {"title": "Call the plumber", "due_date": "2027-01-04", "owner": "bob", "status": "done"})
+        self.assertIn("Added", said)
+        made = next(t for t in self.store.tasks("local") if t["title"] == "Call the plumber")
+        self.assertEqual((made["status"], made["due_date"]), ("active", "2027-01-04"))
+        self.assertIn("Changed", await tab_hooks.change("local", "crm", "change_follow_up", {"id": made["id"], "priority": "high"}))
+        self.assertIn("Not changed", await tab_hooks.change("local", "crm", "change_follow_up", {"id": self.other["id"], "title": "Mine now"}))
+        self.assertIn("Not changed", await tab_hooks.change("local", "crm", "change_follow_up", {"id": made["id"], "priority": "huge"}))
+        self.assertIsNone(await tab_hooks.change("local", "crm", "delete_all", {}))
+        self.assertEqual(self.store.task("bob", self.other["id"])["title"], self.other["title"])
+        settings.update_settings(enabled_tab_templates=[])
+        self.assertIsNone(await tab_hooks.look("local", "crm", ""))
+        self.assertIsNone(await tab_hooks.change("local", "crm", "add_follow_up", {"title": "While it is off"}))
+
+    def test_look_deadlines(self):
+        from datetime import date, timedelta
+        for days in (-1, 0, 6, 8):
+            self.store.create_task("local", {"title": f"Call {days}", "due_date": (date.today() + timedelta(days=days)).isoformat()})
+        late = hooks.look("local", "What is overdue?")
+        self.assertEqual([t["title"] for t in late["follow_ups"]], ["Call -1"])
+        for query in ("What's overdue?", "overdue", "Do I have any overdue follow-ups", "which tasks are overdue: call"):
+            self.assertEqual([t["title"] for t in hooks.look("local", query)["follow_ups"]], ["Call -1"], query)
+        self.assertEqual(hooks.look("local", "what is due next week")["total"], 5)
+        week = hooks.look("local", "what is due this week")
+        self.assertEqual([t["title"] for t in week["follow_ups"]], ["Call 0", "Call 6"])
+        self.assertEqual((week["open"], week["overdue"], week["due_within_7_days"], week["total"]), (5, 1, 2, 2))
+
+    def test_look_person_and_single_follow_up(self):
+        task = self.store.update_task("local", self.task["id"], {"contact": "Nia Vale"})
+        self.store.configure("local", {"endpoint_id": "hidden-reader"})
+        for query in ("What about Nia Vale?", "nia", "Is there anything open with Nia Vale", "Tell me about the soccer curriculum"):
+            with self.subTest(query=query):
+                with patch.object(self.store, "tasks", return_value=[dict(task, evidence=[{
+                        "body": "hidden-message", "url": "https://hidden-source.invalid"}])]):
+                    result = hooks.look("local", query)
+                self.assertEqual(result["follow_ups"], [{k: task[k] for k in (
+                    "id", "title", "contact", "project", "status", "priority", "due_date", "notes")}])
+                self.assertNotIn("hidden-", json.dumps(result))
+        result = hooks.look("local", "soccer")
+        self.assertEqual(result["total"], 1)
+        self.assertNotIn(self.other["id"], json.dumps(result))
+        self.assertNotIn("PRIVATE", json.dumps(result))
+
+    def test_look_limit_and_no_hits(self):
+        for day in range(25, 0, -1):
+            self.store.create_task("local", {"title": f"Visit {day}", "due_date": f"2030-01-{day:02}"})
+        found = hooks.look("local", "Visit")
+        self.assertEqual(found["total"], 25)
+        self.assertEqual([t["title"] for t in found["follow_ups"]], [f"Visit {i}" for i in range(1, 21)])
+        self.assertNotIn("notes", found["follow_ups"][0])
+        for user, query in (("empty", ""), ("local", "[absent.*?")):
+            result = hooks.look(user, query)
+            self.assertEqual((result["total"], result["follow_ups"]), (0, []))
+
     async def test_search_by_project_and_contact_and_limit(self):
         self.assertIn(self.task["id"], await self.call("list_tab_tasks", {"query": "Youth coaching"}))
         for n in range(30):

@@ -110,7 +110,7 @@ const load = (name, head = '', edit = source => source) => import('data:text/jav
   const listeners = {}, published = [], bubbles = [];
   const doc = { documentElement: { dataset: { appearance: 'night' } }, addEventListener: (name, fn) => { listeners[name] = fn; }, dispatchEvent() {} };
   globalThis.document = doc;
-  const page = await load('chatCall.js', 'const api = async () => ({}), el = () => ({}), toast = () => {}, agentCall = () => ({}), CALL_ICONS = {}, deviceMenus = () => ({}), localDevices = () => ({}), mountCallFloat = () => ({}), callSettingsCard = () => ({}), callSetting = name => globalThis.__setting?.[name] ?? true, callChoice = name => globalThis.__choice?.[name] ?? "", onCallSetting = () => {};\n',
+  const page = await load('chatCall.js', 'const spokenLines = () => ({}), paintMute = () => {}, workingWords = () => "", workStep = () => "", getInFlight = () => null, subscribe = () => () => {}, api = async () => ({}), el = () => ({}), toast = () => {}, agentCall = () => ({}), CALL_ICONS = {}, deviceMenus = () => ({}), localDevices = () => ({}), mountCallFloat = () => ({}), callSettingsCard = () => ({}), callSetting = name => globalThis.__setting?.[name] ?? true, callChoice = name => globalThis.__choice?.[name] ?? "", onCallSetting = () => {};\n',
     source => source.replace('let live = null;', 'let live = null; globalThis.__setLive = value => { live = value; };'));
   // The first place inside the page: under the header while another chat is on screen, else bottom right (null).
   const header = { getBoundingClientRect: () => ({ bottom: 48 }) };

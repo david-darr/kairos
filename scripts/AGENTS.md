@@ -11,6 +11,7 @@ Tests, Electron checks and helpers. Suites run independently with temp data (`te
 - `*smoke*.cjs` files such as `chat-smoke.cjs` run standalone Electron smoke tests.
 - `app-results-checks.cjs` (`--app-results-only`) and `bots-appresults-checks.cjs` (`--bots-appresults-only`): what a connected app made, in every state, and the price, with a made-up app.
 - `app-screen-checks.cjs` (`--app-screen-only`): a connected app's own screen in a reply and beside the chat, with a made-up page (`fixtures/app-screen-page.html`); the frame against the real server is `app-page-checks.cjs`. `app-load-checks.cjs` (`--app-load-only`): what results and pages cost in a long chat; with `APP_LOAD_ROUNDS=5` it measures them off against on.
+- `call-reach-checks.cjs` (standalone): what a call with Kip does in the window in use, in a real call from another page too, on the real server with a made-up model that reaches no other computer (`call_reach_try.py`).
 - `closed-chat-checks.cjs` (`--closed-chat-only`): a closed chat, and the old sidebar after a trip to Bots, are let go, by the page's nodes and listeners after 30 openings; also after whole calls, and what a call, a voice and Dictate leave behind; `CLOSED_CHAT_HEAP=<file>` writes the heap to find what holds it.
 - Bots checks load by name. `bots-<name>-checks.cjs` runs with `--bots-<name>-only` and in the full run. While `demoState.botsLive` is set, each `fixtures/bots-*-backend.cjs` answers routes before `demo/fixtures.js`.
 - `test_cli_launchers.py` really starts `cli/kairos.cmd` and `cli/kairos` (the app's kind of Python and an ordinary one); `packaged-cli-check.cjs` does it on a built package, from `verify-packaged-app.cjs`.
@@ -18,6 +19,7 @@ Tests, Electron checks and helpers. Suites run independently with temp data (`te
 - `site-demo-checks.cjs` opens the built website demo (`docs/demo/`): Kip, the bots, every sidebar row and tab, failing on any error a visitor could read, a missing file or an outside request. The demo's Kip and bots are `demo/bots/` (sample conversations over the same `fixtures/bots-*-backend.cjs`), bundled to `docs/demo/bots.js` by `build_site_demo.py`.
 - Helpers include `run-electron-test.cjs`, `build_site_demo.py`, `dev_instance.py`, `fixtures/`, and the `bench_*` and `*_audit.py` measurement scripts. How fast Kairos feels (2026-12-22): `bench_felt_speed.cjs` (the real app at a laptop's speed: open, switch, type, send, Studio, idle), `bench_turn_start.py` (Send to the model asked), `bench_connected_apps.py` (what connected apps cost a chat, their host features off and on in turn),
   `bench_board_look.cjs` (a model's picture of a board). Each takes `--root <another checkout>`: measure old and new in turn.
+- `vault_exam.py`: is the right note found, and at how many tokens (200 made-up notes, 60 questions, each way a model searches, no model asked). Write no search to fit a question.
 - `computer_bench.py` runs the tasks in `computer_bench/tasks/` in the contained browser (Docker). `--oracle` needs no model;
   `--compare <host feature> --rounds N` runs it without and with the feature in turn: attempts passed and ms per step.
 - `.github/workflows/build-macos.yml` runs `mac-ci/` steps on the macOS runner (launch check, window pictures, update feed, Mach-O list). `test_mac_host.py` tests their logic.
@@ -25,7 +27,7 @@ Tests, Electron checks and helpers. Suites run independently with temp data (`te
 ## Rules
 
 - Electron test runs take one of `KAIROS_ELECTRON_SLOTS` machine-wide slots (default 2, managed by
-  `electron-slots.cjs`). In the main checkout, slot 1 uses `data/electron.lock` and slot 2 uses `data/electron.lock.2`. Wait for a free slot only when all are taken. Only the owner removes their lock. Personal windows never take slots.
+  `electron-slots.cjs`). In the main checkout, slot 1 uses `data/electron.lock` and slot 2 uses `data/electron.lock.2`. Wait for a free slot only when all are taken. Only the owner removes their lock. Personal windows never take slots. A check that starts the real `electron/main.js` loads `scripts/electron-no-boxes.cjs` first (`-r`), so an error is printed and never a box on the desktop; `scripts/test_electron_no_boxes.cjs`. No window of a check may be seen: `scripts/electron-out-of-sight.cjs` (loaded by `scripts/electron-exit.cjs`) makes each one transparent and lets presses through; to watch one, `KAIROS_SHOW_TEST_WINDOWS=1`, never while the person may be at the computer.
 - Serial-only suites take every slot: `usage-overlay-smoke`,
   `electron-main-checks`, `call-float-electron-checks`, `chat-speed-checks`, `chat-typing-latency-checks`,
   `motion-engine-checks`, `video-render-smoke`, and the full `ui-smoke` or a

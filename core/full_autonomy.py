@@ -147,18 +147,34 @@ def judge(facts: Facts) -> Optional[Verdict]:
 # own. core/permissions.py reviews these in such a turn at every level, with this feature off too.
 BOT_CHANGES = frozenset({"kip_change_bot", "agent_configure_self", "agent_setup_undo", "agent_propose_profile", "agent_propose_model",
                          "agent_profile_undo"})
+# Words that stand in the prompt of later chats (core/projects.py project_addendum): after outside content they are the person's to allow.
+LASTING_WORDS = frozenset({"change_project"})
 # The same row, held by the tool: in such a turn it only writes a proposal, which changes nothing until the person presses Apply
 # (services/bot_team_changes.py). The gate asking as well would be a second question for the same step.
 PROPOSED = frozenset({"propose_team_setup"})
 # The tools that make or change bots from a conversation refuse such a turn themselves (core/bot_maker_tools.py guard).
 # scripts/test_bot_changes_outside.py walks every tool: a new one that changes a bot belongs in one of these.
 
+# What the app deletes with nothing that brings it back: no trash, no version, no Undo. After outside content the person says yes
+# to each, in a plain chat too (core/permissions.py gate_bot_call). scripts/test_deletes_after_outside.py walks every tool that
+# deletes: a new one belongs here, or in that test's list with what brings the thing back.
+NO_WAY_BACK = frozenset({"delete_note", "delete_task", "delete_event", "remove_standing_rule"})
+# A rule that every later chat starts with. Its card also comes when only an earlier turn, or the chat itself, had outside text.
+STANDING = frozenset({"save_standing_rule"})
+
 
 def read_outside(tool: str, ctx) -> bool:
     """Whether the gate takes this call's turn as one that read outside content. For a change to a bot a command line's own web
-    look counts too, and so does a turn with no record of what it read; every other step goes by the turn's mark, as before."""
+    look counts too, and so does a turn with no record of what it read. The same for a project's words, a standing rule and what
+    nothing brings back, and there an earlier turn of the conversation and the chat's own mark (outside text in its history) count as well. Every
+    other step goes by the turn's mark, as before."""
+    from services import chat_settings
+    if tool in LASTING_WORDS | NO_WAY_BACK | STANDING:
+        from core import session_manager_store as store
+        from core.session_manager import session_manager
+        session = session_manager.get_session(getattr(ctx, "session_id", None) or "") or {}
+        return chat_settings.tainted(ctx) or bool(session.get("outside_read") or session and store.turn_mark(session))
     if tool in BOT_CHANGES:
-        from services import chat_settings
         return chat_settings.tainted(ctx)
     return bool(getattr(getattr(ctx, "turn_taint", None), "tainted", False))
 
@@ -222,6 +238,8 @@ def _promised(facts: Facts) -> str:
     if SEND_AFTER_READING_ASKS and facts.tainted and tool in _MAIL and (ANSWERS_ASK or not _answers(facts)):
         return "This turn read outside content, and an email after that asks you" + (
             "." if ANSWERS_ASK else ", unless it only answers that conversation.")
+    if facts.tainted and tool in LASTING_WORDS:
+        return "This conversation read outside content, and every chat in the project is told these words."
     if LATER_MAIL_ASKS and tool in _MAIL and tool != "send_email":
         return "You approve the list before any email is scheduled."
     return ""
@@ -438,7 +456,27 @@ def _money(facts: Facts) -> bool:
     if facts.op.tool == "creative_tools" and facts.args.get("provider") == "higgsfield" \
             and facts.args.get("action") == "call":
         return True     # each request spends the person's paid credits (core/tool_registry.py creative_tools)
-    return bool(_MONEY_COMMAND.search(_code(facts)))
+    from core import money_steps
+    return bool(_MONEY_COMMAND.search(_code(facts))) or money_steps.command_pays(facts.op.command)
+
+
+def spends(tool: str, arguments=None) -> bool:
+    """Whether a step of a plain chat pays, whatever the chat's level (core/permissions.py). Read more closely than a bot's row above:
+    a wrong yes here stops everyday work (core/money_steps.py). A connector's tool goes by its own name, never by its server's.
+    Kairos's own tools ask in their own code, so what Claude Code calls them by is no second question."""
+    from core import bot_policy as p, bot_tool_catalog as catalog, money_steps
+    if tool.startswith(catalog.HIVE_PREFIX):
+        return False
+    args = arguments if isinstance(arguments, dict) else {}
+    if tool == "creative_tools":
+        return args.get("provider") == "higgsfield" and args.get("action") in (None, "call") and not money_steps.looks(catalog.tokens(args.get("name") or ""))
+    if tool.startswith("mcp__") or tool in BRIDGES:
+        app = tool.startswith("mcp__")
+        own = catalog.tokens(tool.split("__")[-1] if app else str(args.get("name") or args.get("tool") or ""))
+        server, action = tuple(catalog.tokens(tool.split("__")[1])) if app else (), args.get("action")
+        if money_steps.name_pays(own, server) or app and isinstance(action, str) and money_steps.name_pays(catalog.tokens(action) + own, server):
+            return True
+    return money_steps.command_pays(p.classify(tool, args).command)
 
 
 # Row 2. Destructive steps go ahead only where a trash, a version history or an undo is known to hold the old state.

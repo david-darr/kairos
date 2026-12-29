@@ -275,6 +275,91 @@ class SchoolTests(SchoolBase):
         self.assertEqual(len(cv.calls), 31)
 
 
+class SchoolFromAChat(SchoolBase):
+    def test_look_week_and_finished_work(self):
+        from kairos_tabs.school import hooks
+        items = [{"id": i, "name": name, "due_at": iso(days)}
+                 for i, (name, days) in enumerate([("Quiz", -2), ("Leaf report", -1), ("Lab", 3), ("Exam", 9)])]
+        self.use_canvas(Canvas([{"id": 1, "name": "Botany"}], {1: items}))
+        self.connect_api(); self.sync().raise_for_status()
+        self.school.set_completed("canvas-api-1", True)
+        week = hooks.look("local", "What is due this week?")
+        self.assertEqual([a["title"] for a in week["assignments"]], ["Lab"])
+        self.assertEqual((week["overdue"], week["due_within_7_days"], week["total"]), (1, 1, 1))
+        self.assertFalse(week["assignments"][0]["done"])
+        for query in ("Do I have anything overdue?", "overdue"):
+            self.assertEqual([a["title"] for a in hooks.look("local", query)["assignments"]], ["Quiz"], query)
+        for query in ("Is Leaf report done?", "leaf", "did I turned in the leaf report", "What's the Leaf report assignment about?"):
+            found = hooks.look("local", query)
+            self.assertEqual(found["total"], 1)
+            self.assertTrue(found["assignments"][0]["done"])
+
+    def test_look_description_and_private_fields(self):
+        from kairos_tabs.school import hooks
+        feed = "https://calendar.invalid/private-feed"
+        item = {"id": 3, "name": "Plant study", "html_url": "https://canvas.example/private",
+                "description": "Draw roots " + feed + "x" * 2100}
+        self.use_canvas(Canvas([{"id": 1, "name": "Botany"}], {1: [item]}))
+        self.connect_api(); self.sync().raise_for_status()
+        self.school.update_settings(ics_url=feed, canvas_api_token="private-token")
+        self.school.save_draft("canvas-api-3", "private-draft")
+        result = hooks.look("local", "What is Plant study about?")
+        for secret in ("https://canvas.example", feed, "private-token", "private-draft",
+                       self.school._data["settings"]["canvas_api_token_encrypted"]):
+            self.assertNotIn(secret, json.dumps(result))
+        row, = result["assignments"]
+        self.assertTrue(row["has_draft"])
+        self.assertTrue(row["description"].startswith("Draw roots"))
+        self.assertEqual(len(row["description"]), 2000)
+
+    def test_look_empty_and_limit(self):
+        from kairos_tabs.school import hooks
+        empty = hooks.look("local", "")
+        self.assertEqual((empty["courses"], empty["assignments"], empty["total"]), ([], [], 0))
+        items = [{"id": i, "name": f"Lab {i}", "due_at": iso(i)} for i in range(25, 0, -1)]
+        self.use_canvas(Canvas([{"id": 1, "name": "Botany"}], {1: items}))
+        self.connect_api(); self.sync().raise_for_status()
+        found = hooks.look("local", "")
+        self.assertEqual(found["total"], 25)
+        self.assertEqual([a["title"] for a in found["assignments"]], [f"Lab {i}" for i in range(1, 21)])
+        self.assertNotIn("description", found["assignments"][0])
+        self.assertFalse(found["assignments"][0]["has_draft"])
+
+    def test_each_account_sees_and_ticks_only_its_own(self):
+        import asyncio
+        from core import accounts, tab_api, tab_hooks
+        self.enterContext(patch.object(tab_api, "TAB_DATA_DIR", None))      # as the app runs: a folder for each account
+        self.enterContext(patch.object(accounts, "ACCOUNTS_DIR", str(self.root / "accounts")))
+        self.enterContext(patch("core.account_migration.is_moved", side_effect=lambda name: name == "tab-data"))
+        due = iso(1)
+        for who in ("one", "two"):
+            with accounts.as_account(who):
+                self.school._data["assignments"] = {"a": {"id": "a", "title": f"Essay {who}", "course": "Botany", "due": due, "completed": False}}
+                self.school._save()
+        titles = lambda query="": [a["title"] for a in asyncio.run(tab_hooks.look("same words", "school", query))["assignments"]]
+        with accounts.as_account("one"):
+            self.assertEqual(titles(), ["Essay one"])
+            self.assertEqual(titles("Essay two"), [])
+            self.assertIn("Ticked", asyncio.run(tab_hooks.change("same words", "school", "mark_done", {"id": "a", "done": True})))
+            self.assertEqual(titles(), [])
+        with accounts.as_account("two"):
+            self.assertEqual(titles(), ["Essay two"])
+
+    def test_a_chat_looks_in_the_tab_and_ticks_an_assignment_off(self):
+        from kairos_tabs.school import hooks
+        self.use_canvas(Canvas([{"id": 1, "name": "Biology"}], {1: [{"id": 1, "name": "Leaf report", "due_at": iso(1)}, {"id": 2, "name": "Quiz", "due_at": iso(2)}]}))
+        self.connect_api(); self.sync()
+        found = hooks.look("local", "leaf")
+        self.assertEqual([a["title"] for a in found["assignments"]], ["Leaf report"])
+        self.assertEqual([c["name"] for c in found["courses"]], ["Biology"])
+        one = found["assignments"][0]["id"]
+        self.assertIn("Ticked", hooks.change("local", "mark_done", {"id": one}))
+        self.assertEqual([a["title"] for a in hooks.look("local", "")["assignments"]], ["Quiz"])
+        self.assertIn("again", hooks.change("local", "mark_done", {"id": one, "done": False}))
+        self.assertIn("Not changed", hooks.change("local", "mark_done", {"id": "nothing"}))
+        self.assertIsNone(hooks.change("local", "mark_done", {"id": one, "done": "maybe"}))
+
+
 class SchoolKnownGaps(SchoolBase):
     def test_bug_more_than_100_assignments_in_a_course_is_paginated(self):
         items = [{"id": i, "name": f"A{i}", "due_at": iso(i + 1)} for i in range(150)]

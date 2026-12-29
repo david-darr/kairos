@@ -77,6 +77,8 @@ const load = file => import('data:text/javascript;base64,' + Buffer.from(fs.read
   assert.deepEqual(d.pickSpeechModel(speech([{ name: 'base.en', downloaded: true }, { name: 'small.en', downloaded: true }]), 'base.en'), { name: 'base.en', download: false }, 'the saved model when it is here');
   assert.deepEqual(d.pickSpeechModel(speech([{ name: 'base.en', downloaded: true }, { name: 'small.en', downloaded: false }]), 'small.en'), { name: 'base.en', download: false }, 'any downloaded model beats a download');
   assert.deepEqual(d.pickSpeechModel(speech([{ name: 'base.en', downloaded: false }, { name: 'small.en', downloaded: false }])), { name: 'small.en', download: true }, 'none here: download the call default once');
+  assert.deepEqual(d.pickSpeechModel({ ...speech([{ name: 'tiny.en', downloaded: true }, { name: 'base.en', downloaded: true }, { name: 'small.en', downloaded: true }]), call_model: 'base.en' }), { name: 'base.en', download: false }, 'the server knows what keeps up here');
+  assert.deepEqual(d.pickSpeechModel(speech([{ name: 'tiny.en', downloaded: true }, { name: 'base.en', downloaded: true }])), { name: 'base.en', download: false }, 'Base before Tiny, whatever stands first in the list');
   assert.equal(d.pickSpeechModel({ engine_available: false, models: [] }), null);
 
   // ---- call mode ---------------------------------------------------------------------------------------------------
@@ -100,6 +102,11 @@ const load = file => import('data:text/javascript;base64,' + Buffer.from(fs.read
   assert.deepEqual(d.pickVoice({ voice_id: 'af' }, {}, kokoro), { provider: 'neural', model: 'kokoro', voice: 'af' }, "the bot's saved voice");
   assert.deepEqual(d.pickVoice({}, {}, kokoro), { provider: 'neural', model: 'kokoro', voice: 'default' }, 'else Kairos Voice speaks with Kokoro when it is ready');
   assert.deepEqual(d.pickVoice({}, {}, { ...kokoro, error: 'Kokoro is not installed', models: [], voices: [] }), { provider: 'device', model: '', voice: '' }, 'else the device voice');
+  const missing = { ...kokoro, offer: { name: 'pocket', size_mb: 147 } };
+  assert.deepEqual(d.voiceOffer(missing, false), { name: 'pocket', sizeMb: 147 }, 'the Kairos voices are offered while they are missing');
+  assert.equal(d.voiceOffer(missing, true), null, 'once only');
+  assert.equal(d.voiceOffer(kokoro, false), null, 'and never when the server offers none');
+  assert.equal(d.voiceOffer(null, false), null);
   assert.deepEqual(d.pickVoice({}, { provider: 'device' }, kokoro).provider, 'device', 'a device voice chosen in Call settings stays');
   const box = { protocol: 'voicebox', models: ['profile'], voices: [{ id: 'p1' }, { id: 'p2' }] };
   assert.deepEqual(d.pickVoice({}, { provider: 'neural', model: 'profile', voice: 'p2' }, box), { provider: 'neural', model: 'profile', voice: 'p2' }, 'a saved engine voice stays while it is offered');

@@ -276,19 +276,27 @@ class VaultMemoryTests(unittest.TestCase):
                                            "30_edits_refresh_search_ms": batch30}
         self.assertEqual(self.rows(), (3000, 3000))
 
-    def test_efficiency_a_warm_search_still_walks_and_stats_every_file(self):
+    def test_efficiency_a_warm_search_walks_every_folder_and_asks_no_file_by_itself(self):
+        """Every note is still looked at before a search, so an edit made outside Kairos is found; its time and size come with the
+        folder's listing."""
         build_vault(500)
         self.memory.search("alpha")
-        calls = {"stat": 0}
-        real = os.stat
+        calls = {"stat": 0, "listed": 0}
+        real, listing = os.stat, os.scandir
 
         def counting(*a, **k):
             calls["stat"] += 1
             return real(*a, **k)
-        with patch.object(vault_index.os, "stat", counting):
+
+        def listed(folder):
+            with listing(folder) as entries:
+                calls["listed"] += sum(entry.name.endswith(".md") for entry in entries)
+            return listing(folder)
+        with patch.object(vault_index.os, "stat", counting), patch.object(vault_index.os, "scandir", listed):
             self.memory.search("alpha")
         BENCH["stat_calls_per_warm_search_500_notes"] = calls["stat"]
-        self.assertGreaterEqual(calls["stat"], 500, "EFFICIENCY: refresh() stats every note before every search")
+        self.assertGreaterEqual(calls["listed"], 500, "every note is looked at before every search")
+        self.assertLess(calls["stat"], 500, "no note is asked by itself")
 
 
 class PrioritiesSyncTests(unittest.TestCase):

@@ -51,7 +51,7 @@ class Cdp {
 }
 
 function launch({ port, debugPort, background = true, extra = [], env: more = {} }) {
-  const args = [path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, ...(background ? ['--background'] : []),
+  const args = ['-r', path.join(ROOT, 'scripts', 'electron-no-boxes.cjs'), path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, ...(background ? ['--background'] : []),
     ...(debugPort ? [`--remote-debugging-port=${debugPort}`] : []), ...extra];
   const env = { ...process.env, JARVIS_PORT: String(port), ...more };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'JARVIS_INSTANCE', 'JARVIS_DATA_DIR', 'JARVIS_UI_SECRET']) delete env[key];

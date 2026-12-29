@@ -1324,12 +1324,13 @@ class RenderingTests(unittest.IsolatedAsyncioTestCase):
     async def test_claude_only_computer_is_loaded_upfront_when_allowed(self):
         from core.hive_mind_server import get_hive_mind_server
         from mcp import types
-        with patch("core.settings.get_setting", return_value={"enabled": True}):
-            config = get_hive_mind_server("s1", True)
-        handler = config["instance"]._request_handlers["tools/list"].handler
-        listed = await handler(None, types.PaginatedRequestParams())
-        eager = [tool.name for tool in listed.tools if (tool.meta or {}).get("anthropic/alwaysLoad")]
-        self.assertEqual(eager, ["computer"])
+        for on, upfront in ((True, ["computer", "app_map"]), (False, ["app_map"])):     # app_map: the look-up every prompt names
+            with patch("core.settings.get_setting", return_value={"enabled": on}):
+                config = get_hive_mind_server("s1", True)
+            handler = config["instance"]._request_handlers["tools/list"].handler
+            listed = await handler(None, types.PaginatedRequestParams())
+            eager = [tool.name for tool in listed.tools if (tool.meta or {}).get("anthropic/alwaysLoad")]
+            self.assertEqual(eager, upfront)
 
     async def test_model_thumbnail_is_downscaled_capped_and_saved_in_run_event(self):
         from core import runs, session_manager_store as store

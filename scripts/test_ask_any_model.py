@@ -49,7 +49,7 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         for surface in (registry.OPENAI, registry.CODEX):
             self.assertNotIn('ask_user', [s.name for s in registry.specs(surface, helper=True)])
         from core import hive_mind_server
-        with patch.object(hive_mind_server, 'create_sdk_mcp_server', return_value={}) as create:
+        with patch.object(hive_mind_server, 'create_sdk_mcp_server', return_value={'instance': Mock()}) as create:
             hive_mind_server.get_hive_mind_server()
             self.assertNotIn('ask_user', [t.name for t in create.call_args.kwargs['tools']])
         codex = system_prompt.for_codex('python', 'cli', integration_ids=[])

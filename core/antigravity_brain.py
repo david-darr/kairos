@@ -13,7 +13,7 @@ import signal
 import subprocess
 import sys
 
-from core import antigravity_cli, image_gen, projects, runs, system_prompt, tool_access
+from core import antigravity_cli, image_gen, projects, runs, system_prompt, tool_access, tool_registry
 from core.codex_brain import CodexBrain, HIVE_MIND_CLI_PATH, _kill_process_tree, _stderr_tail
 from core.constants import repo_code_grants
 from core.custom_tabs import USER_TABS_DIR, ensure_user_tab_dirs
@@ -160,7 +160,8 @@ class AntigravityBrain(CodexBrain):
                 except OSError:     # a full disk: the turn goes on, without pictures of the screen
                     logger.warning('no folder for this turn\'s screenshots', exc_info=True)
             proc = await asyncio.create_subprocess_exec(*args, cwd=self.cwd,
-                env={**os.environ, 'JARVIS_TOOL_TOKEN': token, 'JARVIS_API_BASE': local_api_base()},
+                env={**os.environ, 'JARVIS_TOOL_TOKEN': token, 'JARVIS_API_BASE': local_api_base(),
+                     'JARVIS_TOOLS_OF_BOT': tool_registry.names_of_bot(tool_registry.CODEX, self.is_admin, self.session_id, self.agent_id)},
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 limit=10 * 1024 * 1024, start_new_session=os.name != 'nt',
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

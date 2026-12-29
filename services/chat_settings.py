@@ -22,6 +22,7 @@ old value back only while the setting still holds what was written, so a later c
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -133,6 +134,22 @@ def tainted(ctx) -> bool:
     return taint is None or bool(getattr(taint, "tainted", True)) or bool(getattr(taint, "looked_outside", False))
 
 
+# What a call with Kip changes without a card after it has read outside content too: light or dark, and the captions (the person's
+# decision, 2026-12-28). By the setting's id and the values, never by a kind that another setting could share. Not in a call from a
+# chat or with another bot.
+IN_A_MARKED_CALL = {"look.mode": ("night", "default"), "call.captions": (True, False)}
+
+
+def _asks_after_outside(ctx, setting, value) -> bool:
+    """Whether what the turn read makes this change ask: any change, but for IN_A_MARKED_CALL in a step of a call with Kip."""
+    from core import permissions
+    from services import kip_full_access
+    if not tainted(ctx):
+        return False
+    named = any(value is fine or isinstance(fine, str) and value == fine for fine in IN_A_MARKED_CALL.get(setting, ()))
+    return not (named and (permissions.SPOKEN_STEP.get() or {}).get("on") and kip_full_access.is_kip(ctx.agent_id))
+
+
 def watched(ctx) -> bool:
     """Whether the person is there: the turn this call belongs to answers a message that they sent just now, in a chat of
     theirs. Kairos's own run of that chat says it (`person_here`, core/runs.py), so it is the same for every model, whatever
@@ -169,7 +186,7 @@ def tells_people(ctx) -> bool:
 async def handler_asks(ctx, args) -> bool:
     """For core/permissions.gate_bot_call: this call shows its own card (or changes nothing), so the gate does not ask first."""
     entry = catalog.get((args or {}).get("setting"))
-    if entry is None or entry.kind in (SAFETY, PAGE) or entry.here or tainted(ctx) or (entry.own_chat and not watched(ctx)):
+    if entry is None or entry.kind in (SAFETY, PAGE) or entry.here or _asks_after_outside(ctx, entry.id, args.get("value")) or (entry.own_chat and not watched(ctx)):
         return True
     if not entry.paid:
         return False
@@ -207,7 +224,7 @@ def _allowed(entry: Setting, user) -> bool:
 
 
 def _row(entry: Setting) -> dict:
-    how = {catalog.EVERYDAY: "changes at once", SAFETY: "asks the person first", DEVICE: "changed by the open window, on that device",
+    how = {catalog.EVERYDAY: "changes at once", SAFETY: "asks the person first", DEVICE: "changes at once, in the open window",
            PAGE: "only opens its page"}[entry.kind]
     if entry.here:
         how = "the person presses Apply on the computer Kairos runs on"
@@ -231,9 +248,33 @@ def _row(entry: Setting) -> dict:
     return row
 
 
-def _score(entry: Setting, words: list[str]) -> int:
-    name, rest = entry.label.lower(), f"{entry.id} {entry.words} {entry.page}".lower()
-    return sum(3 if word in name else 1 if word in rest else 0 for word in words)
+def _plain_words(text) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", str(text or "").lower()) if len(w) > 1]
+
+
+_ENDINGS = frozenset({"s", "es", "d", "ed", "ing", "er", "ion", "ions", "ly"})
+# Words that say nothing about which setting is meant.
+_EMPTY = frozenset("an and any app are as at be by can change do for from get have how if in into is it its kairos kaiross let make me my not of off on or our "
+                   "please put set setting settings should so switch that the their them this to turn use want what when where which will with you your".split())
+
+
+def _hit(word: str, name: set, rest: set) -> int:
+    """How well one word fits a setting: a word of its name, a word people use for it, or either with another ending (caption,
+    captions). Never a part of another word: "mode" is not "model"."""
+    def near(have) -> bool:
+        return any(min(len(h), len(word)) > 3 and (h.startswith(word) and h[len(word):] in _ENDINGS or word.startswith(h) and word[len(h):] in _ENDINGS) for h in have)
+    return 6 if word in name else 4 if word in rest else 3 if near(name) else 2 if near(rest) else 0
+
+
+def _ranked(offered: list, words: list[str]) -> list:
+    """The settings the words may mean, best first. A word that many settings have counts for less than one that few have."""
+    words = [w for w in words if w not in _EMPTY] or words
+    has = {e.id: (set(_plain_words(e.label)), set(_plain_words(f"{re.sub('[_.]', ' ', e.id)} {e.words} {e.page} {e.help}"))) for e in offered}
+    hits = {e.id: [_hit(w, *has[e.id]) for w in words] for e in offered}
+    spread = [sum(1 for row in hits.values() if row[n]) or 1 for n in range(len(words))]
+    score = {ident: sum(hit / many ** 0.5 for hit, many in zip(row, spread)) for ident, row in hits.items()}
+    best = max(score.values(), default=0)
+    return sorted((e for e in offered if score[e.id] and score[e.id] >= best / 5), key=lambda e: -score[e.id])[:12]
 
 
 def _typed(ctx, entry: Setting) -> None:
@@ -265,7 +306,7 @@ async def _find(ctx, query: str, bot: str) -> tuple[dict, bool]:
             pages.setdefault(entry.page, []).append(entry.id)
         return {"pages": pages}, True
     exact = catalog.get(str(query).strip())
-    ranked = [exact] if exact in offered else sorted((e for e in offered if _score(e, words)), key=lambda e: -_score(e, words))[:12]
+    ranked = [exact] if exact in offered else _ranked(offered, words)
     rows, own = [], True
     for entry in ranked:
         row = _row(entry)
@@ -365,6 +406,22 @@ def _card(ctx, row: dict, text: str) -> None:
         logger.exception("the setting's card could not be added to %s", ctx.session_id)
 
 
+async def _in_the_window(ctx, row: dict) -> dict:
+    """A window that holds this chat's call, or shows the chat, makes the change at once (static/js/appReach.js), so the answer can
+    say whether it is made. Nobody took it in time: the record as it is, and the card in the chat does it when it is drawn."""
+    from services import app_reach, chat_live
+    if not app_reach.enabled() or not ctx.session_id or not chat_live._subscribers:
+        return row
+    chat_live.broadcast_owner({"type": "device_setting", "sessionId": ctx.session_id, "kip": bool(ctx.agent_id), "changeId": row["id"]})
+    until = time.monotonic() + app_reach.WINDOW_SECONDS
+    while time.monotonic() < until:
+        await asyncio.sleep(0.05)
+        now = mine(row["id"], row["owner"])
+        if state_of(now) not in (WAITING, CHANGING):
+            return now
+    return mine(row["id"], row["owner"])
+
+
 class NotApproved(Refused):
     """The person's no, which can carry what they wrote with it."""
 
@@ -415,10 +472,17 @@ async def change(ctx, setting: str, value, bot: str = "", asked: Optional[dict] 
     if target and target["name"] != str(bot).strip():
         told.append({"bot": target["name"]})
     if entry.kind == DEVICE:
-        if tainted(ctx):
+        if _asks_after_outside(ctx, entry.id, value):
             await _ask(ctx, entry, value, None, target, asked)
         spent()
-        _card(ctx, _add({**row, "at": time.time(), "state": WAITING}), f"{entry.label}: {words_of(entry, value)}.")
+        waiting = _add({**row, "at": time.time(), "state": WAITING})
+        _card(ctx, waiting, f"{entry.label}: {words_of(entry, value)}.")
+        done = await _in_the_window(ctx, waiting)
+        if done.get("state") == APPLIED:
+            asked_as = f" ({value}. {entry.help})" if entry.type == "choice" and entry.help else ""    # what the person may call it
+            return f"Changed {entry.label} to {words_of(entry, value)}{asked_as} in the open window. The card in this chat has Undo."
+        if done.get("state") == FAILED:
+            raise Refused(f"the window did not take {entry.label}.")
         return (f"The open Kairos window changes {entry.label} to {words_of(entry, value)} on its own device when its card appears in this chat, "
                 "and the card has Undo. It is not confirmed yet, so do not say it is done.")
     before = await catalog.read(entry, user, target.get("id", ""))

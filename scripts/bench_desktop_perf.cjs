@@ -175,7 +175,7 @@ async function main0() {
   const electron = require('../electron/node_modules/electron');
   const env = { ...process.env, JARVIS_INSTANCE: INSTANCE, JARVIS_PORT: String(PORT) };
   delete env.JARVIS_BACKEND_URL; delete env.ELECTRON_RUN_AS_NODE;
-  const app = spawn(electron, [path.join(root, 'electron'), `--instance=${INSTANCE}`, `--remote-debugging-port=${DEBUG}`,
+  const app = spawn(electron, ['-r', path.join(root, 'scripts', 'electron-no-boxes.cjs'), path.join(root, 'electron'), `--instance=${INSTANCE}`, `--remote-debugging-port=${DEBUG}`,
     // Drawn even when other windows cover it, as when it is in front: Chromium stops painting an occluded window.
     '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     ...(arg('dpr', '') ? [`--force-device-scale-factor=${arg('dpr', '')}`] : [])],

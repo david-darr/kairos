@@ -225,6 +225,52 @@ class SearchTests(unittest.TestCase):
                          "no time, no date: nothing invented")
 
 
+class ChatsByNameTests(unittest.TestCase):
+    """search_sessions finds a chat by its name when the words asked for were never said in it."""
+
+    def chat(self, title, owner="ann", **more):
+        sid = session_manager.create_session(title, owner_user=owner)["id"]
+        session_manager.append_message(sid, "user", "Name three harbours")
+        session_manager.append_message(sid, "assistant", "Oakport, Fernby and Low Quay.")
+        self.addCleanup(session_manager.delete_session, sid)
+        return sid
+
+    def ask(self, query, sid, owner="ann", agent=None):
+        from core import tool_registry as registry
+        from core.turn_taint import TurnTaint
+        self.taint = TurnTaint()
+        ctx = registry.ToolContext(session_id=sid, agent_id=agent, turn_taint=self.taint)
+        with patch.object(registry, "_search_owner_scope", lambda ctx: owner):
+            return asyncio.run(registry.call("search_sessions", {"query": query}, ctx, registry.OPENAI))
+
+    def test_a_chat_is_found_by_its_name_and_says_what_is_in_it(self):
+        sid, here = self.chat("Kayak voyage plan"), self.chat("Something else")
+        for query in ("kayak voyage", "Voyages kayak"):
+            said = self.ask(query, here)
+            self.assertIn("Kayak voyage plan", said)
+            self.assertIn(sid, said, "so that it can be read or opened")
+            self.assertIn("Oakport", said)
+            self.assertTrue(self.taint.tainted)
+
+    def test_not_another_accounts_not_a_deleted_one_not_this_one_and_not_a_half_match(self):
+        other, mine = self.chat("Kayak voyage plan", owner="ben"), self.chat("Kayak voyage plan")
+        self.assertNotIn(other, self.ask("kayak voyage", None))
+        self.assertNotIn("Kayak", self.ask("kayak voyage", mine))
+        self.assertNotIn("Kayak", self.ask("kayak dinner", None))
+        store.trash_sessions([mine], time.time(), "ann", "g")
+        self.assertNotIn("Kayak", self.ask("kayak voyage", None))
+
+    def test_a_chat_found_by_its_words_is_not_told_twice(self):
+        sid = self.chat("Harbours")
+        self.assertEqual(self.ask("harbours", None).count("Harbours"), 1, sid)
+
+    def test_a_bot_in_a_project_chat_gets_no_other_projects_chat(self):
+        from core import chat_bot
+        self.chat("Kayak voyage plan")
+        with patch.object(chat_bot, "answering_here", lambda sid: True), patch.object(chat_bot, "other_project", lambda here, there: True):
+            self.assertNotIn("Kayak", self.ask("kayak voyage", None, agent="bot"))
+
+
 class AutoCompactTests(ChatCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()

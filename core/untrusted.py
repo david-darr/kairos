@@ -22,6 +22,11 @@ _POLICY = (
 )
 
 
+def quoted(text: str) -> str:
+    """Every line marked, so that none of them can pass for a heading or a line of the app's own around it."""
+    return "\n".join(f"> {line}" for line in str(text or "").splitlines())
+
+
 def wrap_untrusted(label: str, content: str) -> str:
     nonce = secrets.token_hex(4)
     fence_open = f"<<<UNTRUSTED-{nonce}>>>"

@@ -398,7 +398,7 @@ LEFT = {
         setting_changes.json skills store-installs.json tab-data token_usage.json token_usage_daily.json tool_results videos
         voice_fillers voice_guide.json contact_details.json routine_access_before.json
         bot_briefs.json capabilities.json pronunciations.json realtime_usage.json send_counts.json shared_library_added.json shared_with_me.json
-        topic_searches.json voice_trace.json whatsapp_windows.json""",
+        speech_speed.json topic_searches.json voice_trace.json whatsapp_windows.json""",
     "a setting, an account or a rule: used by work that something else starts": """bot-connections bot-grants-state.json bot-keys.json
         bot_approval_state.json bot_automation_changes.json bot_defaults.json bot_onboarding.json connector_grants.json
         creative-connections.json email_accounts.json google_accounts.json integrations.json model_endpoints.json permissions.json
@@ -430,7 +430,7 @@ STARTERS_LEFT = {
         bot_skill_library bot_sweeps bot_turn_context call_voices chat_archive chat_idle_close creative_move chat_live chat_terminals chat_trash computer
         content_trash events file_checkpoints forge_apps forge_terminals image_gen mcp_client price_feeds remote_address remote_tunnel
         safety_controls speech_acceleration speech_idle startup_progress store_writer studio_job_bridge style_compare tool_access watchdog""",
-    "learns or reads for later, sends nothing": "bot_keep_warm bot_memory_routes bot_memory_upkeep",
+    "learns or reads for later, sends nothing": "bot_keep_warm bot_memory_routes bot_memory_upkeep memory",
     "tells only the person themselves": """bot_incidents bot_push email_checks front_desk front_desk_brief front_desk_proactive
         front_desk_tick kip_flow kip_full_access kip_notices kip_reminders mobile_activity""",
     "its routine is a task, off after a restore": "front_desk_watch",

@@ -124,6 +124,14 @@ def ready() -> tuple[bool, str | None]:
     return True, None
 
 
+def offer() -> dict | None:
+    """What a call may offer to download once: these voices, when only their files are missing. Nothing is downloaded by itself."""
+    item = speech_optional.entry(NAME)
+    if not enabled() or speech_optional.downloaded(NAME) or speech_optional.missing_runtime(NAME) or too_slow() or not speech_optional.is_pinned(item):
+        return None
+    return {"name": NAME, "size_mb": sum(f["size_mb"] for f in item["files"])}
+
+
 def _get_engine():
     global _engine
     with _lock:

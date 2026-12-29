@@ -310,7 +310,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       // -- working ------------------------------------------------------------------------------------------------
       await surface({ state: 'thinking', working: true });
       await delay(450); at = await read();
-      assert.equal(at.text, 'Working…'); assert.equal(at.stop, true, `${look}: Stop while working`);
+      assert.equal(at.text, 'Working…', `${look}: work with no name yet`); assert.equal(at.stop, true, `${look}: Stop while working`);
       assert.equal(at.glow.state, 'working'); assert.ok(Math.abs(at.glow.w - 640) <= 2, `${look}: lower: ${at.glow.w}`);
       await shot(`work-${look}`);
 
@@ -769,10 +769,11 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
 // Kairos is on its way out no page holds it (electron/leave-question.js, static/js/pageLeave.js, callKeepAlive.js).
 async function leavingChecks({ win, delay }) {
   const { BrowserWindow } = require('electron');
+  require('./electron-out-of-sight.cjs');
   const { create } = require('../electron/leave-question.js');
   const until = async (probe, what) => { for (let i = 0; i < 60; i++) { if (await probe()) return; await delay(100); } throw new Error(`Timed out: ${what}`); };
   const open = async () => {
-    const w = new BrowserWindow({ width: 900, height: 700, show: win.isVisible(), webPreferences: { session: win.webContents.session, contextIsolation: true, nodeIntegration: false } });
+    const w = new BrowserWindow({ width: 900, height: 700, show: win.isVisible(), opacity: 0, webPreferences: { session: win.webContents.session, contextIsolation: true, nodeIntegration: false } });
     await w.loadURL(win.webContents.getURL());
     // The call is a stand-in, the page's hold is the real one. A page only holds a window once it was used: `true` is that press.
     // The app puts its own hold on while it starts, so the stand-in comes after that.

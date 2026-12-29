@@ -5,6 +5,7 @@ import contextvars
 import importlib
 import inspect
 import logging
+import re
 import threading
 
 from core import tab_folders
@@ -294,6 +295,57 @@ async def complete_task(user, slug, task_id, receipt):
         return None
     result = await _declared(entry, "complete_task", user, task_id, copy.deepcopy(receipt))
     return result[:500] if isinstance(result, str) and result.strip() else None
+
+
+def _plain(value, limit):
+    """What a hook gave, as plain data no longer than `limit` characters of JSON; None when it is not that."""
+    import json
+    try:
+        text = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return json.loads(text) if len(text) <= limit else text[:limit] + " [more, ask with narrower words]"
+
+
+async def _of_tab(slug, name, *args):
+    """One hook of one tab that is on before and after the call."""
+    entry = tab_folders._registered.get(slug)
+    if entry is None or name not in entry["_metadata"].get("hooks", []) or not await _invoke(slug, "policy", tab_folders._allowed, entry):
+        return None
+    result = await _declared(entry, name, *args)
+    if tab_folders._registered.get(slug) is not entry or not await _invoke(slug, "policy", tab_folders._allowed, entry):
+        return None
+    return result
+
+
+async def look(user, slug, query=""):
+    """What a tab holds that fits the words, as the tab itself tells it (hook `look`)."""
+    result = await _of_tab(slug, "look", user, query[:300])
+    return None if result in (None, "", [], {}) else _plain(result, 12000)
+
+
+# What a tab may say a change is: something new, or something changed that can be changed back. Any other word, or none, asks each time.
+CHANGE_KINDS = ("add", "change")
+
+
+async def changes(user, slug):
+    """The changes a tab offers to a chat (hook `changes`): at most 20 of {name, what, kind, takes}; kind is "" when it is not one of CHANGE_KINDS."""
+    result = await _of_tab(slug, "changes", user)
+    found = []
+    for row in (result if isinstance(result, list) else [])[:20]:
+        if (isinstance(row, dict) and isinstance(row.get("name"), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,40}", row["name"])
+                and isinstance(row.get("what"), str) and row["what"].strip()):
+            takes = row.get("takes")
+            found.append({"name": row["name"], "what": row["what"].strip()[:300],
+                          "kind": row.get("kind") if row.get("kind") in CHANGE_KINDS else "",
+                          "takes": {str(k)[:40]: str(v)[:200] for k, v in list(takes.items())[:12]} if isinstance(takes, dict) else {}})
+    return found
+
+
+async def change(user, slug, name, args):
+    """Make one of them (hook `change`). The tab says what it did, or None when it did not."""
+    result = await _of_tab(slug, "change", user, name, copy.deepcopy(args))
+    return result.strip()[:2000] if isinstance(result, str) and result.strip() else None
 
 
 async def home_cards(user):

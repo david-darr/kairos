@@ -213,7 +213,7 @@ console.log('Builder brief handoffs passed');
         self.assertIn(skills_service._VALID_SLUG_RE.pattern, texts["build-skill"])
         hook_tree = ast.parse((ROOT / "core/tab_hooks.py").read_text(encoding="utf-8"))
         hooks = {n.args[1].value for n in ast.walk(hook_tree) if isinstance(n, ast.Call)
-                 and isinstance(n.func, ast.Name) and n.func.id in {"_declared", "_invoke"}
+                 and isinstance(n.func, ast.Name) and n.func.id in {"_declared", "_invoke", "_of_tab"}
                  and len(n.args) > 1 and isinstance(n.args[1], ast.Constant)
                  and n.args[1].value not in {"load", "policy"}}
         self.assertEqual(hooks, set(re.findall(r"^- `([a-z_]+)\(", text.split("Exact callable signatures")[1].split("Each hook")[0], re.M)))

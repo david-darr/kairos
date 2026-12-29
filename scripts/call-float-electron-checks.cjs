@@ -23,7 +23,10 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const ELECTRON = require(path.join(ROOT, 'electron', 'node_modules', 'electron'));
+// The app started here is this checkout's own: without its modules, or its Python, it cannot come up.
+const missing = [path.join('electron', 'node_modules', 'electron-updater'), ...(fs.existsSync(path.join(ROOT, 'runtime')) ? [] : ['.venv'])].find(part => !fs.existsSync(path.join(ROOT, part)));
+if (missing) { console.error(`NOT RUN: ${missing} is missing in ${ROOT}; run this check from a full copy.`); process.exit(1); }
+const ELECTRON = process.env.JARVIS_ELECTRON_BINARY || require(path.join(ROOT, 'electron', 'node_modules', 'electron'));
 const NAME = 'callfloatcheck';
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kairos-call-float-check-'));
 const shotsArg = process.argv.find(arg => arg.startsWith('--shots='));
@@ -65,7 +68,7 @@ class Cdp {
 }
 
 function launch({ port, debugPort }) {
-  const args = [path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`];
+  const args = ['-r', path.join(ROOT, 'scripts', 'electron-no-boxes.cjs'), path.join(ROOT, 'electron'), `--instance=${NAME}`, `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`];
   const env = { ...process.env, JARVIS_PORT: String(port) };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'JARVIS_INSTANCE', 'JARVIS_DATA_DIR', 'JARVIS_UI_SECRET']) delete env[key];
   const child = spawn(ELECTRON, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -121,6 +124,10 @@ const FLOAT = '.chat-call-float';
     const hwnd = user32();
     assert.match(hwnd, /^[1-9]\d*$/, 'the app window\'s handle');
     const minimise = () => user32(hwnd, 6), restore = () => user32(hwnd, 9), isMinimised = () => user32(hwnd, null) === 'True';
+    // The program whose window has the keyboard, when it is not this run's app: Windows leaves the focus with a person at work.
+    const otherInFront = () => { const [pid, name] = execFileSync('powershell', ['-NoProfile', '-Command',
+      `Add-Type -Namespace K -Name F -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'; $p = 0; [K.F]::GetWindowThreadProcessId([K.F]::GetForegroundWindow(), [ref]$p) | Out-Null; "$p $((Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName)"`],
+      { encoding: 'utf8' }).trim().split(' '); return Number(pid) && Number(pid) !== current.app.pid ? name || pid : ''; };
 
     // The app's window: what chatCall.js does with the bridge, by hand, and a stand-in that answers the asks.
     assert.equal(await page.evaluate("typeof window.jarvis?.callFloat?.publish"), 'function', 'the page has the bridge');
@@ -294,7 +301,8 @@ const FLOAT = '.chat-call-float';
       const focusable = await page.evaluate('document.hasFocus()');
       if (!focusable) console.log('NOTE: this run could not take the keyboard focus, so the in-and-out rounds were not run.');
       else {
-        for (let round = 1; round <= 8; round++) {
+        let kept = '';   // the program that kept the keyboard, so the app could not come to the front
+        for (let round = 1; round <= 8 && !kept; round++) {
           minimise();
           await until(() => float.evaluate("document.documentElement.dataset.shown === 'true'"), 10000, `round ${round}: shown when the app is minimised`);
           assert.equal(await floats(), 1, `round ${round}: one floating window`);
@@ -305,19 +313,24 @@ const FLOAT = '.chat-call-float';
           // Half the rounds come back by the light, half by the window itself.
           if (round % 2) { await click(`${FLOAT} .chat-call-float-light`); } else restore();
           await until(() => !isMinimised(), 10000, `round ${round}: the app's window restored`);
-          await until(() => page.evaluate('document.hasFocus()'), 10000, `round ${round}: the app in front`);
+          try { await until(() => page.evaluate('document.hasFocus()'), 10000, `round ${round}: the app in front`); }
+          catch (error) { kept = otherInFront(); if (!kept) throw error; console.log(`NOT RUN: in and out from round ${round} on, and the real mouse; another window (${kept}) kept the keyboard. Run it when nobody uses the computer.`); break; }
           await until(() => float.evaluate("document.documentElement.dataset.shown === 'false'"), 8000, `round ${round}: hidden with the app in front`);
         }
-        const told = await page.evaluate('window.__outside');
-        assert.ok(told.length >= 16 && told.every((value, index) => index === 0 || value !== told[index - 1]) && told.at(-1) === false, `the app was told each time, in turn: ${JSON.stringify(told)}`);
-        console.log('PASS: in and out eight times: one floating window, gone with the app in front, dragged every time.');
+        if (!kept) {
+          const told = await page.evaluate('window.__outside');
+          assert.ok(told.length >= 16 && told.every((value, index) => index === 0 || value !== told[index - 1]) && told.at(-1) === false, `the app was told each time, in turn: ${JSON.stringify(told)}`);
+          console.log('PASS: in and out eight times: one floating window, gone with the app in front, dragged every time.');
 
-        // The window was hidden and shown many times by now: the real mouse still drags it.
-        minimise();
-        await until(() => float.evaluate("document.documentElement.dataset.shown === 'true'"), 10000, 'shown for the real drag');
-        console.log('PASS: after all that, the real mouse still drags it: ' + JSON.stringify(await realDrag('after eight rounds')));
-        await click(`${FLOAT} .chat-call-float-light`);
-        await until(() => float.evaluate("document.documentElement.dataset.shown === 'false'"), 8000, 'hidden with the app in front again');
+          // The window was hidden and shown many times by now: the real mouse still drags it.
+          minimise();
+          await until(() => float.evaluate("document.documentElement.dataset.shown === 'true'"), 10000, 'shown for the real drag');
+          // It takes the person's own mouse and needs a window that can be seen: only when asked for, with nobody at the computer.
+          if (process.env.KAIROS_SHOW_TEST_WINDOWS !== '1') console.log('NOT RUN: the drag by the real mouse. Run this check with KAIROS_SHOW_TEST_WINDOWS=1 when nobody uses the computer.');
+          else console.log('PASS: after all that, the real mouse still drags it: ' + JSON.stringify(await realDrag('after eight rounds')));
+          await click(`${FLOAT} .chat-call-float-light`);
+          await until(() => float.evaluate("document.documentElement.dataset.shown === 'false'"), 8000, 'hidden with the app in front again');
+        }
       }
       // The call in the notch (2.4.0 Notch, notch_calls): with "Show calls in the notch" on and the notch up, the real
       // notch window takes the call and the floating call goes; a real press there reaches the app's window; with the

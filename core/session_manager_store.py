@@ -2223,6 +2223,37 @@ def search_messages(query: str, exclude_session_id: Optional[str] = None,
     return results
 
 
+def chats_named(query: str, exclude_session_id: Optional[str] = None, max_results: int = 3, owner_user: Optional[str] = None) -> list[dict]:
+    """Chats whose NAME has every word of the query, the newest first, with the first and last thing said in each: a chat
+    called "Boat trip plan" in which nobody ever said "boat". Same owner rule as search_messages."""
+    def words(text):
+        return "".join(c if c.isalnum() else " " for c in str(text or "").casefold()).split()
+
+    def alike(asked, word):      # "voyages" and "voyage", not "car" and "carpet"
+        return asked == word or min(len(asked), len(word)) > 3 and asked.rstrip("s") == word.rstrip("s")
+    asked = words(query)
+    if not asked:
+        return []
+    owner_clause = "" if owner_user is None else "AND json_extract(doc, '$.owner_user') = ?"
+    with _LOCK:
+        conn = _connect()
+        rows = conn.execute(f"SELECT id, title, updated_at, archived_at FROM sessions WHERE trashed_at IS NULL {owner_clause} ORDER BY updated_at DESC",
+                            () if owner_user is None else (owner_user,)).fetchall()
+        found = []
+        for row in rows:
+            title = words(row["title"])
+            if row["id"] == exclude_session_id or not all(any(alike(a, w) for w in title) for a in asked):
+                continue
+            said = [(conn.execute(f"""SELECT json_extract(doc, '$.content') AS said FROM messages WHERE session_id = ? AND json_extract(doc, '$.role') = ?
+                                      AND COALESCE(json_extract(doc, '$.display_only'), 0) = 0 ORDER BY idx {order} LIMIT 1""", (row["id"], role)).fetchone() or {"said": ""})["said"]
+                    for role, order in (("user", "ASC"), ("assistant", "DESC"))]
+            found.append({"session_id": row["id"], "session_title": row["title"], "ts": row["updated_at"],
+                          "first": " ".join(str(said[0] or "").split())[:200], "last": " ".join(str(said[1] or "").split())[:400]})
+            if len(found) >= max_results:
+                break
+    return found
+
+
 # --------------------------------------------------------------- migration
 
 def _legacy_session_ids() -> list[str]:

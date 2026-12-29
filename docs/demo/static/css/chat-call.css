@@ -86,7 +86,8 @@
 .chat-call-glow[data-state="speaking"] { opacity: 1; --glow-w: 820px; --glow-h: 230px; --glow-ink: color-mix(in srgb, var(--accent) 62%, transparent); animation: chat-call-pulse 1.6s ease-in-out infinite; }
 .chat-call-glow[data-state="working"] { opacity: 1; --glow-w: 640px; --glow-h: 150px; --glow-ink: color-mix(in srgb, var(--accent) 34%, transparent); animation: chat-call-pulse 3.2s ease-in-out infinite; }
 .chat-call-glow:is([data-state="muted"], [data-state="off"], [data-state="connecting"]) { opacity: 0; }
-@keyframes chat-call-pulse { 0%, 100% { filter: blur(10px) brightness(1); } 50% { filter: blur(10px) brightness(1.18); } }
+/* Its strength breathes, not its filter: a filter that moves has the whole light worked out again at every frame. */
+@keyframes chat-call-pulse { 0%, 100% { opacity: .84; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .chat-call-glow { animation: none !important; transition: opacity .2s ease; transform: translateX(-50%); } }
 
 /* -- The engine's call screen, kept out of sight while the call bar is its surface ----------------------------- */
@@ -191,6 +192,13 @@ dialog.agent-call.is-headless { position: fixed; width: 1px; height: 1px; margin
   box-shadow: 0 0 var(--light-glow) color-mix(in srgb, var(--light) 65%, transparent), var(--chat-call-shadow) !important;
   transition: box-shadow .3s ease, border-color .3s ease;
 }
+/* A call with Kip, a bot or a room: its face in the light. */
+.chat-call-float-light.has-face { display: inline-grid; place-items: center; background: var(--rd-surface-solid, var(--bg-panel-solid)); }
+.chat-call-float-face { width: 36px; height: 36px; border-radius: 50%; display: inline-flex; overflow: hidden; }
+.chat-call-float-face > .bots-kip { transform: scale(1.3); }
+/* A new message in the call's conversation: the app's unread dot, on the key that opens it. */
+.chat-call-float-typebtn.has-unread { position: relative; }
+.chat-call-float-typebtn.has-unread::after { content: ""; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--rd-gold-fill, var(--accent)); box-shadow: 0 0 0 2px var(--rd-surface-solid, var(--bg-panel-solid)); }
 .chat-call-float[data-state="you"] .chat-call-float-light { --light-mix: 50%; --light-edge: 40%; --light-glow: 10px; }
 .chat-call-float[data-state="speaking"] .chat-call-float-light { --light: var(--accent); --light-mix: 85%; --light-edge: 70%; --light-glow: 16px; }
 .chat-call-float[data-state="working"] .chat-call-float-light { --light: var(--accent); --light-mix: 50%; --light-edge: 70%; --light-glow: 9px; }
@@ -224,9 +232,11 @@ dialog.agent-call.is-headless { position: fixed; width: 1px; height: 1px; margin
 .chat-call-float-bubble {
   align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: var(--k-r); font-size: 13.5px; line-height: 1.5;
   background: var(--rd-surface-solid, var(--bg-panel-solid)); border: 1px solid var(--rd-line, var(--border)); color: var(--rd-ink, var(--text));
-  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
   transition: opacity .6s ease; opacity: 1;
 }
+/* Whole lines, up to four; then the newest, as the caption in the chat. */
+.chat-call-float-words { display: flex; flex-direction: column; justify-content: flex-end; max-height: calc(4 * 1.5em); overflow: hidden; }
 .chat-call-float-bubble[data-who="you"] { align-self: flex-end; background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .chat-call-float-bubble:nth-last-child(2) { opacity: .7; }
 .chat-call-float-bubble:nth-last-child(3) { opacity: .35; }
@@ -381,17 +391,28 @@ body.call-float-window::before, body.call-float-window::after { content: none !i
 .chat-call-recap-box { box-sizing: border-box; width: 100%; resize: vertical; padding: 8px 10px; font: 13.5px/1.4 var(--rd-font-ui, inherit); color: var(--rd-ink, var(--text)); border-radius: var(--k-r); border: 1px solid var(--rd-line, var(--hairline-soft)); background: var(--rd-ground, var(--bg)); }
 .chat-call-recap-error { margin: 0; font-size: 13px; color: var(--danger); }
 
-/* Private captions (chatCallCaptions.js): one card over the call bar, this screen only. */
+/* Private captions (chatCallCaptions.js): one card between the chat and the call bar, in room of its own, this screen only. */
 .chat-call-captions {
-  position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 18; box-sizing: border-box; display: flex; gap: 10px; align-items: baseline;
+  box-sizing: border-box; display: flex; gap: 10px; align-items: flex-start; margin: 8px 0;
   padding: 10px 14px; border-radius: var(--k-r); border: 1px solid var(--rd-line, var(--hairline-soft)); background: var(--rd-surface-solid, var(--bg-panel-solid));
-  box-shadow: var(--shadow-elevated); color: var(--rd-ink, var(--text)); font-family: var(--rd-font-ui, inherit); font-size: 16px; line-height: 1.4; max-height: 7.2em; overflow: hidden;
+  box-shadow: var(--shadow-elevated); color: var(--rd-ink, var(--text)); font-family: var(--rd-font-ui, inherit); font-size: 16px; line-height: 1.4;
 }
 .chat-call-captions[hidden] { display: none; }
 .chat-call-captions[data-size="small"] { font-size: 14px; } .chat-call-captions[data-size="large"] { font-size: 20px; }
-.chat-call-captions-who { flex: none; font-size: .78em; color: var(--rd-ink-faint, var(--text-faint)); }
+.chat-call-captions-who { flex: none; font-size: .78em; line-height: calc(1.4em / .78); color: var(--rd-ink-faint, var(--text-faint)); }
 .chat-call-captions[data-who="kairos"] .chat-call-captions-who { color: var(--accent); }
-.chat-call-captions-words { min-width: 0; overflow-wrap: anywhere; }
+/* Whole lines, up to four; a longer text shows its newest ones: its end stays at the bottom edge and the start leaves at the top. */
+.chat-call-captions-view { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; max-height: calc(4 * 1.4em); overflow: hidden; }
+.chat-call-captions-words { flex: none; overflow-wrap: anywhere; }
+
+/* What is said in a call stands in the chat as talk, closer than messages: 18 px apart, the buttons under a message beside or over
+   it instead of in a row of their own, and "Kairos" once at the start of a run (it stays for a screen reader). */
+#chat-messages > .msg:is([data-call-line], [data-call-reply]) { position: relative; }
+#chat-messages > [data-call-line] + .msg:is([data-call-line], [data-call-reply]) { margin-top: calc(18px - var(--chat-message-gap, 32px)); }
+#chat-messages > [data-call-line] + .msg.assistant:is([data-call-line], [data-call-reply]) > .chat-author { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+#chat-messages > .msg:is([data-call-line], [data-call-reply]) > .msg-actions { position: absolute; top: 0; right: 0; margin: 0; border-radius: var(--k-r); background: var(--rd-ground, var(--bg)); }
+#chat-messages > .msg.user:is([data-call-line], [data-call-reply]) { flex-direction: row-reverse; align-items: center; justify-content: flex-start; }
+#chat-messages > .msg.user:is([data-call-line], [data-call-reply]) > .msg-actions { position: static; flex: none; margin-right: 8px; background: none; }
 
 /* How this call works (callVoiceStatus.js engineRows): four short lines at the foot of the call settings card. */
 .chat-call-set-engines { margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--rd-line, var(--hairline-soft)); display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 12.5px; }

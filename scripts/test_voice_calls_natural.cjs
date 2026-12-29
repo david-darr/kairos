@@ -27,5 +27,6 @@ const fs = require('node:fs');
   const call = fs.readFileSync('static/js/agentCall.js', 'utf8');
   for (const part of [/event\.type==='speech'/, /!event\.planned\)speaker\.feed/, /\{typed,planned:plans\(\)\}/, /selectedSpeaker\(\)===localSpeaker/]) assert.match(call, part);
   assert.match(fs.readFileSync('static/js/callTransport.js', 'utf8'), /speech_plan:true/);
+  speaker.cancel();   // or its level clock runs on
   console.log('voice calls natural: ok');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -540,6 +540,7 @@ from routes import library_routes; app.include_router(library_routes.router)  # 
 from routes import connector_grant_routes; app.include_router(connector_grant_routes.router); app.include_router(connector_grant_routes.phone_router)  # 2.4.0 field runs: connector grants from chat
 from routes import bot_manage_routes; app.include_router(bot_manage_routes.router)  # 2.4.0 field runs: managing bots from chat
 from routes import chat_settings_routes; app.include_router(chat_settings_routes.router)  # settings changed by asking in a chat
+from routes import app_reach_routes; app.include_router(app_reach_routes.router)  # a page a chat asked to open
 from routes import watchdog_routes; app.include_router(watchdog_routes.router)  # 2.4.0 field runs: the watchdog's status route and its tokens
 from routes import field_report_routes; app.include_router(field_report_routes.router)  # 2.4.0 field reports: standing rules, scheduled emails, connection chips
 from routes import content_studio_routes; app.include_router(content_studio_routes.router)  # Content Studio team: scoring record, pipeline, approvals

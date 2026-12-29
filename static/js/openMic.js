@@ -289,7 +289,7 @@ export function createOpenMic({ sessionId, sendMessage, stopTurn, onState, onErr
     }
     const trace = voiceTrace.begin(performance.now() - (timing?.endpoint_ms || 0));
     voiceTrace.mark(trace, 'endpoint');
-    backlog.push({ wav, pcm, session, trace, decode: false, during: spoke.during, asked: spoke.asked });
+    backlog.push({ wav, pcm, voiceEnd: timing?.voice_end, session, trace, decode: false, during: spoke.during, asked: spoke.asked });
     drain();
   }
 
@@ -299,7 +299,7 @@ export function createOpenMic({ sessionId, sendMessage, stopTurn, onState, onErr
     const options = { pcm: !item.decode, ...recognition };
     if (item.session && item.pcm) {
       try {
-        const rolled = await item.session.finalize(item.pcm, wav => transcribeBlob(wav, options));
+        const rolled = await item.session.finalize(item.pcm, wav => transcribeBlob(wav, options), item.voiceEnd);
         if (rolled) return rolled.text;
       } catch (problem) { if (problem?.name === 'AbortError') return ''; }
     }

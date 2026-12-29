@@ -247,7 +247,7 @@ async function run() {
   // Shown, but placed off every screen: the pill's clip-path transition runs on the
   // compositor, which a hidden window never advances, so a hidden window's capture
   // showed the pill frozen half-unfolded while the page itself was correct.
-  win = new BrowserWindow({ x: -5000, y: -5000, width: 860, height: 640, show: true, skipTaskbar: true, focusable: false,
+  win = new BrowserWindow({ x: -5000, y: -5000, width: 860, height: 640, show: true, opacity: 0, skipTaskbar: true, focusable: false,
     backgroundColor: '#3a4a5c', // a dark stand-in for the desktop, so the black notch is visible in screenshots
     webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
       preload: path.join(root, 'electron/usage-overlay-preload.js') } });

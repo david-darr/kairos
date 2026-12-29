@@ -88,6 +88,8 @@ BETA3 = {
     "a chat's folder is read for undo while the chat is open, before the first message": "folder_read_ahead",
     "what a connected app made stays on the reply, and what it charges for asks each time (F227)": "chat_app_results connector_paid_calls",
     "Higgsfield is a connector like any other, and films a shot of a Studio film (F229)": "higgsfield_connector studio_filmed_shots",
+    "every model knows the app and does in it what a person does; a call does it itself (F275)": "app_map app_reach call_reach",
+    "passages found in the vault for every model": "vault_passages",
 }
 
 

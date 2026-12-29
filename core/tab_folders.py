@@ -217,6 +217,11 @@ def inspect_folder(folder: str, *, user: bool, api_version: int) -> dict:
     return entry
 
 
+def titles() -> list[str]:
+    """The names of the tabs that are on, as the person reads them."""
+    return [entry["name"] for entry in list(_registered.values()) if entry.get("name")]
+
+
 def unregister(slug: str) -> None:
     _suspended.pop(slug, None)
     from core import tab_hooks

@@ -81,26 +81,42 @@ class VaultMemory(MemoryBackend):
     def is_available(self) -> bool:
         return os.path.isdir(self.vault_dir)
 
-    def _notes_on_disk(self) -> dict[str, tuple[float, int]]:
-        found = {}
-        for root, dirs, files in os.walk(self.vault_dir):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
-            for filename in files:
-                if filename.endswith(".md"):
-                    path = os.path.join(root, filename)
-                    try:
-                        stat = os.stat(path)
-                    except OSError:
-                        continue
-                    found[os.path.relpath(path, self.vault_dir).replace("\\", "/")] = (stat.st_mtime, stat.st_size)
-        return found
+    def _notes_on_disk(self) -> tuple[dict[str, tuple[float, int]], list[str]]:
+        """(every note with its time and size; the places that could not be looked at just now: "" the whole vault, "Projects/" a
+        folder, "a.md" a note). The folder listing holds time and size on Windows, so no file is asked by itself: with 5,000 notes
+        that was 207 of a search's 222 ms, and is 20 (2026-12-28)."""
+        found, unseen, folders = {}, [], [("", self.vault_dir)]
+        while folders:
+            inside, folder = folders.pop()
+            try:
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir():
+                                # A link to a folder is not followed, as before: it could lead out of the vault or round in a ring.
+                                if entry.name not in SKIP_DIRS and not entry.name.startswith(".") and not entry.is_symlink() and not entry.is_junction():
+                                    folders.append((f"{inside}{entry.name}/", entry.path))
+                            elif entry.name.endswith(".md"):
+                                stat = entry.stat()
+                                found[inside + entry.name] = (stat.st_mtime, stat.st_size)
+                        except OSError:
+                            unseen += [inside + entry.name, f"{inside}{entry.name}/"]
+            except OSError:
+                unseen.append(inside)
+        return found, unseen
+
+    @staticmethod
+    def gone(known, on_disk: dict, unseen: list[str]) -> list[str]:
+        """The notes that are really no longer there. One below a place that could not be looked at (a share that is away for a
+        moment) is kept as it was."""
+        return [p for p in known if p not in on_disk and not any(p == u or not u or (u.endswith("/") and p.startswith(u)) for u in unseen)]
 
     def refresh(self, conn: sqlite3.Connection) -> int:
         """Bring the index up to date with the folder; returns notes changed."""
-        on_disk = self._notes_on_disk()
+        on_disk, unseen = self._notes_on_disk()
         indexed = {r["path"]: (r["mtime"], r["size"]) for r in conn.execute("SELECT path, mtime, size FROM notes")}
         changed = [p for p, meta in on_disk.items() if indexed.get(p) != meta]
-        removed = [p for p in indexed if p not in on_disk]
+        removed = self.gone(indexed, on_disk, unseen)
         if not changed and not removed:
             return 0
         with conn:

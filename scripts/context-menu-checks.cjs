@@ -34,7 +34,7 @@ async function rightClick(win, x, y) {
 }
 
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 600, height: 400, x: -3000, y: 0, show: true, skipTaskbar: true, webPreferences: { contextIsolation: true } });
+  const win = new BrowserWindow({ width: 600, height: 400, x: -3000, y: 0, show: true, opacity: 0, skipTaskbar: true, webPreferences: { contextIsolation: true } });
   textMenu.attach(win, { show: template => shown.push(template) });
   const file = path.join(runDir, 'page.html');
   fs.writeFileSync(file, PAGE);
