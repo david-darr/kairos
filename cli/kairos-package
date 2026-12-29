@@ -1,0 +1,6 @@
+#!/bin/sh
+# /usr/bin/kairos of the .deb and the .rpm (electron/package.json build.deb.fpm and build.rpm.fpm): the terminal client of
+# the app in /opt, which it can also start. An AppImage installs nothing, so it has no such command.
+KAIROS_APP_EXE=/opt/Kairos/kairos-desktop
+export KAIROS_APP_EXE
+exec /opt/Kairos/resources/backend/cli/kairos "$@"

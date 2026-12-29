@@ -39,6 +39,9 @@ the page a narrow bridge.
   (the Mac's hardened-runtime exceptions; keep it short).
 - `mac-host.js`: what differs on a Mac host: the backend's PATH and bytecode folder, the
   menu bar, and the question before Quit (`scripts/test_mac_host.cjs`).
+- `linux-host.js`: what differs on Linux: an AppImage's own variables kept from the backend, a folder name that stays,
+  no start without the sandbox, no sign-in kept without a keyring, updates that ask for a password, closing without a
+  tray (`scripts/test_linux_host.cjs`). A new window takes its buttons from `drawsWindowButtons()`.
 - Remote accounts (another computer's Kairos in the account switcher): `remote-accounts.js` (store, keychain-kept
   token, the per-window header rule, sign-in; `scripts/test_remote_accounts.cjs`), `remote-windows.js` (one sandboxed
   window and partition per account, swapped in place), `preload-remote.js` (its small bridge) and `shell-accounts.html`

@@ -22,7 +22,7 @@ Tests, Electron checks and helpers. Suites run independently with temp data (`te
 - `vault_exam.py`: is the right note found, and at how many tokens (200 made-up notes, 60 questions, each way a model searches, no model asked). Write no search to fit a question.
 - `computer_bench.py` runs the tasks in `computer_bench/tasks/` in the contained browser (Docker). `--oracle` needs no model;
   `--compare <host feature> --rounds N` runs it without and with the feature in turn: attempts passed and ms per step.
-- `.github/workflows/build-macos.yml` runs `mac-ci/` steps on the macOS runner (launch check, window pictures, update feed, Mach-O list). `test_mac_host.py` tests their logic.
+- `.github/workflows/build-macos.yml` runs `mac-ci/` steps on the macOS runner (launch check, window pictures, update feed, Mach-O list). `test_mac_host.py` tests their logic. `test_linux_host.cjs` and `test_linux_host.py` check the Linux parts on any computer, with the platform passed in; `linux-ci/build.sh` builds the packages on a Linux and `linux-ci/first-chat.cjs` takes a built one from its start to an answered chat.
 
 ## Rules
 

@@ -108,11 +108,13 @@ const { installScreenGrab } = require("./screen-grab");
 const { createDesktopLog } = require("./desktop-log");
 const { createUiSecret, uiCookie, browserHandoffUrl } = require("./ui-access");
 const { resolveInstance } = require("./instance");
-const { wantsBackground } = require("./launch-flags");
+const { wantsBackground, wantsQuit } = require("./launch-flags");
 const backendWait = require("./backend-wait");
 const { installChatWindows } = require('./chat-windows');
 // macOS: the backend's PATH and bytecode folder, the menu bar, and the question before Quit (mac-host.js, H1).
 const macHost = require("./mac-host");
+// Linux: the same, the window's buttons, closing without a tray, the sandbox and the keyring (linux-host.js).
+const linuxHost = require("./linux-host");
 // Accounts on other computers' Kairos, beside this computer's own in the account switcher (remote-accounts.js, the
 // store and rules; remote-windows.js, their windows). Made once the app is ready.
 const remoteAccounts = require("./remote-accounts");
@@ -297,10 +299,10 @@ function setOverlayConfig(changes) {
 //   2. The project's own .venv — the normal dev path.
 //   3. A bare python/python3 on PATH — last resort for a source checkout
 //      where neither of the above has been set up.
-function resolveBackendPython() {
+function resolveBackendPython(root = REPO_ROOT) {
   const bundled = process.platform === "win32"
-    ? path.join(REPO_ROOT, "runtime", "python.exe")
-    : path.join(REPO_ROOT, "runtime", "bin", "python3");
+    ? path.join(root, "runtime", "python.exe")
+    : path.join(root, "runtime", "bin", "python3");
   if (fs.existsSync(bundled)) return bundled;
 
   const venvPython = process.platform === "win32"
@@ -316,23 +318,30 @@ function resolveBackendPython() {
 let backendExtraEnv = null;
 function prepareBackendEnv() {
   if (!backendExtraEnv) {
-    const loginPath = process.platform === "darwin"
-      ? macHost.readLoginShellPath({ execFile, shell: process.env.SHELL, timeoutMs: 3000 }) : Promise.resolve(null);
-    backendExtraEnv = loginPath.then((login) => macHost.backendEnv({ platform: process.platform, env: process.env,
-      userData: app.getPath("userData"), loginPath: login, home: app.getPath("home") }));
+    const loginPath = process.platform !== "win32"
+      ? macHost.readLoginShellPath({ execFile, timeoutMs: 3000,
+        shell: process.env.SHELL || (process.platform === "linux" ? "/bin/sh" : undefined) }) : Promise.resolve(null);
+    backendExtraEnv = loginPath.then((login) => {
+      const known = { platform: process.platform, env: process.env, userData: app.getPath("userData"), loginPath: login, home: app.getPath("home") };
+      return { ...macHost.backendEnv(known), ...linuxHost.backendEnv(known) };
+    });
   }
   return backendExtraEnv;
 }
 
 function startBackend(extraEnv = {}) {
-  const pythonExe = resolveBackendPython();
+  // The backend's folder under a name that is the same at every start (an AppImage's is not); REPO_ROOT everywhere else.
+  const root = linuxHost.stableRoot({ platform: process.platform, env: process.env, fs, userData: app.getPath("userData"),
+    root: REPO_ROOT, log: console.log });
+  const pythonExe = resolveBackendPython(root);
   console.log(`[backend] using interpreter: ${pythonExe}`);
   backendProcess = spawn(
     pythonExe,
     // --no-proxy-headers: uvicorn otherwise believes X-Forwarded-For and X-Forwarded-Proto from 127.0.0.1, so any
     // local program could claim another address or https (Cloudflare plan 2.5). The window and every local caller
     // are on loopback; no proxy sits in front of this port.
-    ["-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", String(INSTANCE.port), "--no-proxy-headers"],
+    ["-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", String(INSTANCE.port), "--no-proxy-headers",
+      ...(root === REPO_ROOT ? [] : ["--app-dir", root])],
     {
       cwd: REPO_ROOT,
       stdio: "pipe",
@@ -560,13 +569,33 @@ function windowChrome() {
     // page reports its own (window:title-bar), so a Night start shows no old bar. They are 40 px tall: the page's top bar
     // (style.css --top-bar-h, 2026-12-09) is the same band. A Mac's traffic lights sit in that band too, above the sidebar
     // card, which starts below it (redesign-sidebar.css --mac-lights-band, the same 40 px).
-    ...(process.platform === "win32" ? { titleBarOverlay: {
+    ...(linuxHost.drawsWindowButtons() ? { titleBarOverlay: {
       color: "#00000000", symbolColor: "#F2E8D8", height: 40,
     } } : {}),
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 26, y: 13 } } : {}),
     autoHideMenuBar: true,
     icon: windowIcon(),
   };
+}
+
+// Closing on Linux (linux-host.js closing): asked until the person ticks the box, because GNOME shows no tray icon.
+let closeAsking = false;
+async function closeOnLinux(win) {
+  const file = path.join(app.getPath("userData"), "close-window.json");
+  let kept = null;
+  try { kept = JSON.parse(fs.readFileSync(file, "utf8")).close; } catch { /* never ticked */ }
+  let { act, question } = linuxHost.closing({ platform: process.platform, kept });
+  if (act === "ask") {
+    if (closeAsking) return;
+    closeAsking = true;
+    try {
+      const { response, checkboxChecked } = await dialog.showMessageBox(win, question);
+      act = response === 1 ? "quit" : "hide";
+      if (checkboxChecked) fs.writeFileSync(file, JSON.stringify({ close: act }));
+    } finally { closeAsking = false; }
+  }
+  if (act === "quit") app.quit();
+  else if (!win.isDestroyed()) win.hide();
 }
 
 async function createWindow() {
@@ -680,6 +709,7 @@ async function createWindow() {
   win.on("close", (e) => {
     if (isQuitting) return;
     e.preventDefault();
+    if (process.platform === "linux") { closeOnLinux(win).catch(console.error); return; }
     win.hide();
     // Said once, the first time, so it isn't a mystery where the app went.
     // displayBalloon is Windows-only — calling it on macOS throws, inside an
@@ -695,6 +725,10 @@ async function createWindow() {
   });
 
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
+  // The one way to quit that no desktop can lack. Everywhere else the tray has it, and a Mac its menu.
+  if (process.platform === "linux") win.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.control && !input.alt && !input.shift && !input.meta && input.key.toLowerCase() === "q") { event.preventDefault(); app.quit(); }
+  });
 
   // A computer with no Kairos at all asks first: set one up here, or sign in to another computer's (remote-accounts.js
   // needsFirstChoice). A computer that already has one never sees this, in the foreground or at login.
@@ -1029,7 +1063,7 @@ ipcMain.on("window:title-bar", (event, color, symbolColor) => {
   if (!(fromAppWindow(event) || chatWindows.owns(event)) || !HEX.test(color) || !HEX.test(symbolColor)) return;
   const win = fromAppWindow(event) ? mainWindow : chatWindows.windowFor(event);
   if (!seeThroughWindows.has(win)) win.setBackgroundColor(color);
-  if (process.platform === "win32") win.setTitleBarOverlay({ color: "#00000000", symbolColor });
+  if (linuxHost.drawsWindowButtons()) win.setTitleBarOverlay({ color: "#00000000", symbolColor });
 });
 // Liquid glass's see-through window (David, 2026-10-28): Windows 11's acrylic shows the desktop
 // behind the app, blurred, wherever the page is transparent. Turning it off leaves the colours to
@@ -1073,7 +1107,8 @@ function setupAutoUpdate() {
   if (!app.isPackaged || !INSTANCE.machineWide) return;
 
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  const manners = require("./linux-host").mannersHere();
+  autoUpdater.autoInstallOnAppQuit = manners.atQuit;
   // A beta install is offered newer betas and the finished version; every other
   // install only finished versions (update-channel.js says why).
   autoUpdater.allowPrerelease = require("./update-channel").followsBetas(app.getVersion());
@@ -1092,7 +1127,7 @@ function setupAutoUpdate() {
     ask: async (words) => (await dialog.showMessageBox({ type: "info", buttons: ["Open the page", "Close"], defaultId: 0, cancelId: 1, ...words })).response === 0,
     open: (address) => shell.openExternal(address),
     offer: async (info) => {
-      remoteUpdate?.downloaded(info.version);
+      if (manners.remote) remoteUpdate?.downloaded(info.version);
       await offerUpdate(info.version, () => autoUpdater.quitAndInstall());
     },
   });
@@ -1143,9 +1178,20 @@ if (!gotTheLock) {
 } else {
   // A terminal starting Kairos in the background must not pop the window up.
   app.on("second-instance", (_event, argv) => { if (!wantsBackground(argv)) showWindow(); });
+  if (process.platform === "linux") app.on("second-instance", (_event, argv) => { if (wantsQuit(argv)) app.quit(); });
 
   app.whenReady().then(() => {
+    // --quit with nothing running: nothing to do. No sandbox: said, and closed again before any page opens.
+    if (process.platform === "linux" && wantsQuit(process.argv)) { app.exit(0); return; }
+    const unsafe = linuxHost.sandboxProblem({ platform: process.platform, isPackaged: app.isPackaged,
+      noSandbox: app.commandLine.hasSwitch("no-sandbox"), kind: linuxHost.kindHere() });
+    if (unsafe) {
+      dialog.showMessageBoxSync({ type: "error", buttons: ["Close"], ...unsafe });
+      app.exit(1);
+      return;
+    }
     nativeTheme.on("updated", applyThemeIcons);
+    if (process.platform === "linux") prepareBackendEnv();
     if (process.platform === "darwin") {
       prepareBackendEnv();
       Menu.setApplicationMenu(Menu.buildFromTemplate(macHost.appMenuTemplate({
@@ -1181,7 +1227,7 @@ if (!gotTheLock) {
     }
     // Remote accounts: their store, windows and IPC, before the first window (which may need them).
     const testCert = !app.isPackaged && process.env.KAIROS_REMOTE_TEST_CERT;
-    remote = createRemoteWindows({ app, BrowserWindow, session, ipcMain, shell, fs, safeStorage, textMenu,
+    remote = createRemoteWindows({ app, BrowserWindow, session, ipcMain, shell, fs, safeStorage: linuxHost.guardedStorage({ platform: process.platform, safeStorage }), textMenu,
       windowOptions: windowChrome, getMainWindow: () => mainWindow, startLocal: () => launch(), isQuitting: () => isQuitting,
       letGo: (contents) => leaving.free(contents),
       onChange: () => {
@@ -1256,7 +1302,7 @@ async function offerUpdate(version, install) {
     cancelId: 1,
     title: "Update ready",
     message: `Kairos ${version} is ready to install.`,
-    detail: ["It will be applied automatically the next time you quit, or you can restart now.", ...lostLines(told)].join("\n"),
+    detail: [require("./linux-host").mannersHere().detail, ...lostLines(told)].join("\n"),
   });
   if (response === 0) await restartForUpdate(install, { told });
 }

@@ -170,6 +170,8 @@ def detect() -> dict:
         # from every other device — the failure mode that looks like
         # "everything is configured and nothing connects".
         "firewall_ok": firewall_rule_exists(),
+        # Tailscale opens its own network in Linux's firewall itself, so there is no step to show there.
+        "firewall_step": sys.platform != "linux",
         # What the watchdog last saw. "Live" in Settings means this says the
         # listener answered, not just that its task is still running.
         "health": health(),
@@ -215,6 +217,9 @@ def _fetch_cert(hostname: str, cert_path: str, key_path: str) -> Optional[str]:
         return "Couldn't run the Tailscale command."
     if result.returncode != 0 or not (os.path.exists(cert_path) and os.path.exists(key_path)):
         detail = (result.stderr or result.stdout or "").strip()
+        if sys.platform == "linux" and "access denied" in detail.lower():
+            return ("On Linux, Tailscale gives certificates only to an account it was told about. Run this once in a "
+                    "terminal, then try again: sudo tailscale set --operator=$USER")
         if "HTTPS" in detail or "https" in detail:
             return (
                 "HTTPS certificates aren't enabled for your tailnet. Turn them on at "

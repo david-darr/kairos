@@ -208,7 +208,7 @@ function tokenFile(userData, id) {
 
 function saveToken({ fs, safeStorage, userData }, id, token) {
   if (!TOKEN_SHAPE.test(token || "")) throw new Error("The other computer did not answer with a sign-in token.");
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("This computer's keychain is not available, so the sign-in can't be kept safely.");
+  if (!safeStorage.isEncryptionAvailable()) throw new Error(safeStorage.unavailable || "This computer's keychain is not available, so the sign-in can't be kept safely.");
   const file = tokenFile(userData, id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, safeStorage.encryptString(token), { mode: 0o600 });

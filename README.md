@@ -66,7 +66,7 @@ Tabs use `core.tab_api` as their stable interface to Kairos: confined JSON stora
 
 Download it, run it, open Kairos. **No separate Python install is needed.** The app includes its runtime and dependencies. Computer use is optional and requires Docker.
 
-Neither build is code-signed yet. Windows SmartScreen will warn on first run (**More info → Run anyway**); macOS Gatekeeper will block it (right-click the app → **Open**, or allow it under System Settings → Privacy & Security). Intel Macs aren't supported yet: the macOS build is Apple Silicon only.
+The macOS build is signed and notarized by Apple. The Windows installer is not code-signed yet, so Windows SmartScreen will warn on first run (**More info → Run anyway**). Intel Macs aren't supported yet: the macOS build is Apple Silicon only. Linux has a first beta for ordinary 64-bit PCs (x86-64), beside the 2.4.0 betas under [Releases](https://github.com/david-darr/kairos/releases): `.deb` for Ubuntu, Debian and Mint, and an AppImage for other systems. It has not been tried on every desktop yet, so please report what doesn't work.
 
 First launch offers a model setup guide, then vault and optional connection setup. Claude Code is bundled. The guide can install Codex after you approve the command or download. You can also test an API key or download a local model through Cookbook. Setup can be skipped and reopened later. New chats have no default model; choose one above the chat box.
 
@@ -155,7 +155,7 @@ specs/         Living architecture docs
 
 macOS builds are produced on GitHub's macOS runners (`.github/workflows/build-macos.yml`), since a DMG can't be built from Windows.
 
-Not yet done: neither build is code-signed, so Windows SmartScreen and macOS Gatekeeper both warn on first run. Intel Macs and Linux aren't built yet: the macOS runtime is fetched for the runner's own architecture, so shipping x86_64 needs a build matrix.
+Not yet done: the Windows installer is not code-signed, so SmartScreen warns on first run. Intel Macs aren't built yet: the macOS runtime is fetched for the runner's own architecture, so shipping x86_64 needs a build matrix. The Linux packages are a first beta for x86-64 (`electron/linux-host.js`, `scripts/linux-ci/build.sh`); ARM isn't built yet.
 
 ## License
 

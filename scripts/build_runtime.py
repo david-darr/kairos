@@ -14,6 +14,8 @@ Per platform:
     python-build-standalone (maintained by Astral) — relocatable CPython
     with pip already included. Built for the host architecture, so an
     arm64 machine (or runner) produces an arm64 runtime.
+  - Linux: the same python-build-standalone, its glibc build, for x86_64
+    and aarch64. Also for the host only: build arm64 on arm64.
 
 Not a PyInstaller freeze, for two reasons specific to this codebase:
 
@@ -53,11 +55,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
 
 # Windows: python.org's "embeddable" zip — a relocatable interpreter meant
 # for exactly this.
@@ -67,26 +71,48 @@ EMBED_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON_
 # download whose MD5 matched its release record (fe8ef205f2e9c3ba44d0cf9954e1abd3).
 EMBED_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 
-# macOS: python.org ships no embeddable build, so use python-build-standalone
+# macOS and Linux: python.org ships no embeddable build, so use python-build-standalone
 # (maintained by Astral) — relocatable CPython with pip already inside. The
-# "install_only" tarball is the runtime-only variant, no build artefacts.
+# "install_only" tarball is the runtime-only variant, no build artefacts; on Linux its "stripped"
+# twin, the same files without 77 MB of debug symbols.
 PBS_RELEASE = "20260901"
 PBS_VERSION = "3.12.14"
-# From the release's own SHA256SUMS file.
+# File ending -> SHA-256, from the release's own SHA256SUMS file.
 PBS_SHA256 = {
-    "aarch64": "3ee3ee547cedfeb7c2b16b2b7156039f7b470bb8f857e226fd3d2eb11db83c76",
-    "x86_64": "2e31b23f3f1319f707d0e620b48847a0046577541d357276821f9f1b5492e0ba",
+    "aarch64-apple-darwin-install_only": "3ee3ee547cedfeb7c2b16b2b7156039f7b470bb8f857e226fd3d2eb11db83c76",
+    "x86_64-apple-darwin-install_only": "2e31b23f3f1319f707d0e620b48847a0046577541d357276821f9f1b5492e0ba",
+    "x86_64-unknown-linux-gnu-install_only_stripped": "72748da13197c1fb161e3afeef20a6a385ff24f2165e6e2758e47008e7faba4c",
+    "aarch64-unknown-linux-gnu-install_only_stripped": "577b4bec0793ad1ff0cbff9adbd0df078eddde38a4c41bf5d83ad381a85ee39d",
 }
+# The oldest C library every locked Linux wheel runs on (onnxruntime's is manylinux_2_28): Debian 10, Ubuntu 20.04,
+# RHEL 8. A build host older than that could not verify what it built.
+LINUX_GLIBC = (2, 28)
 
 
 def _pbs_arch() -> str:
-    return "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+    machine = platform.machine().lower()
+    if IS_LINUX and machine not in ("x86_64", "amd64", "arm64", "aarch64"):
+        raise RuntimeError(f"no Linux runtime for {machine or 'this processor'}: only x86_64 and aarch64")
+    return "aarch64" if machine in ("arm64", "aarch64") else "x86_64"
+
+
+def _pbs_build() -> str:
+    """The host's file in the python-build-standalone release, without name and version."""
+    if IS_LINUX:
+        libc, version = platform.libc_ver()
+        if libc != "glibc":
+            raise RuntimeError("no Linux runtime for this C library: several of Kairos's packages exist for glibc only, "
+                               "so Alpine and other musl systems cannot run it")
+        if tuple(int(part) for part in version.split(".")[:2]) < LINUX_GLIBC:
+            raise RuntimeError(f"glibc {version} is too old: the locked packages need {'.'.join(map(str, LINUX_GLIBC))} or newer")
+        return f"{_pbs_arch()}-unknown-linux-gnu-install_only_stripped"
+    return f"{_pbs_arch()}-apple-darwin-install_only"
 
 
 def _pbs_url() -> str:
     return (
         f"https://github.com/astral-sh/python-build-standalone/releases/download/"
-        f"{PBS_RELEASE}/cpython-{PBS_VERSION}+{PBS_RELEASE}-{_pbs_arch()}-apple-darwin-install_only.tar.gz"
+        f"{PBS_RELEASE}/cpython-{PBS_VERSION}+{PBS_RELEASE}-{_pbs_build()}.tar.gz"
     )
 
 
@@ -170,10 +196,35 @@ def enable_site_packages(runtime_dir: str) -> None:
     log(f"enabled site-packages in {os.path.basename(pth_path)}")
 
 
-def run(python_exe: str, args: list[str]) -> None:
-    result = subprocess.run([python_exe, *args], cwd=RUNTIME_DIR)
+def run(python_exe: str, args: list[str], env: dict | None = None) -> None:
+    result = subprocess.run([python_exe, *args], cwd=RUNTIME_DIR, env={**os.environ, **env} if env else None)
     if result.returncode != 0:
         raise RuntimeError(f"command failed ({result.returncode}): {' '.join(args)}")
+
+
+def oldest_glibc_module() -> str:
+    """The module pip asks (PEP 600's `_manylinux`) whether a package made for some glibc may be installed. Left alone it
+    takes the newest that suits the computer the build runs on, and the app would then not start on an older Linux."""
+    return ("def manylinux_compatible(major, minor, arch):\n"
+            f"    return False if (major, minor) > {LINUX_GLIBC!r} else None\n")
+
+
+def too_new_for_linux(site_packages: str) -> list:
+    """Installed packages whose wheel says it needs a newer glibc than LINUX_GLIBC, or was compiled on this computer."""
+    found = []
+    for folder in sorted(os.listdir(site_packages)):
+        wheel = os.path.join(site_packages, folder, "WHEEL")
+        if not folder.endswith(".dist-info") or not os.path.exists(wheel):
+            continue
+        with open(wheel, encoding="utf-8") as handle:
+            tags = [line.split(":", 1)[1].strip() for line in handle if line.startswith("Tag:")]
+        platforms = {part for tag in tags for part in tag.rsplit("-", 1)[-1].split(".")}
+        if not platforms or "any" in platforms or any(p.startswith(("manylinux1_", "manylinux2010_", "manylinux2014_")) for p in platforms):
+            continue
+        needs = [(int(m[1]), int(m[2])) for p in platforms if (m := re.match(r"manylinux_(\d+)_(\d+)_", p))]
+        if not needs or min(needs) > LINUX_GLIBC:
+            found.append(f"{folder[:-len('.dist-info')]} ({', '.join(sorted(platforms))})")
+    return found
 
 
 def _requirement_lines() -> list:
@@ -515,7 +566,7 @@ def main() -> int:
             log("runtime OK")
             return 0
 
-    if not (IS_WINDOWS or IS_MACOS):
+    if not (IS_WINDOWS or IS_MACOS or IS_LINUX):
         raise RuntimeError(f"no runtime recipe for this platform ({sys.platform})")
 
     if os.path.exists(RUNTIME_DIR):
@@ -540,7 +591,7 @@ def main() -> int:
         os.remove(get_pip)
     else:
         url = _pbs_url()
-        tar_bytes = download(url, PBS_SHA256[_pbs_arch()])
+        tar_bytes = download(url, PBS_SHA256[_pbs_build()])
         log(f"extracting standalone CPython {PBS_VERSION} ({platform.machine()})")
         with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
             tf.extractall(RUNTIME_DIR)
@@ -560,9 +611,19 @@ def main() -> int:
     # any file whose hash is not in the lock, and --no-deps stops it resolving
     # anything the lock did not already name.
     log("installing requirements.lock with hash checking (this takes a few minutes)")
-    run(python_exe, ["-m", "pip", "install", "--no-warn-script-location",
-                     "--require-hashes", "--no-deps", "--only-binary=claude-agent-sdk",
-                     "-r", LOCKFILE])
+    install = ["-m", "pip", "install", "--no-warn-script-location",
+               "--require-hashes", "--no-deps", "--only-binary=claude-agent-sdk",
+               "-r", LOCKFILE]
+    if IS_LINUX:
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "_manylinux.py"), "w", encoding="ascii") as handle:
+                handle.write(oldest_glibc_module())
+            run(python_exe, install, env={"PYTHONPATH": folder})
+        site_packages = os.path.join(RUNTIME_DIR, "lib", "python" + ".".join(PBS_VERSION.split(".")[:2]), "site-packages")
+        if too_new := too_new_for_linux(site_packages):
+            raise RuntimeError("these packages would not run on every Linux we name: " + "; ".join(too_new))
+    else:
+        run(python_exe, install)
 
     # pip itself is ~13MB and is never needed at runtime by the shipped app.
     log("removing pip/setuptools from the shipped runtime")

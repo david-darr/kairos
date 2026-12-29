@@ -1,5 +1,6 @@
 // The detached Browse shell. Web pages live in separate native views with
 // their own partition and no preload. The shell can only load its app page.
+const { drawsWindowButtons } = require("./linux-host");
 const path = require("node:path");
 const { BrowserWindow, screen } = require("electron");
 const textMenu = require("./contextMenu");
@@ -27,7 +28,7 @@ function openBrowseWindow(backendOrigin, saved, icon) {
     title: "Kairos Browse", autoHideMenuBar: true, backgroundColor: "#1B1612", icon,
     titleBarStyle: "hidden",
     // The window buttons share the page's 40 px top bar (style.css --top-bar-h, 2026-12-09); a Mac's lights sit at its left end.
-    ...(process.platform === "win32" ? { titleBarOverlay: { color: "#00000000", symbolColor: "#F2E8D8", height: 40 } } : {}),
+    ...(drawsWindowButtons() ? { titleBarOverlay: { color: "#00000000", symbolColor: "#F2E8D8", height: 40 } } : {}),
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 16, y: 13 } } : {}),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,

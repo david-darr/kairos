@@ -33,6 +33,7 @@ import hashlib
 import logging
 import os
 import shutil
+import sys
 import tempfile
 import uuid
 from dataclasses import dataclass, field
@@ -120,6 +121,9 @@ async def available() -> tuple[bool, str]:
     except SandboxUnavailable as e:
         return False, str(e)
     if code != 0 or out.strip() != "linux":
+        if sys.platform == "linux":
+            return False, ("Docker is not running, or your account may not use it (start it with `sudo systemctl start docker`; "
+                           "if it runs, your account has to be in the docker group)")
         return False, "Docker is not running (start Docker Desktop)"
     return True, ""
 

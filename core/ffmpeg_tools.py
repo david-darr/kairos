@@ -7,11 +7,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import wave
 from PIL import Image
 
 MISSING = "Video needs FFmpeg, which isn't installed. On Windows run `winget install --id Gyan.FFmpeg -e`, on macOS `brew install ffmpeg`, on Debian or Ubuntu `sudo apt install ffmpeg`; then try again. Kairos never installs it for you."
+if sys.platform == "linux":   # Fedora's and openSUSE's own FFmpeg cannot write H.264, which every video here is
+    MISSING += " On Fedora and openSUSE it has to come from RPM Fusion or Packman: the system's own cannot write these videos."
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
 
 

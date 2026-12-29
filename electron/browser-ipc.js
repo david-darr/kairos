@@ -10,6 +10,7 @@
 // Nothing here returns page content: tab metadata, history rows, settings
 // and download rows only.
 
+const { drawsWindowButtons } = require("./linux-host");
 const { popupBrowseMenu } = require("./browser-menu");
 
 const MAX_TEXT = 2000;
@@ -54,7 +55,7 @@ function installBrowseIpc({ ipcMain, fromAppWindow, getBrowse, resolveBrowse = a
     // The buttons sit on the page's own background, clear in every look; only the symbols take its colour (2026-11-24).
     if (win && !win.isDestroyed() && hex(color) && hex(symbolColor)) {
       win.setBackgroundColor(color);
-      if (process.platform === "win32") win.setTitleBarOverlay({ color: "#00000000", symbolColor });
+      if (drawsWindowButtons()) win.setTitleBarOverlay({ color: "#00000000", symbolColor });
     }
   });
 

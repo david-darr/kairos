@@ -45,6 +45,11 @@ PROVIDERS = {
     'google': ('Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'),
 }
 _jobs = {}
+# Linux terminals and the words before the program they should run. x-terminal-emulator (Debian, Ubuntu) is the person's
+# own choice, so it comes first; xterm, which few chose, last.
+LINUX_TERMINALS = (('x-terminal-emulator', ('-e',)), ('ptyxis', ('--new-window', '--')), ('gnome-terminal', ('--',)),
+                   ('kgx', ('--',)), ('konsole', ('-e',)), ('xfce4-terminal', ('-x',)), ('mate-terminal', ('-x',)),
+                   ('alacritty', ('-e',)), ('kitty', ()), ('foot', ()), ('xterm', ('-e',)))
 
 
 def _claude_path():
@@ -402,12 +407,12 @@ def open_sign_in(kind, sign_in=None):
         # Terminal does not inherit this environment, so the launcher carries the folders itself.
         args = ['open', '-a', 'Terminal', _mac_launcher(args, homes) if homes else _mac_launcher(args)]
     else:
-        terminal = next((shutil.which(t) for t in ('x-terminal-emulator', 'gnome-terminal', 'xterm') if shutil.which(t)), None)
+        terminal, before = next(((found, words) for name, words in LINUX_TERMINALS if (found := shutil.which(name))), (None, ()))
         if not terminal:
             raise ValueError('No terminal app was found. Install a terminal, then try sign-in again.')
         if homes:  # a terminal server (gnome-terminal) ignores our environment: set it inside the window
             args = ['env', *(f'{key}={value}' for key, value in homes.items()), *args]
-        args = [terminal, *(['--'] if Path(terminal).name == 'gnome-terminal' else ['-e']), *args]
+        args = [terminal, *before, *args]
     subprocess.Popen(args, **kwargs)
     return {'ok': True, 'message': 'Finish signing in in the window that opened.'}
 

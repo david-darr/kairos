@@ -119,4 +119,4 @@ function quitQuestion(check) {
     message: "Quit Kairos?", detail: QUIT_DETAIL };
 }
 
-module.exports = { augmentedPath, readLoginShellPath, parseLoginPath, backendEnv, appMenuTemplate, quitQuestion, QUIT_DETAIL };
+module.exports = { cleanEntries, augmentedPath, readLoginShellPath, parseLoginPath, backendEnv, appMenuTemplate, quitQuestion, QUIT_DETAIL };

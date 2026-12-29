@@ -26,6 +26,10 @@ from services.forge_sessions import forge_sessions, confined
 
 ENV_KEYS = frozenset({'PATH', 'SYSTEMROOT', 'WINDIR', 'HOME', 'USERPROFILE',
                       'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP', 'TMPDIR', 'LANG'})
+# Linux only: without these a started program cannot open a window at all (the Claude and Codex sign-in's terminal, a desktop
+# app from Forge). They name the person's own desktop session; none of them is a secret.
+LINUX_DESKTOP_KEYS = frozenset({'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'XDG_SESSION_TYPE',
+                                'XDG_CURRENT_DESKTOP', 'DBUS_SESSION_BUS_ADDRESS'})
 URL_PATTERN = re.compile(r'http://(?:localhost|127\.0\.0\.1):(\d{1,5})(?=[/\s\x1b]|$)', re.I)
 # 2.4.0 Workspace §3 (host feature workspace_launch_recovery): a launch that fails says which way it failed, so the card
 # offers the right next step: a port clash (start again, the port is picked again), the network (check the connection
@@ -119,7 +123,8 @@ def _chat_port_owned(pid, port):
 
 
 def child_env(port=None):
-    result = {k: v for k, v in os.environ.items() if k.upper() in ENV_KEYS}
+    keys = ENV_KEYS | LINUX_DESKTOP_KEYS if sys.platform == 'linux' else ENV_KEYS
+    result = {k: v for k, v in os.environ.items() if k.upper() in keys}
     result.update(LANG=os.environ.get('LANG', 'en_US.UTF-8'))
     if port is not None:
         result.update(PORT=str(port), BROWSER='none')

@@ -8,7 +8,12 @@
 // scripts/test_cli_launch_flags.cjs can check it without Electron.
 
 function wantsBackground(argv) {
-  return (argv || []).includes("--background");
+  return (argv || []).includes("--background") || wantsQuit(argv);   // --quit must not show the window first
 }
 
-module.exports = { wantsBackground };
+// --quit (the Linux menu entry's "Quit Kairos"): a desktop without a tray has no other way to end a hidden Kairos.
+function wantsQuit(argv) {
+  return (argv || []).includes("--quit");
+}
+
+module.exports = { wantsBackground, wantsQuit };

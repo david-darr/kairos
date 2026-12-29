@@ -1,4 +1,5 @@
 // Only app-owned session routes, never a renderer-supplied URL.
+const { drawsWindowButtons } = require('./linux-host');
 const validSessionId = id => typeof id === 'string' && /^[a-f0-9]{12}$/.test(id);
 // Where a chat window may go: this chat's own address, or the app's start page (switching accounts goes there), on the
 // backend's origin only.
@@ -31,7 +32,7 @@ function installChatWindows({ ipcMain, BrowserWindow, app, screen, fs, path, bac
       // Night's ground and a clear overlay until the page reports its own look (window:title-bar): no top bar (2026-11-24).
       backgroundColor: '#1B1612', title: 'Kairos · Chat', titleBarStyle: 'hidden', autoHideMenuBar: true, icon: icon(),
       // The window buttons share the page's 40 px top bar (style.css --top-bar-h, 2026-12-09); a Mac's lights sit at its left end.
-      ...(process.platform === 'win32' ? { titleBarOverlay: { color: '#00000000', symbolColor: '#F2E8D8', height: 40 } } : {}),
+      ...(drawsWindowButtons() ? { titleBarOverlay: { color: '#00000000', symbolColor: '#F2E8D8', height: 40 } } : {}),
       ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 13 } } : {}),
       // webviewTag: the Makes pane's app guests (makesFrameGuard.js forces their partition and preferences, app-wide).
       webPreferences: { contextIsolation: true, nodeIntegration: false, preload, webviewTag: true },

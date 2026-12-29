@@ -1394,14 +1394,14 @@ async function renderRemotePanel(body) {
         hint: s.logged_in ? `Connected as ${s.hostname ? s.hostname.split(".")[0] : "this machine"}.` : "Open the Tailscale app and sign in, then refresh." },
       // Binding needs no permission, so without this rule everything looks
       // right and no other device can connect.
-      { ok: s.firewall_ok, label: "Allowed through Windows Firewall",
+      ...(s.firewall_step === false ? [] : [{ ok: s.firewall_ok, label: "Allowed through Windows Firewall",
         hint: s.firewall_ok ? "Incoming connections to Kairos are allowed."
           : "Windows is blocking incoming connections to Kairos, so no other device can reach it. Adding the rule needs your permission; Windows will ask.",
         action: s.firewall_ok ? null : { label: "Allow", handler: async () => {
           await api("/api/remote/firewall", { method: "POST" });
           toast("Firewall rule added", "success");
           await refresh();
-        } } },
+        } } }]),
       { ok: s.auth_ready, label: "Kairos login",
         hint: s.auth_ready ? "A login is set up."
           : s.has_any_users ? "An account exists, but login enforcement is off. Turn it on below."

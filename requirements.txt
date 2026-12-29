@@ -70,6 +70,8 @@ llama-cpp-python[server] @ https://github.com/abetlen/llama-cpp-python/releases/
 # way twice on a runner and once locally. 0.3.19 is the newest macOS wheel
 # that unpacks cleanly; revisit when a fixed macOS wheel ships.
 llama-cpp-python[server] @ https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.19/llama_cpp_python-0.3.19-cp312-cp312-macosx_11_0_arm64.whl ; sys_platform == "darwin"
+# Linux on x64. arm64 has its own file and gets its line when that build is made.
+llama-cpp-python[server] @ https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.35/llama_cpp_python-0.3.35-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64"
 
 # Local speech-to-text for chat dictation and Open Mic (David's ask
 # 2026-09-15) - see core/speech.py. Deliberately pywhispercpp (a ~1.3 MB
